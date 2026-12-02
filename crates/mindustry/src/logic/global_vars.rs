@@ -1,0 +1,264 @@
+// Source: core/src/mindustry/logic/GlobalVars.java
+use super::{LAccess, LVar, LogicObject, VarRef};
+use crate::arc::{graphics::Colors, math::Rand};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
+
+#[derive(Clone)]
+pub struct GlobalVars {
+    pub vars: HashMap<String, VarRef>,
+    pub privileged_names: HashSet<String>,
+    pub random: Rc<RefCell<Rand>>,
+    pub logic_id_to_content: HashMap<u8, Vec<Option<LogicObject>>>,
+    pub content_id_to_logic_id: HashMap<u8, Vec<i32>>,
+}
+impl GlobalVars {
+    /// Registers the loader's actual content IDs. `exposed` excludes legacy
+    /// blocks and internal unit types, the two runtime class checks in Java.
+    pub fn register_content(
+        &mut self,
+        registry: &crate::content::ContentRegistry,
+        exposed: impl Fn(crate::ctype::ContentType, i16) -> bool,
+    ) {
+        use crate::ctype::ContentType;
+        for team in crate::game::Team::base_teams() {
+            self.put_object(
+                &format!("@{}", team.name),
+                Some(LogicObject::Team(team.id)),
+                false,
+            );
+        }
+        for kind in [
+            ContentType::Item,
+            ContentType::Liquid,
+            ContentType::Block,
+            ContentType::Unit,
+            ContentType::Weather,
+            ContentType::Status,
+        ] {
+            for (id, name) in registry.names(kind).iter().enumerate() {
+                if kind == ContentType::Block && registry.id(ContentType::Item, name).is_some() {
+                    continue;
+                }
+                if matches!(kind, ContentType::Block | ContentType::Unit)
+                    && !exposed(kind, id as i16)
+                {
+                    continue;
+                }
+                let symbol = if kind == ContentType::Status {
+                    format!("@status-{name}")
+                } else {
+                    format!("@{name}")
+                };
+                self.put_object(
+                    &symbol,
+                    Some(LogicObject::Content {
+                        kind: kind as u8,
+                        id: id as i16,
+                    }),
+                    false,
+                );
+            }
+        }
+    }
+    /// Loads the official generated logicids.dat ordering, which is independent
+    /// of the content loader's numeric IDs.
+    pub fn load_logic_ids(
+        &mut self,
+        reader: impl std::io::Read,
+        registry: &crate::content::ContentRegistry,
+    ) -> std::io::Result<()> {
+        use crate::{ctype::ContentType, io::data::Reads};
+        let mut input = Reads::new(reader);
+        for kind in [
+            ContentType::Block,
+            ContentType::Unit,
+            ContentType::Item,
+            ContentType::Liquid,
+        ] {
+            let amount = usize::try_from(input.read_i16()?)
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+            let mut by_logic = vec![None; amount];
+            let mut by_content = vec![0; registry.count(kind)];
+            self.put_number(&format!("@{}Count", kind.name()), amount as f64, false);
+            for (index, slot) in by_logic.iter_mut().enumerate() {
+                let name = input.read_utf()?;
+                if let Some(id) = registry.id(kind, &name) {
+                    *slot = Some(LogicObject::Content {
+                        kind: kind as u8,
+                        id,
+                    });
+                    by_content[id as usize] = index as i32;
+                }
+            }
+            self.logic_id_to_content.insert(kind as u8, by_logic);
+            self.content_id_to_logic_id.insert(kind as u8, by_content);
+        }
+        Ok(())
+    }
+    pub const CTRL_PROCESSOR: i32 = 1;
+    pub const CTRL_PLAYER: i32 = 2;
+    pub const CTRL_COMMAND: i32 = 3;
+    pub fn new(seed: i64) -> Self {
+        let mut vars = Self {
+            vars: HashMap::new(),
+            privileged_names: HashSet::new(),
+            random: Rc::new(RefCell::new(Rand::new(seed))),
+            logic_id_to_content: HashMap::new(),
+            content_id_to_logic_id: HashMap::new(),
+        };
+        for (name, value) in [
+            ("false", 0.0),
+            ("true", 1.0),
+            ("@pi", std::f32::consts::PI as f64),
+            ("π", std::f32::consts::PI as f64),
+            ("@e", std::f32::consts::E as f64),
+            ("@degToRad", (std::f32::consts::PI / 180.0) as f64),
+            ("@radToDeg", (180.0 / std::f32::consts::PI) as f64),
+            ("@ctrlProcessor", 1.0),
+            ("@ctrlPlayer", 2.0),
+            ("@ctrlCommand", 3.0),
+        ] {
+            vars.put_number(name, value, false);
+        }
+        for name in ["the end", "null"] {
+            vars.put_object(name, None, false);
+        }
+        vars.put_object("@wait", None, true);
+        for name in [
+            "@time",
+            "@tick",
+            "@second",
+            "@minute",
+            "@waveNumber",
+            "@waveTime",
+            "@mapw",
+            "@maph",
+        ] {
+            vars.put_number(name, 0.0, false);
+        }
+        for name in [
+            "@server",
+            "@client",
+            "@clientTeam",
+            "@clientMobile",
+            "@clientMusicPlaying",
+        ] {
+            vars.put_number(name, 0.0, true);
+        }
+        for name in [
+            "@clientLocale",
+            "@clientUnit",
+            "@clientName",
+            "@clientCurrentMusic",
+        ] {
+            vars.put_object(name, None, true);
+        }
+        for access in LAccess::ALL {
+            vars.put_object(
+                &format!("@{}", access.name()),
+                Some(LogicObject::Access(*access)),
+                false,
+            );
+        }
+        for (name, value) in super::l_statement::ALIGNS {
+            vars.put_number(&format!("@{name}"), *value as f64, false);
+        }
+        let colors = Colors::get_colors().entries().to_vec();
+        for (name, color) in colors {
+            let first = name.chars().next().unwrap();
+            if !first.is_uppercase() {
+                let capitalized = format!("{}{}", first.to_uppercase(), &name[first.len_utf8()..]);
+                vars.put_number(
+                    &format!("@color{capitalized}"),
+                    color.to_double_bits(),
+                    false,
+                );
+            }
+        }
+        vars
+    }
+    pub fn put_number(&mut self, name: &str, value: f64, privileged: bool) -> VarRef {
+        let mut var = LVar::new(name);
+        var.numval = value;
+        var.constant = true;
+        self.insert(name, var, privileged)
+    }
+    pub fn put_object(
+        &mut self,
+        name: &str,
+        value: Option<LogicObject>,
+        privileged: bool,
+    ) -> VarRef {
+        let mut var = LVar::new(name);
+        var.objval = value;
+        var.isobj = true;
+        var.constant = true;
+        self.insert(name, var, privileged)
+    }
+    fn insert(&mut self, name: &str, var: LVar, privileged: bool) -> VarRef {
+        if let Some(existing) = self.vars.get(name) {
+            return existing.clone();
+        }
+        let var = Rc::new(RefCell::new(var));
+        self.vars.insert(name.to_owned(), var.clone());
+        if privileged {
+            self.privileged_names.insert(name.to_owned());
+        }
+        var
+    }
+    pub fn get(&self, name: &str, privileged: bool) -> Option<VarRef> {
+        if !privileged && self.privileged_names.contains(name) {
+            self.vars.get("null").cloned()
+        } else {
+            self.vars.get(name).cloned()
+        }
+    }
+    pub fn update_time(&mut self, tick: f64, wave: i32, wave_time: f32, width: i32, height: i32) {
+        for (name, value) in [
+            ("@time", tick / 60.0 * 1000.0),
+            ("@tick", tick),
+            ("@second", tick / 60.0),
+            ("@minute", tick / 60.0 / 60.0),
+            ("@waveNumber", wave as f64),
+            ("@waveTime", (wave_time / 60.0) as f64),
+            ("@mapw", width as f64),
+            ("@maph", height as f64),
+        ] {
+            self.vars[name].borrow_mut().numval = value;
+        }
+    }
+    pub fn lookup_content(&self, kind: u8, id: i32) -> Option<LogicObject> {
+        if kind == 15 {
+            return if (0..256).contains(&id) {
+                Some(LogicObject::Team(id as u8))
+            } else {
+                None
+            };
+        }
+        if id < 0 {
+            return None;
+        }
+        self.logic_id_to_content
+            .get(&kind)
+            .and_then(|list| list.get(id as usize))
+            .cloned()
+            .flatten()
+    }
+    pub fn lookup_logic_id(&self, kind: u8, id: i16) -> i32 {
+        if id < 0 {
+            return -1;
+        }
+        match self
+            .content_id_to_logic_id
+            .get(&kind)
+            .and_then(|list| list.get(id as usize))
+        {
+            Some(id) => *id,
+            None => -1,
+        }
+    }
+}

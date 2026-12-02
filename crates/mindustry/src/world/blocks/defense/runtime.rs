@@ -1,0 +1,1115 @@
+// Source: core/src/mindustry/entities/comp/BuildingComp.java (defense update dispatch)
+// Source: core/src/mindustry/world/blocks/defense/MendProjector.java
+// Source: core/src/mindustry/world/blocks/defense/OverdriveProjector.java
+use super::{
+    ForceBuild, ForceProjector, MendBuild, MendProjector, OverdriveBuild, OverdriveProjector,
+    ShieldWall, ShieldWallBuild, Wall, WallBuild,
+    force_projector::{ForceContext, ShieldBulletSnapshot},
+    mend_projector::MendContext,
+    overdrive_projector::OverdriveContext,
+    wall::{WallBullet, WallContext},
+};
+use crate::{
+    ContentId, EntityId, TeamId,
+    arc::{graphics::Color, math::Mathf},
+    core::world::World,
+    entities::{
+        CombatWorld,
+        bullet::{Bullet, BulletType, defense_adapter::WallBulletRef},
+        damage,
+    },
+    graphics::draw::{DrawList, TextureRegion},
+    world::{Block, Building, consumers::{ConsumptionState,ConsumerContext}},
+};
+use std::collections::BTreeMap;
+use std::io::{Read, Write};
+
+pub enum DefenseBlock {
+    Wall(Wall),
+    ShieldWall(ShieldWall),
+    Mend(MendProjector),
+    Overdrive(OverdriveProjector),
+    Force(ForceProjector),
+}
+impl DefenseBlock {
+    pub fn block(&self) -> &Block {
+        match self {
+            Self::Wall(v) => &v.block,
+            Self::ShieldWall(v) => &v.wall.block,
+            Self::Mend(v) => &v.block,
+            Self::Overdrive(v) => &v.block,
+            Self::Force(v) => &v.block,
+        }
+    }
+}
+
+/// Only subclass fields live here; Building remains exclusively in World.buildings.
+pub enum DefenseState {
+    Wall {
+        bits: u8,
+        hit: f32,
+    },
+    ShieldWall {
+        bits: u8,
+        hit: f32,
+        shield: f32,
+        radius: f32,
+        break_timer: f32,
+    },
+    Mend {
+        heat: f32,
+        charge: f32,
+        phase_heat: f32,
+        smooth_efficiency: f32,
+    },
+    Overdrive {
+        heat: f32,
+        charge: f32,
+        phase_heat: f32,
+        smooth_efficiency: f32,
+        use_progress: f32,
+    },
+    Force {
+        broken: bool,
+        buildup: f32,
+        radscl: f32,
+        hit: f32,
+        warmup: f32,
+        phase_heat: f32,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub enum DefenseEvent {
+    Heal {
+        building: EntityId,
+        color: Color,
+    },
+    HealWave {
+        x: f32,
+        y: f32,
+        pitch: f32,
+        volume: f32,
+    },
+    Lightning {
+        team: TeamId,
+        color: Color,
+        damage: f32,
+        x: f32,
+        y: f32,
+        rotation: f32,
+        length: i32,
+    },
+    Sound {
+        name: String,
+        x: f32,
+        y: f32,
+        pitch: f32,
+        volume: f32,
+    },
+    BuildingBulletDestroyed {
+        building: EntityId,
+        bullet: EntityId,
+    },
+    ReactorSmoke {
+        x: f32,
+        y: f32,
+    },
+    ShieldBreak {
+        x: f32,
+        y: f32,
+        radius: f32,
+        team: TeamId,
+        block: ContentId,
+    },
+    ForceProjectorBreak,
+    Absorb {
+        x: f32,
+        y: f32,
+    },
+    ForceShrink {
+        x: f32,
+        y: f32,
+        radius: f32,
+        team: TeamId,
+    },
+}
+
+#[derive(Default)]
+pub struct DefenseRuntime {
+    pub blocks: BTreeMap<ContentId, DefenseBlock>,
+    pub states: BTreeMap<EntityId, DefenseState>,
+    pub events: Vec<DefenseEvent>,
+}
+impl DefenseRuntime {
+    pub fn register(&mut self, block: DefenseBlock) {
+        self.blocks.insert(block.block().id, block);
+    }
+    pub fn handles(&self, block: ContentId) -> bool {
+        self.blocks.contains_key(&block)
+    }
+    /// ExplosionShield dispatch used by crashing units and dynamic explosion waves.
+    pub fn absorb_explosion(
+        &mut self,
+        world: &World,
+        ignore_team: TeamId,
+        x: f32,
+        y: f32,
+        damage: f32,
+    ) -> bool {
+        for (&id, state) in &mut self.states {
+            let DefenseState::Force {
+                broken,
+                buildup,
+                radscl,
+                hit,
+                phase_heat,
+                ..
+            } = state
+            else {
+                continue;
+            };
+            let building = &world.buildings[&id];
+            if building.team == ignore_team || *broken {
+                continue;
+            }
+            let DefenseBlock::Force(config) = &self.blocks[&building.block] else {
+                unreachable!()
+            };
+            let radius = (config.radius + *phase_heat * config.phase_radius_boost) * *radscl;
+            if crate::arc::math::geom::Intersector::is_in_regular_polygon(
+                config.sides,
+                building.x,
+                building.y,
+                radius,
+                config.shield_rotation,
+                x,
+                y,
+            ) {
+                self.events.push(DefenseEvent::Absorb { x, y });
+                *hit = 1.0;
+                *buildup += damage * config.crash_damage_multiplier;
+                return true;
+            }
+        }
+        false
+    }
+    pub fn remove(&mut self, id: EntityId) {
+        self.states.remove(&id);
+    }
+    pub fn wall_region(&self, world: &World, building: &Building) -> Option<String> {
+        let config = match self.blocks.get(&building.block)? {
+            DefenseBlock::Wall(config) => config,
+            DefenseBlock::ShieldWall(config) => &config.wall,
+            _ => return None,
+        };
+        if !config.autotile {
+            return None;
+        }
+        let bits = neighbor_bits(world, building, config.block.size)
+            .into_iter()
+            .enumerate()
+            .fold(0, |mask, (i, same)| mask | ((same as usize) << i));
+        Some(format!(
+            "{}-{}",
+            config.block.name,
+            super::super::tile_bitmask::VALUES[bits]
+        ))
+    }
+    /// ShieldWall's damage override also applies to splash damage and other non-bullet sources.
+    pub fn filter_damage(&mut self, building: &Building, damage: f32) -> f32 {
+        let Some(DefenseBlock::ShieldWall(config)) = self.blocks.get(&building.block) else {
+            return damage;
+        };
+        let state = self
+            .states
+            .entry(building.id)
+            .or_insert(DefenseState::ShieldWall {
+                bits: 0,
+                hit: 0.0,
+                shield: config.shield_health,
+                radius: 0.0,
+                break_timer: 0.0,
+            });
+        let DefenseState::ShieldWall {
+            hit,
+            shield,
+            break_timer,
+            ..
+        } = state
+        else {
+            unreachable!()
+        };
+        let taken = if *break_timer > 0.0 || building.potential_efficiency <= 0.0 {
+            0.0
+        } else {
+            (*shield).min(damage)
+        };
+        *shield -= taken;
+        if taken > 0.0 {
+            *hit = 1.0;
+        }
+        if *shield <= 0.00001 && taken > 0.0 {
+            *break_timer = config.break_cooldown;
+        }
+        (damage - taken).max(0.0)
+    }
+    pub fn on_removed(&mut self, building: &Building) {
+        if let (
+            Some(DefenseBlock::Force(config)),
+            Some(DefenseState::Force {
+                broken: false,
+                radscl,
+                phase_heat,
+                ..
+            }),
+        ) = (
+            self.blocks.get(&building.block),
+            self.states.get(&building.id),
+        ) {
+            let radius = (config.radius + phase_heat * config.phase_radius_boost) * radscl;
+            if radius > 1.0 {
+                self.events.push(DefenseEvent::ForceShrink {
+                    x: building.x,
+                    y: building.y,
+                    radius,
+                    team: building.team,
+                });
+            }
+        }
+        self.remove(building.id);
+    }
+    pub fn read_state<R: Read>(
+        &mut self,
+        id: EntityId,
+        block: ContentId,
+        input: &mut R,
+        _revision: i8,
+        random: &mut crate::arc::math::Rand,
+    ) -> std::io::Result<bool> {
+        let Some(config) = self.blocks.get(&block) else {
+            return Ok(false);
+        };
+        let state = match config {
+            DefenseBlock::Wall(_) => DefenseState::Wall { bits: 0, hit: 0.0 },
+            DefenseBlock::ShieldWall(_) => {
+                let shield = super::read_f32(input)?;
+                DefenseState::ShieldWall {
+                    bits: 0,
+                    hit: 0.0,
+                    shield,
+                    radius: if shield > 0.0 { 1.0 } else { 0.0 },
+                    break_timer: 0.0,
+                }
+            }
+            DefenseBlock::Mend(config) => DefenseState::Mend {
+                heat: super::read_f32(input)?,
+                phase_heat: super::read_f32(input)?,
+                charge: random.random_max(config.reload),
+                smooth_efficiency: 0.0,
+            },
+            DefenseBlock::Overdrive(config) => DefenseState::Overdrive {
+                heat: super::read_f32(input)?,
+                phase_heat: super::read_f32(input)?,
+                charge: random.random_max(config.reload),
+                smooth_efficiency: 0.0,
+                use_progress: 0.0,
+            },
+            DefenseBlock::Force(_) => {
+                let mut broken = [0];
+                input.read_exact(&mut broken)?;
+                DefenseState::Force {
+                    broken: broken[0] != 0,
+                    buildup: super::read_f32(input)?,
+                    radscl: super::read_f32(input)?,
+                    warmup: super::read_f32(input)?,
+                    phase_heat: super::read_f32(input)?,
+                    hit: 0.0,
+                }
+            }
+        };
+        self.states.insert(id, state);
+        Ok(true)
+    }
+    pub fn write_state<W: Write>(&self, id: EntityId, output: &mut W) -> std::io::Result<bool> {
+        let Some(state) = self.states.get(&id) else {
+            return Ok(false);
+        };
+        match state {
+            DefenseState::Wall { .. } => {}
+            DefenseState::ShieldWall { shield, .. } => output.write_all(&shield.to_be_bytes())?,
+            DefenseState::Mend {
+                heat, phase_heat, ..
+            }
+            | DefenseState::Overdrive {
+                heat, phase_heat, ..
+            } => {
+                output.write_all(&heat.to_be_bytes())?;
+                output.write_all(&phase_heat.to_be_bytes())?;
+            }
+            DefenseState::Force {
+                broken,
+                buildup,
+                radscl,
+                warmup,
+                phase_heat,
+                ..
+            } => {
+                output.write_all(&[*broken as u8])?;
+                for value in [buildup, radscl, warmup, phase_heat] {
+                    output.write_all(&value.to_be_bytes())?;
+                }
+            }
+        }
+        Ok(true)
+    }
+    /// Draws subclass overlays using the same canonical Building moved out only for this call.
+    pub fn draw(
+        &mut self,
+        world: &mut World,
+        delta: f32,
+        paused: bool,
+        animate_shields: bool,
+        mut region: impl FnMut(&str) -> TextureRegion,
+        mut team_color: impl FnMut(TeamId) -> Color,
+        draw: &mut DrawList,
+    ) {
+        for (&id, state) in &mut self.states {
+            let Some(base) = world.buildings.remove(&id) else {
+                continue;
+            };
+            let config = &self.blocks[&base.block];
+            let base = match (config, state) {
+                (DefenseBlock::Wall(config), DefenseState::Wall { bits, hit }) => {
+                    let mut build = WallBuild {
+                        base,
+                        autotile_bits: *bits,
+                        hit: *hit,
+                    };
+                    build.draw(config, delta, paused, draw);
+                    *hit = build.hit;
+                    build.base
+                }
+                (
+                    DefenseBlock::ShieldWall(config),
+                    DefenseState::ShieldWall {
+                        bits,
+                        hit,
+                        shield,
+                        radius,
+                        break_timer,
+                    },
+                ) => {
+                    let color = team_color(base.team);
+                    let build = ShieldWallBuild {
+                        wall: WallBuild {
+                            base,
+                            autotile_bits: *bits,
+                            hit: *hit,
+                        },
+                        shield: *shield,
+                        shield_radius: *radius,
+                        break_timer: *break_timer,
+                    };
+                    build.draw(
+                        config,
+                        &region(&format!("{}-glow", config.wall.block.name)),
+                        color,
+                        world.time,
+                        animate_shields,
+                        draw,
+                    );
+                    build.wall.base
+                }
+                (
+                    DefenseBlock::Mend(config),
+                    DefenseState::Mend {
+                        heat,
+                        charge,
+                        phase_heat,
+                        smooth_efficiency,
+                    },
+                ) => {
+                    let build = MendBuild {
+                        base,
+                        heat: *heat,
+                        charge: *charge,
+                        phase_heat: *phase_heat,
+                        smooth_efficiency: *smooth_efficiency,
+                    };
+                    build.draw(
+                        config,
+                        &region(&format!("{}-top", config.block.name)),
+                        world.time,
+                        1.0,
+                        true,
+                        draw,
+                    );
+                    build.base
+                }
+                (
+                    DefenseBlock::Overdrive(config),
+                    DefenseState::Overdrive {
+                        heat,
+                        charge,
+                        phase_heat,
+                        smooth_efficiency,
+                        use_progress,
+                    },
+                ) => {
+                    let build = OverdriveBuild {
+                        base,
+                        heat: *heat,
+                        charge: *charge,
+                        phase_heat: *phase_heat,
+                        smooth_efficiency: *smooth_efficiency,
+                        use_progress: *use_progress,
+                    };
+                    build.draw(
+                        config,
+                        &region(&format!("{}-top", config.block.name)),
+                        world.time,
+                        1.0,
+                        true,
+                        draw,
+                    );
+                    build.base
+                }
+                (
+                    DefenseBlock::Force(config),
+                    DefenseState::Force {
+                        broken,
+                        buildup,
+                        radscl,
+                        hit,
+                        warmup,
+                        phase_heat,
+                    },
+                ) => {
+                    let color = team_color(base.team);
+                    let build = ForceBuild {
+                        base,
+                        broken: *broken,
+                        buildup: *buildup,
+                        radscl: *radscl,
+                        hit: *hit,
+                        warmup: *warmup,
+                        phase_heat: *phase_heat,
+                    };
+                    build.draw_overlay(
+                        config,
+                        &region(&format!("{}-top", config.block.name)),
+                        color,
+                        animate_shields,
+                        draw,
+                    );
+                    build.base
+                }
+                _ => unreachable!("defense configuration and state must match"),
+            };
+            world.buildings.insert(id, base);
+        }
+    }
+    pub fn collide_wall(
+        &mut self,
+        world: &mut World,
+        bullet: &mut Bullet,
+        definition: &BulletType,
+        id: EntityId,
+    ) -> Option<bool> {
+        let config = self.blocks.get(&world.buildings[&id].block)?;
+        if !matches!(config, DefenseBlock::Wall(_) | DefenseBlock::ShieldWall(_)) {
+            return None;
+        }
+        let base = world.buildings.remove(&id).unwrap();
+        let mut damage = definition.building_damage(bullet);
+        if !definition.pierce_armor {
+            damage = damage::apply_armor(
+                damage,
+                world.block(base.block).armor
+                    * definition.armor_multiplier
+                    * definition.block_armor_multiplier,
+            );
+        }
+        let bullet_id = bullet.id;
+        let state = self.states.entry(id).or_insert_with(|| match config {
+            DefenseBlock::Wall(_) => DefenseState::Wall { bits: 0, hit: 0.0 },
+            DefenseBlock::ShieldWall(config) => DefenseState::ShieldWall {
+                bits: 0,
+                hit: 0.0,
+                shield: config.shield_health,
+                radius: 0.0,
+                break_timer: 0.0,
+            },
+            _ => unreachable!(),
+        });
+        let (base, remove) = match (config, state) {
+            (DefenseBlock::Wall(config), DefenseState::Wall { bits, hit }) => {
+                let mut build = WallBuild {
+                    base,
+                    autotile_bits: *bits,
+                    hit: *hit,
+                };
+                let mut context = WallCollisionContext {
+                    world,
+                    events: &mut self.events,
+                    config,
+                    damage,
+                    shield: None,
+                };
+                let remove = build.collision(
+                    config,
+                    &mut WallBulletRef { bullet, definition },
+                    &mut context,
+                );
+                *bits = build.autotile_bits;
+                *hit = build.hit;
+                (build.base, remove)
+            }
+            (
+                DefenseBlock::ShieldWall(config),
+                DefenseState::ShieldWall {
+                    bits,
+                    hit,
+                    shield,
+                    radius: _,
+                    break_timer,
+                },
+            ) => {
+                let mut build = WallBuild {
+                    base,
+                    autotile_bits: *bits,
+                    hit: *hit,
+                };
+                let mut context = WallCollisionContext {
+                    world,
+                    events: &mut self.events,
+                    config: &config.wall,
+                    damage,
+                    shield: Some(ShieldDamage {
+                        shield,
+                        break_timer,
+                        cooldown: config.break_cooldown,
+                    }),
+                };
+                let remove = build.collision(
+                    &config.wall,
+                    &mut WallBulletRef { bullet, definition },
+                    &mut context,
+                );
+                *bits = build.autotile_bits;
+                *hit = build.hit;
+                (build.base, remove)
+            }
+            _ => unreachable!("wall state must match its registered type"),
+        };
+        let dead = base.dead;
+        world.buildings.insert(id, base);
+        if dead {
+            world.remove_building(id);
+            self.states.remove(&id);
+            self.events.push(DefenseEvent::BuildingBulletDestroyed {
+                building: id,
+                bullet: bullet_id,
+            });
+        }
+        Some(remove)
+    }
+    pub fn update(&mut self, world: &mut World, combat: &mut CombatWorld, delta: f32) {
+        self.states.retain(|id, _| world.buildings.contains_key(id));
+        let ids = world
+            .buildings
+            .iter()
+            .filter_map(|(&id, building)| {
+                (self.handles(building.block) && !building.sleeping).then_some(id)
+            })
+            .collect::<Vec<_>>();
+        for id in ids {
+            let mut building = world.buildings.remove(&id).unwrap();
+            let config = &self.blocks[&building.block];
+            let block = &world.blocks[building.block as usize];
+            building.update_time_scale(delta);
+            let mut consumption = ConsumptionState::base(&building);
+            consumption.cheating = world.logistics.cheating_teams.contains(&building.team);
+            building.update_consumption(block, delta, consumption,ConsumerContext{items:&world.items,liquids:&world.liquids});
+            if !building.enabled && block.no_update_disabled {
+                world.buildings.insert(id, building);
+                continue;
+            }
+            let state = self.states.entry(id).or_insert_with(|| match config {
+                DefenseBlock::Wall(_) => DefenseState::Wall { bits: 0, hit: 0.0 },
+                DefenseBlock::ShieldWall(config) => DefenseState::ShieldWall {
+                    bits: 0,
+                    hit: 0.0,
+                    shield: config.shield_health,
+                    radius: 0.0,
+                    break_timer: 0.0,
+                },
+                DefenseBlock::Mend(config) => DefenseState::Mend {
+                    heat: 0.0,
+                    charge: world.rng.random_max(config.reload),
+                    phase_heat: 0.0,
+                    smooth_efficiency: 0.0,
+                },
+                DefenseBlock::Overdrive(config) => DefenseState::Overdrive {
+                    heat: 0.0,
+                    charge: world.rng.random_max(config.reload),
+                    phase_heat: 0.0,
+                    smooth_efficiency: 0.0,
+                    use_progress: 0.0,
+                },
+                DefenseBlock::Force(_) => DefenseState::Force {
+                    broken: true,
+                    buildup: 0.0,
+                    radscl: 0.0,
+                    hit: 0.0,
+                    warmup: 0.0,
+                    phase_heat: 0.0,
+                },
+            });
+            let mut context = RuntimeContext {
+                world,
+                events: &mut self.events,
+            };
+            let building = match (config, state) {
+                (DefenseBlock::Wall(config), DefenseState::Wall { bits, hit }) => {
+                    let mut build = WallBuild {
+                        base: building,
+                        autotile_bits: *bits,
+                        hit: *hit,
+                    };
+                    if config.autotile {
+                        build.update_autotile_bits(neighbor_bits(
+                            context.world,
+                            &build.base,
+                            config.block.size,
+                        ));
+                    }
+                    *bits = build.autotile_bits;
+                    *hit = build.hit;
+                    build.base
+                }
+                (
+                    DefenseBlock::ShieldWall(config),
+                    DefenseState::ShieldWall {
+                        bits,
+                        hit,
+                        shield,
+                        radius,
+                        break_timer,
+                    },
+                ) => {
+                    let mut build = ShieldWallBuild {
+                        wall: WallBuild {
+                            base: building,
+                            autotile_bits: *bits,
+                            hit: *hit,
+                        },
+                        shield: *shield,
+                        shield_radius: *radius,
+                        break_timer: *break_timer,
+                    };
+                    let can_consume = build.wall.base.potential_efficiency > 0.0;
+                    build.update_tile(config, delta, can_consume);
+                    if config.wall.autotile {
+                        build.wall.update_autotile_bits(neighbor_bits(
+                            context.world,
+                            &build.wall.base,
+                            config.wall.block.size,
+                        ));
+                    }
+                    *bits = build.wall.autotile_bits;
+                    *hit = build.wall.hit;
+                    *shield = build.shield;
+                    *radius = build.shield_radius;
+                    *break_timer = build.break_timer;
+                    build.wall.base
+                }
+                (
+                    DefenseBlock::Mend(config),
+                    DefenseState::Mend {
+                        heat,
+                        charge,
+                        phase_heat,
+                        smooth_efficiency,
+                    },
+                ) => {
+                    let mut build = MendBuild {
+                        base: building,
+                        heat: *heat,
+                        charge: *charge,
+                        phase_heat: *phase_heat,
+                        smooth_efficiency: *smooth_efficiency,
+                    };
+                    build.update_tile(config, delta, &mut context);
+                    *heat = build.heat;
+                    *charge = build.charge;
+                    *phase_heat = build.phase_heat;
+                    *smooth_efficiency = build.smooth_efficiency;
+                    build.base
+                }
+                (
+                    DefenseBlock::Overdrive(config),
+                    DefenseState::Overdrive {
+                        heat,
+                        charge,
+                        phase_heat,
+                        smooth_efficiency,
+                        use_progress,
+                    },
+                ) => {
+                    let mut build = OverdriveBuild {
+                        base: building,
+                        heat: *heat,
+                        charge: *charge,
+                        phase_heat: *phase_heat,
+                        smooth_efficiency: *smooth_efficiency,
+                        use_progress: *use_progress,
+                    };
+                    build.update_tile(config, delta, &mut context);
+                    *heat = build.heat;
+                    *charge = build.charge;
+                    *phase_heat = build.phase_heat;
+                    *smooth_efficiency = build.smooth_efficiency;
+                    *use_progress = build.use_progress;
+                    build.base
+                }
+                (
+                    DefenseBlock::Force(config),
+                    DefenseState::Force {
+                        broken,
+                        buildup,
+                        radscl,
+                        hit,
+                        warmup,
+                        phase_heat,
+                    },
+                ) => {
+                    let mut build = ForceBuild {
+                        base: building,
+                        broken: *broken,
+                        buildup: *buildup,
+                        radscl: *radscl,
+                        hit: *hit,
+                        warmup: *warmup,
+                        phase_heat: *phase_heat,
+                    };
+                    let mut force_context = ForceRuntimeContext {
+                        common: &mut context,
+                        combat,
+                        config,
+                        delta,
+                    };
+                    build.update_tile(config, delta, &mut force_context);
+                    *broken = build.broken;
+                    *buildup = build.buildup;
+                    *radscl = build.radscl;
+                    *hit = build.hit;
+                    *warmup = build.warmup;
+                    *phase_heat = build.phase_heat;
+                    build.base
+                }
+                _ => unreachable!("defense configuration changed without replacing its building"),
+            };
+            context.world.buildings.insert(id, building);
+        }
+    }
+}
+
+struct ForceRuntimeContext<'a, 'b> {
+    common: &'a mut RuntimeContext<'b>,
+    combat: &'a mut CombatWorld,
+    config: &'a ForceProjector,
+    delta: f32,
+}
+impl ForceContext for ForceRuntimeContext<'_, '_> {
+    fn phase_valid(&self, building: &Building) -> bool {
+        self.config.item_consumer.as_ref().is_some_and(|consumer| {
+            consumer.efficiency(building, self.delta, ConsumptionState::base(building),ConsumerContext{items:&self.common.world.items,liquids:&self.common.world.liquids}) > 0.0
+        })
+    }
+    fn timer(&mut self, building: &mut Building, timer: i32, interval: f32) -> bool {
+        building.timer(timer as usize, interval, self.common.world.time)
+    }
+    fn consume(&mut self, building: &mut Building) {
+        building.consume(self.common.world.block(building.block),ConsumerContext{items:&self.common.world.items,liquids:&self.common.world.liquids});
+    }
+    fn chance_delta(&mut self, chance: f64, delta: f32) -> bool {
+        Mathf::chance_delta(&mut self.common.world.rng, chance, delta)
+    }
+    fn reactor_smoke(&mut self, building: &Building) {
+        let x = building.x + self.common.world.rng.range(4.0);
+        let y = building.y + self.common.world.rng.range(4.0);
+        self.common.events.push(DefenseEvent::ReactorSmoke { x, y });
+    }
+    fn update_coolant(&mut self, building: &mut Building) -> Option<f32> {
+        let coolant = self.config.coolant_consumer.as_ref()?;
+        if coolant.efficiency(building, self.delta, &self.common.world.liquids) <= 0.0 {
+            return None;
+        }
+        coolant.update(building, self.delta, &self.common.world.liquids);
+        let liquid = building.liquids.as_ref().unwrap().current();
+        Some(self.common.world.liquids[liquid as usize].heat_capacity)
+    }
+    fn shield_break(&mut self, building: &Building, radius: f32) {
+        self.common.events.push(DefenseEvent::ShieldBreak {
+            x: building.x,
+            y: building.y,
+            radius,
+            team: building.team,
+            block: building.block,
+        });
+        self.common.events.push(DefenseEvent::Sound {
+            name: "shieldBreak".into(),
+            x: building.x,
+            y: building.y,
+            pitch: 1.0,
+            volume: 1.0,
+        });
+    }
+    fn force_projector_break_trigger(&mut self) {
+        self.common.events.push(DefenseEvent::ForceProjectorBreak);
+    }
+    fn default_team(&self) -> TeamId {
+        self.common.world.default_team
+    }
+    fn bullets_in_rect(&self, x: f32, y: f32, width: f32, height: f32) -> Vec<EntityId> {
+        self.combat
+            .bullets
+            .values()
+            .filter(|bullet| {
+                bullet.x >= x && bullet.y >= y && bullet.x <= x + width && bullet.y <= y + height
+            })
+            .map(|bullet| bullet.id)
+            .collect()
+    }
+    fn bullet(&self, id: EntityId) -> ShieldBulletSnapshot {
+        let bullet = &self.combat.bullets[&id];
+        let definition = &self.combat.bullet_types[bullet.type_id as usize];
+        ShieldBulletSnapshot {
+            x: bullet.x,
+            y: bullet.y,
+            team: bullet.team,
+            absorbable: definition.absorbable,
+            absorbed: bullet.absorbed,
+            shield_damage: definition.shield_damage(bullet),
+        }
+    }
+    fn absorb_bullet(&mut self, id: EntityId) -> ShieldBulletSnapshot {
+        let snapshot = self.bullet(id);
+        self.combat.absorb(id, self.common.world);
+        snapshot
+    }
+    fn absorbed_bullet(&mut self, bullet: ShieldBulletSnapshot, hit_sound_volume: f32) {
+        self.common.events.push(DefenseEvent::Sound {
+            name: "shieldHit".into(),
+            x: bullet.x,
+            y: bullet.y,
+            pitch: 1.0 + self.common.world.rng.range(0.1),
+            volume: hit_sound_volume,
+        });
+        self.common.events.push(DefenseEvent::Absorb {
+            x: bullet.x,
+            y: bullet.y,
+        });
+    }
+    fn absorb_explosion_effect(&mut self, x: f32, y: f32) {
+        self.common.events.push(DefenseEvent::Absorb { x, y });
+    }
+    fn force_shrink(&mut self, building: &Building, radius: f32) {
+        self.common.events.push(DefenseEvent::ForceShrink {
+            x: building.x,
+            y: building.y,
+            radius,
+            team: building.team,
+        });
+    }
+}
+
+struct ShieldDamage<'a> {
+    shield: &'a mut f32,
+    break_timer: &'a mut f32,
+    cooldown: f32,
+}
+struct WallCollisionContext<'a> {
+    world: &'a mut World,
+    events: &'a mut Vec<DefenseEvent>,
+    config: &'a Wall,
+    damage: f32,
+    shield: Option<ShieldDamage<'a>>,
+}
+impl WallContext for WallCollisionContext<'_> {
+    fn building_collision(&mut self, building: &mut Building, _bullet: &mut dyn WallBullet) {
+        let mut damage = self.damage;
+        if let Some(shield) = &mut self.shield {
+            let taken = if *shield.break_timer > 0.0 || building.potential_efficiency <= 0.0 {
+                0.0
+            } else {
+                (*shield.shield).min(damage)
+            };
+            *shield.shield -= taken;
+            if *shield.shield <= 0.00001 && taken > 0.0 {
+                *shield.break_timer = shield.cooldown;
+            }
+            damage -= taken;
+        }
+        if damage > 0.0 {
+            self.world.damage_detached_building(building, damage);
+        }
+    }
+    fn chance(&mut self, probability: f64) -> bool {
+        self.world.rng.chance(probability)
+    }
+    fn lightning(
+        &mut self,
+        team: TeamId,
+        color: Color,
+        damage: f32,
+        x: f32,
+        y: f32,
+        rotation: f32,
+        length: i32,
+    ) {
+        self.events.push(DefenseEvent::Lightning {
+            team,
+            color,
+            damage,
+            x,
+            y,
+            rotation,
+            length,
+        });
+    }
+    fn lightning_sound(&mut self, building: &Building) {
+        self.events.push(DefenseEvent::Sound {
+            name: self.config.lightning_sound.clone(),
+            x: building.x,
+            y: building.y,
+            pitch: self.world.rng.random(0.9, 1.1),
+            volume: 1.0,
+        });
+    }
+    fn deflect_sound(&mut self, building: &Building) {
+        self.events.push(DefenseEvent::Sound {
+            name: self.config.deflect_sound.clone(),
+            x: building.x,
+            y: building.y,
+            pitch: self.world.rng.random(0.9, 1.1),
+            volume: 1.0,
+        });
+    }
+}
+
+fn neighbor_bits(world: &World, building: &Building, size: i32) -> [bool; 8] {
+    let directions = [
+        (1, 0),
+        (1, 1),
+        (0, 1),
+        (-1, 1),
+        (-1, 0),
+        (-1, -1),
+        (0, -1),
+        (1, -1),
+    ];
+    std::array::from_fn(|i| {
+        let (dx, dy) = directions[i];
+        world
+            .build(building.tile_x() + dx * size, building.tile_y() + dy * size)
+            .is_some_and(|other| other.block == building.block && other.team == building.team)
+    })
+}
+fn in_range(world: &World, source: &Building, other: &Building, range: f32) -> bool {
+    let block = world.block(other.block);
+    let radius = range + block.size as f32 * 4.0;
+    other.team == source.team
+        && !block.privileged
+        && (other.x - source.x).powi(2) + (other.y - source.y).powi(2) <= radius * radius
+}
+
+struct RuntimeContext<'a> {
+    world: &'a mut World,
+    events: &'a mut Vec<DefenseEvent>,
+}
+impl MendContext for RuntimeContext<'_> {
+    fn time(&self) -> f32 {
+        self.world.time
+    }
+    fn check_suppression(&mut self, building: &Building) -> bool {
+        building.is_heal_suppressed(
+            self.world.block(building.block).suppressable,
+            self.world.time,
+        )
+    }
+    fn timer(&mut self, building: &mut Building, timer: i32, interval: f32) -> bool {
+        building.timer(timer as usize, interval, self.world.time)
+    }
+    fn consume(&mut self, building: &mut Building) {
+        building.consume(self.world.block(building.block),ConsumerContext{items:&self.world.items,liquids:&self.world.liquids});
+    }
+    fn nearby_buildings(&mut self, building: &Building, range: f32) -> Vec<EntityId> {
+        let mut ids = self
+            .world
+            .buildings
+            .values()
+            .filter(|other| in_range(self.world, building, other, range))
+            .map(|other| other.id)
+            .collect::<Vec<_>>();
+        if !self.world.block(building.block).privileged {
+            ids.push(building.id);
+        }
+        ids
+    }
+    fn building(&self, id: EntityId) -> &Building {
+        &self.world.buildings[&id]
+    }
+    fn is_heal_suppressed(&self, id: EntityId) -> bool {
+        let building = &self.world.buildings[&id];
+        building.is_heal_suppressed(
+            self.world.block(building.block).suppressable,
+            self.world.time,
+        )
+    }
+    fn heal(&mut self, id: EntityId, amount: f32) {
+        self.world.buildings.get_mut(&id).unwrap().heal(amount);
+    }
+    fn recently_healed(&mut self, id: EntityId) {
+        self.world.buildings.get_mut(&id).unwrap().last_heal_time = self.world.time;
+    }
+    fn heal_effect(&mut self, id: EntityId, color: Color) {
+        self.events.push(DefenseEvent::Heal {
+            building: id,
+            color,
+        });
+    }
+    fn mend_sound(&mut self, building: &Building, volume: f32) {
+        self.events.push(DefenseEvent::HealWave {
+            x: building.x,
+            y: building.y,
+            pitch: 1.0 + self.world.rng.range(0.1),
+            volume,
+        });
+    }
+}
+impl OverdriveContext for RuntimeContext<'_> {
+    fn nearby_overdrivable_buildings(&mut self, building: &Building, range: f32) -> Vec<EntityId> {
+        self.world
+            .buildings
+            .values()
+            .filter(|other| {
+                in_range(self.world, building, other, range)
+                    && self.world.block(other.block).can_overdrive
+            })
+            .map(|other| other.id)
+            .collect()
+    }
+    fn apply_boost(&mut self, id: EntityId, intensity: f32, duration: f32) {
+        self.world
+            .buildings
+            .get_mut(&id)
+            .unwrap()
+            .apply_boost(intensity, duration, true);
+    }
+    fn consume(&mut self, building: &mut Building) {
+        building.consume(self.world.block(building.block),ConsumerContext{items:&self.world.items,liquids:&self.world.liquids});
+    }
+}

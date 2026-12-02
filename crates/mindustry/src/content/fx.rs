@@ -1,0 +1,380 @@
+// Source: core/src/mindustry/content/Fx.java
+//! Implemented definitions retain their original Fx construction IDs. Unported
+//! definitions remain absent, not mapped to a generic replacement effect.
+use crate::{
+    arc::{
+        graphics::Color,
+        math::{Angles, Mathf, Rand, Vec2},
+    },
+    entities::effect::{Effect, EffectContainer, EffectRenderer, EffectSystem},
+    graphics::{
+        DrawList, Drawf, Pal, Trail,
+        light_renderer::{LightRenderer, Lighting},
+    },
+};
+use std::cell::RefCell;
+
+pub struct Fx;
+impl Fx {
+    pub const BUILTIN_COUNT: i32 = 267;
+    pub fn load(system: &mut EffectSystem) {
+        let definitions: [(i32, &str, f32, EffectRenderer); 23] = [
+            (0, "none", 0.0, none),
+            (2, "trailFade", 400.0, trail_fade),
+            (77, "hitBulletSmall", 14.0, hit_bullet_small),
+            (78, "hitBulletColor", 14.0, hit_bullet_color),
+            (82, "hitBulletBig", 13.0, hit_bullet_big),
+            (83, "hitFlameSmall", 14.0, hit_flame_small),
+            (88, "hitLancer", 12.0, hit_lancer),
+            (100, "despawn", 12.0, despawn),
+            (125, "drillSteam", 220.0, drill_steam),
+            (128, "vapor", 110.0, vapor),
+            (129, "vaporSmall", 50.0, vapor_small),
+            (155, "shootSmall", 8.0, shoot_small),
+            (156, "shootSmallColor", 8.0, shoot_small_color),
+            (157, "shootHeal", 8.0, shoot_heal),
+            (159, "shootSmallSmoke", 20.0, shoot_small_smoke),
+            (160, "shootBig", 9.0, shoot_big),
+            (187, "shootSmallFlame", 32.0, shoot_small_flame),
+            (204, "sparkShoot", 12.0, spark_shoot),
+            (216, "pulverize", 40.0, pulverize),
+            (217, "pulverizeRed", 40.0, pulverize_red),
+            (218, "pulverizeSmall", 30.0, pulverize_small),
+            (224, "smeltsmoke", 15.0, smeltsmoke),
+            (226, "formsmoke", 40.0, formsmoke),
+        ];
+        for (id, name, lifetime, renderer) in definitions {
+            let mut effect = Effect::new(
+                name,
+                lifetime,
+                if id == 187 { 80.0 } else { 50.0 },
+                renderer,
+            );
+            if id == 0 {
+                effect.clip = 0.0;
+                effect.is_none = true;
+            }
+            if id == 125 {
+                effect.start_delay = 30.0;
+            }
+            if id == 187 {
+                effect.follow_parent = false;
+            }
+            system.register_at(id, effect);
+        }
+        system.reserve_ids(Self::BUILTIN_COUNT);
+    }
+}
+
+fn none(_: &mut EffectContainer, _: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {}
+fn trail_fade(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {
+    let Some(data) = e.data.clone() else {
+        return;
+    };
+    let Some(trail) = data.downcast_ref::<RefCell<Trail>>() else {
+        return;
+    };
+    let mut trail = trail.borrow_mut();
+    e.lifetime = trail.length as f32 * 1.4;
+    if !e.paused {
+        trail.shorten(e.delta);
+    }
+    trail.draw_cap(d, e.color, e.rotation);
+    trail.draw(d, e.color, e.rotation);
+}
+fn hit_bullet_small(
+    e: &mut EffectContainer,
+    d: &mut DrawList,
+    l: &mut LightRenderer,
+    s: &Lighting,
+) {
+    hit_bullet(e, d, l, s, Pal::LIGHT_ORANGE);
+}
+fn hit_bullet_color(
+    e: &mut EffectContainer,
+    d: &mut DrawList,
+    l: &mut LightRenderer,
+    s: &Lighting,
+) {
+    hit_bullet(e, d, l, s, e.color);
+}
+fn hit_bullet(
+    e: &EffectContainer,
+    d: &mut DrawList,
+    l: &mut LightRenderer,
+    s: &Lighting,
+    color: Color,
+) {
+    d.color = lerp(Color::WHITE, color, e.fin());
+    e.scaled(7.0, |sub| {
+        d.stroke = 0.5 + sub.fout();
+        ring(d, e.x, e.y, sub.fin() * 5.0);
+    });
+    d.stroke = 0.5 + e.fout();
+    Angles::rand_len_vectors(e.id as i64, 5, e.fin() * 15.0, |x, y| {
+        line_angle(
+            d,
+            e.x + x,
+            e.y + y,
+            Mathf::angle(x, y),
+            e.fout() * 3.0 + 1.0,
+        )
+    });
+    l.add(s, e.x, e.y, 20.0, color, 0.6 * e.fout());
+}
+fn hit_bullet_big(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {
+    d.color = lerp(Color::WHITE, Pal::LIGHT_ORANGE, e.fin());
+    d.stroke = 0.5 + e.fout() * 1.5;
+    Angles::rand_len_vectors_angle(
+        e.id as i64,
+        8,
+        e.finpow() * 30.0,
+        e.rotation,
+        50.0,
+        |x, y| {
+            line_angle(
+                d,
+                e.x + x,
+                e.y + y,
+                Mathf::angle(x, y),
+                e.fout() * 4.0 + 1.5,
+            )
+        },
+    );
+}
+fn hit_flame_small(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {
+    d.color = lerp(Pal::LIGHT_FLAME, Pal::DARK_FLAME, e.fin());
+    d.stroke = 0.5 + e.fout();
+    Angles::rand_len_vectors_angle(
+        e.id as i64,
+        2,
+        1.0 + e.fin() * 15.0,
+        e.rotation,
+        50.0,
+        |x, y| {
+            line_angle(
+                d,
+                e.x + x,
+                e.y + y,
+                Mathf::angle(x, y),
+                e.fout() * 3.0 + 1.0,
+            )
+        },
+    );
+}
+fn hit_lancer(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {
+    d.color = Color::WHITE;
+    d.stroke = e.fout() * 1.5;
+    Angles::rand_len_vectors(e.id as i64, 8, e.finpow() * 17.0, |x, y| {
+        line_angle(
+            d,
+            e.x + x,
+            e.y + y,
+            Mathf::angle(x, y),
+            e.fout() * 4.0 + 1.0,
+        )
+    });
+}
+fn despawn(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {
+    d.color = lerp(Pal::LIGHTER_ORANGE, Color::GRAY, e.fin());
+    d.stroke = e.fout();
+    Angles::rand_len_vectors_angle(e.id as i64, 7, e.fin() * 7.0, e.rotation, 40.0, |x, y| {
+        line_angle(
+            d,
+            e.x + x,
+            e.y + y,
+            Mathf::angle(x, y),
+            e.fout() * 2.0 + 1.0,
+        )
+    });
+}
+fn drill_steam(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {
+    let length = 3.0 + e.finpow() * 20.0;
+    let mut rand = Rand::new(e.id as i64);
+    let mut v = Vec2::ZERO;
+    for _ in 0..13 {
+        v.trns(rand.random_max(360.0), rand.random_max(length));
+        let size = rand.random(1.3, 3.7);
+        e.scaled(e.lifetime * rand.random(0.5, 1.0), |sub| {
+            d.color = Color {
+                a: sub.fslope() * 0.93,
+                ..Color::GRAY
+            };
+            circle(d, e.x + v.x, e.y + v.y, size + sub.fslope() * 1.2);
+        });
+    }
+}
+fn vapor(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {
+    d.color = Color {
+        a: e.fout(),
+        ..e.color
+    };
+    Angles::rand_len_vectors(e.id as i64, 3, 2.0 + e.finpow() * 11.0, |x, y| {
+        circle(d, e.x + x, e.y + y, 0.6 + e.fin() * 5.0)
+    });
+}
+fn vapor_small(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {
+    d.color = Color {
+        a: e.fout(),
+        ..e.color
+    };
+    Angles::rand_len_vectors(e.id as i64, 4, 2.0 + e.finpow() * 5.0, |x, y| {
+        circle(d, e.x + x, e.y + y, 1.0 + e.fin() * 4.0)
+    });
+}
+fn shoot_small(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {
+    d.color = lerp(Pal::LIGHTER_ORANGE, Pal::LIGHT_ORANGE, e.fin());
+    shoot_tri(e, d, 1.0 + 5.0 * e.fout(), 15.0, 3.0);
+}
+fn shoot_small_color(
+    e: &mut EffectContainer,
+    d: &mut DrawList,
+    _: &mut LightRenderer,
+    _: &Lighting,
+) {
+    d.color = lerp(e.color, Color::GRAY, e.fin());
+    shoot_tri(e, d, 1.0 + 5.0 * e.fout(), 15.0, 3.0);
+}
+fn shoot_heal(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {
+    d.color = Pal::HEAL;
+    shoot_tri(e, d, 1.0 + 5.0 * e.fout(), 17.0, 4.0);
+}
+fn shoot_big(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {
+    d.color = lerp(Pal::LIGHTER_ORANGE, Pal::LIGHT_ORANGE, e.fin());
+    shoot_tri(e, d, 1.2 + 7.0 * e.fout(), 25.0, 4.0);
+}
+fn shoot_tri(e: &EffectContainer, d: &mut DrawList, width: f32, front: f32, back: f32) {
+    Drawf::tri(d, e.x, e.y, width, front * e.fout(), e.rotation);
+    Drawf::tri(d, e.x, e.y, width, back * e.fout(), e.rotation + 180.0);
+}
+fn shoot_small_smoke(
+    e: &mut EffectContainer,
+    d: &mut DrawList,
+    _: &mut LightRenderer,
+    _: &Lighting,
+) {
+    d.color = three_colors(Pal::LIGHTER_ORANGE, Color::LIGHT_GRAY, Color::GRAY, e.fin());
+    Angles::rand_len_vectors_angle(
+        e.id as i64,
+        5,
+        e.finpow() * 6.0,
+        e.rotation,
+        20.0,
+        |x, y| circle(d, e.x + x, e.y + y, e.fout() * 1.5),
+    );
+}
+fn shoot_small_flame(
+    e: &mut EffectContainer,
+    d: &mut DrawList,
+    _: &mut LightRenderer,
+    _: &Lighting,
+) {
+    d.color = three_colors(Pal::LIGHT_FLAME, Pal::DARK_FLAME, Color::GRAY, e.fin());
+    Angles::rand_len_vectors_angle(
+        e.id as i64,
+        12,
+        e.finpow() * 60.0,
+        e.rotation,
+        10.0,
+        |x, y| circle(d, e.x + x, e.y + y, 0.65 + e.fout() * 1.5),
+    );
+}
+fn spark_shoot(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {
+    d.color = lerp(Color::WHITE, e.color, e.fin());
+    d.stroke = e.fout() * 1.2 + 0.6;
+    Angles::rand_len_vectors_angle(
+        e.id as i64,
+        7,
+        25.0 * e.finpow(),
+        e.rotation,
+        3.0,
+        |x, y| {
+            line_angle(
+                d,
+                e.x + x,
+                e.y + y,
+                Mathf::angle(x, y),
+                e.fslope() * 5.0 + 0.5,
+            )
+        },
+    );
+}
+fn pulverize(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {
+    d.color = Pal::STONE_GRAY;
+    particles_square(e, d, 5, 3.0 + e.fin() * 8.0, e.fout() * 2.0 + 0.5);
+}
+fn pulverize_red(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {
+    d.color = lerp(Pal::RED_DUST, Pal::STONE_GRAY, e.fin());
+    particles_square(e, d, 5, 3.0 + e.fin() * 8.0, e.fout() * 2.0 + 0.5);
+}
+fn pulverize_small(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {
+    d.color = Pal::STONE_GRAY;
+    particles_square(e, d, 3, e.fin() * 5.0, e.fout() + 0.5);
+}
+fn smeltsmoke(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {
+    d.color = lerp(Color::WHITE, e.color, e.fin());
+    particles_square(e, d, 6, 4.0 + e.fin() * 5.0, 0.5 + e.fout() * 2.0);
+}
+fn formsmoke(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {
+    d.color = lerp(Pal::PLASTIC_SMOKE, Color::LIGHT_GRAY, e.fin());
+    particles_square(e, d, 6, 5.0 + e.fin() * 8.0, 0.2 + e.fout() * 2.0);
+}
+fn particles_square(e: &EffectContainer, d: &mut DrawList, count: i32, length: f32, radius: f32) {
+    Angles::rand_len_vectors(e.id as i64, count, length, |x, y| {
+        square(d, e.x + x, e.y + y, radius, 45.0)
+    });
+}
+fn lerp(mut a: Color, b: Color, t: f32) -> Color {
+    a.lerp(b, t);
+    a
+}
+fn three_colors(a: Color, b: Color, c: Color, t: f32) -> Color {
+    if t < 0.5 {
+        lerp(a, b, t * 2.0)
+    } else {
+        lerp(b, c, t * 2.0 - 1.0)
+    }
+}
+fn circle(d: &mut DrawList, x: f32, y: f32, radius: f32) {
+    d.sprite("circle", x, y, radius * 2.0, radius * 2.0, 0.0);
+}
+fn square(d: &mut DrawList, x: f32, y: f32, radius: f32, rotation: f32) {
+    let c = Mathf::cos_deg(rotation);
+    let s = Mathf::sin_deg(rotation);
+    d.quad(
+        [
+            [-radius, -radius],
+            [radius, -radius],
+            [radius, radius],
+            [-radius, radius],
+        ]
+        .map(|[px, py]| [x + px * c - py * s, y + px * s + py * c]),
+    );
+}
+fn line_angle(d: &mut DrawList, x: f32, y: f32, angle: f32, length: f32) {
+    d.line(
+        [x, y],
+        [
+            x + Mathf::cos_deg(angle) * length,
+            y + Mathf::sin_deg(angle) * length,
+        ],
+    );
+}
+fn ring(d: &mut DrawList, x: f32, y: f32, radius: f32) {
+    let count = 11 + (radius * 0.4) as i32;
+    let step = 360.0 / count as f32;
+    let half = d.stroke / 2.0 / Mathf::cos_deg(step / 2.0);
+    for i in 0..count {
+        let a = step * i as f32;
+        let c = Mathf::cos_deg(a);
+        let s = Mathf::sin_deg(a);
+        let c2 = Mathf::cos_deg(a + step);
+        let s2 = Mathf::sin_deg(a + step);
+        d.quad([
+            [x + (radius - half) * c, y + (radius - half) * s],
+            [x + (radius - half) * c2, y + (radius - half) * s2],
+            [x + (radius + half) * c2, y + (radius + half) * s2],
+            [x + (radius + half) * c, y + (radius + half) * s],
+        ]);
+    }
+}

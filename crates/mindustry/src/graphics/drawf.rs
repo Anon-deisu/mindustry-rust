@@ -1,0 +1,759 @@
+// Source: core/src/mindustry/graphics/Drawf.java
+//! Source-level drawing helpers. Scene lookups are explicit inputs, as is time.
+use super::{
+    Layer, Pal,
+    draw::{BlendMode, DrawList, FontKind, Primitive, TextureRegion},
+};
+use crate::arc::{graphics::Color, math::Mathf};
+
+pub struct Drawf;
+
+impl Drawf {
+    pub fn light_circle(
+        draw: &mut DrawList,
+        x: f32,
+        y: f32,
+        radius: f32,
+        color: Color,
+        opacity: f32,
+    ) {
+        draw.lights
+            .push(super::light_renderer::LightRequest::Circle {
+                x,
+                y,
+                radius,
+                color,
+                opacity,
+            });
+    }
+    pub fn light_line(
+        draw: &mut DrawList,
+        x: f32,
+        y: f32,
+        x2: f32,
+        y2: f32,
+        stroke: f32,
+        color: Color,
+        opacity: f32,
+    ) {
+        draw.lights.push(super::light_renderer::LightRequest::Line {
+            x,
+            y,
+            x2,
+            y2,
+            stroke,
+            color,
+            opacity,
+        });
+    }
+    pub fn laser_edge(
+        draw: &mut DrawList,
+        line: &TextureRegion,
+        edge: &TextureRegion,
+        x: f32,
+        y: f32,
+        x2: f32,
+        y2: f32,
+        scale: f32,
+        lod: &super::Lod,
+    ) {
+        Self::laser(draw, line, edge, edge, x, y, x2, y2, scale, lod);
+    }
+    pub fn laser(
+        draw: &mut DrawList,
+        line: &TextureRegion,
+        start: &TextureRegion,
+        end: &TextureRegion,
+        x: f32,
+        y: f32,
+        x2: f32,
+        y2: f32,
+        scale: f32,
+        lod: &super::Lod,
+    ) {
+        Self::laser_full(draw, line, start, end, x, y, x2, y2, scale, lod, true, true);
+    }
+    pub fn laser_full(
+        draw: &mut DrawList,
+        line: &TextureRegion,
+        start: &TextureRegion,
+        end: &TextureRegion,
+        x: f32,
+        y: f32,
+        x2: f32,
+        y2: f32,
+        scale: f32,
+        lod: &super::Lod,
+        light: bool,
+        use_lod: bool,
+    ) {
+        let inset = 8.0 * scale * 0.25;
+        let rotation = Mathf::angle(x2 - x, y2 - y);
+        let vx = Mathf::cos_deg(rotation) * inset;
+        let vy = Mathf::sin_deg(rotation) * inset;
+        let fade = if use_lod {
+            if start.width * scale * start.scale < 10.0 {
+                lod.alpha1
+            } else {
+                lod.alpha2
+            }
+        } else {
+            1.0
+        };
+        let alpha = draw.color.a;
+        if alpha >= 1.0 / 255.0 {
+            if fade > 0.0001 {
+                draw.color.a = fade * alpha;
+                draw.sprite(
+                    &start.name,
+                    x,
+                    y,
+                    start.width * scale * start.scale,
+                    start.height * scale * start.scale,
+                    rotation + 180.0,
+                );
+                draw.sprite(
+                    &end.name,
+                    x2,
+                    y2,
+                    end.width * scale * end.scale,
+                    end.height * scale * end.scale,
+                    rotation,
+                );
+                draw.color.a = alpha;
+            }
+            draw.stroke = 12.0 * scale;
+            let dx = x2 - x - 2.0 * vx;
+            let dy = y2 - y - 2.0 * vy;
+            draw.sprite(
+                &line.name,
+                (x + x2) / 2.0,
+                (y + y2) / 2.0,
+                (dx * dx + dy * dy).sqrt(),
+                draw.stroke,
+                Mathf::angle(dx, dy),
+            );
+            draw.stroke = 1.0;
+        }
+        if light {
+            Self::light_line(draw, x, y, x2, y2, 30.0, Color::ORANGE, 0.3);
+        }
+    }
+    pub fn text(
+        draw: &mut DrawList,
+        text: &str,
+        x: f32,
+        y: f32,
+        rotation: f32,
+        color: Color,
+        scale: f32,
+        align: i32,
+        ui_scale: f32,
+    ) {
+        draw.color = color;
+        draw.text(
+            text,
+            [x, y],
+            0.25 / ui_scale * scale,
+            rotation,
+            align,
+            FontKind::Outline,
+        );
+        draw.color = Color {
+            r: 1.0,
+            g: 1.0,
+            b: 1.0,
+            a: 1.0,
+        };
+    }
+    pub fn text_layer(draw: &mut DrawList, pixelate: bool) -> f32 {
+        let z = draw.z;
+        if pixelate {
+            draw.z = Layer::END_PIXELED;
+        }
+        z
+    }
+    pub fn flame(
+        draw: &mut DrawList,
+        x: f32,
+        y: f32,
+        divisions: i32,
+        rotation: f32,
+        length: f32,
+        width: f32,
+        pan: f32,
+    ) {
+        let len1 = length * pan;
+        let len2 = length * (1.0 - pan);
+        let mut points = Vec::with_capacity((divisions * 2) as usize);
+        for i in 0..divisions {
+            let rot = 90.0 + 180.0 * i as f32 / divisions as f32;
+            let [vx, vy] = trns_exact(rot, width);
+            points.push(point((vx + width) / width * len1, vy, x, y, rotation));
+        }
+        for i in 0..divisions {
+            let rot = -90.0 + 180.0 * i as f32 / divisions as f32;
+            let [vx, vy] = trns_exact(rot, width);
+            points.push(point(len1 + vx / width * len2, vy, x, y, rotation));
+        }
+        draw.push(Primitive::Polygon(points));
+    }
+    pub fn flame_front(
+        draw: &mut DrawList,
+        x: f32,
+        y: f32,
+        divisions: i32,
+        rotation: f32,
+        length: f32,
+        width: f32,
+    ) {
+        let divisions = divisions / 2 * 2 + 1;
+        let mut points = Vec::with_capacity((divisions + 1) as usize);
+        for i in 0..=divisions {
+            let rot = -90.0 + 180.0 * i as f32 / divisions as f32;
+            let [vx, vy] = trns_exact(rot, width);
+            points.push(point(vx / width * length, vy, x, y, rotation));
+        }
+        draw.push(Primitive::Polygon(points));
+    }
+    pub fn build_beam(
+        draw: &mut DrawList,
+        x: f32,
+        y: f32,
+        tx: f32,
+        ty: f32,
+        radius: f32,
+        animate_shields: bool,
+    ) {
+        let angle = Mathf::angle(tx - x, ty - y);
+        let mut points = [
+            [tx - radius, ty - radius],
+            [tx + radius, ty - radius],
+            [tx - radius, ty + radius],
+            [tx + radius, ty + radius],
+        ];
+        points.sort_by(|a, b| {
+            let aa = -angle_dist(Mathf::angle(a[0] - x, a[1] - y), angle);
+            let bb = -angle_dist(Mathf::angle(b[0] - x, b[1] - y), angle);
+            aa.total_cmp(&bb)
+        });
+        let mut closest = 0;
+        let mut distance = f32::MAX;
+        for (i, p) in points.iter().enumerate() {
+            let d = (p[0] - x) * (p[0] - x) + (p[1] - y) * (p[1] - y);
+            if d < distance {
+                distance = d;
+                closest = i;
+            }
+        }
+        if animate_shields {
+            if closest != 0 && closest != 1 {
+                draw.triangle([[x, y], points[0], points[closest]]);
+                draw.triangle([[x, y], points[1], points[closest]]);
+            } else {
+                draw.triangle([[x, y], points[0], points[1]]);
+            }
+        } else {
+            draw.line([x, y], points[0]);
+            draw.line([x, y], points[1]);
+        }
+    }
+    pub fn additive(
+        draw: &mut DrawList,
+        region: &TextureRegion,
+        color: Color,
+        alpha: f32,
+        x: f32,
+        y: f32,
+        rotation: f32,
+        layer: f32,
+    ) {
+        let z = draw.z;
+        draw.z = layer;
+        draw.color = with_alpha(color, alpha * color.a);
+        draw.blend = BlendMode::Additive;
+        sprite(draw, region, x, y, rotation);
+        draw.blend = BlendMode::Normal;
+        draw.color = white();
+        draw.z = z;
+    }
+    pub fn additive_sized(
+        draw: &mut DrawList,
+        region: &TextureRegion,
+        color: Color,
+        alpha: f32,
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+        layer: f32,
+    ) {
+        let z = draw.z;
+        draw.z = layer;
+        draw.color = with_alpha(color, alpha * color.a);
+        draw.blend = BlendMode::Additive;
+        draw.sprite(&region.name, x, y, width, height, 0.0);
+        draw.blend = BlendMode::Normal;
+        draw.color = white();
+        draw.z = z;
+    }
+    pub fn limit_line(
+        draw: &mut DrawList,
+        start: [f32; 2],
+        dest: [f32; 2],
+        len1: f32,
+        len2: f32,
+        color: Color,
+    ) {
+        let dx = dest[0] - start[0];
+        let dy = dest[1] - start[1];
+        let distance = (dx * dx + dy * dy).sqrt();
+        if distance * distance <= (len1 + len2) * (len1 + len2) {
+            return;
+        }
+        Self::line(
+            draw,
+            color,
+            start[0] + dx / distance * len1,
+            start[1] + dy / distance * len1,
+            dest[0] - dx / distance * len2,
+            dest[1] - dy / distance * len2,
+        );
+    }
+    pub fn line(draw: &mut DrawList, color: Color, x: f32, y: f32, x2: f32, y2: f32) {
+        draw.stroke = 3.0;
+        draw.color = with_alpha(Pal::GRAY, color.a);
+        draw.line([x, y], [x2, y2]);
+        draw.stroke = 1.0;
+        draw.color = color;
+        draw.line([x, y], [x2, y2]);
+        draw.reset();
+    }
+    pub fn dash_line(
+        draw: &mut DrawList,
+        color: Color,
+        x: f32,
+        y: f32,
+        x2: f32,
+        y2: f32,
+        segments: i32,
+    ) {
+        draw.stroke = 3.0;
+        draw.color = with_alpha(Pal::GRAY, color.a);
+        dash_line(draw, x, y, x2, y2, segments);
+        draw.stroke = 1.0;
+        draw.color = color;
+        dash_line(draw, x, y, x2, y2, segments);
+        draw.reset();
+    }
+    pub fn dash_line_dst(draw: &mut DrawList, color: Color, x: f32, y: f32, x2: f32, y2: f32) {
+        let dst = ((x2 - x) * (x2 - x) + (y2 - y) * (y2 - y)).sqrt();
+        Self::dash_line(draw, color, x, y, x2, y2, (dst / 8.0 * 1.6) as i32);
+    }
+    pub fn dash_line_auto(draw: &mut DrawList, color: Color, x: f32, y: f32, x2: f32, y2: f32) {
+        Self::dash_line(
+            draw,
+            color,
+            x,
+            y,
+            x2,
+            y2,
+            ((x - x2).abs().max((y - y2).abs()) / 8.0 * 2.0) as i32,
+        );
+    }
+    pub fn dash_line_basic(draw: &mut DrawList, x: f32, y: f32, x2: f32, y2: f32) {
+        dash_line(
+            draw,
+            x,
+            y,
+            x2,
+            y2,
+            ((x - x2).abs().max((y - y2).abs()) / 8.0 * 2.0) as i32,
+        );
+    }
+    pub fn dash_rect(draw: &mut DrawList, color: Color, x: f32, y: f32, width: f32, height: f32) {
+        for (a, b) in rect_edges(x, y, width, height) {
+            Self::dash_line_auto(draw, color, a[0], a[1], b[0], b[1]);
+        }
+    }
+    pub fn dash_rect_basic(draw: &mut DrawList, x: f32, y: f32, width: f32, height: f32) {
+        for (a, b) in rect_edges(x, y, width, height) {
+            Self::dash_line_basic(draw, a[0], a[1], b[0], b[1]);
+        }
+    }
+    pub fn dash_square(draw: &mut DrawList, color: Color, x: f32, y: f32, size: f32) {
+        Self::dash_rect(draw, color, x - size / 2.0, y - size / 2.0, size, size);
+    }
+    pub fn dash_square_basic(draw: &mut DrawList, x: f32, y: f32, size: f32) {
+        Self::dash_rect_basic(draw, x - size / 2.0, y - size / 2.0, size, size);
+    }
+    pub fn target(
+        draw: &mut DrawList,
+        x: f32,
+        y: f32,
+        radius: f32,
+        alpha: f32,
+        color: Color,
+        time: f32,
+    ) {
+        for (stroke, c) in [(3.0, Pal::GRAY), (1.0, color)] {
+            draw.stroke = stroke;
+            draw.color = with_alpha(c, alpha);
+            line_poly(draw, x, y, 4, radius, time * 1.5);
+            spikes(
+                draw,
+                x,
+                y,
+                3.0 / 7.0 * radius,
+                6.0 / 7.0 * radius,
+                4,
+                time * 1.5,
+            );
+        }
+        draw.reset();
+    }
+    pub fn selected(
+        draw: &mut DrawList,
+        x: i32,
+        y: i32,
+        block_size: i32,
+        block_offset: f32,
+        color: Color,
+        region: &TextureRegion,
+    ) {
+        draw.color = color;
+        for (i, [dx, dy]) in [[1.0, 1.0], [-1.0, 1.0], [-1.0, -1.0], [1.0, -1.0]]
+            .into_iter()
+            .enumerate()
+        {
+            let offset = -(block_size - 1).max(0) as f32 / 2.0 * 8.0;
+            sprite(
+                draw,
+                region,
+                x as f32 * 8.0 + block_offset + offset * dx,
+                y as f32 * 8.0 + block_offset + offset * dy,
+                i as f32 * 90.0,
+            );
+        }
+        draw.reset();
+    }
+    pub fn square_shadow(draw: &mut DrawList, x: f32, y: f32, radius: f32, alpha: f32) {
+        draw.color = Color {
+            r: 0.0,
+            g: 0.0,
+            b: 0.0,
+            a: 0.4 * alpha,
+        };
+        draw.sprite("square-shadow", x, y, radius, radius, 0.0);
+        draw.color = white();
+    }
+    pub fn shadow(draw: &mut DrawList, x: f32, y: f32, radius: f32, alpha: f32) {
+        draw.color = Color {
+            r: 0.0,
+            g: 0.0,
+            b: 0.0,
+            a: 0.4 * alpha,
+        };
+        draw.sprite("circle-shadow", x, y, radius, radius, 0.0);
+        draw.color = white();
+    }
+    pub fn shadow_region(
+        draw: &mut DrawList,
+        region: &TextureRegion,
+        x: f32,
+        y: f32,
+        rotation: f32,
+    ) {
+        draw.color = Pal::SHADOW;
+        sprite(draw, region, x, y, rotation);
+        draw.color = white();
+    }
+    pub fn shadow_sized(
+        draw: &mut DrawList,
+        region: &TextureRegion,
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+        rotation: f32,
+    ) {
+        draw.color = Pal::SHADOW;
+        draw.sprite(&region.name, x, y, width, height, rotation);
+        draw.color = white();
+    }
+    pub fn liquid(
+        draw: &mut DrawList,
+        region: &TextureRegion,
+        x: f32,
+        y: f32,
+        alpha: f32,
+        color: Color,
+        rotation: f32,
+    ) {
+        if alpha < 1.0 / 255.0 {
+            return;
+        }
+        draw.color = with_alpha(color, alpha * color.a);
+        sprite(draw, region, x, y, rotation);
+        draw.color = white();
+    }
+    pub fn circles(draw: &mut DrawList, x: f32, y: f32, radius: f32, color: Color) {
+        for (stroke, c) in [(3.0, Pal::GRAY), (1.0, color)] {
+            draw.stroke = stroke;
+            draw.color = c;
+            line_poly(draw, x, y, 11 + (radius * 0.4) as i32, radius, 0.0);
+        }
+        draw.reset();
+    }
+    pub fn dash_circle(draw: &mut DrawList, x: f32, y: f32, radius: f32, color: Color) {
+        let mut sides = 10 + (radius * 0.6) as i32;
+        if sides % 2 == 1 {
+            sides += 1;
+        }
+        for (stroke, c) in [(3.0, Pal::GRAY), (1.0, color)] {
+            draw.stroke = stroke;
+            draw.color = c;
+            for i in (0..sides).step_by(2) {
+                let a = trns(360.0 / sides as f32 * i as f32 + 90.0, radius);
+                let b = trns(360.0 / sides as f32 * (i + 1) as f32 + 90.0, radius);
+                draw.line([x + a[0], y + a[1]], [x + b[0], y + b[1]]);
+            }
+        }
+        draw.reset();
+    }
+    pub fn select(draw: &mut DrawList, x: f32, y: f32, radius: f32, color: Color) {
+        draw.stroke = 3.0;
+        draw.color = Pal::GRAY;
+        axis_square(draw, x, y, radius + 1.0);
+        draw.stroke = 1.0;
+        draw.color = color;
+        axis_square(draw, x, y, radius);
+        draw.reset();
+    }
+    pub fn square(
+        draw: &mut DrawList,
+        x: f32,
+        y: f32,
+        radius: f32,
+        rotation: f32,
+        color: Color,
+        bg: Color,
+        scaling: f32,
+    ) {
+        draw.stroke = 3.0 * scaling;
+        draw.color = bg;
+        line_square(draw, x, y, radius + scaling, rotation);
+        draw.stroke = scaling;
+        draw.color = color;
+        line_square(draw, x, y, radius + scaling, rotation);
+        draw.reset();
+    }
+    pub fn cross(draw: &mut DrawList, x: f32, y: f32, radius: f32, color: Color) {
+        for (stroke, c) in [(3.0, with_alpha(Pal::GRAY, color.a)), (1.0, color)] {
+            draw.stroke = stroke;
+            draw.color = c;
+            for angle in [45.0, 135.0] {
+                line_angle_center(draw, x, y, angle, radius + 1.0);
+            }
+        }
+        draw.reset();
+    }
+    pub fn poly(
+        draw: &mut DrawList,
+        x: f32,
+        y: f32,
+        sides: i32,
+        radius: f32,
+        rotation: f32,
+        color: Color,
+    ) {
+        for (stroke, c) in [(3.0, Pal::GRAY), (1.0, color)] {
+            draw.stroke = stroke;
+            draw.color = c;
+            line_poly(draw, x, y, sides, radius + 1.0, rotation);
+        }
+        draw.reset();
+    }
+    pub fn fill_poly(
+        draw: &mut DrawList,
+        x: f32,
+        y: f32,
+        sides: i32,
+        radius: f32,
+        rotation: f32,
+        color: Color,
+        bg: Color,
+        scale: f32,
+    ) {
+        draw.color = with_alpha(bg, color.a);
+        fill_poly(draw, x, y, sides, radius + 2.0 * scale, rotation);
+        draw.color = color;
+        fill_poly(draw, x, y, sides, radius, rotation);
+        draw.reset();
+    }
+    pub fn arrow(
+        draw: &mut DrawList,
+        x: f32,
+        y: f32,
+        x2: f32,
+        y2: f32,
+        length: f32,
+        radius: f32,
+        color: Color,
+    ) {
+        let angle = Mathf::angle(x2 - x, y2 - y);
+        let dx = x2 - x;
+        let dy = y2 - y;
+        let len2 = dx * dx + dy * dy;
+        let scale = if len2 > length * length {
+            (length * length / len2).sqrt()
+        } else {
+            1.0
+        };
+        let vx = x + dx * scale;
+        let vy = y + dy * scale;
+        draw.color = Pal::GRAY;
+        fill_poly(draw, vx, vy, 3, radius + 2.0, angle);
+        draw.color = color;
+        fill_poly(draw, vx, vy, 3, radius, angle);
+        draw.color = white();
+    }
+    pub fn tri(draw: &mut DrawList, x: f32, y: f32, width: f32, length: f32, rotation: f32) {
+        let [fx, fy] = trns(rotation, length);
+        let [rx, ry] = trns(rotation - 90.0, width / 2.0);
+        draw.triangle([[x + rx, y + ry], [x + fx, y + fy], [x - rx, y - ry]]);
+    }
+    pub fn spin_sprite(draw: &mut DrawList, region: &TextureRegion, x: f32, y: f32, rotation: f32) {
+        let alpha = draw.color.a;
+        let rotation = Mathf::modulo(rotation, 90.0);
+        sprite(draw, region, x, y, rotation);
+        draw.color.a = rotation / 90.0 * alpha;
+        sprite(draw, region, x, y, rotation - 90.0);
+        draw.color.a = alpha;
+    }
+}
+
+fn white() -> Color {
+    Color {
+        r: 1.0,
+        g: 1.0,
+        b: 1.0,
+        a: 1.0,
+    }
+}
+fn with_alpha(mut color: Color, alpha: f32) -> Color {
+    color.a = alpha;
+    color
+}
+fn sprite(draw: &mut DrawList, region: &TextureRegion, x: f32, y: f32, rotation: f32) {
+    draw.sprite(
+        &region.name,
+        x,
+        y,
+        region.width * region.scale,
+        region.height * region.scale,
+        rotation,
+    );
+}
+fn trns(angle: f32, length: f32) -> [f32; 2] {
+    [
+        Mathf::cos_deg(angle) * length,
+        Mathf::sin_deg(angle) * length,
+    ]
+}
+fn trns_exact(angle: f32, length: f32) -> [f32; 2] {
+    let angle = angle * crate::arc::math::mathf::DEG_RAD;
+    [
+        (angle as f64).cos() as f32 * length,
+        (angle as f64).sin() as f32 * length,
+    ]
+}
+fn point(x: f32, y: f32, bx: f32, by: f32, rotation: f32) -> [f32; 2] {
+    let angle = rotation * crate::arc::math::mathf::DEG_RAD;
+    let cos = (angle as f64).cos() as f32;
+    let sin = (angle as f64).sin() as f32;
+    [x * cos - y * sin + bx, x * sin + y * cos + by]
+}
+fn angle_dist(a: f32, b: f32) -> f32 {
+    let a = Mathf::modulo(a, 360.0);
+    let b = Mathf::modulo(b, 360.0);
+    (a - b).abs().min(360.0 - (a - b).abs())
+}
+fn rect_edges(x: f32, y: f32, w: f32, h: f32) -> [([f32; 2], [f32; 2]); 4] {
+    [
+        ([x, y], [x + w, y]),
+        ([x + w, y], [x + w, y + h]),
+        ([x + w, y + h], [x, y + h]),
+        ([x, y + h], [x, y]),
+    ]
+}
+fn dash_line(draw: &mut DrawList, x: f32, y: f32, x2: f32, y2: f32, divisions: i32) {
+    for i in (0..divisions).step_by(2) {
+        let a = i as f32 / divisions as f32;
+        let b = (i as f32 + 1.0) / divisions as f32;
+        draw.line(
+            [x + a * (x2 - x), y + a * (y2 - y)],
+            [x + b * (x2 - x), y + b * (y2 - y)],
+        );
+    }
+}
+fn fill_poly(draw: &mut DrawList, x: f32, y: f32, sides: i32, radius: f32, rotation: f32) {
+    draw.push(Primitive::Polygon(
+        (0..sides)
+            .map(|i| {
+                let [px, py] = trns(360.0 / sides as f32 * i as f32 + rotation, radius);
+                [x + px, y + py]
+            })
+            .collect(),
+    ));
+}
+fn line_poly(draw: &mut DrawList, x: f32, y: f32, sides: i32, radius: f32, rotation: f32) {
+    let space = 360.0 / sides as f32;
+    let half = draw.stroke / 2.0 / Mathf::cos_deg(space / 2.0);
+    let r1 = radius - half;
+    let r2 = radius + half;
+    for i in 0..sides {
+        let a = space * i as f32 + rotation;
+        let [c, s] = trns(a, 1.0);
+        let [c2, s2] = trns(a + space, 1.0);
+        draw.quad([
+            [x + r1 * c, y + r1 * s],
+            [x + r1 * c2, y + r1 * s2],
+            [x + r2 * c2, y + r2 * s2],
+            [x + r2 * c, y + r2 * s],
+        ]);
+    }
+}
+fn line_square(draw: &mut DrawList, x: f32, y: f32, radius: f32, rotation: f32) {
+    line_poly(draw, x, y, 4, radius, rotation - 45.0);
+}
+fn axis_square(draw: &mut DrawList, x: f32, y: f32, radius: f32) {
+    let x = x - radius;
+    let y = y - radius;
+    let size = radius * 2.0;
+    let stroke = draw.stroke;
+    draw.rect(x, y, size, stroke);
+    draw.rect(x, y + size, size, -stroke);
+    draw.rect(x + size, y, -stroke, size);
+    draw.rect(x, y, stroke, size);
+}
+fn line_angle_center(draw: &mut DrawList, x: f32, y: f32, rotation: f32, length: f32) {
+    let [dx, dy] = trns(rotation, length);
+    draw.line([x - dx / 2.0, y - dy / 2.0], [x + dx / 2.0, y + dy / 2.0]);
+}
+fn spikes(
+    draw: &mut DrawList,
+    x: f32,
+    y: f32,
+    radius: f32,
+    length: f32,
+    count: i32,
+    rotation: f32,
+) {
+    for i in 0..count {
+        let angle = i as f32 * 360.0 / count as f32 + rotation;
+        let [a, b] = trns(angle, radius);
+        let [c, d] = trns(angle, radius + length);
+        draw.line([x + a, y + b], [x + c, y + d]);
+    }
+}

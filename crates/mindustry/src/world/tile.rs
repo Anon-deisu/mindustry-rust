@@ -1,0 +1,138 @@
+// Source: core/src/mindustry/world/Tile.java
+use super::{Block, TILE_SIZE};
+use crate::{ContentId, EntityId, TilePosition};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tile {
+    pub x: i16,
+    pub y: i16,
+    pub block: ContentId,
+    pub floor: ContentId,
+    pub overlay: ContentId,
+    pub build: Option<EntityId>,
+    pub data: i8,
+    pub floor_data: i8,
+    pub overlay_data: i8,
+    pub extra_data: i32,
+}
+impl Tile {
+    pub fn new(x: i32, y: i32) -> Self {
+        Self::with_blocks(x, y, 0, 0, 0)
+    }
+    pub fn with_blocks(
+        x: i32,
+        y: i32,
+        floor: ContentId,
+        overlay: ContentId,
+        block: ContentId,
+    ) -> Self {
+        Self {
+            x: x as i16,
+            y: y as i16,
+            block,
+            floor,
+            overlay,
+            build: None,
+            data: 0,
+            floor_data: 0,
+            overlay_data: 0,
+            extra_data: 0,
+        }
+    }
+    pub fn pos(&self) -> TilePosition {
+        ((self.x as i32) << 16) | (self.y as u16 as i32)
+    }
+    pub fn array(&self, world_width: i32) -> usize {
+        (self.x as i32 + self.y as i32 * world_width) as usize
+    }
+    pub fn worldx(&self) -> f32 {
+        self.x as f32 * TILE_SIZE
+    }
+    pub fn worldy(&self) -> f32 {
+        self.y as f32 * TILE_SIZE
+    }
+    pub fn drawx(&self, block: &Block) -> f32 {
+        self.worldx() + block.offset
+    }
+    pub fn drawy(&self, block: &Block) -> f32 {
+        self.worldy() + block.offset
+    }
+    pub fn relative_to(&self, x: i32, y: i32) -> i8 {
+        Self::relative(self.x as i32, self.y as i32, x, y)
+    }
+    pub fn relative(x: i32, y: i32, cx: i32, cy: i32) -> i8 {
+        if x == cx && y == cy - 1 {
+            1
+        } else if x == cx && y == cy + 1 {
+            3
+        } else if x == cx - 1 && y == cy {
+            0
+        } else if x == cx + 1 && y == cy {
+            2
+        } else {
+            -1
+        }
+    }
+    pub fn relative_float(x: f32, y: f32, cx: f32, cy: f32) -> i8 {
+        if (x - cx).abs() > (y - cy).abs() {
+            if x <= cx - 1.0 {
+                return 0;
+            }
+            if x >= cx + 1.0 {
+                return 2;
+            }
+        } else {
+            if y <= cy - 1.0 {
+                return 1;
+            }
+            if y >= cy + 1.0 {
+                return 3;
+            }
+        }
+        -1
+    }
+    pub fn absolute_relative_to(&self, cx: i32, cy: i32, size: i32) -> i8 {
+        let offset = if size % 2 == 1 { 0.0 } else { 0.5 };
+        Self::relative_float(
+            self.x as f32 + offset,
+            self.y as f32 + offset,
+            cx as f32,
+            cy as f32,
+        )
+    }
+    pub fn adjacent_to(&self, other: &Self) -> bool {
+        self.relative_to(other.x as i32, other.y as i32) != -1
+    }
+    pub fn passable(&self, block: &Block, floor: &Block) -> bool {
+        !((floor.solid && (self.block == 0 || block.solidifes))
+            || (block.solid && !block.destructible && !block.update))
+    }
+    pub fn solid(&self, block: &Block, floor: &Block, building_solid: bool) -> bool {
+        block.solid || floor.solid || (self.build.is_some() && building_solid)
+    }
+    pub fn breakable(&self, block: &Block) -> bool {
+        block.destructible || block.breakable || block.update
+    }
+    pub fn static_darkness(&self, block: &Block) -> i8 {
+        if block.solid && block.fills_tile && !block.synthetic() {
+            self.data
+        } else {
+            0
+        }
+    }
+    pub fn leg_solid(&self, block: &Block, floor: &Block) -> bool {
+        self.static_darkness(block) >= 2 || (floor.solid && self.block == 0)
+    }
+    pub fn get_packed_data(&self) -> i64 {
+        (self.extra_data as u32 as i64)
+            | ((self.data as u8 as i64) << 32)
+            | ((self.floor_data as u8 as i64) << 40)
+            | ((self.overlay_data as u8 as i64) << 48)
+    }
+    pub fn set_packed_data(&mut self, packed: i64) {
+        self.extra_data = packed as i32;
+        self.data = (packed >> 32) as i8;
+        self.floor_data = (packed >> 40) as i8;
+        self.overlay_data = (packed >> 48) as i8;
+    }
+}

@@ -1,0 +1,264 @@
+// Source: core/src/mindustry/entities/comp/StatusComp.java
+use super::unit_comp::{Unit, UnitEvent};
+use crate::{
+    ContentId, TeamId,
+    arc::{graphics::Color, math::Rand},
+    entities::units::StatusEntry,
+    type_::{StatusEffect, StatusTarget, UnitType},
+};
+
+impl Unit {
+    pub fn has_effect(&self, effect: ContentId) -> bool {
+        self.applied.contains(&effect)
+    }
+    pub fn is_boss(&self, boss: ContentId) -> bool {
+        self.has_effect(boss)
+    }
+    pub fn get_duration(&self, effect: ContentId) -> f32 {
+        self.statuses
+            .iter()
+            .find(|e| e.effect == effect)
+            .map_or(0.0, |e| e.time)
+    }
+    pub fn apply_status(
+        &mut self,
+        effect: ContentId,
+        duration: f32,
+        def: &UnitType,
+        statuses: &[StatusEffect],
+        wave_team: TeamId,
+        random: &mut Rand,
+    ) {
+        self.apply_status_duration(effect, duration, false, def, statuses, wave_team, random);
+    }
+    pub fn set_duration(
+        &mut self,
+        effect: ContentId,
+        duration: f32,
+        def: &UnitType,
+        statuses: &[StatusEffect],
+        wave_team: TeamId,
+        random: &mut Rand,
+    ) {
+        self.apply_status_duration(effect, duration, true, def, statuses, wave_team, random);
+    }
+    fn apply_status_duration(
+        &mut self,
+        effect: ContentId,
+        duration: f32,
+        shorten: bool,
+        def: &UnitType,
+        statuses: &[StatusEffect],
+        wave_team: TeamId,
+        random: &mut Rand,
+    ) {
+        if effect == crate::content::StatusEffects::NONE || def.immunities.contains(&effect) {
+            return;
+        }
+        if shorten && duration == 0.0 {
+            self.unapply(effect);
+            return;
+        }
+        let incoming = &statuses[effect as usize];
+        let mut entries = std::mem::take(&mut self.statuses);
+        for entry in &mut entries {
+            if entry.effect == effect {
+                entry.time = if shorten {
+                    duration
+                } else {
+                    entry.time.max(duration)
+                };
+                incoming.applied(&mut UnitStatusTarget { unit: self, def }, true);
+                self.statuses = entries;
+                return;
+            }
+            if statuses[entry.effect as usize].apply_transition(
+                &mut UnitStatusTarget { unit: self, def },
+                effect,
+                entry,
+                duration,
+                wave_team,
+                random,
+            ) {
+                self.statuses = entries;
+                return;
+            }
+        }
+        if !incoming.reactive {
+            let mut entry = StatusEntry::default();
+            entry.set(effect, duration);
+            entries.push(entry);
+            self.applied.insert(effect);
+            incoming.applied(&mut UnitStatusTarget { unit: self, def }, false);
+        }
+        self.statuses = entries;
+    }
+    pub fn clear_statuses(&mut self) {
+        for entry in &self.statuses {
+            self.events.push(UnitEvent::StatusRemoved {
+                unit: self.id,
+                effect: entry.effect,
+            });
+        }
+        self.statuses.clear();
+        self.applied.clear();
+    }
+    pub fn unapply(&mut self, effect: ContentId) {
+        self.statuses.retain(|entry| entry.effect != effect);
+        self.applied.remove(&effect);
+        self.events.push(UnitEvent::StatusRemoved {
+            unit: self.id,
+            effect,
+        });
+    }
+    pub fn apply_dynamic_status(
+        &mut self,
+        dynamic: ContentId,
+        statuses: &[StatusEffect],
+        def: &UnitType,
+    ) -> &mut StatusEntry {
+        if let Some(index) = self
+            .statuses
+            .iter()
+            .position(|entry| statuses[entry.effect as usize].dynamic)
+        {
+            return &mut self.statuses[index];
+        }
+        let mut entry = StatusEntry::default();
+        entry.set(dynamic, f32::INFINITY);
+        self.statuses.push(entry);
+        self.applied.insert(dynamic);
+        statuses[dynamic as usize].applied(&mut UnitStatusTarget { unit: self, def }, false);
+        self.statuses.last_mut().unwrap()
+    }
+    pub fn update_statuses(
+        &mut self,
+        def: &UnitType,
+        statuses: &[StatusEffect],
+        delta: f32,
+        headless: bool,
+        random: &mut Rand,
+    ) {
+        self.applied.clear();
+        self.armor_override = -1.0;
+        self.speed_multiplier = 1.0;
+        self.damage_multiplier = 1.0;
+        self.health_multiplier = 1.0;
+        self.reload_multiplier = 1.0;
+        self.build_speed_multiplier = 1.0;
+        self.drag_multiplier = 1.0;
+        self.disarmed = false;
+        let entries = std::mem::take(&mut self.statuses);
+        for mut entry in entries {
+            entry.time = (entry.time - delta).max(0.0);
+            let effect = &statuses[entry.effect as usize];
+            if entry.time <= 0.0 && !effect.permanent {
+                self.events.push(UnitEvent::StatusRemoved {
+                    unit: self.id,
+                    effect: entry.effect,
+                });
+                continue;
+            }
+            self.applied.insert(entry.effect);
+            if effect.dynamic {
+                self.speed_multiplier *= entry.speed_multiplier;
+                self.damage_multiplier *= entry.damage_multiplier;
+                self.health_multiplier *= entry.health_multiplier;
+                self.reload_multiplier *= entry.reload_multiplier;
+                self.build_speed_multiplier *= entry.build_speed_multiplier;
+                self.drag_multiplier *= entry.drag_multiplier;
+                if entry.armor_override >= 0.0 {
+                    self.armor_override = entry.armor_override;
+                }
+            } else {
+                self.speed_multiplier *= effect.speed_multiplier;
+                self.damage_multiplier *= effect.damage_multiplier;
+                self.health_multiplier *= effect.health_multiplier;
+                self.reload_multiplier *= effect.reload_multiplier;
+                self.build_speed_multiplier *= effect.build_speed_multiplier;
+                self.drag_multiplier *= effect.drag_multiplier;
+            }
+            self.disarmed |= effect.disarm;
+            effect.update(
+                &mut UnitStatusTarget { unit: self, def },
+                &mut entry,
+                delta,
+                headless,
+                random,
+            );
+            self.statuses.push(entry);
+        }
+    }
+}
+struct UnitStatusTarget<'a> {
+    unit: &'a mut Unit,
+    def: &'a UnitType,
+}
+impl StatusTarget for UnitStatusTarget<'_> {
+    fn damage_continuous_pierce(&mut self, amount: f32, delta: f32) {
+        let effect = self.unit.hit_time <= -20.0 + super::HealthComp::HIT_DURATION;
+        let result = self.unit.shield_comp.damage_pierce(
+            &mut self.unit.health_comp,
+            amount * delta,
+            self.unit.health_multiplier,
+            self.unit.rule_health_multiplier,
+            self.def.killable,
+            effect,
+        );
+        self.unit.process_damage(result, self.def);
+    }
+    fn damage_pierce(&mut self, amount: f32) {
+        let result = self.unit.shield_comp.damage_pierce(
+            &mut self.unit.health_comp,
+            amount,
+            self.unit.health_multiplier,
+            self.unit.rule_health_multiplier,
+            self.def.killable,
+            true,
+        );
+        self.unit.process_damage(result, self.def);
+    }
+    fn damage(&mut self, amount: f32) {
+        let result = self.unit.shield_comp.damage(
+            &mut self.unit.health_comp,
+            amount,
+            self.unit.armor_override,
+            self.unit.health_multiplier,
+            self.unit.rule_health_multiplier,
+            self.def.killable,
+        );
+        self.unit.process_damage(result, self.def);
+    }
+    fn heal(&mut self, amount: f32) {
+        self.unit.heal(amount);
+    }
+    fn position(&self) -> (f32, f32) {
+        (self.unit.x, self.unit.y)
+    }
+    fn hit_size(&self) -> f32 {
+        self.unit.hit_size
+    }
+    fn bounds(&self) -> f32 {
+        self.unit.bounds()
+    }
+    fn team(&self) -> TeamId {
+        self.unit.team
+    }
+    fn in_fog_to_player(&self) -> bool {
+        self.unit.hidden_in_fog
+    }
+    fn emit_effect(&mut self, effect: &str, x: f32, y: f32, color: Color, parentize: bool) {
+        self.unit.events.push(UnitEvent::Effect {
+            unit: self.unit.id,
+            name: effect.into(),
+            x,
+            y,
+            rotation: 0.0,
+            color,
+            parentize,
+        });
+    }
+    fn trigger(&mut self, trigger: &str) {
+        self.unit.events.push(UnitEvent::Trigger(trigger.into()));
+    }
+}

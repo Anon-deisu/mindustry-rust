@@ -1,0 +1,18 @@
+[
+  {
+    "path": "LICENSE",
+    "repository": "https://github.com/Anuken/Mindustry",
+    "revision": "19a0f40d44514f4802a8b79770456e7e32e34da0",
+    "source": "LICENSE",
+    "git_blob_sha1": "bc08fe2e41e331fcf35fe07812c5f68f637f79ae",
+    "sha256": "963392e038d7bea128e55cc67dd691c204593db3527060667f0c82f0f0a1be64"
+  },
+  {
+    "path": "docs/licenses/ARC-LICENSE",
+    "repository": "https://github.com/Anuken/Arc",
+    "revision": "7445105cd2683daf5b9ac7033ebb07265d3e814d",
+    "source": "LICENSE",
+    "git_blob_sha1": "261eeb9e9f8b2b4b0d119366dda99c6fd7d35c64",
+    "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+  }
+]

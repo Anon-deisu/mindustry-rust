@@ -1,0 +1,283 @@
+// Source: core/src/mindustry/world/blocks/logic/LogicDisplay.java
+use crate::arc::math::{Angles, Mat};
+use crate::graphics::draw::{DrawList, Primitive};
+use crate::{
+    arc::graphics::Color,
+    logic::{LExecutor, LogicAccess},
+    world::{
+        Block, Building,
+        meta::{BlockGroup, env},
+    },
+};
+use std::collections::VecDeque;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DisplayImage {
+    Content { kind: u8, id: i32 },
+    Display(i32),
+}
+#[derive(Clone, Debug)]
+pub enum DisplayRenderOp {
+    Clear(Color),
+    Draw {
+        list: DrawList,
+        transform: Option<Mat>,
+    },
+    Image {
+        source: DisplayImage,
+        position: [f32; 2],
+        size: f32,
+        rotation: f32,
+        color: Color,
+        transform: Option<Mat>,
+    },
+    Glyph {
+        character: u16,
+        position: [f32; 2],
+        color: Color,
+        transform: Option<Mat>,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub struct LogicDisplay {
+    pub max_sides: i32,
+    pub display_size: i32,
+    pub scale_factor: f32,
+    pub background_color: Color,
+}
+impl Default for LogicDisplay {
+    fn default() -> Self {
+        Self {
+            max_sides: 25,
+            display_size: 64,
+            scale_factor: 1.0,
+            background_color: crate::graphics::pal::Pal::DARKER_METAL,
+        }
+    }
+}
+impl LogicDisplay {
+    pub const SCALE_STEP: f32 = 0.05;
+    pub const DISPLAY_DRAW_TYPE: i32 = 30;
+    pub fn apply(&self, block: &mut Block) {
+        block.update = true;
+        block.solid = true;
+        block.can_overdrive = false;
+        block.group = BlockGroup::Logic;
+        block.draw_disabled = false;
+        block.env_enabled = env::ANY;
+    }
+}
+#[derive(Clone, Debug)]
+pub struct LogicDisplayBuild {
+    pub commands: VecDeque<i64>,
+    pub operations: i64,
+    pub index: i32,
+    pub root: crate::EntityId,
+    pub color: Color,
+    pub stroke: f32,
+    pub transform: Option<crate::arc::math::Mat>,
+}
+impl LogicDisplayBuild {
+    pub const VERSION: u8 = 1;
+    pub fn new(id: crate::EntityId, index: i32) -> Self {
+        Self {
+            commands: VecDeque::new(),
+            operations: 0,
+            index,
+            root: id,
+            color: Color::new(1.0, 1.0, 1.0, 1.0),
+            stroke: 1.0,
+            transform: None,
+        }
+    }
+    pub fn drawable(building: &Building, block: &Block, access: LogicAccess) -> bool {
+        !building.dead && (access.privileged || building.team == access.team && !block.privileged)
+    }
+    pub fn draw(&mut self, buffer: &[i64]) {
+        let added = buffer
+            .len()
+            .min(LExecutor::MAX_DISPLAY_BUFFER - self.commands.len());
+        self.commands.extend(&buffer[..added]);
+        self.operations = self.operations.wrapping_add(1);
+    }
+    pub fn unpack_sign(value: i32) -> i32 {
+        (value & 511) * if value & 512 != 0 { -1 } else { 1 }
+    }
+    /// Dependencies must be processed first, with a processing set preventing
+    /// cycles, exactly as the original off-screen display-image prepass.
+    pub fn image_dependencies(&self) -> Vec<i32> {
+        self.commands
+            .iter()
+            .filter_map(|command| {
+                let (kind, raw) = decode(*command);
+                if kind != 10 {
+                    return None;
+                }
+                let packed = raw[5] << 10 | raw[2];
+                let id = packed >> 5;
+                if packed & 31 == LogicDisplay::DISPLAY_DRAW_TYPE && id != self.index {
+                    Some(id)
+                } else {
+                    None
+                }
+            })
+            .collect()
+    }
+    /// Drains only new commands. The caller applies these operations to this
+    /// display's persistent framebuffer; it must not clear it every frame.
+    pub fn process_commands(&mut self, definition: &LogicDisplay) -> Vec<DisplayRenderOp> {
+        let mut result = Vec::new();
+        while let Some(command) = self.commands.pop_front() {
+            let (kind, raw) = decode(command);
+            let [x, y, p1, p2, p3, p4] = raw.map(Self::unpack_sign);
+            let mut list = DrawList::new();
+            list.color = self.color;
+            list.stroke = self.stroke;
+            match kind {
+                0 => result.push(DisplayRenderOp::Clear(Color::new(
+                    x as f32 / 255.0,
+                    y as f32 / 255.0,
+                    p1 as f32 / 255.0,
+                    1.0,
+                ))),
+                1 => {
+                    self.color = Color::new(
+                        x as f32 / 255.0,
+                        y as f32 / 255.0,
+                        p1 as f32 / 255.0,
+                        p2 as f32 / 255.0,
+                    )
+                }
+                3 => self.stroke = x as f32,
+                4 => list.line([x as f32, y as f32], [p1 as f32, p2 as f32]),
+                5 => list.rect(x as f32, y as f32, p1 as f32, p2 as f32),
+                6 => list.push(Primitive::Polyline {
+                    points: vec![
+                        [x as f32, y as f32],
+                        [(x + p1) as f32, y as f32],
+                        [(x + p1) as f32, (y + p2) as f32],
+                        [x as f32, (y + p2) as f32],
+                    ],
+                    stroke: self.stroke,
+                    closed: true,
+                }),
+                7 | 8 => {
+                    let sides = p1.min(definition.max_sides);
+                    let step = 360.0 / sides as f32;
+                    let points = (0..sides)
+                        .map(|i| {
+                            [
+                                x as f32 + Angles::trnsx(step * i as f32 + p3 as f32, p2 as f32),
+                                y as f32 + Angles::trnsy(step * i as f32 + p3 as f32, p2 as f32),
+                            ]
+                        })
+                        .collect();
+                    if kind == 7 {
+                        list.push(Primitive::Polygon(points));
+                    } else {
+                        list.push(Primitive::Polyline {
+                            points,
+                            stroke: self.stroke,
+                            closed: true,
+                        });
+                    }
+                }
+                9 => list.triangle([
+                    [x as f32, y as f32],
+                    [p1 as f32, p2 as f32],
+                    [p3 as f32, p4 as f32],
+                ]),
+                10 => {
+                    let packed = raw[5] << 10 | raw[2];
+                    let content_type = packed & 31;
+                    let id = packed >> 5;
+                    let source = if content_type == LogicDisplay::DISPLAY_DRAW_TYPE {
+                        if id == self.index {
+                            continue;
+                        }
+                        DisplayImage::Display(id)
+                    } else if content_type < 18 {
+                        DisplayImage::Content {
+                            kind: content_type as u8,
+                            id,
+                        }
+                    } else {
+                        continue;
+                    };
+                    result.push(DisplayRenderOp::Image {
+                        source,
+                        position: [x as f32, y as f32],
+                        size: p2 as f32,
+                        rotation: p3 as f32,
+                        color: self.color,
+                        transform: self.transform,
+                    });
+                }
+                11 => result.push(DisplayRenderOp::Glyph {
+                    character: p1 as u16,
+                    position: [x as f32, y as f32],
+                    color: self.color,
+                    transform: self.transform,
+                }),
+                12 => {
+                    self.transform
+                        .get_or_insert_with(Mat::new)
+                        .translate(x as f32, y as f32);
+                }
+                13 => {
+                    self.transform.get_or_insert_with(Mat::new).scale(
+                        x as f32 * LogicDisplay::SCALE_STEP,
+                        y as f32 * LogicDisplay::SCALE_STEP,
+                    );
+                }
+                14 => {
+                    self.transform
+                        .get_or_insert_with(Mat::new)
+                        .rotate(p1 as f32);
+                }
+                15 => {
+                    self.transform.get_or_insert_with(Mat::new).idt();
+                }
+                _ => {}
+            }
+            if !list.commands.is_empty() {
+                result.push(DisplayRenderOp::Draw {
+                    list,
+                    transform: self.transform,
+                });
+            }
+        }
+        result
+    }
+    pub fn write(&self, output: &mut impl std::io::Write) -> std::io::Result<()> {
+        let mut output = crate::io::data::Writes::new(output);
+        output.write_bool(self.transform.is_some())?;
+        if let Some(matrix) = self.transform {
+            for value in matrix.val {
+                output.write_f32(value)?;
+            }
+        }
+        Ok(())
+    }
+    pub fn read(&mut self, input: &mut impl std::io::Read, revision: u8) -> std::io::Result<()> {
+        if revision >= 1 {
+            let mut input = crate::io::data::Reads::new(input);
+            if input.read_bool()? {
+                let mut matrix = Mat::new();
+                for value in &mut matrix.val {
+                    *value = input.read_f32()?;
+                }
+                self.transform = Some(matrix);
+            }
+        }
+        Ok(())
+    }
+}
+pub fn decode(command: i64) -> (u8, [i32; 6]) {
+    let bits = command as u64;
+    (
+        (bits & 15) as u8,
+        std::array::from_fn(|i| ((bits >> (4 + i * 10)) & 1023) as i32),
+    )
+}

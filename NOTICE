@@ -1,0 +1,27 @@
+Mindustry Rust is a Rust port of Mindustry, not an official Anuken release.
+
+Mindustry
+  Upstream: https://github.com/Anuken/Mindustry
+  Revision: 19a0f40d44514f4802a8b79770456e7e32e34da0
+  Authors: Anuken and the Mindustry contributors.
+  The upstream GNU General Public License, version 3, is reproduced in LICENSE.
+
+Arc
+  Upstream: https://github.com/Anuken/Arc
+  Revision: 7445105cd2683daf5b9ac7033ebb07265d3e814d
+  Authors: Anuken and the Arc contributors, including authors credited in the
+  original source files.
+  The upstream Apache License, version 2.0, is reproduced in
+  docs/licenses/ARC-LICENSE.
+  Rust translations of Arc code are modifications of the original Java code.
+
+Source file provenance is recorded in Rust Source comments and the generated
+docs/port-manifest.json. Binary assets originate from the pinned official
+Mindustry tree and retain their original content. Resource credits, embedded
+font metadata, and upstream contributor information are part of those assets.
+This notice does not replace license or attribution notices in individual
+source files, dependencies, or resources.
+
+The previous contents of Anon-deisu/mindustry-rust are not a source for this
+port. The previous remote commit is retained only as Git history for normal,
+non-force updates of the repository.

@@ -1,0 +1,283 @@
+// Source: core/src/mindustry/entities/Effect.java
+//! Effects are client render entities. Definitions and live states are separate,
+//! retaining renderer-modified lifetimes and delayed creation.
+use crate::{
+    EntityId,
+    arc::{graphics::Color, math::Vec2},
+    entities::comp::{ChildComp, ParentTransform, TimedComp},
+    graphics::{
+        DrawList, Layer, Viewport,
+        light_renderer::{LightRenderer, Lighting},
+    },
+};
+use std::{
+    any::Any,
+    collections::{BTreeMap, HashMap},
+    rc::Rc,
+};
+pub mod effect_state;
+pub use effect_state::EffectState;
+
+pub type EffectData = Rc<dyn Any>;
+pub type EffectRenderer = fn(&mut EffectContainer, &mut DrawList, &mut LightRenderer, &Lighting);
+
+#[derive(Clone)]
+pub struct Effect {
+    pub id: i32,
+    pub name: String,
+    pub lifetime: f32,
+    pub clip: f32,
+    pub start_delay: f32,
+    pub base_rotation: f32,
+    pub follow_parent: bool,
+    pub rot_with_parent: bool,
+    pub layer: f32,
+    pub layer_duration: f32,
+    pub renderer: EffectRenderer,
+    pub is_none: bool,
+}
+impl Effect {
+    pub fn new(
+        name: impl Into<String>,
+        lifetime: f32,
+        clip: f32,
+        renderer: EffectRenderer,
+    ) -> Self {
+        Self {
+            id: -1,
+            name: name.into(),
+            lifetime,
+            clip,
+            start_delay: 0.0,
+            base_rotation: 0.0,
+            follow_parent: true,
+            rot_with_parent: false,
+            layer: Layer::EFFECT,
+            layer_duration: 0.0,
+            renderer,
+            is_none: false,
+        }
+    }
+    pub fn render(
+        &self,
+        container: &mut EffectContainer,
+        draw: &mut DrawList,
+        lights: &mut LightRenderer,
+        lighting: &Lighting,
+    ) -> f32 {
+        draw.z = self.layer;
+        draw.reset();
+        (self.renderer)(container, draw, lights, lighting);
+        draw.reset();
+        container.lifetime
+    }
+    pub fn shake(intensity: f32, duration: f32, x: f32, y: f32, camera: Vec2) -> Shake {
+        let distance = ((camera.x - x) * (camera.x - x) + (camera.y - y) * (camera.y - y)).sqrt();
+        let distance = if distance < 1.0 { 1.0 } else { distance };
+        Shake {
+            intensity: (1.0 / (distance * distance / 10000.0)).clamp(0.0, 1.0) * intensity,
+            duration,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Shake {
+    pub intensity: f32,
+    pub duration: f32,
+}
+
+#[derive(Clone)]
+pub struct EffectContainer {
+    pub id: i32,
+    pub x: f32,
+    pub y: f32,
+    pub time: f32,
+    pub lifetime: f32,
+    pub rotation: f32,
+    pub color: Color,
+    pub data: Option<EffectData>,
+    pub delta: f32,
+    pub paused: bool,
+}
+impl EffectContainer {
+    pub fn fin(&self) -> f32 {
+        self.time / self.lifetime
+    }
+    pub fn fout(&self) -> f32 {
+        1.0 - self.fin()
+    }
+    pub fn finpow(&self) -> f32 {
+        let x = self.fin() - 1.0;
+        x * x * x + 1.0
+    }
+    pub fn foutpow(&self) -> f32 {
+        1.0 - self.finpow()
+    }
+    pub fn finpowdown(&self) -> f32 {
+        let x = self.fin();
+        x * x * x
+    }
+    pub fn foutpowdown(&self) -> f32 {
+        1.0 - self.finpowdown()
+    }
+    pub fn fslope(&self) -> f32 {
+        (0.5 - (self.fin() - 0.5).abs()) * 2.0
+    }
+    pub fn data<T: Any>(&self) -> Option<&T> {
+        self.data.as_ref()?.downcast_ref()
+    }
+    pub fn scaled(&self, lifetime: f32, render: impl FnOnce(&mut Self)) {
+        if self.time <= lifetime {
+            let mut inner = self.clone();
+            inner.lifetime = lifetime;
+            render(&mut inner);
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct EffectSpawn {
+    pub effect: i32,
+    pub x: f32,
+    pub y: f32,
+    pub rotation: f32,
+    pub color: Color,
+    pub data: Option<EffectData>,
+    pub parent: Option<EntityId>,
+}
+
+#[derive(Default)]
+pub struct EffectSystem {
+    pub definitions: BTreeMap<i32, Effect>,
+    names: HashMap<String, i32>,
+    pub states: Vec<EffectState>,
+    delayed: Vec<(f32, EffectSpawn)>,
+    next_effect: i32,
+}
+
+impl EffectSystem {
+    pub fn new() -> Self {
+        Self::default()
+    }
+    pub fn register(&mut self, mut effect: Effect) -> i32 {
+        let id = self.next_effect;
+        effect.id = id;
+        self.register_at(id, effect);
+        id
+    }
+    /// Keep unported built-in IDs vacant rather than renumbering network effects.
+    pub fn reserve_ids(&mut self, count: i32) {
+        self.next_effect = self.next_effect.max(count);
+    }
+    pub fn register_at(&mut self, id: i32, mut effect: Effect) {
+        effect.id = id;
+        self.next_effect = self.next_effect.max(id + 1);
+        self.names.insert(effect.name.clone(), id);
+        self.definitions.insert(id, effect);
+    }
+    pub fn get(&self, id: i32) -> Option<&Effect> {
+        self.definitions.get(&id)
+    }
+    pub fn find(&self, name: &str) -> Option<&Effect> {
+        self.names.get(name).map(|id| &self.definitions[id])
+    }
+    pub fn create(
+        &mut self,
+        spawn: EffectSpawn,
+        camera: Viewport,
+        headless: bool,
+        enable_effects: bool,
+        parent: impl Fn(EntityId) -> Option<ParentTransform>,
+    ) -> bool {
+        let effect = &self.definitions[&spawn.effect];
+        if headless || !enable_effects || effect.is_none {
+            return false;
+        }
+        let half = effect.clip / 2.0;
+        if spawn.x + half <= camera.x - camera.width / 2.0
+            || spawn.x - half >= camera.x + camera.width / 2.0
+            || spawn.y + half <= camera.y - camera.height / 2.0
+            || spawn.y - half >= camera.y + camera.height / 2.0
+        {
+            return false;
+        }
+        if effect.start_delay <= 0.0 {
+            self.add(spawn, &parent);
+        } else {
+            self.delayed.push((effect.start_delay, spawn));
+        }
+        true
+    }
+    fn add(&mut self, spawn: EffectSpawn, parent: &impl Fn(EntityId) -> Option<ParentTransform>) {
+        let effect = &self.definitions[&spawn.effect];
+        let mut child = ChildComp {
+            parent: if effect.follow_parent {
+                spawn.parent
+            } else {
+                None
+            },
+            rot_with_parent: effect.rot_with_parent,
+            ..ChildComp::default()
+        };
+        let position = Vec2::new(spawn.x, spawn.y);
+        let rotation = effect.base_rotation + spawn.rotation;
+        child.add(position, rotation, child.parent.and_then(parent));
+        let id = crate::entities::entity_group::next_id();
+        self.states.push(EffectState {
+            id,
+            effect: spawn.effect,
+            position,
+            rotation,
+            color: spawn.color,
+            data: spawn.data,
+            child,
+            timed: TimedComp {
+                time: 0.0,
+                lifetime: effect.lifetime,
+            },
+        });
+    }
+    pub fn update(&mut self, delta: f32, parent: impl Fn(EntityId) -> Option<ParentTransform>) {
+        self.states.retain_mut(|state| {
+            state.child.update(
+                &mut state.position,
+                &mut state.rotation,
+                state.child.parent.and_then(&parent),
+            );
+            !state.timed.update(delta)
+        });
+        let mut ready = Vec::new();
+        self.delayed.retain_mut(|(delay, spawn)| {
+            *delay -= delta;
+            if *delay <= 0.0 {
+                ready.push(spawn.clone());
+                false
+            } else {
+                true
+            }
+        });
+        for spawn in ready {
+            self.add(spawn, &parent);
+        }
+    }
+    pub fn draw(
+        &mut self,
+        draw: &mut DrawList,
+        lights: &mut LightRenderer,
+        lighting: &Lighting,
+        delta: f32,
+        paused: bool,
+    ) {
+        for state in &mut self.states {
+            state.draw(
+                &self.definitions[&state.effect],
+                draw,
+                lights,
+                lighting,
+                delta,
+                paused,
+            );
+        }
+    }
+}

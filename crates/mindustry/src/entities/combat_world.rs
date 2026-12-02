@@ -1,0 +1,1176 @@
+// Source: core/src/mindustry/entities/comp/BulletComp.java
+// Source: core/src/mindustry/entities/bullet/BulletType.java
+//! The shared live projectile store. World tiles/buildings remain owned by core::World.
+use super::{
+    bullet::{
+        BasicBulletType, Bullet, BulletBuilding, BulletContext, BulletDefinition, BulletTarget,
+        BulletTile, BulletType,
+    },
+    damage,
+    mover::Mover,
+};
+use crate::{
+    ContentId, EntityId, TeamId, TilePosition,
+    arc::math::{Angles, Mathf, Vec2},
+    core::World,
+    world::Building,
+};
+use std::collections::BTreeMap;
+
+#[derive(Debug)]
+pub enum CombatEvent {
+    Created {
+        id: EntityId,
+        bullet_type: ContentId,
+    },
+    Removed {
+        id: EntityId,
+        bullet_type: ContentId,
+        x: f32,
+        y: f32,
+        absorbed: bool,
+    },
+    Effect {
+        name: String,
+        x: f32,
+        y: f32,
+        rotation: f32,
+        color: crate::arc::graphics::Color,
+    },
+    EntityHit {
+        entity: EntityId,
+        bullet: EntityId,
+        damage: f32,
+        pierce_armor: bool,
+        armor_multiplier: f32,
+    },
+    BuildingBulletDestroyed {
+        building: EntityId,
+        bullet: EntityId,
+    },
+    UnitBulletDestroyed {
+        unit: EntityId,
+        bullet: EntityId,
+    },
+    Sound {
+        name: String,
+        x: f32,
+        y: f32,
+        pitch: f32,
+        volume: f32,
+    },
+    Shake {
+        x: f32,
+        y: f32,
+        intensity: f32,
+        duration: f32,
+    },
+    TrailFade {
+        x: f32,
+        y: f32,
+        width: f32,
+        color: crate::arc::graphics::Color,
+        trail: crate::graphics::Trail,
+    },
+}
+
+#[derive(Clone)]
+pub struct BulletSpawn {
+    pub bullet_type: ContentId,
+    pub team: TeamId,
+    pub owner: Option<EntityId>,
+    pub shooter: Option<EntityId>,
+    pub position: Vec2,
+    pub angle: f32,
+    pub damage: f32,
+    pub damage_multiplier: f32,
+    pub velocity_scale: f32,
+    pub lifetime_scale: f32,
+    pub owner_velocity: Option<Vec2>,
+    pub aim: Vec2,
+    pub aim_tile: Option<TilePosition>,
+    pub mover: Option<Mover>,
+}
+impl BulletSpawn {
+    pub fn new(bullet_type: ContentId, team: TeamId, x: f32, y: f32, angle: f32) -> Self {
+        Self {
+            bullet_type,
+            team,
+            owner: None,
+            shooter: None,
+            position: Vec2::new(x, y),
+            angle,
+            damage: -1.0,
+            damage_multiplier: 1.0,
+            velocity_scale: 1.0,
+            lifetime_scale: 1.0,
+            owner_velocity: None,
+            aim: Vec2::new(-1.0, -1.0),
+            aim_tile: None,
+            mover: None,
+        }
+    }
+    fn child(parent: &Bullet, bullet_type: ContentId, x: f32, y: f32, angle: f32) -> Self {
+        Self {
+            owner: parent.owner,
+            shooter: parent.shooter,
+            damage_multiplier: parent.owner_damage_multiplier,
+            ..Self::new(bullet_type, parent.team, x, y, angle)
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct CombatWorld {
+    pub bullets: BTreeMap<EntityId, Bullet>,
+    pub bullet_types: Vec<BulletDefinition>,
+    pub events: Vec<CombatEvent>,
+    pub headless: bool,
+    order: Vec<EntityId>,
+    tile_explosions: Vec<TileExplosion>,
+}
+struct TileExplosion {
+    team: TeamId,
+    source: EntityId,
+    x: i32,
+    y: i32,
+    radius: f32,
+    damage: f32,
+}
+impl CombatWorld {
+    pub fn register_type(&mut self, definition: BulletType) -> ContentId {
+        self.register_definition(definition.into())
+    }
+    pub fn register_basic(&mut self, definition: BasicBulletType) -> ContentId {
+        self.register_definition(definition.into())
+    }
+    pub fn register_bomb(&mut self, definition: super::bullet::BombBulletType) -> ContentId {
+        self.register_definition(definition.into())
+    }
+    pub fn register_missile(&mut self, definition: super::bullet::MissileBulletType) -> ContentId {
+        self.register_definition(definition.into())
+    }
+    pub fn register_laser_bolt(
+        &mut self,
+        definition: super::bullet::LaserBoltBulletType,
+    ) -> ContentId {
+        self.register_definition(definition.into())
+    }
+    pub fn register_artillery(
+        &mut self,
+        definition: super::bullet::ArtilleryBulletType,
+    ) -> ContentId {
+        self.register_definition(definition.into())
+    }
+    pub fn register_definition(&mut self, definition: BulletDefinition) -> ContentId {
+        self.register_definitions(vec![definition])[0]
+    }
+    pub fn register_definitions(&mut self, definitions: Vec<BulletDefinition>) -> Vec<ContentId> {
+        let start = self.bullet_types.len();
+        self.bullet_types.extend(definitions);
+        for id in start..self.bullet_types.len() {
+            self.bullet_types[id].initialize();
+        }
+        for id in start..self.bullet_types.len() {
+            if let Some(frag) = self.bullet_types[id].frag_bullet {
+                self.bullet_types[frag as usize].keep_velocity = false;
+                self.bullet_types[frag as usize].scale_keep_velocity = false;
+            }
+        }
+        (start..self.bullet_types.len())
+            .map(|id| id as ContentId)
+            .collect()
+    }
+    pub fn create(&mut self, world: &mut World, spawn: BulletSpawn) -> Option<EntityId> {
+        let definition = self.bullet_types[spawn.bullet_type as usize].clone();
+        let mut angle =
+            spawn.angle + definition.angle_offset + world.rng.range(definition.random_angle_offset);
+        if !Mathf::chance(&mut world.rng, definition.create_chance as f64) {
+            return None;
+        }
+        if definition.ignore_spawn_angle {
+            angle = 0.0;
+        }
+        let id = super::entity_group::next_id();
+        let mut bullet = Bullet::new(id, spawn.bullet_type, spawn.team);
+        bullet.owner = spawn.owner;
+        bullet.shooter = spawn.shooter.or(spawn.owner);
+        bullet.x = spawn.position.x;
+        bullet.y = spawn.position.y;
+        bullet.origin_x = bullet.x;
+        bullet.origin_y = bullet.y;
+        bullet.last_x = bullet.x;
+        bullet.last_y = bullet.y;
+        bullet.aim_x = spawn.aim.x;
+        bullet.aim_y = spawn.aim.y;
+        if !(spawn.aim.x == -1.0 && spawn.aim.y == -1.0) {
+            bullet.aim_tile = spawn.aim_tile.or_else(|| {
+                world
+                    .tile_world(spawn.aim.x, spawn.aim.y)
+                    .map(|tile| tile.pos())
+            });
+        }
+        let velocity_random = if definition.velocity_scale_rand_min != 1.0
+            || definition.velocity_scale_rand_max != 1.0
+        {
+            world.rng.random(
+                definition.velocity_scale_rand_min,
+                definition.velocity_scale_rand_max,
+            )
+        } else {
+            1.0
+        };
+        bullet.init_vel(
+            angle,
+            definition.speed * spawn.velocity_scale * velocity_random,
+        );
+        let life_random =
+            if definition.life_scale_rand_min != 1.0 || definition.life_scale_rand_max != 1.0 {
+                world.rng.random(
+                    definition.life_scale_rand_min,
+                    definition.life_scale_rand_max,
+                )
+            } else {
+                1.0
+            };
+        bullet.lifetime = definition.lifetime * spawn.lifetime_scale * life_random;
+        bullet.damage = if spawn.damage < 0.0 {
+            definition.damage
+        } else {
+            spawn.damage
+        } * spawn.damage_multiplier;
+        bullet.owner_damage_multiplier = spawn.damage_multiplier;
+        bullet.building_damage_multiplier = definition.building_damage_multiplier;
+        bullet.mover = spawn.mover;
+        bullet.add(&definition, &mut CombatContext::new(self, world));
+        if definition.keep_velocity {
+            if let Some(velocity) = spawn.owner_velocity {
+                let length = bullet.vel.len();
+                bullet.vel.add(velocity);
+                let new_length = bullet.vel.len();
+                if definition.scale_keep_velocity && new_length > 0.0 {
+                    bullet.lifetime *= (length / new_length).min(1.0);
+                }
+            }
+        }
+        self.order.push(id);
+        self.bullets.insert(id, bullet);
+        self.events.push(CombatEvent::Created {
+            id,
+            bullet_type: spawn.bullet_type,
+        });
+        Some(id)
+    }
+    pub fn update(&mut self, world: &mut World, delta: f32) {
+        self.update_internal(world, None, delta);
+    }
+    pub fn update_with_units(
+        &mut self,
+        world: &mut World,
+        units: &mut super::UnitWorld,
+        rules: &crate::game::Rules,
+        delta: f32,
+    ) {
+        self.update_internal(world, Some((units, rules)), delta);
+    }
+    fn update_internal(
+        &mut self,
+        world: &mut World,
+        mut unit_context: Option<(&mut super::UnitWorld, &crate::game::Rules)>,
+        delta: f32,
+    ) {
+        for explosion in std::mem::take(&mut self.tile_explosions) {
+            damage::tile_damage(
+                &mut WorldDamage(world),
+                Some(explosion.team),
+                explosion.x,
+                explosion.y,
+                explosion.radius,
+                explosion.damage,
+                Some(explosion.source),
+            );
+        }
+        let mut index = 0;
+        while index < self.order.len() {
+            let id = self.order[index];
+            index += 1;
+            let Some(mut bullet) = self.bullets.remove(&id) else {
+                continue;
+            };
+            let definition = self.bullet_types[bullet.type_id as usize].clone();
+            bullet.last_x = bullet.x;
+            bullet.last_y = bullet.y;
+            {
+                let mut context = CombatContext::new(self, world);
+                context.units = unit_context
+                    .as_mut()
+                    .map(|(units, rules)| (&mut **units, *rules));
+                bullet.update(&definition, &mut context, delta);
+                // TimedComp runs last (priority 100), even on frames where BulletComp kept it alive.
+                let mut timed = super::comp::TimedComp {
+                    time: bullet.time,
+                    lifetime: bullet.lifetime,
+                };
+                let expired = timed.update(delta);
+                bullet.time = timed.time;
+                if bullet.added && expired {
+                    bullet.remove(&definition, &mut context);
+                }
+            }
+            if bullet.added {
+                self.bullets.insert(id, bullet);
+            }
+        }
+        self.order.retain(|id| self.bullets.contains_key(id));
+        if let Some((units, rules)) = unit_context {
+            self.collide_units(world, units, rules);
+            units.flush_deaths(world, self, rules);
+        }
+    }
+    fn collide_units(
+        &mut self,
+        world: &mut World,
+        units: &mut super::UnitWorld,
+        rules: &crate::game::Rules,
+    ) {
+        use super::entity_collisions::{CollisionSnapshot, EntityCollisions};
+        let mut index = 0;
+        while index < self.order.len() {
+            let id = self.order[index];
+            index += 1;
+            let Some(mut bullet) = self.bullets.remove(&id) else {
+                continue;
+            };
+            let definition = self.bullet_types[bullet.type_id as usize].clone();
+            let snapshot = CollisionSnapshot {
+                id,
+                position: Vec2::new(bullet.x, bullet.y),
+                last_position: Vec2::new(bullet.last_x, bullet.last_y),
+                hit_size: definition.hit_size,
+            };
+            let broadphase = snapshot.swept_bounds();
+            let candidates: Vec<EntityId> = units
+                .units
+                .values()
+                .filter(|unit| {
+                    unit.added
+                        && unit.hittable(units.unit_type(unit.type_id))
+                        && unit.check_target(definition.collides_air, definition.collides_ground)
+                        && broadphase.overlaps(unit.hitbox.hitbox(unit.x, unit.y))
+                })
+                .map(|unit| unit.id)
+                .collect();
+            for target_id in candidates {
+                let unit = &units.units[&target_id];
+                let target = CombatContext::unit_snapshot(unit);
+                if !bullet.collides(&definition, target) {
+                    continue;
+                }
+                let other = CollisionSnapshot {
+                    id: target_id,
+                    position: Vec2::new(unit.x, unit.y),
+                    last_position: Vec2::new(unit.hitbox.last_x, unit.hitbox.last_y),
+                    hit_size: unit.hit_size,
+                };
+                if let Some(point) = EntityCollisions::collision_point(snapshot, other) {
+                    let mut context = CombatContext::new(self, world);
+                    context.units = Some((&mut *units, rules));
+                    bullet.collision(&definition, &mut context, target, point.x, point.y);
+                    if !bullet.added {
+                        break;
+                    }
+                }
+            }
+            if bullet.added {
+                self.bullets.insert(id, bullet);
+            }
+        }
+        self.order.retain(|id| self.bullets.contains_key(id));
+    }
+    pub fn absorb(&mut self, id: EntityId, world: &mut World) {
+        let mut bullet = self.bullets.remove(&id).unwrap();
+        let definition = self.bullet_types[bullet.type_id as usize].clone();
+        bullet.absorb(&definition, &mut CombatContext::new(self, world));
+        self.order.retain(|other| *other != id);
+    }
+    pub fn clear(&mut self) {
+        self.bullets.clear();
+        self.order.clear();
+        self.tile_explosions.clear();
+    }
+    pub fn draw(
+        &self,
+        draw: &mut crate::graphics::draw::DrawList,
+        region_exists: impl Fn(&str) -> bool,
+    ) {
+        for id in &self.order {
+            let bullet = &self.bullets[id];
+            let definition = &self.bullet_types[bullet.type_id as usize];
+            draw.z = definition.layer;
+            definition.draw(bullet, draw, &region_exists);
+        }
+        draw.reset();
+    }
+    pub fn draw_trails(&self, draw: &mut crate::graphics::draw::DrawList) {
+        for id in &self.order {
+            let bullet = &self.bullets[id];
+            let definition = &self.bullet_types[bullet.type_id as usize];
+            draw.z = definition.layer;
+            definition.draw_trail(bullet, draw);
+        }
+        draw.reset();
+    }
+    pub fn draw_lights(
+        &self,
+        lights: &mut crate::graphics::light_renderer::LightRenderer,
+        settings: &crate::graphics::light_renderer::Lighting,
+    ) {
+        for bullet in self.bullets.values() {
+            let definition = &self.bullet_types[bullet.type_id as usize];
+            if definition.light_opacity > 0.0 && definition.light_radius > 0.0 {
+                lights.add(
+                    settings,
+                    bullet.x,
+                    bullet.y,
+                    definition.light_radius,
+                    definition.light_color,
+                    definition.light_opacity,
+                );
+            }
+        }
+    }
+}
+
+struct CombatContext<'a> {
+    combat: &'a mut CombatWorld,
+    world: &'a mut World,
+    hit_buildings: BTreeMap<EntityId, Building>,
+    units: Option<(&'a mut super::UnitWorld, &'a crate::game::Rules)>,
+}
+impl<'a> CombatContext<'a> {
+    fn new(combat: &'a mut CombatWorld, world: &'a mut World) -> Self {
+        Self {
+            combat,
+            world,
+            hit_buildings: BTreeMap::new(),
+            units: None,
+        }
+    }
+    fn target_snapshot(building: &Building) -> BulletTarget {
+        BulletTarget {
+            id: building.id,
+            team: Some(building.team),
+            position: Vec2::new(building.x, building.y),
+            rotation: None,
+            health: Some(building.health),
+            valid: !building.dead,
+            flying: None,
+        }
+    }
+    fn unit_snapshot(unit: &super::Unit) -> BulletTarget {
+        BulletTarget {
+            id: unit.id,
+            team: Some(unit.team),
+            position: Vec2::new(unit.x, unit.y),
+            rotation: Some(unit.rotation),
+            health: Some(unit.health),
+            valid: unit.is_valid(),
+            flying: Some(unit.is_flying()),
+        }
+    }
+    fn homing_target(&self, bullet: &Bullet, definition: &BulletType, aim: Vec2) -> Option<Vec2> {
+        if definition.collides_ground {
+            if let Some(building) = bullet.aim_tile.and_then(|tile| self.world.build_at(tile)) {
+                if building.team != bullet.team && !bullet.has_collided(building.id) {
+                    return Some(Vec2::new(building.x, building.y));
+                }
+            }
+        }
+        if bullet.team == 0 && !definition.heals() {
+            return None;
+        }
+        let mut target = None;
+        let mut closest = 0.0;
+        let mut priority = -99999.0;
+        if let Some((units, _)) = &self.units {
+            for unit in units.units.values() {
+                let ty = units.unit_type(unit.type_id);
+                if unit.team == bullet.team
+                    || unit.team == 0
+                    || unit.dead
+                    || !unit.added
+                    || unit.hidden_in_fog
+                    || !unit.targetable(ty, bullet.team)
+                    || !unit.check_target(definition.collides_air, definition.collides_ground)
+                    || bullet.has_collided(unit.id)
+                {
+                    continue;
+                }
+                let distance =
+                    Mathf::dst2(unit.x, unit.y, aim.x, aim.y) - unit.hit_size * unit.hit_size;
+                if distance < definition.homing_range * definition.homing_range
+                    && (target.is_none() || distance < closest || ty.target_priority > priority)
+                    && ty.target_priority >= priority
+                {
+                    target = Some(Vec2::new(unit.x, unit.y));
+                    closest = distance;
+                    priority = ty.target_priority;
+                }
+            }
+        }
+        if target.is_some() || !definition.collides_ground {
+            return target;
+        }
+        for building in self.world.buildings.values() {
+            let block = self.world.block(building.block);
+            if building.dead
+                || !block.targetable
+                || bullet.has_collided(building.id)
+                || !(building.team != bullet.team || definition.heals() && building.damaged())
+            {
+                continue;
+            }
+            let distance = Mathf::dst2(building.x, building.y, aim.x, aim.y);
+            if distance < definition.homing_range * definition.homing_range
+                && (target.is_none() || distance < closest || block.priority > priority)
+                && block.priority >= priority
+            {
+                target = Some(Vec2::new(building.x, building.y));
+                closest = distance;
+                priority = block.priority;
+            }
+        }
+        target
+    }
+    fn damage_multiplier(&self, bullet: &mut Bullet) -> f32 {
+        if let Some((units, rules)) = &self.units {
+            if let Some(owner) = bullet.owner {
+                if let Some(unit) = units.units.get(&owner) {
+                    bullet.owner_damage_multiplier =
+                        unit.damage_multiplier * rules.unit_damage(bullet.team);
+                } else if self.world.buildings.contains_key(&owner) {
+                    bullet.owner_damage_multiplier = rules.block_damage(bullet.team);
+                }
+            }
+        }
+        bullet.owner_damage_multiplier
+    }
+    fn trail_effect(&mut self, bullet: &Bullet, definition: &BulletType) {
+        let mut offset = Vec2::ZERO;
+        if definition.trail_spread > 0.0 {
+            let length = self.world.rng.random_max(definition.trail_spread);
+            offset.rnd(&mut self.world.rng, length);
+        }
+        self.combat.events.push(CombatEvent::Effect {
+            name: definition.trail_effect.clone(),
+            x: bullet.x + offset.x,
+            y: bullet.y + offset.y,
+            rotation: if definition.trail_rotation {
+                bullet.rotation()
+            } else {
+                definition.trail_param
+            },
+            color: definition.trail_color,
+        });
+    }
+    fn splash_units(
+        &mut self,
+        bullet: &mut Bullet,
+        definition: &BulletType,
+        x: f32,
+        y: f32,
+        multiplier: f32,
+    ) {
+        let Some((units, rules)) = &mut self.units else {
+            return;
+        };
+        let radius = definition.splash_damage_radius;
+        let targets: Vec<_> = units
+            .units
+            .values()
+            .filter(|unit| {
+                unit.added
+                    && unit.team != bullet.team
+                    && unit.check_target(definition.collides_air, definition.collides_ground)
+                    && unit.hittable(units.unit_type(unit.type_id))
+                    && unit.within(
+                        x,
+                        y,
+                        radius
+                            + if definition.scaled_splash_damage {
+                                unit.hit_size / 2.0
+                            } else {
+                                0.0
+                            },
+                    )
+            })
+            .map(|unit| {
+                (
+                    unit.id,
+                    unit.dead,
+                    Mathf::dst(unit.x, unit.y, x, y),
+                    units.unit_type(unit.type_id).hit_size,
+                )
+            })
+            .collect();
+        for (id, was_dead, distance, type_hit_size) in targets {
+            let falloff_distance = if definition.scaled_splash_damage {
+                (distance - type_hit_size / 2.0).max(0.0)
+            } else {
+                distance
+            };
+            let amount = damage::calculate_damage(
+                falloff_distance,
+                radius,
+                definition.splash_damage * multiplier,
+            );
+            if definition.armor_multiplier != 1.0 {
+                let _ = units.damage_unit_armor_mult(
+                    id,
+                    amount,
+                    definition.armor_multiplier,
+                    true,
+                    rules,
+                );
+            } else {
+                let _ = units.damage_unit(id, amount, rules);
+            }
+            self.combat.events.push(CombatEvent::EntityHit {
+                entity: id,
+                bullet: bullet.id,
+                damage: amount,
+                pierce_armor: false,
+                armor_multiplier: definition.armor_multiplier,
+            });
+            let unit = units.units.get_mut(&id).unwrap();
+            if !was_dead && unit.dead {
+                self.combat.events.push(CombatEvent::UnitBulletDestroyed {
+                    unit: id,
+                    bullet: bullet.id,
+                });
+            }
+            let mut displacement = Vec2::new(unit.x - x, unit.y - y);
+            let length = displacement.len();
+            displacement.set_length(
+                (if radius > 0.0 {
+                    1.0 - length / radius
+                } else {
+                    1.0
+                }) * 2.0
+                    / unit.mass(),
+            );
+            unit.vel.add(displacement);
+        }
+        if definition.status != 0 {
+            let targets: Vec<_> = units
+                .units
+                .values()
+                .filter(|unit| {
+                    unit.added
+                        && unit.team != bullet.team
+                        && unit.check_target(definition.collides_air, definition.collides_ground)
+                        && unit.hittable(units.unit_type(unit.type_id))
+                        && unit.within(x, y, radius)
+                })
+                .map(|unit| unit.id)
+                .collect();
+            for id in targets {
+                if Mathf::chance(&mut self.world.rng, definition.status_chance as f64) {
+                    units.apply_status(
+                        id,
+                        definition.status,
+                        definition.status_duration,
+                        rules.wave_team,
+                        &mut self.world.rng,
+                    );
+                }
+            }
+        }
+    }
+    fn frags(&mut self, bullet: &mut Bullet, definition: &BulletType, x: f32, y: f32) {
+        // Child creation consumes the same RNG between fragment draws, as in the Java callback.
+        if let Some(frag_type) = definition.frag_bullet {
+            if (definition.frag_on_absorb || !bullet.absorbed)
+                && (definition.pierce_frag_cap < 0 || bullet.frags < definition.pierce_frag_cap)
+            {
+                for i in 0..definition.frag_bullets {
+                    let length = self
+                        .world
+                        .rng
+                        .random(definition.frag_offset_min, definition.frag_offset_max);
+                    let angle = bullet.rotation()
+                        + self.world.rng.range(definition.frag_random_spread / 2.0)
+                        + definition.frag_angle
+                        + definition.frag_spread * i as f32
+                        - (definition.frag_bullets - 1) as f32 * definition.frag_spread / 2.0;
+                    let mut spawn = BulletSpawn::child(
+                        bullet,
+                        frag_type,
+                        x + Angles::trnsx(angle, length),
+                        y + Angles::trnsy(angle, length),
+                        angle,
+                    );
+                    spawn.velocity_scale = self
+                        .world
+                        .rng
+                        .random(definition.frag_velocity_min, definition.frag_velocity_max);
+                    spawn.lifetime_scale = self
+                        .world
+                        .rng
+                        .random(definition.frag_life_min, definition.frag_life_max);
+                    self.combat.create(self.world, spawn);
+                }
+                bullet.frags += 1;
+            }
+        }
+    }
+    fn hit_effects(
+        &mut self,
+        bullet: &mut Bullet,
+        definition: &BulletType,
+        x: f32,
+        y: f32,
+        create_frags: bool,
+    ) {
+        self.combat.events.push(CombatEvent::Effect {
+            name: definition.hit_effect.clone(),
+            x,
+            y,
+            rotation: bullet.rotation(),
+            color: definition.hit_color,
+        });
+        self.combat.events.push(CombatEvent::Sound {
+            name: definition.hit_sound.clone(),
+            x,
+            y,
+            pitch: definition.hit_sound_pitch
+                + self.world.rng.range(definition.hit_sound_pitch_range),
+            volume: definition.hit_sound_volume,
+        });
+        self.combat.events.push(CombatEvent::Shake {
+            x: bullet.x,
+            y: bullet.y,
+            intensity: definition.hit_shake,
+            duration: definition.hit_shake,
+        });
+        if create_frags && definition.frag_on_hit {
+            self.frags(bullet, definition, x, y);
+        }
+        if definition.splash_damage_radius > 0.0 && !bullet.absorbed {
+            let multiplier = self.damage_multiplier(bullet);
+            self.splash_units(bullet, definition, x, y, multiplier);
+            let amount =
+                definition.splash_damage * multiplier * definition.building_damage_multiplier;
+            if definition.collides_ground {
+                if definition.splash_damage_pierce {
+                    damage::complete_damage(
+                        &mut WorldDamage(self.world),
+                        Some(bullet.team),
+                        x,
+                        y,
+                        definition.splash_damage_radius,
+                        amount,
+                    );
+                } else {
+                    self.combat.tile_explosions.push(TileExplosion {
+                        team: bullet.team,
+                        source: bullet.id,
+                        x: World::to_tile(x),
+                        y: World::to_tile(y),
+                        radius: definition.splash_damage_radius / 8.0,
+                        damage: amount,
+                    });
+                }
+            }
+            if definition.heals() {
+                for building in self.world.buildings.values_mut().filter(|building| {
+                    building.team == bullet.team
+                        && building.damaged()
+                        && Mathf::within(
+                            building.x,
+                            building.y,
+                            x,
+                            y,
+                            definition.splash_damage_radius,
+                        )
+                }) {
+                    building.heal(
+                        definition.heal_percent / 100.0 * building.max_health
+                            + definition.heal_amount,
+                    );
+                    self.combat.events.push(CombatEvent::Effect {
+                        name: "healBlockFull".into(),
+                        x: building.x,
+                        y: building.y,
+                        rotation: 0.0,
+                        color: crate::graphics::Pal::HEAL,
+                    });
+                }
+            }
+        }
+    }
+}
+impl BulletContext for CombatContext<'_> {
+    fn groups_clearing(&self) -> bool {
+        false
+    }
+    fn world_size(&self) -> (i32, i32) {
+        (self.world.width(), self.world.height())
+    }
+    fn target(&self, id: EntityId) -> Option<BulletTarget> {
+        if let Some((units, _)) = &self.units {
+            if let Some(unit) = units.units.get(&id) {
+                return Some(Self::unit_snapshot(unit));
+            }
+        }
+        self.world.buildings.get(&id).map(Self::target_snapshot)
+    }
+    fn building_at(&self, x: i32, y: i32) -> Option<BulletBuilding> {
+        let building = self.world.build(x, y)?;
+        let block = self.world.block(building.block);
+        Some(BulletBuilding {
+            target: Self::target_snapshot(building),
+            tile_position: building.tile,
+            under_bullets: block.under_bullets,
+            dead: building.dead,
+            absorb_lasers: block.absorb_lasers,
+        })
+    }
+    fn tile_at(&self, x: i32, y: i32) -> Option<BulletTile> {
+        let tile = self.world.tile(x, y)?;
+        Some(BulletTile {
+            has_surface: self.world.floors[&tile.floor].has_surface(),
+            block_is_air: tile.block == 0,
+            static_wall: self.world.block(tile.block).is_static()
+                && self.world.block(tile.block).solid,
+        })
+    }
+    fn aim_building(&self, tile: TilePosition) -> Option<EntityId> {
+        self.world.tile_at(tile).and_then(|tile| tile.build)
+    }
+    fn building_collides(&mut self, _bullet: &Bullet, _building: EntityId) -> bool {
+        true
+    } // BuildingComp.collide
+    fn type_test_collision(&mut self, bullet: &Bullet, building: EntityId) -> bool {
+        let target = &self.world.buildings[&building];
+        self.combat.bullet_types[bullet.type_id as usize].test_collision(
+            bullet.team,
+            target.team,
+            target.healthf(),
+        )
+    }
+    fn building_collision(&mut self, bullet: &mut Bullet, building: EntityId) -> bool {
+        self.hit_buildings
+            .insert(building, self.world.buildings[&building].clone());
+        let definition = self.combat.bullet_types[bullet.type_id as usize].clone();
+        let mut defense = std::mem::take(&mut self.world.defense);
+        let wall_result = defense.collide_wall(self.world, bullet, &definition, building);
+        self.world.defense = defense;
+        if let Some(remove) = wall_result {
+            return remove;
+        }
+        let mut amount = definition.building_damage(bullet);
+        if !definition.pierce_armor {
+            amount = damage::apply_armor(
+                amount,
+                self.world
+                    .block(self.world.buildings[&building].block)
+                    .armor
+                    * definition.armor_multiplier
+                    * definition.block_armor_multiplier,
+            );
+        }
+        if self.world.damage_building(building, amount) {
+            self.combat
+                .events
+                .push(CombatEvent::BuildingBulletDestroyed {
+                    building,
+                    bullet: bullet.id,
+                });
+        }
+        true
+    }
+    fn init_type(&mut self, bullet: &mut Bullet, definition: &BulletType) {
+        if definition.kill_shooter {
+            if let Some(owner) = bullet.owner {
+                if self.world.buildings.contains_key(&owner) {
+                    self.world.remove_building(owner);
+                }
+            }
+        }
+        if definition.instant_disappear {
+            bullet.time = definition.lifetime + 1.0;
+        }
+        for id in &definition.spawn_bullets {
+            let angle =
+                bullet.rotation() + self.world.rng.range(definition.spawn_bullet_random_spread);
+            self.combat.create(
+                self.world,
+                BulletSpawn::child(bullet, *id, bullet.x, bullet.y, angle),
+            );
+        }
+    }
+    fn update_type(&mut self, bullet: &mut Bullet, definition: &BulletType, delta: f32) {
+        definition.update_trail(bullet, delta, self.world.time, self.combat.headless);
+        if definition.homing_power > 0.0001 && bullet.time >= definition.homing_delay {
+            let aim = Vec2::new(
+                if bullet.aim_x < 0.0 {
+                    bullet.x
+                } else {
+                    bullet.aim_x
+                },
+                if bullet.aim_y < 0.0 {
+                    bullet.y
+                } else {
+                    bullet.aim_y
+                },
+            );
+            let target = self.homing_target(bullet, definition, aim);
+            if let Some(target) = target {
+                let angle = Angles::angle_between(bullet.x, bullet.y, target.x, target.y);
+                bullet.vel.set_angle(Angles::move_toward(
+                    bullet.rotation(),
+                    angle,
+                    definition.homing_power * delta * 50.0,
+                ));
+            }
+        }
+        definition.update_weaving(bullet, delta);
+        let can_spawn = definition.trail_min_velocity <= 0.0
+            || bullet.vel.len2() >= definition.trail_min_velocity * definition.trail_min_velocity;
+        let chance = definition.trail_chance > 0.0
+            && can_spawn
+            && Mathf::chance_delta(&mut self.world.rng, definition.trail_chance as f64, delta);
+        if chance {
+            self.trail_effect(bullet, definition);
+        }
+        if definition.trail_interval > 0.0
+            && can_spawn
+            && (self.world.time - bullet.timers[0] >= definition.trail_interval
+                || self.world.time < bullet.timers[0])
+        {
+            bullet.timers[0] = self.world.time;
+            self.trail_effect(bullet, definition);
+        }
+        if let Some(id) = definition.interval_bullet {
+            if bullet.time >= definition.interval_delay
+                && (self.world.time - bullet.timers[2] >= definition.bullet_interval
+                    || self.world.time < bullet.timers[2])
+            {
+                bullet.timers[2] = self.world.time;
+                for i in 0..definition.interval_bullets {
+                    let angle = bullet.rotation()
+                        + self.world.rng.range(definition.interval_random_spread)
+                        + definition.interval_angle
+                        + (i as f32 - (definition.interval_bullets as f32 - 1.0) / 2.0)
+                            * definition.interval_spread;
+                    self.combat.create(
+                        self.world,
+                        BulletSpawn::child(bullet, id, bullet.x, bullet.y, angle),
+                    );
+                }
+            }
+        }
+        let subtype = self.combat.bullet_types[bullet.type_id as usize].clone();
+        subtype.update_subclass(bullet, self.world.time, &mut self.combat.events);
+    }
+    fn hit(&mut self, bullet: &mut Bullet, definition: &BulletType, x: f32, y: f32) {
+        self.hit_effects(bullet, definition, x, y, true);
+    }
+    fn hit_entity(
+        &mut self,
+        bullet: &mut Bullet,
+        definition: &BulletType,
+        target: EntityId,
+        mut health: f32,
+    ) {
+        let (units, rules) = self.units.as_mut().unwrap();
+        let target_unit = &units.units[&target];
+        let was_dead = target_unit.dead;
+        let mut amount = bullet.damage;
+        let shield = target_unit.shield_comp.shield.max(0.0);
+        if definition.max_damage_fraction > 0.0 {
+            let cap = target_unit.max_health * definition.max_damage_fraction + shield;
+            amount = amount.min(cap);
+            health = health.min(cap);
+        } else {
+            health += shield;
+        }
+        let lifesteal = target_unit.health.min(amount).max(0.0) * definition.lifesteal;
+        if definition.lifesteal > 0.0 {
+            if let Some(owner) = bullet.owner {
+                if let Some(owner) = units.units.get_mut(&owner) {
+                    owner.heal(lifesteal);
+                } else if let Some(owner) = self.world.buildings.get_mut(&owner) {
+                    owner.heal(lifesteal);
+                }
+            }
+        }
+        if definition.pierce_armor {
+            let _ = units.damage_unit_pierce(target, amount, true, rules);
+        } else if definition.armor_multiplier != 1.0 {
+            let _ = units.damage_unit_armor_mult(
+                target,
+                amount,
+                definition.armor_multiplier,
+                true,
+                rules,
+            );
+        } else {
+            let _ = units.damage_unit(target, amount, rules);
+        }
+        let target_type = units.units[&target].type_id;
+        let knockback_multiplier = units.unit_type(target_type).knockback_multiplier;
+        if knockback_multiplier > 0.0 {
+            let unit = units.units.get_mut(&target).unwrap();
+            let mut impulse = Vec2::new(unit.x - bullet.x, unit.y - bullet.y);
+            impulse
+                .nor()
+                .scl(definition.knockback * 80.0 * knockback_multiplier);
+            if definition.impact {
+                impulse.set_angle(
+                    bullet.rotation()
+                        + if definition.knockback < 0.0 {
+                            180.0
+                        } else {
+                            0.0
+                        },
+                );
+            }
+            unit.impulse(impulse);
+        }
+        if Mathf::chance(&mut self.world.rng, definition.status_chance as f64) {
+            units.apply_status(
+                target,
+                definition.status,
+                definition.status_duration,
+                rules.wave_team,
+                &mut self.world.rng,
+            );
+        }
+        if !was_dead && units.units[&target].dead {
+            self.combat.events.push(CombatEvent::UnitBulletDestroyed {
+                unit: target,
+                bullet: bullet.id,
+            });
+        }
+        self.combat.events.push(CombatEvent::EntityHit {
+            entity: target,
+            bullet: bullet.id,
+            damage: bullet.damage,
+            pierce_armor: definition.pierce_armor,
+            armor_multiplier: definition.armor_multiplier,
+        });
+        if definition.handle_pierce(bullet, health) {
+            bullet.remove(definition, self);
+        }
+    }
+    fn hit_tile(
+        &mut self,
+        bullet: &mut Bullet,
+        definition: &BulletType,
+        building: EntityId,
+        x: f32,
+        y: f32,
+        initial_health: f32,
+        direct: bool,
+    ) {
+        let target = self
+            .hit_buildings
+            .remove(&building)
+            .or_else(|| self.world.buildings.get(&building).cloned())
+            .unwrap();
+        if definition.heals() && target.team == bullet.team {
+            if let Some(live) = self.world.buildings.get_mut(&building) {
+                live.heal(
+                    definition.heal_percent / 100.0 * live.max_health + definition.heal_amount,
+                );
+            }
+            self.hit(bullet, definition, bullet.x, bullet.y);
+        } else if target.team != bullet.team && direct {
+            self.hit(bullet, definition, bullet.x, bullet.y);
+        }
+        if definition.handle_pierce(bullet, initial_health) {
+            bullet.remove(definition, self);
+        }
+        let _ = (x, y); // the base BulletType uses the bullet coordinate for hit effects.
+    }
+    fn despawned(&mut self, bullet: &mut Bullet, definition: &BulletType) {
+        if definition.despawn_hit {
+            self.hit_effects(bullet, definition, bullet.x, bullet.y, false);
+        }
+        self.combat.events.push(CombatEvent::Effect {
+            name: definition.despawn_effect.clone(),
+            x: bullet.x,
+            y: bullet.y,
+            rotation: bullet.rotation(),
+            color: definition.hit_color,
+        });
+        self.combat.events.push(CombatEvent::Sound {
+            name: definition.despawn_sound.clone(),
+            x: bullet.x,
+            y: bullet.y,
+            pitch: 1.0 + self.world.rng.range(definition.hit_sound_pitch_range),
+            volume: 1.0,
+        });
+        self.combat.events.push(CombatEvent::Shake {
+            x: bullet.x,
+            y: bullet.y,
+            intensity: definition.despawn_shake,
+            duration: definition.despawn_shake,
+        });
+    }
+    fn removed(&mut self, bullet: &mut Bullet, definition: &BulletType) {
+        self.combat.events.push(CombatEvent::Removed {
+            id: bullet.id,
+            bullet_type: bullet.type_id,
+            x: bullet.x,
+            y: bullet.y,
+            absorbed: bullet.absorbed,
+        });
+        if definition.trail_length > 0 {
+            if let Some(trail) = &bullet.trail {
+                if trail.size() > 0 {
+                    self.combat.events.push(CombatEvent::TrailFade {
+                        x: bullet.x,
+                        y: bullet.y,
+                        width: definition.trail_width,
+                        color: definition.trail_color,
+                        trail: trail.copy(),
+                    });
+                }
+            }
+        }
+        if bullet.frags == 0 && definition.frag_on_despawn && definition.frag_bullet.is_some() {
+            self.frags(bullet, definition, bullet.x, bullet.y);
+        }
+    }
+}
+
+struct WorldDamage<'a>(&'a mut World);
+impl damage::TileDamageWorld for WorldDamage<'_> {
+    fn width(&self) -> i32 {
+        self.0.width()
+    }
+    fn height(&self) -> i32 {
+        self.0.height()
+    }
+    fn building_at(&self, x: i32, y: i32) -> Option<damage::ExplosionBuilding> {
+        let b = self.0.build(x, y)?;
+        Some(damage::ExplosionBuilding {
+            id: b.id,
+            team: b.team,
+            health: b.health,
+            size: self.0.block(b.block).size,
+        })
+    }
+    fn damage_building(
+        &mut self,
+        id: EntityId,
+        _source: Option<EntityId>,
+        _team: Option<TeamId>,
+        amount: f32,
+    ) {
+        self.0.damage_building(id, amount);
+    }
+}

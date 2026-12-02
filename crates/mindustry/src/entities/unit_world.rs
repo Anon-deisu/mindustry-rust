@@ -1,0 +1,716 @@
+// Source: core/src/mindustry/entities/comp/UnitComp.java
+// Source: core/src/mindustry/entities/comp/EntityComp.java
+// Source: core/src/mindustry/type/UnitType.java
+//! Canonical entity ownership and dispatch of the upstream unit components.
+use crate::{
+    ContentId, EntityId, TeamId,
+    arc::{
+        graphics::Color,
+        math::{Angles, Mathf, Rand, Vec2},
+    },
+    core::World,
+    entities::{
+        CombatWorld,
+        comp::{
+            ShieldDamage,
+            unit_comp::{Unit, UnitEvent},
+        },
+        units::{
+            unit_controller::assign_kind,
+            weapon_mount::{WeaponEvent, WeaponTarget, WeaponTargetId},
+        },
+    },
+    game::Rules,
+    type_::{StatusEffect, UnitEntityKind, UnitType},
+};
+use std::collections::BTreeMap;
+
+pub struct UnitWorld {
+    pub units: BTreeMap<EntityId, Unit>,
+    pub unit_types: BTreeMap<ContentId, UnitType>,
+    pub status_effects: Vec<StatusEffect>,
+    pub boss_status: ContentId,
+    pub rules: Rules,
+    pub headless: bool,
+    pub events: Vec<UnitEvent>,
+    pub weapon_events: Vec<WeaponEvent>,
+    pub ai: crate::ai::types::AiRuntime,
+    pub random: Rand,
+    pub last_delta: f32,
+}
+impl Default for UnitWorld {
+    fn default() -> Self {
+        Self {
+            units: BTreeMap::new(),
+            unit_types: BTreeMap::new(),
+            status_effects: Vec::new(),
+            boss_status: crate::content::StatusEffects::BOSS,
+            rules: Rules::default(),
+            headless: false,
+            events: Vec::new(),
+            weapon_events: Vec::new(),
+            ai: crate::ai::types::AiRuntime::default(),
+            random: Rand::new(0),
+            last_delta: 1.0,
+        }
+    }
+}
+impl UnitWorld {
+    pub fn unit_type(&self, id: ContentId) -> &UnitType {
+        &self.unit_types[&id]
+    }
+    pub fn create_detached(&mut self, type_id: ContentId, team: TeamId) -> Unit {
+        let def = self.unit_type(type_id);
+        let mut unit = Unit::new(super::entity_group::next_id(), def, team);
+        unit.controller = assign_kind(def, team, &self.rules);
+        unit.rule_health_multiplier = self.rules.unit_health(team);
+        unit.resupply_time = self.random.random_max(10.0);
+        unit
+    }
+    pub fn create_detached_with_rng(
+        &self,
+        type_id: ContentId,
+        team: TeamId,
+        random: &mut Rand,
+    ) -> Unit {
+        let def = self.unit_type(type_id);
+        let mut unit = Unit::new(super::entity_group::next_id(), def, team);
+        unit.controller = assign_kind(def, team, &self.rules);
+        unit.rule_health_multiplier = self.rules.unit_health(team);
+        unit.resupply_time = random.random_max(10.0);
+        unit
+    }
+    pub fn create(&mut self, type_id: ContentId, team: TeamId) -> EntityId {
+        self.spawn(type_id, team, 0.0, 0.0, 0.0)
+    }
+    pub fn add(&mut self, mut unit: Unit) -> EntityId {
+        let id = unit.id;
+        super::entity_group::check_next_id(id);
+        unit.added = true;
+        unit.hitbox.last_x = unit.x;
+        unit.hitbox.last_y = unit.y;
+        if let Some(legs) = &mut unit.legs {
+            let def = &self.unit_types[&unit.type_id];
+            legs.reset(
+                unit.x,
+                unit.y,
+                unit.rotation,
+                def,
+                def.leg_length,
+                &mut self.random,
+            );
+        }
+        self.units.insert(id, unit);
+        self.events.push(UnitEvent::Created(id));
+        id
+    }
+    pub fn spawn(
+        &mut self,
+        type_id: ContentId,
+        team: TeamId,
+        x: f32,
+        y: f32,
+        rotation: f32,
+    ) -> EntityId {
+        self.spawn_with(type_id, team, x, y, rotation, |_, _| {})
+    }
+    pub fn spawn_with(
+        &mut self,
+        type_id: ContentId,
+        team: TeamId,
+        x: f32,
+        y: f32,
+        rotation: f32,
+        mut cons: impl FnMut(&mut Self, EntityId),
+    ) -> EntityId {
+        let def = self.unit_type(type_id);
+        let segmented = def.segment_units > 1 && def.constructor == UnitEntityKind::Segment;
+        let (segments, spacing, segment_type, end_type) = (
+            def.segment_units,
+            def.segment_spacing,
+            def.segment_unit,
+            def.segment_end_unit,
+        );
+        let offset = if segmented {
+            Vec2::new(
+                Angles::trnsx(rotation, spacing * segments as f32 / 2.0),
+                Angles::trnsy(rotation, spacing * segments as f32 / 2.0),
+            )
+        } else {
+            Vec2::ZERO
+        };
+        let mut unit = self.create_detached(type_id, team);
+        unit.x = x + offset.x;
+        unit.y = y + offset.y;
+        unit.rotation = rotation;
+        let id = self.add(unit);
+        cons(self, id);
+        if segmented {
+            let mut last = id;
+            for index in 0..segments {
+                let next_type = if index == segments - 1 {
+                    end_type.unwrap_or(segment_type.unwrap_or(type_id))
+                } else {
+                    segment_type.unwrap_or(type_id)
+                };
+                let mut next = self.create_detached(next_type, team);
+                next.x = x - Angles::trnsx(rotation, spacing * (index + 1) as f32) + offset.x;
+                next.y = y - Angles::trnsy(rotation, spacing * (index + 1) as f32) + offset.y;
+                next.rotation = rotation;
+                next.parent_segment = Some(last);
+                next.head_segment = Some(id);
+                next.segment_index = index + 1;
+                let next_id = self.add(next);
+                self.units.get_mut(&last).unwrap().child_segment = Some(next_id);
+                cons(self, next_id);
+                last = next_id;
+            }
+        }
+        id
+    }
+    pub fn add_with_rng(&mut self, mut unit: Unit, random: &mut Rand) -> EntityId {
+        let id = unit.id;
+        super::entity_group::check_next_id(id);
+        unit.added = true;
+        unit.hitbox.last_x = unit.x;
+        unit.hitbox.last_y = unit.y;
+        if let Some(legs) = &mut unit.legs {
+            let def = &self.unit_types[&unit.type_id];
+            legs.reset(unit.x, unit.y, unit.rotation, def, def.leg_length, random);
+        }
+        self.units.insert(id, unit);
+        self.events.push(UnitEvent::Created(id));
+        id
+    }
+    pub fn spawn_with_rng(
+        &mut self,
+        type_id: ContentId,
+        team: TeamId,
+        x: f32,
+        y: f32,
+        rotation: f32,
+        random: &mut Rand,
+        mut cons: impl FnMut(&mut Self, EntityId, &mut Rand),
+    ) -> EntityId {
+        let def = self.unit_type(type_id);
+        let segmented = def.segment_units > 1 && def.constructor == UnitEntityKind::Segment;
+        let (segments, spacing, segment_type, end_type) = (
+            def.segment_units,
+            def.segment_spacing,
+            def.segment_unit,
+            def.segment_end_unit,
+        );
+        let offset = if segmented {
+            Vec2::new(
+                Angles::trnsx(rotation, spacing * segments as f32 / 2.0),
+                Angles::trnsy(rotation, spacing * segments as f32 / 2.0),
+            )
+        } else {
+            Vec2::ZERO
+        };
+        let mut unit = self.create_detached_with_rng(type_id, team, random);
+        unit.x = x + offset.x;
+        unit.y = y + offset.y;
+        unit.rotation = rotation;
+        let id = self.add_with_rng(unit, random);
+        cons(self, id, random);
+        if segmented {
+            let mut last = id;
+            for index in 0..segments {
+                let next_type = if index == segments - 1 {
+                    end_type.unwrap_or(segment_type.unwrap_or(type_id))
+                } else {
+                    segment_type.unwrap_or(type_id)
+                };
+                let mut next = self.create_detached_with_rng(next_type, team, random);
+                next.x = x - Angles::trnsx(rotation, spacing * (index + 1) as f32) + offset.x;
+                next.y = y - Angles::trnsy(rotation, spacing * (index + 1) as f32) + offset.y;
+                next.rotation = rotation;
+                next.parent_segment = Some(last);
+                next.head_segment = Some(id);
+                next.segment_index = index + 1;
+                let next_id = self.add_with_rng(next, random);
+                self.units.get_mut(&last).unwrap().child_segment = Some(next_id);
+                cons(self, next_id, random);
+                last = next_id;
+            }
+        }
+        id
+    }
+    pub fn count(&self, team: TeamId) -> usize {
+        self.units
+            .values()
+            .filter(|u| u.team == team && u.added)
+            .count()
+    }
+    pub fn count_type(&self, team: TeamId, type_id: ContentId) -> usize {
+        self.units
+            .values()
+            .filter(|u| u.team == team && u.type_id == type_id && u.added)
+            .count()
+    }
+    pub fn enemy_count(&self, team: TeamId) -> usize {
+        self.units
+            .values()
+            .filter(|u| u.team == team && u.added && self.unit_type(u.type_id).is_enemy)
+            .count()
+    }
+    pub fn is_boss(&self, id: EntityId) -> bool {
+        self.units[&id].is_boss(self.boss_status)
+    }
+    pub fn unloaded(&mut self, id: EntityId, random: &mut Rand) {
+        let unit = self.units.get_mut(&id).unwrap();
+        unit.unloaded(&self.unit_types[&unit.type_id], random);
+    }
+    pub fn apply_status(
+        &mut self,
+        id: EntityId,
+        effect: ContentId,
+        duration: f32,
+        wave_team: TeamId,
+        random: &mut Rand,
+    ) {
+        let unit = self.units.get_mut(&id).unwrap();
+        unit.apply_status(
+            effect,
+            duration,
+            &self.unit_types[&unit.type_id],
+            &self.status_effects,
+            wave_team,
+            random,
+        );
+    }
+    pub fn damage_unit(&mut self, id: EntityId, amount: f32, rules: &Rules) -> ShieldDamage {
+        let unit = self.units.get_mut(&id).unwrap();
+        unit.damage(amount, &self.unit_types[&unit.type_id], rules)
+    }
+    pub fn damage_unit_pierce(
+        &mut self,
+        id: EntityId,
+        amount: f32,
+        with_effect: bool,
+        rules: &Rules,
+    ) -> ShieldDamage {
+        let unit = self.units.get_mut(&id).unwrap();
+        unit.damage_pierce(amount, with_effect, &self.unit_types[&unit.type_id], rules)
+    }
+    pub fn damage_unit_armor_mult(
+        &mut self,
+        id: EntityId,
+        amount: f32,
+        mult: f32,
+        with_effect: bool,
+        rules: &Rules,
+    ) -> ShieldDamage {
+        let unit = self.units.get_mut(&id).unwrap();
+        unit.damage_armor_mult(
+            amount,
+            mult,
+            with_effect,
+            &self.unit_types[&unit.type_id],
+            rules,
+        )
+    }
+    pub fn remove(&mut self, id: EntityId) -> Option<Unit> {
+        let mut unit = self.units.remove(&id)?;
+        unit.added = false;
+        if let Some(parent) = unit.parent_segment {
+            if let Some(other) = self.units.get_mut(&parent) {
+                other.child_segment = None;
+            }
+        }
+        if let Some(child) = unit.child_segment {
+            if let Some(other) = self.units.get_mut(&child) {
+                other.parent_segment = None;
+            }
+        }
+        self.events.append(&mut unit.events);
+        self.events.push(UnitEvent::Removed(id));
+        Some(unit)
+    }
+    pub fn weapon_targets(&self, world: &World) -> Vec<WeaponTarget> {
+        let mut targets = Vec::with_capacity(self.units.len() + world.buildings.len());
+        for unit in self.units.values() {
+            targets.push(WeaponTarget {
+                id: WeaponTargetId::Unit(unit.id),
+                team: unit.team,
+                position: Vec2::new(unit.x, unit.y),
+                delta: Vec2::new(unit.delta_x, unit.delta_y),
+                hit_size: unit.hit_size,
+                flying: unit.is_flying(),
+                under_bullets: false,
+                priority: self.unit_type(unit.type_id).target_priority,
+                valid: unit.is_valid() && unit.targetable(self.unit_type(unit.type_id), unit.team),
+            });
+        }
+        for build in world.buildings.values() {
+            let block = world.block(build.block);
+            targets.push(WeaponTarget {
+                id: WeaponTargetId::Building(build.id),
+                team: build.team,
+                position: Vec2::new(build.x, build.y),
+                delta: Vec2::ZERO,
+                hit_size: block.size as f32 * 8.0,
+                flying: false,
+                under_bullets: block.under_bullets,
+                priority: block.priority,
+                valid: !build.dead && block.targetable,
+            });
+        }
+        targets
+    }
+    pub fn update(
+        &mut self,
+        world: &mut World,
+        combat: &mut CombatWorld,
+        rules: &Rules,
+        delta: f32,
+    ) {
+        self.rules = rules.clone();
+        self.last_delta = delta;
+        let targets = self.weapon_targets(world);
+        let ids: Vec<_> = self.units.keys().copied().collect();
+        for id in ids {
+            let mut unit = self.units.remove(&id).unwrap();
+            if rules.editor && !unit.is_player() && !unit.spawned_by_core {
+                self.units.insert(id, unit);
+                continue;
+            }
+            let def = &self.unit_types[&unit.type_id];
+            unit.rule_health_multiplier = rules.unit_health(unit.team);
+            unit.hitbox.update_last_position(unit.x, unit.y);
+            unit.delta_x = unit.hitbox.delta_x;
+            unit.delta_y = unit.hitbox.delta_y;
+            unit.update_velocity(def, world, delta);
+            unit.health_comp.update(delta);
+            unit.shield_comp.update(delta);
+            let floor = world
+                .tile_world(unit.x, unit.y)
+                .and_then(|tile| world.floors.get(&tile.floor));
+            if unit.is_grounded() && !def.hovering {
+                if let Some(floor) = floor {
+                    if let Some(effect) = floor.status {
+                        unit.apply_status(
+                            effect,
+                            floor.status_duration,
+                            def,
+                            &self.status_effects,
+                            rules.wave_team,
+                            &mut world.rng,
+                        );
+                    }
+                }
+            }
+            unit.update_statuses(
+                def,
+                &self.status_effects,
+                delta,
+                self.headless,
+                &mut world.rng,
+            );
+            if def.bounded {
+                update_bounds(&mut unit, def, world, rules, delta);
+            }
+            if unit.x.is_nan() || unit.y.is_nan() {
+                unit.added = false;
+                self.events.push(UnitEvent::Removed(unit.id));
+                self.events.append(&mut unit.events);
+                continue;
+            }
+            if unit.health.is_nan() {
+                unit.health = 0.0;
+                unit.kill(def);
+            }
+            if !def.supports_env(rules.env) && !unit.dead {
+                unit.kill(def);
+            }
+            let floor = world
+                .tile_world(unit.x, unit.y)
+                .and_then(|tile| world.floors.get(&tile.floor));
+            unit.drag = def.drag
+                * if unit.is_grounded() {
+                    floor.map_or(1.0, |f| f.drag_multiplier)
+                } else {
+                    1.0
+                }
+                * unit.drag_multiplier
+                * rules.drag_multiplier;
+            if let Some(floor) = floor {
+                if floor.is_liquid && floor.drown_time > 0.0 && unit.is_grounded() && def.can_drown
+                {
+                    unit.last_drown_floor = Some(floor.block.id);
+                    unit.drown_time += delta
+                        / (unit.hit_size / 8.0 * def.drown_time_multiplier * floor.drown_time);
+                    if unit.drown_time >= 0.999 {
+                        unit.kill(def);
+                        unit.events.push(UnitEvent::Drowned(unit.id));
+                    }
+                } else {
+                    unit.drown_time -= delta / 50.0;
+                }
+                if unit.is_grounded() && !def.hovering && floor.damage_taken > 0.0 {
+                    let _ = unit.damage(floor.damage_taken * delta, def, rules);
+                }
+            } else {
+                unit.drown_time -= delta / 50.0;
+            }
+            unit.drown_time = unit.drown_time.clamp(0.0, 1.0);
+            if unit.was_healed && unit.heal_time <= -1.0 {
+                unit.heal_time = 1.0;
+            }
+            unit.heal_time -= delta / 20.0;
+            unit.was_healed = false;
+            if unit.dead || unit.health <= 0.0 {
+                unit.drag = 0.01;
+                unit.elevation -= def.fall_speed * delta;
+                if unit.is_grounded()
+                    || unit.health <= -unit.max_health * def.wreck_health_multiplier
+                {
+                    unit.pending_destroy = true;
+                }
+            }
+            if world.tile_world(unit.x, unit.y).is_some()
+                && !unit.can_pass(unit.tile_x(), unit.tile_y(), def, world)
+            {
+                if def.can_boost {
+                    unit.elevation = 1.0;
+                } else {
+                    unit.kill(def);
+                }
+            }
+            unit.stack.amount = unit.stack.amount.clamp(0, def.item_capacity);
+            unit.item_time = Mathf::lerp_delta(
+                unit.item_time,
+                if unit.has_item() { 1.0 } else { 0.0 },
+                0.05,
+                delta,
+            );
+            for index in 0..def.weapons.len() {
+                def.weapons[index].update(
+                    &mut unit,
+                    index,
+                    def,
+                    world,
+                    combat,
+                    &targets,
+                    rules,
+                    &self.status_effects,
+                    delta,
+                );
+            }
+            for mount in &mut unit.mounts {
+                self.weapon_events.append(&mut mount.events);
+            }
+            if def.constructor == UnitEntityKind::TimedKill {
+                unit.time = (unit.time + delta).min(unit.lifetime);
+                if unit.time >= unit.lifetime {
+                    unit.kill(def);
+                }
+            }
+            for payload in &mut unit.payloads {
+                payload.set(unit.x, unit.y, unit.rotation);
+            }
+            unit.payloads.retain(|payload| !payload.is_dead());
+            self.events.append(&mut unit.events);
+            self.units.insert(id, unit);
+        }
+        self.flush_deaths(world, combat, rules);
+    }
+    /// Complete deaths after damage/status/weapon dispatch, including flying wreck landing.
+    pub fn flush_deaths(&mut self, world: &mut World, combat: &mut CombatWorld, rules: &Rules) {
+        let ids: Vec<_> = self
+            .units
+            .iter()
+            .filter_map(|(&id, u)| u.pending_destroy.then_some(id))
+            .collect();
+        let targets = self.weapon_targets(world);
+        for id in ids {
+            let mut unit = self.units.remove(&id).unwrap();
+            let def = &self.unit_types[&unit.type_id];
+            if !unit.added || !def.killable {
+                self.units.insert(id, unit);
+                continue;
+            }
+            for index in 0..def.weapons.len() {
+                let weapon = &def.weapons[index];
+                if weapon.shoot_on_death
+                    && !(combat.bullet_types[weapon.bullet as usize].kill_shooter
+                        && unit.mounts[index].total_shots > 0)
+                {
+                    if let Some(effect) = &weapon.shoot_on_death_effect {
+                        if !unit.has_target {
+                            unit.mounts[index].allow_shoot_effects = false;
+                            unit.events.push(UnitEvent::Effect {
+                                unit: id,
+                                name: effect.clone(),
+                                x: unit.x,
+                                y: unit.y,
+                                rotation: unit.rotation,
+                                color: Color::WHITE,
+                                parentize: false,
+                            });
+                        }
+                    }
+                    unit.mounts[index].reload = 0.0;
+                    unit.mounts[index].shoot = true;
+                    weapon.update(
+                        &mut unit,
+                        index,
+                        def,
+                        world,
+                        combat,
+                        &targets,
+                        rules,
+                        &self.status_effects,
+                        self.last_delta,
+                    );
+                }
+            }
+            if def.flying
+                && !unit.spawned_by_core
+                && def.create_wreck
+                && rules.unit_crash_damage(unit.team) > 0.0
+            {
+                let radius = unit.hit_size.powf(0.94) * 1.25;
+                let damage = unit.hit_size.powf(0.75)
+                    * def.crash_damage_multiplier
+                    * 2.5
+                    * rules.unit_crash_damage(unit.team);
+                let mut defense = std::mem::take(&mut world.defense);
+                let absorbed = defense.absorb_explosion(world, unit.team, unit.x, unit.y, damage);
+                world.defense = defense;
+                if !absorbed {
+                    let enemies: Vec<_> = self
+                        .units
+                        .values()
+                        .filter(|other| {
+                            other.team != unit.team
+                                && other.check_target(false, true)
+                                && other.hittable(self.unit_type(other.type_id))
+                                && other.within(unit.x, unit.y, radius)
+                        })
+                        .map(|other| (other.id, Mathf::dst(other.x, other.y, unit.x, unit.y)))
+                        .collect();
+                    for (enemy, distance) in enemies {
+                        let _ = self.damage_unit(
+                            enemy,
+                            super::damage::calculate_damage(distance, radius, damage),
+                            rules,
+                        );
+                    }
+                    super::damage::tile_damage(
+                        &mut UnitDamageWorld(world),
+                        Some(unit.team),
+                        unit.tile_x(),
+                        unit.tile_y(),
+                        radius / 8.0,
+                        damage,
+                        Some(unit.id),
+                    );
+                }
+            }
+            let def = &self.unit_types[&unit.type_id];
+            self.events.push(UnitEvent::Effect {
+                unit: id,
+                name: def.death_explosion_effect.clone(),
+                x: unit.x,
+                y: unit.y,
+                rotation: unit.bounds() / 16.0,
+                color: Color::WHITE,
+                parentize: false,
+            });
+            self.events.push(UnitEvent::Sound {
+                unit: id,
+                name: def.death_sound.clone(),
+                x: unit.x,
+                y: unit.y,
+                volume: def.death_sound_volume,
+            });
+            self.events.push(UnitEvent::Destroyed(id));
+            unit.added = false;
+            for mount in &mut unit.mounts {
+                self.weapon_events.append(&mut mount.events);
+                if def.weapons[mount.weapon_index].continuous {
+                    if let Some(bullet_id) = mount.bullet.take() {
+                        if let Some(bullet) = combat.bullets.get_mut(&bullet_id) {
+                            if bullet.owner == Some(id) {
+                                bullet.time = bullet.lifetime - 10.0;
+                            }
+                        }
+                    }
+                }
+            }
+            self.events.append(&mut unit.events);
+            self.events.push(UnitEvent::Removed(id));
+        }
+    }
+}
+fn update_bounds(unit: &mut Unit, def: &UnitType, world: &World, rules: &Rules, delta: f32) {
+    let (mut left, mut bottom, mut right, mut top) =
+        (0.0, 0.0, world.unit_width(), world.unit_height());
+    if rules.limit_map_area
+        && !crate::game::Team::get(unit.team as i32).is_ai(rules, rules.sector.is_some())
+    {
+        left = rules.limit_x as f32 * 8.0;
+        bottom = rules.limit_y as f32 * 8.0;
+        right = left + rules.limit_width as f32 * 8.0;
+        top = bottom + rules.limit_height as f32 * 8.0;
+    }
+    let (mut dx, mut dy) = (0.0, 0.0);
+    if unit.x < left {
+        dx += -(unit.x - left) / 8.0;
+    }
+    if unit.y < bottom {
+        dy += -(unit.y - bottom) / 8.0;
+    }
+    if unit.x > right - 8.0 {
+        dx -= (unit.x - (right - 8.0)) / 8.0;
+    }
+    if unit.y > top - 8.0 {
+        dy -= (unit.y - (top - 8.0)) / 8.0;
+    }
+    let max = 10.0 / delta.max(1.0);
+    unit.vel.x += (dx * delta).clamp(-max, max);
+    unit.vel.y += (dy * delta).clamp(-max, max);
+    unit.x = unit.x.clamp(left - 8.0, right);
+    unit.y = unit.y.clamp(bottom - 8.0, top);
+    if unit.is_grounded() {
+        unit.x = unit.x.clamp(left, right - 8.0);
+        unit.y = unit.y.clamp(bottom, top - 8.0);
+    }
+    if unit.x < left - 250.0
+        || unit.y < bottom - 250.0
+        || unit.x >= right + 250.0
+        || unit.y >= top + 250.0
+    {
+        unit.kill(def);
+    }
+}
+struct UnitDamageWorld<'a>(&'a mut World);
+impl super::damage::TileDamageWorld for UnitDamageWorld<'_> {
+    fn width(&self) -> i32 {
+        self.0.width()
+    }
+    fn height(&self) -> i32 {
+        self.0.height()
+    }
+    fn building_at(&self, x: i32, y: i32) -> Option<super::damage::ExplosionBuilding> {
+        self.0
+            .build(x, y)
+            .map(|b| super::damage::ExplosionBuilding {
+                id: b.id,
+                team: b.team,
+                size: self.0.block(b.block).size,
+                health: b.health,
+            })
+    }
+    fn damage_building(
+        &mut self,
+        id: EntityId,
+        _source: Option<EntityId>,
+        _team: Option<TeamId>,
+        damage: f32,
+    ) {
+        self.0.damage_building(id, damage);
+    }
+}

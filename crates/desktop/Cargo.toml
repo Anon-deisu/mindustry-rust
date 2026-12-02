@@ -1,0 +1,25 @@
+[package]
+name = "mindustry-desktop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Native desktop launcher for the Rust Mindustry port"
+
+[[bin]]
+name = "mindustry-desktop"
+path = "src/main.rs"
+
+[dependencies]
+mindustry.workspace = true
+winit.workspace = true
+glutin.workspace = true
+glutin-winit.workspace = true
+glow.workspace = true
+raw-window-handle.workspace = true
+image.workspace = true
+ab_glyph.workspace = true
+flate2.workspace = true
+rodio.workspace = true
+arboard.workspace = true

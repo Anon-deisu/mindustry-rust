@@ -1,0 +1,38 @@
+// Source: core/src/mindustry/world/consumers/ConsumePower.java
+use super::Consume;
+use crate::world::{Block, Building};
+
+#[derive(Clone, Debug)]
+pub struct ConsumePower {
+    pub base: Consume,
+    pub usage: f32,
+    pub capacity: f32,
+    pub buffered: bool,
+}
+impl ConsumePower {
+    pub fn new(usage: f32, capacity: f32, buffered: bool) -> Self {
+        Self {
+            base: Consume::default(),
+            usage,
+            capacity,
+            buffered,
+        }
+    }
+    pub fn apply(&self, block: &mut Block) {
+        block.has_power = true;
+        block.cons_power = Some(self.clone());
+    }
+    pub fn ignore(&self) -> bool {
+        self.buffered
+    }
+    pub fn efficiency(&self, build: &Building) -> f32 {
+        build.power.as_ref().unwrap().status
+    }
+    pub fn requested_power(&self, build: &Building, should_consume: bool) -> f32 {
+        if self.buffered {
+            (1.0 - build.power.as_ref().unwrap().status) * self.capacity
+        } else {
+            self.usage * if should_consume { 1.0 } else { 0.0 }
+        }
+    }
+}

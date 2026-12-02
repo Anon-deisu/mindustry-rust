@@ -1,0 +1,297 @@
+// Source: core/src/mindustry/entities/Puddles.java
+use super::{UnitWorld, comp::puddle_comp::Puddle, entity_group};
+use crate::{
+    ContentId, EntityId, TeamId, TilePosition,
+    arc::{graphics::Color, math::{Mathf, Rand}},
+    content::Liquids,
+    core::World,
+    game::GameState,
+    type_::CellLiquidWorld,
+    world::meta::{Attribute, env},
+};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Copy, Debug)]
+pub struct PuddleContext {
+    pub delta: f32,
+    pub environment_heat: f32,
+    pub env: i32,
+    pub network_client: bool,
+    pub headless: bool,
+    pub fire_enabled: bool,
+    pub wave_team: TeamId,
+}
+impl PuddleContext {
+    pub fn from_state(state: &GameState, delta: f32, network_client: bool, headless: bool) -> Self {
+        Self {
+            delta,
+            environment_heat: state.env_attrs.get(Attribute::HEAT),
+            env: state.rules.env,
+            network_client,
+            headless,
+            fire_enabled: state.rules.fire,
+            wave_team: state.rules.wave_team,
+        }
+    }
+}
+
+/// External effects retain every original creation argument. Fire and special
+/// projectile owners consume these events; depositing fluid never drops them.
+#[derive(Clone, Debug)]
+pub enum PuddleEvent {
+    Effect { name: String, x: f32, y: f32, rotation: f32, color: Color },
+    Fire { tile: TilePosition },
+    Fireball { x: f32, y: f32, rotation: f32 },
+    SpaceLiquid {
+        liquid: ContentId, team: TeamId, x: f32, y: f32, rotation: f32,
+        velocity_scale: f32, lifetime_scale: f32,
+    },
+    NeoplasmReact,
+}
+
+/// The single live puddle store. Tile-to-ID ownership is stored exclusively in
+/// World.tiles, including IDs restored by save/network synchronization.
+#[derive(Debug, Default)]
+pub struct Puddles {
+    pub by_id: BTreeMap<EntityId, Puddle>,
+    pub events: Vec<PuddleEvent>,
+    order: Vec<EntityId>,
+}
+impl Puddles {
+    pub const MAX_LIQUID: f32 = 70.0;
+
+    pub fn get(world: &World, tile: TilePosition) -> Option<&Puddle> {
+        let tile = world.tile_at(tile)?;
+        let id = world.tiles.get_puddle(tile.array(world.width()))?;
+        world.puddles.by_id.get(&id)
+    }
+
+    pub fn get_mut(world: &mut World, tile: TilePosition) -> Option<&mut Puddle> {
+        let tile = world.tile_at(tile)?;
+        let id = world.tiles.get_puddle(tile.array(world.width()))?;
+        world.puddles.by_id.get_mut(&id)
+    }
+
+    pub fn has_liquid(world: &World, tile: TilePosition, liquid: ContentId) -> bool {
+        Self::get(world, tile).is_some_and(|puddle| puddle.liquid == liquid && puddle.amount >= 0.5)
+    }
+
+    pub fn register(world: &mut World, id: EntityId) {
+        let position = world.puddles.by_id[&id].tile;
+        let tile = world.tile_at(position).expect("Registered puddles have an existing world tile");
+        let index = tile.array(world.width());
+        world.tiles.set_puddle(index, Some(id));
+    }
+
+    pub fn add(world: &mut World, mut puddle: Puddle) {
+        entity_group::check_next_id(puddle.id);
+        let id = puddle.id;
+        puddle.added = true;
+        world.puddles.order.push(id);
+        world.puddles.by_id.insert(id, puddle);
+        Self::register(world, id);
+    }
+
+    /// Original Puddles.remove clears the tile slot; entity removal is performed
+    /// separately by PuddleComp.remove and the generated entity group lifecycle.
+    pub fn remove_tile(world: &mut World, position: TilePosition) {
+        if let Some(tile) = world.tile_at(position) {
+            let index = tile.array(world.width());
+            world.tiles.set_puddle(index, None);
+        }
+    }
+
+    pub fn remove(world: &mut World, id: EntityId) {
+        if let Some(puddle) = world.puddles.by_id.remove(&id) {
+            Self::remove_tile(world, puddle.tile);
+            let index = world.puddles.order.iter().position(|&value| value == id).unwrap();
+            world.puddles.order.swap_remove(index);
+        }
+    }
+
+    pub fn remove_at(world: &mut World, tile: TilePosition) {
+        if let Some(id) = Self::get(world, tile).map(|puddle| puddle.id) { Self::remove(world, id); }
+    }
+
+    pub fn remove_amount(world: &mut World, tile: TilePosition, amount: f32) {
+        if let Some(puddle) = Self::get_mut(world, tile) { puddle.amount -= amount; }
+    }
+
+    pub fn clear(&mut self) {
+        self.by_id.clear();
+        self.order.clear();
+        self.events.clear();
+    }
+
+    pub fn deposit(
+        world: &mut World,
+        target: TilePosition,
+        source: TilePosition,
+        liquid_id: ContentId,
+        amount: f32,
+        initial: bool,
+        cap: bool,
+        context: PuddleContext,
+    ) {
+        let Some(tile) = world.tile_at(target).cloned() else { return; };
+        let source_tile = world.tile_at(source).expect("A liquid deposit source is an existing tile");
+        let (source_x, source_y) = (source_tile.worldx(), source_tile.worldy());
+        let (x, y) = ((tile.worldx() + source_x) / 2.0, (tile.worldy() + source_y) / 2.0);
+        let liquid = &world.liquids[liquid_id as usize];
+        if liquid.will_boil(context.environment_heat) {
+            if chance_delta(&mut world.rng, 0.16, context.delta) {
+                world.puddles.events.push(PuddleEvent::Effect {
+                    name: liquid.vapor_effect.clone(), x, y, rotation: 0.0, color: liquid.gas_color,
+                });
+            }
+            return;
+        }
+        if context.env & env::SPACE != 0 {
+            // The source evaluates chanceDelta before comparing the two tiles.
+            if chance_delta(&mut world.rng, 0.11, context.delta) && target != source {
+                let team = world.build_at(source).map_or(0, |building| building.team);
+                let rotation = Mathf::angle(tile.worldx() - source_x, tile.worldy() - source_y)
+                    + world.rng.range(50.0);
+                let velocity_scale = world.rng.random(0.0, 0.2);
+                let lifetime_scale = world.rng.random(0.6, 1.0);
+                world.puddles.events.push(PuddleEvent::SpaceLiquid {
+                    liquid: liquid_id, team, x, y, rotation, velocity_scale, lifetime_scale,
+                });
+            }
+            return;
+        }
+        let floor = &world.floors[&tile.floor];
+        if floor.is_liquid {
+            if let Some(floor_liquid) = floor.liquid_drop {
+                if !liquid.can_stay_on.contains(&floor_liquid) {
+                    Self::react(world, floor_liquid, liquid_id, amount, target, x, y);
+                    let time = world.time;
+                    if initial {
+                        if let Some(puddle) = Self::get_mut(world, target) {
+                            if puddle.last_ripple <= time - 40.0 {
+                                puddle.last_ripple = time;
+                                let color = world.liquids[floor_liquid as usize].color;
+                                Self::effect(world, "ripple", x, y, 1.0, color);
+                            }
+                        }
+                    }
+                    return;
+                }
+            }
+        }
+        if floor.block.solid { return; }
+        let existing = Self::get(world, target).map(|puddle| (puddle.id, puddle.liquid, puddle.x, puddle.y));
+        match existing {
+            None => {
+                if !context.network_client {
+                    let puddle = Puddle::new(entity_group::next_id(), target, liquid_id,
+                        amount.min(Self::MAX_LIQUID), x, y, world.time, &mut world.rng);
+                    Self::add(world, puddle);
+                }
+            }
+            Some((id, current, _, _)) if current == liquid_id => {
+                let puddle = world.puddles.by_id.get_mut(&id).unwrap();
+                puddle.accepting = amount.max(puddle.accepting);
+                if initial && puddle.last_ripple <= world.time - 40.0 && puddle.amount >= Self::MAX_LIQUID / 2.0 {
+                    puddle.last_ripple = world.time;
+                    let color = world.liquids[liquid_id as usize].color;
+                    Self::effect(world, "ripple", x, y, 1.0, color);
+                }
+            }
+            Some((id, current, puddle_x, puddle_y)) => {
+                let mut added = Self::react(world, current, liquid_id, amount, target,
+                    (puddle_x + source_x) / 2.0, (puddle_y + source_y) / 2.0);
+                let puddle = world.puddles.by_id.get_mut(&id).unwrap();
+                if cap {
+                    // Java Mathf.clamp(value, 0, added) permits an inverted upper
+                    // bound when the reaction removes liquid; f32::clamp does not.
+                    added = (Self::MAX_LIQUID - puddle.amount).max(0.0).min(added);
+                }
+                puddle.amount += added;
+            }
+        }
+    }
+
+    fn react(world: &mut World, destination: ContentId, liquid: ContentId,
+             amount: f32, tile: TilePosition, x: f32, y: f32) -> f32 {
+        let dest = &world.liquids[destination as usize];
+        let incoming = &world.liquids[liquid as usize];
+        if (dest.flammability > 0.3 && incoming.temperature > 0.7)
+            || (incoming.flammability > 0.3 && dest.temperature > 0.7) {
+            world.puddles.events.push(PuddleEvent::Fire { tile });
+            if chance(&mut world.rng, 0.006 * amount as f64) {
+                let rotation = world.rng.random_max(360.0);
+                world.puddles.events.push(PuddleEvent::Fireball { x, y, rotation });
+            }
+        } else if dest.temperature > 0.7 && incoming.temperature < 0.55 {
+            if chance(&mut world.rng, (0.5 * amount) as f64) {
+                Self::effect(world, "steam", x, y, 0.0, Color::WHITE);
+            }
+            return -0.1 * amount;
+        } else if incoming.temperature > 0.7 && dest.temperature < 0.55 {
+            if chance(&mut world.rng, (0.8 * amount) as f64) {
+                Self::effect(world, "steam", x, y, 0.0, Color::WHITE);
+            }
+            return -0.7 * amount;
+        }
+        world.liquids[destination as usize].cell.as_ref().map_or(0.0, |cell| cell.react(liquid, amount))
+    }
+
+    pub(crate) fn effect(world: &mut World, name: &str, x: f32, y: f32, rotation: f32, color: Color) {
+        world.puddles.events.push(PuddleEvent::Effect { name: name.into(), x, y, rotation, color });
+    }
+
+    pub fn update(world: &mut World, units: &mut UnitWorld, context: PuddleContext) {
+        // New puddles join the live group but begin updating on the next frame.
+        let ids = world.puddles.order.clone();
+        for id in ids {
+            if world.puddles.by_id.contains_key(&id) { Puddle::update(world, units, id, context); }
+        }
+    }
+
+    pub(crate) fn detach_displaced(world: &mut World, id: EntityId) {
+        // Source's force-removal path does not clear the replacement's tile slot.
+        let index = world.puddles.order.iter().position(|&value| value == id).unwrap();
+        world.puddles.order.swap_remove(index);
+        world.puddles.by_id.remove(&id);
+    }
+}
+
+pub(crate) fn chance(random: &mut Rand, probability: f64) -> bool {
+    probability >= 1.0 || (random.next_float() as f64) < probability
+}
+fn chance_delta(random: &mut Rand, probability: f64, delta: f32) -> bool {
+    (random.next_float() as f64) < probability * delta as f64
+}
+
+pub struct CellPuddleWorld<'a> {
+    pub world: &'a mut World,
+    pub context: PuddleContext,
+}
+impl CellLiquidWorld for CellPuddleWorld<'_> {
+    fn nearby(&self, tile: TilePosition, dx: i32, dy: i32) -> Option<TilePosition> {
+        let tile = self.world.tile_at(tile)?;
+        self.world.tile(tile.x as i32 + dx, tile.y as i32 + dy).map(|tile| tile.pos())
+    }
+    fn building_liquid(&self, tile: TilePosition, liquid: ContentId) -> Option<f32> {
+        Some(self.world.build_at(tile)?.liquids.as_ref()?.get(liquid))
+    }
+    fn remove_building_liquid(&mut self, tile: TilePosition, liquid: ContentId, amount: f32) {
+        self.world.build_at_mut(tile).unwrap().liquids.as_mut().unwrap().remove(liquid, amount);
+    }
+    fn deposit(&mut self, source: TilePosition, target: TilePosition, liquid: ContentId, amount: f32) {
+        Puddles::deposit(self.world, target, source, liquid, amount, true, false, self.context);
+    }
+    fn damage_building(&mut self, tile: TilePosition, amount: f32) {
+        let id = self.world.build_at(tile).unwrap().id;
+        self.world.damage_building(id, amount);
+    }
+    fn puddle(&self, tile: TilePosition) -> Option<(ContentId, f32)> {
+        Puddles::get(self.world, tile).map(|puddle| (puddle.liquid, puddle.amount))
+    }
+    fn subtract_puddle(&mut self, tile: TilePosition, amount: f32) {
+        Puddles::remove_amount(self.world, tile, amount);
+    }
+    fn remove_puddle(&mut self, tile: TilePosition) { Puddles::remove_at(self.world, tile); }
+    fn neoplasm_reacted(&mut self) { self.world.puddles.events.push(PuddleEvent::NeoplasmReact); }
+}

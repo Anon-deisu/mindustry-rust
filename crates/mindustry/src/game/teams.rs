@@ -1,0 +1,390 @@
+// Source: core/src/mindustry/game/Teams.java
+use super::{
+    Rules,
+    team::{CRUX, DERELICT, NEOPLASTIC},
+};
+use crate::{ContentId, EntityId, TeamId, TilePosition};
+use std::collections::{HashMap, VecDeque};
+
+#[derive(Clone, Debug)]
+pub struct TeamData {
+    pub team: TeamId,
+    pub core_enemies: Vec<TeamId>,
+    pub plans: VecDeque<BlockPlan>,
+    pub cores: Vec<TilePosition>,
+    pub last_core: Option<TilePosition>,
+    pub unit_cap: i32,
+    pub unit_count: i32,
+    pub type_counts: Vec<i32>,
+    pub building_types: HashMap<ContentId, Vec<TilePosition>>,
+    pub units: Vec<EntityId>,
+    pub players: Vec<EntityId>,
+    pub buildings: Vec<TilePosition>,
+    pub units_by_type: HashMap<ContentId, Vec<EntityId>>,
+    present_flag: bool,
+    clustered_counts: HashMap<i32, i32>,
+    last_cluster_update_timer: f32,
+}
+impl TeamData {
+    pub fn new(team: TeamId) -> Self {
+        Self {
+            team,
+            core_enemies: Vec::new(),
+            plans: VecDeque::with_capacity(16),
+            cores: Vec::new(),
+            last_core: None,
+            unit_cap: 0,
+            unit_count: 0,
+            type_counts: Vec::new(),
+            building_types: HashMap::new(),
+            units: Vec::new(),
+            players: Vec::new(),
+            buildings: Vec::new(),
+            units_by_type: HashMap::new(),
+            present_flag: false,
+            clustered_counts: HashMap::new(),
+            last_cluster_update_timer: -100.0,
+        }
+    }
+    pub fn get_buildings(&mut self, block: ContentId) -> &mut Vec<TilePosition> {
+        self.building_types.entry(block).or_default()
+    }
+    pub fn get_count(&self, block: ContentId) -> usize {
+        self.building_types.get(&block).map_or(0, Vec::len)
+    }
+    pub fn unit_cache(&self, unit_type: ContentId) -> Option<&[EntityId]> {
+        self.units_by_type.get(&unit_type).map(Vec::as_slice)
+    }
+    pub fn update_count(&mut self, unit_type: ContentId, amount: i32, content_unit_count: usize) {
+        self.unit_count = self.unit_count.wrapping_add(amount).max(0);
+        if self.type_counts.len() <= unit_type as usize {
+            self.type_counts.resize(content_unit_count, 0);
+        }
+        let value = &mut self.type_counts[unit_type as usize];
+        *value = value.wrapping_add(amount).max(0);
+    }
+    pub fn count_type(&self, unit_type: ContentId) -> i32 {
+        self.type_counts
+            .get(unit_type as usize)
+            .copied()
+            .unwrap_or(0)
+    }
+    pub fn active(&self, rules: &Rules) -> bool {
+        (self.team == rules.wave_team && rules.waves)
+            || !self.cores.is_empty()
+            || !self.buildings.is_empty()
+            || (self.team == NEOPLASTIC && !self.units.is_empty())
+    }
+    pub fn has_core(&self) -> bool {
+        !self.cores.is_empty()
+    }
+    pub fn is_alive(&self) -> bool {
+        self.has_core()
+    }
+    pub fn no_cores(&self) -> bool {
+        self.cores.is_empty()
+    }
+    pub fn core(&self) -> Option<TilePosition> {
+        self.cores.first().copied()
+    }
+    pub fn has_ai(&self, rules: &Rules) -> bool {
+        let rule = rules.teams.get(self.team);
+        rule.rts_ai || rule.build_ai
+    }
+    pub fn get_clustered(
+        &mut self,
+        x: f32,
+        y: f32,
+        time: f32,
+        mut unit_location: impl FnMut(EntityId) -> (f32, f32, bool),
+    ) -> i32 {
+        if time > self.last_cluster_update_timer + 10.0 {
+            self.last_cluster_update_timer = time;
+            self.clustered_counts.clear();
+            for &unit in &self.units {
+                let (x, y, flying) = unit_location(unit);
+                if !flying {
+                    *self
+                        .clustered_counts
+                        .entry(Self::cluster_key(x, y))
+                        .or_default() += 1;
+                }
+            }
+        }
+        self.clustered_counts
+            .get(&Self::cluster_key(x, y))
+            .copied()
+            .unwrap_or(0)
+    }
+    fn cluster_key(x: f32, y: f32) -> i32 {
+        (((x / 70.0).floor() as i32 & 0xfff) << 12) | ((y / 70.0).floor() as i32 & 0xfff)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Teams {
+    map: Box<[Option<Box<TeamData>>; 256]>,
+    pub active: Vec<TeamId>,
+    pub present: Vec<TeamId>,
+    pub bosses: Vec<EntityId>,
+}
+impl Default for Teams {
+    fn default() -> Self {
+        let mut teams = Self {
+            map: Box::new(std::array::from_fn(|_| None)),
+            active: vec![CRUX],
+            present: Vec::new(),
+            bosses: Vec::new(),
+        };
+        teams.get_mut(CRUX);
+        teams
+    }
+}
+impl Teams {
+    pub fn closest_enemy_core<'a>(
+        &self,
+        x: f32,
+        y: f32,
+        team: TeamId,
+        world: &'a crate::core::World,
+    ) -> Option<&'a crate::world::Building> {
+        let mut closest = None;
+        let mut closest_distance = f32::MAX;
+        if let Some(data) = self.get(team) {
+            for &enemy in &data.core_enemies {
+                for &position in self.cores(enemy) {
+                    let core = world.build_at(position).unwrap();
+                    let distance = (x - core.x) * (x - core.x) + (y - core.y) * (y - core.y);
+                    if closest_distance > distance {
+                        closest = Some(core);
+                        closest_distance = distance;
+                    }
+                }
+            }
+        }
+        closest
+    }
+    pub fn closest_core<'a>(
+        &self,
+        x: f32,
+        y: f32,
+        team: TeamId,
+        world: &'a crate::core::World,
+    ) -> Option<&'a crate::world::Building> {
+        let mut closest = None;
+        let mut closest_distance = f32::MAX;
+        for &position in self.cores(team) {
+            let core = world.build_at(position).unwrap();
+            let distance = (x - core.x) * (x - core.x) + (y - core.y) * (y - core.y);
+            if closest_distance > distance {
+                closest = Some(core);
+                closest_distance = distance;
+            }
+        }
+        closest
+    }
+    pub fn any_enemy_cores_within_build_radius(
+        &self,
+        team: TeamId,
+        x: f32,
+        y: f32,
+        rules: &Rules,
+        world: &crate::core::World,
+    ) -> bool {
+        self.active
+            .iter()
+            .copied()
+            .filter(|&other| other != team && rules.teams.get(other).protect_cores)
+            .any(|other| {
+                let radius = rules.build_radius(other) + crate::world::TILE_SIZE;
+                self.cores(other).iter().any(|&position| {
+                    let core = world.build_at(position).unwrap();
+                    (core.x - x) * (core.x - x) + (core.y - y) * (core.y - y) <= radius * radius
+                })
+            })
+    }
+    pub fn any_enemy_cores_within(
+        &self,
+        team: TeamId,
+        x: f32,
+        y: f32,
+        radius: f32,
+        rules: &Rules,
+        world: &crate::core::World,
+    ) -> bool {
+        self.active
+            .iter()
+            .copied()
+            .filter(|&other| other != team && rules.teams.get(other).protect_cores)
+            .any(|other| {
+                self.cores(other).iter().any(|&position| {
+                    let core = world.build_at(position).unwrap();
+                    (core.x - x) * (core.x - x) + (core.y - y) * (core.y - y) <= radius * radius
+                })
+            })
+    }
+    pub fn each_enemy_core(
+        &self,
+        team: TeamId,
+        world: &crate::core::World,
+        mut visit: impl FnMut(&crate::world::Building),
+    ) {
+        for &other in &self.active {
+            if other != team {
+                for &position in self.cores(other) {
+                    visit(world.build_at(position).unwrap());
+                }
+            }
+        }
+    }
+    pub fn get(&self, team: TeamId) -> Option<&TeamData> {
+        self.map[usize::from(team)].as_deref()
+    }
+    pub fn get_mut(&mut self, team: TeamId) -> &mut TeamData {
+        self.map[usize::from(team)].get_or_insert_with(|| Box::new(TeamData::new(team)))
+    }
+    pub fn cores(&self, team: TeamId) -> &[TilePosition] {
+        self.get(team).map_or(&[], |data| data.cores.as_slice())
+    }
+    pub fn player_cores(&self, rules: &Rules) -> &[TilePosition] {
+        self.cores(rules.default_team)
+    }
+    pub fn is_active(&self, team: TeamId, rules: &Rules) -> bool {
+        self.get(team)
+            .map_or(team == rules.wave_team && rules.waves, |data| {
+                data.active(rules)
+            })
+    }
+    pub fn can_interact(team: TeamId, other: TeamId) -> bool {
+        team == other || other == DERELICT
+    }
+    pub fn get_active(&mut self, rules: &Rules) -> &[TeamId] {
+        let map = &self.map;
+        self.active.retain(|&id| {
+            map[usize::from(id)]
+                .as_ref()
+                .is_some_and(|data| data.active(rules))
+        });
+        &self.active
+    }
+    pub fn update_active(&mut self, team: TeamId, rules: &Rules) {
+        if self.get_mut(team).active(rules) && !self.active.contains(&team) {
+            self.active.push(team);
+            self.update_enemies(rules);
+        }
+    }
+    pub fn register_core(&mut self, team: TeamId, core: TilePosition, rules: &Rules) {
+        let data = self.get_mut(team);
+        if !data.cores.contains(&core) {
+            data.cores.push(core);
+        }
+        self.update_active(team, rules);
+    }
+    pub fn unregister_core(&mut self, team: TeamId, core: TilePosition, rules: &Rules) {
+        let data = self.get_mut(team);
+        data.cores.retain(|&id| id != core);
+        if !data.active(rules) {
+            self.active.retain(|&id| id != team);
+            self.update_enemies(rules);
+        }
+    }
+    fn update_enemies(&mut self, rules: &Rules) {
+        if rules.waves && !self.active.contains(&rules.wave_team) {
+            self.get_mut(rules.wave_team);
+            self.active.push(rules.wave_team);
+        }
+        let active = self.active.clone();
+        for &id in &active {
+            self.get_mut(id).core_enemies = active
+                .iter()
+                .copied()
+                .filter(|&other| other != id)
+                .collect();
+        }
+    }
+    pub fn begin_stats_update(&mut self) {
+        self.present.clear();
+        self.bosses.clear();
+        for id in 0..=255u8 {
+            let data = self.get_mut(id);
+            data.present_flag = !data.buildings.is_empty();
+            data.unit_count = 0;
+            data.units.clear();
+            data.players.clear();
+            if let Some(core) = data.core() {
+                data.last_core = Some(core);
+            }
+            data.type_counts.fill(0);
+            for units in data.units_by_type.values_mut() {
+                units.clear();
+            }
+        }
+    }
+    pub fn record_unit(
+        &mut self,
+        team: TeamId,
+        id: EntityId,
+        unit_type: ContentId,
+        is_boss: bool,
+        rules: &Rules,
+        unit_type_count: usize,
+    ) {
+        let data = self.get_mut(team);
+        data.units.push(id);
+        data.present_flag = true;
+        data.units_by_type.entry(unit_type).or_default().push(id);
+        data.update_count(unit_type, 1, unit_type_count);
+        if team == rules.wave_team && is_boss {
+            self.bosses.push(id);
+        }
+    }
+    pub fn record_payload_unit(
+        &mut self,
+        team: TeamId,
+        unit_type: ContentId,
+        unit_type_count: usize,
+    ) {
+        self.get_mut(team)
+            .update_count(unit_type, 1, unit_type_count);
+    }
+    pub fn record_player(&mut self, team: TeamId, player: EntityId) {
+        self.get_mut(team).players.push(player);
+    }
+    pub fn finish_stats_update(&mut self, rules: &Rules) {
+        self.present = self
+            .map
+            .iter()
+            .flatten()
+            .filter(|data| data.present_flag || data.active(rules))
+            .map(|data| data.team)
+            .collect();
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct BlockPlan {
+    pub x: i16,
+    pub y: i16,
+    pub rotation: i16,
+    pub block: ContentId,
+    pub config: crate::io::type_io::Object,
+    pub removed: bool,
+}
+impl BlockPlan {
+    pub fn new(
+        x: i32,
+        y: i32,
+        rotation: i16,
+        block: ContentId,
+        config: crate::io::type_io::Object,
+    ) -> Self {
+        Self {
+            x: x as i16,
+            y: y as i16,
+            rotation,
+            block,
+            config,
+            removed: false,
+        }
+    }
+}

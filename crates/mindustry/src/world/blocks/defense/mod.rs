@@ -1,0 +1,24 @@
+pub mod force_projector;
+pub mod mend_projector;
+pub mod overdrive_projector;
+pub mod runtime;
+pub mod shield_wall;
+pub mod wall;
+
+pub use force_projector::{ForceBuild, ForceProjector};
+pub use mend_projector::{MendBuild, MendProjector};
+pub use overdrive_projector::{OverdriveBuild, OverdriveProjector};
+pub use shield_wall::{ShieldWall, ShieldWallBuild};
+pub use wall::{Wall, WallBuild};
+
+use std::io::Read;
+
+pub(crate) fn read_f32(read: &mut impl Read) -> std::io::Result<f32> {
+    let mut bytes = [0; 4];
+    read.read_exact(&mut bytes)?;
+    Ok(f32::from_be_bytes(bytes))
+}
+
+pub(crate) fn lerp_delta(from: f32, to: f32, rate: f32, delta: f32) -> f32 {
+    from + (to - from) * (rate * delta).clamp(0.0, 1.0)
+}

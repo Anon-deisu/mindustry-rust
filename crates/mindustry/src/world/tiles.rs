@@ -1,0 +1,128 @@
+// Source: core/src/mindustry/world/Tiles.java
+use super::Tile;
+use crate::{EntityId, TilePosition};
+
+#[derive(Clone, Debug)]
+pub struct Tiles {
+    pub width: i32,
+    pub height: i32,
+    pub array: Vec<Tile>,
+    puddles: Vec<Option<EntityId>>,
+    fires: Vec<Option<EntityId>>,
+    tmp_floor_state: Option<Vec<i64>>,
+    tmp_block_state: Option<Vec<i64>>,
+}
+impl Tiles {
+    /// Rust initializes the array at construction, equivalent to Java new Tiles(...).fill().
+    pub fn new(width: i32, height: i32) -> Self {
+        let count = (width * height) as usize;
+        Self {
+            width,
+            height,
+            array: (0..width * height)
+                .map(|i| Tile::new(i % width, i / width))
+                .collect(),
+            puddles: vec![None; count],
+            fires: vec![None; count],
+            tmp_floor_state: None,
+            tmp_block_state: None,
+        }
+    }
+    pub fn fill(&mut self) {
+        for (i, tile) in self.array.iter_mut().enumerate() {
+            *tile = Tile::new(i as i32 % self.width, i as i32 / self.width);
+        }
+    }
+    pub fn in_bounds(&self, x: i32, y: i32) -> bool {
+        x >= 0 && x < self.width && y >= 0 && y < self.height
+    }
+    pub fn get(&self, x: i32, y: i32) -> Option<&Tile> {
+        if self.in_bounds(x, y) {
+            Some(&self.array[(y * self.width + x) as usize])
+        } else {
+            None
+        }
+    }
+    pub fn get_mut(&mut self, x: i32, y: i32) -> Option<&mut Tile> {
+        if self.in_bounds(x, y) {
+            Some(&mut self.array[(y * self.width + x) as usize])
+        } else {
+            None
+        }
+    }
+    pub fn getn(&self, x: i32, y: i32) -> &Tile {
+        assert!(self.in_bounds(x, y));
+        &self.array[(y * self.width + x) as usize]
+    }
+    pub fn getn_mut(&mut self, x: i32, y: i32) -> &mut Tile {
+        assert!(self.in_bounds(x, y));
+        &mut self.array[(y * self.width + x) as usize]
+    }
+    pub fn getc(&self, x: i32, y: i32) -> &Tile {
+        self.getn(x.clamp(0, self.width - 1), y.clamp(0, self.height - 1))
+    }
+    pub fn geti(&self, index: usize) -> &Tile {
+        &self.array[index]
+    }
+    pub fn geti_mut(&mut self, index: usize) -> &mut Tile {
+        &mut self.array[index]
+    }
+    pub fn getp(&self, pos: TilePosition) -> Option<&Tile> {
+        self.get((pos >> 16) as i16 as i32, pos as i16 as i32)
+    }
+    pub fn getp_mut(&mut self, pos: TilePosition) -> Option<&mut Tile> {
+        self.get_mut((pos >> 16) as i16 as i32, pos as i16 as i32)
+    }
+    pub fn set(&mut self, x: i32, y: i32, tile: Tile) {
+        self.array[(y * self.width + x) as usize] = tile;
+    }
+    pub fn seti(&mut self, index: usize, tile: Tile) {
+        self.array[index] = tile;
+    }
+    pub fn iter(&self) -> std::slice::Iter<'_, Tile> {
+        self.array.iter()
+    }
+    pub fn iter_mut(&mut self) -> std::slice::IterMut<'_, Tile> {
+        self.array.iter_mut()
+    }
+    pub fn each(&self, mut consumer: impl FnMut(i32, i32)) {
+        for x in 0..self.width {
+            for y in 0..self.height {
+                consumer(x, y);
+            }
+        }
+    }
+    pub fn get_puddle(&self, pos: usize) -> Option<EntityId> {
+        self.puddles[pos]
+    }
+    pub fn set_puddle(&mut self, pos: usize, entity: Option<EntityId>) {
+        self.puddles[pos] = entity;
+    }
+    pub fn get_fire(&self, pos: usize) -> Option<EntityId> {
+        self.fires[pos]
+    }
+    pub fn set_fire(&mut self, pos: usize, entity: Option<EntityId>) {
+        self.fires[pos] = entity;
+    }
+    pub fn get_tmp_floor_state(&self, pos: usize) -> i64 {
+        self.tmp_floor_state.as_ref().map_or(0, |a| a[pos])
+    }
+    pub fn get_tmp_block_state(&self, pos: usize) -> i64 {
+        self.tmp_block_state.as_ref().map_or(0, |a| a[pos])
+    }
+    pub fn set_tmp_floor_state(&mut self, pos: usize, value: i64) {
+        let len = self.array.len();
+        self.tmp_floor_state.get_or_insert_with(|| vec![0; len])[pos] = value;
+    }
+    pub fn set_tmp_block_state(&mut self, pos: usize, value: i64) {
+        let len = self.array.len();
+        self.tmp_block_state.get_or_insert_with(|| vec![0; len])[pos] = value;
+    }
+}
+impl<'a> IntoIterator for &'a Tiles {
+    type Item = &'a Tile;
+    type IntoIter = std::slice::Iter<'a, Tile>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}

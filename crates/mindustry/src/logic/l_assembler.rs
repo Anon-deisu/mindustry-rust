@@ -1,0 +1,510 @@
+// Source: core/src/mindustry/logic/LAssembler.java
+use super::{
+    ConditionOp, GlobalVars, LInstruction, LParser, LStatement, LVar, LogicObject, LogicOp,
+    ParseError, VarRef,
+};
+use crate::arc::{graphics::Color, math::Rand};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+};
+
+#[derive(Debug)]
+pub enum AssembleError {
+    Parse(ParseError),
+    UnimplementedInstruction(String),
+}
+impl std::fmt::Display for AssembleError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Parse(e) => e.fmt(f),
+            Self::UnimplementedInstruction(name) => write!(f, "Instruction not yet ported: {name}"),
+        }
+    }
+}
+impl std::error::Error for AssembleError {}
+impl From<ParseError> for AssembleError {
+    fn from(value: ParseError) -> Self {
+        Self::Parse(value)
+    }
+}
+
+pub struct LAssembler {
+    pub privileged: bool,
+    pub vars: Vec<VarRef>,
+    pub instructions: Vec<LInstruction>,
+    pub random: Rc<RefCell<Rand>>,
+    names: HashMap<String, usize>,
+    globals: HashMap<String, VarRef>,
+}
+impl LAssembler {
+    pub fn new(privileged: bool, globals: &GlobalVars) -> Self {
+        let mut out = Self {
+            privileged,
+            vars: Vec::new(),
+            instructions: Vec::new(),
+            random: globals.random.clone(),
+            names: HashMap::new(),
+            globals: globals
+                .vars
+                .keys()
+                .map(|k| (k.clone(), globals.get(k, privileged).unwrap()))
+                .collect(),
+        };
+        out.put_var("@counter").borrow_mut().isobj = false;
+        out.put_object("@unit", None);
+        out.put_object("@this", None);
+        out
+    }
+    pub fn assemble(
+        text: &str,
+        privileged: bool,
+        globals: &GlobalVars,
+    ) -> Result<Self, AssembleError> {
+        let mut parser = LParser::new(text, privileged);
+        parser.status_names = globals
+            .vars
+            .keys()
+            .filter_map(|s| s.strip_prefix("@status-").map(str::to_owned))
+            .collect();
+        let statements = parser.parse()?;
+        let mut assembler = Self::new(privileged, globals);
+        for statement in statements {
+            let instruction = assembler.build(&statement)?;
+            assembler.instructions.push(instruction);
+        }
+        Ok(assembler)
+    }
+    pub fn write(statements: &[LStatement]) -> String {
+        statements
+            .iter()
+            .map(|s| format!("{}\n", s.write()))
+            .collect()
+    }
+    pub fn put_var(&mut self, name: &str) -> VarRef {
+        if let Some(index) = self.names.get(name) {
+            return self.vars[*index].clone();
+        }
+        let mut var = LVar::new(name);
+        var.isobj = true;
+        let value = Rc::new(RefCell::new(var));
+        self.names.insert(name.to_owned(), self.vars.len());
+        self.vars.push(value.clone());
+        value
+    }
+    pub fn get_var(&self, name: &str) -> Option<VarRef> {
+        self.names.get(name).map(|i| self.vars[*i].clone())
+    }
+    pub fn put_number(&mut self, name: &str, value: f64) -> VarRef {
+        let var = self.put_var(name);
+        {
+            let mut v = var.borrow_mut();
+            v.isobj = false;
+            v.numval = value;
+            v.objval = None;
+            v.constant = true;
+        }
+        var
+    }
+    pub fn put_object(&mut self, name: &str, value: Option<LogicObject>) -> VarRef {
+        let var = self.put_var(name);
+        {
+            let mut v = var.borrow_mut();
+            v.isobj = true;
+            v.objval = value;
+            v.constant = true;
+        }
+        var
+    }
+    pub fn var(&mut self, symbol: &str) -> VarRef {
+        if let Some(var) = self.globals.get(symbol) {
+            return var.clone();
+        }
+        if symbol.len() > 1 && symbol.starts_with('"') && symbol.ends_with('"') {
+            return self.put_object(
+                &format!("___{symbol}"),
+                Some(LogicObject::String(
+                    unescape(&symbol[1..symbol.len() - 1]).into(),
+                )),
+            );
+        }
+        let value = self.parse_double(symbol);
+        if value.is_nan() {
+            self.put_var(symbol)
+        } else {
+            let value = if value.is_infinite() { 0.0 } else { value };
+            self.put_number(
+                &format!("___{}", super::logic_op::java_double_string(value)),
+                value,
+            )
+        }
+    }
+    pub fn parse_double(&self, symbol: &str) -> f64 {
+        if !symbol.starts_with(|c: char| c.is_ascii_digit() || matches!(c, '.' | '-' | '+' | '%')) {
+            return f64::NAN;
+        }
+        for (prefix, negative, binary) in [
+            ("0b", false, true),
+            ("+0b", false, true),
+            ("-0b", true, true),
+            ("0x", false, false),
+            ("+0x", false, false),
+            ("-0x", true, false),
+        ] {
+            if symbol.starts_with(prefix) {
+                return parse_hex_or_bin(negative, symbol, binary, prefix.len());
+            }
+        }
+        if symbol.starts_with("%[") && symbol.ends_with(']') && symbol.len() > 3 {
+            return crate::arc::graphics::Colors::get(&symbol[2..symbol.len() - 1])
+                .map(|c| c.to_double_bits())
+                .unwrap_or(f64::NAN);
+        }
+        let code_units: Vec<u16> = symbol.encode_utf16().collect();
+        if symbol.starts_with('%') && matches!(code_units.len(), 7 | 9) {
+            let part = |offset: usize| {
+                let digits = &code_units[offset..offset + 2];
+                match (
+                    char::from_u32(digits[0] as u32).and_then(|c| c.to_digit(16)),
+                    char::from_u32(digits[1] as u32).and_then(|c| c.to_digit(16)),
+                ) {
+                    (Some(a), Some(b)) => a * 16 + b,
+                    _ => 0,
+                }
+            };
+            return Color::rgba8888(
+                part(1) << 24
+                    | part(3) << 16
+                    | part(5) << 8
+                    | if code_units.len() == 9 { part(7) } else { 255 },
+            )
+            .to_double_bits();
+        }
+        parse_decimal(symbol)
+    }
+    fn build(&mut self, s: &LStatement) -> Result<LInstruction, AssembleError> {
+        let f = &s.fields;
+        Ok(match s.opcode.as_str() {
+            "getblock" => LInstruction::GetBlock {
+                layer: super::TileLayer::from_name(&f[0]).unwrap(),
+                dest: self.var(&f[1]),
+                x: self.var(&f[2]),
+                y: self.var(&f[3]),
+            },
+            "setblock" => LInstruction::SetBlock {
+                layer: super::TileLayer::from_name(&f[0]).unwrap(),
+                block: self.var(&f[1]),
+                x: self.var(&f[2]),
+                y: self.var(&f[3]),
+                team: self.var(&f[4]),
+                rotation: self.var(&f[5]),
+            },
+            "draw" => LInstruction::Draw {
+                kind: super::l_statements::enum_values("GraphicsType")
+                    .iter()
+                    .position(|kind| *kind == f[0])
+                    .unwrap() as u8,
+                values: [
+                    self.var(&f[1]),
+                    self.var(&f[2]),
+                    self.var(&f[3]),
+                    self.var(&f[4]),
+                    self.var(&f[5]),
+                    self.var(&f[6]),
+                ],
+            },
+            "drawflush" => LInstruction::DrawFlush {
+                target: self.var(&f[0]),
+            },
+            "noop" => LInstruction::Noop,
+            "end" => LInstruction::End,
+            "stop" => LInstruction::Stop,
+            "set" => LInstruction::Set {
+                to: self.var(&f[0]),
+                from: self.var(&f[1]),
+            },
+            "op" => LInstruction::Op {
+                op: LogicOp::from_name(&f[0]).unwrap(),
+                dest: self.var(&f[1]),
+                a: self.var(&f[2]),
+                b: self.var(&f[3]),
+            },
+            "select" => LInstruction::Select {
+                result: self.var(&f[0]),
+                op: ConditionOp::from_name(&f[1]).unwrap(),
+                comp0: self.var(&f[2]),
+                comp1: self.var(&f[3]),
+                a: self.var(&f[4]),
+                b: self.var(&f[5]),
+            },
+            "jump" => LInstruction::Jump {
+                address: f[0].parse().unwrap(),
+                op: ConditionOp::from_name(&f[1]).unwrap(),
+                a: self.var(&f[2]),
+                b: self.var(&f[3]),
+            },
+            "wait" => LInstruction::Wait {
+                value: self.var(&f[0]),
+                cur_time: Rc::new(Cell::new(0.0)),
+            },
+            "print" => LInstruction::Print {
+                value: self.var(&f[0]),
+            },
+            "printchar" => LInstruction::PrintChar {
+                value: self.var(&f[0]),
+            },
+            "format" => LInstruction::Format {
+                value: self.var(&f[0]),
+            },
+            "printflush" => LInstruction::PrintFlush {
+                target: self.var(&f[0]),
+            },
+            "getlink" => LInstruction::GetLink {
+                output: self.var(&f[0]),
+                index: self.var(&f[1]),
+            },
+            "read" => LInstruction::Read {
+                output: self.var(&f[0]),
+                target: self.var(&f[1]),
+                position: self.var(&f[2]),
+            },
+            "write" => LInstruction::Write {
+                value: self.var(&f[0]),
+                target: self.var(&f[1]),
+                position: self.var(&f[2]),
+            },
+            "sensor" => LInstruction::Sense {
+                to: self.var(&f[0]),
+                from: self.var(&f[1]),
+                sense: self.var(&f[2]),
+            },
+            "lookup" => LInstruction::Lookup {
+                kind: super::l_statements::enum_values("ContentType")
+                    .iter()
+                    .position(|k| *k == f[0])
+                    .unwrap() as u8,
+                dest: self.var(&f[1]),
+                from: self.var(&f[2]),
+            },
+            "packcolor" => LInstruction::PackColor {
+                result: self.var(&f[0]),
+                rgba: [
+                    self.var(&f[1]),
+                    self.var(&f[2]),
+                    self.var(&f[3]),
+                    self.var(&f[4]),
+                ],
+            },
+            "unpackcolor" => LInstruction::UnpackColor {
+                rgba: [
+                    self.var(&f[0]),
+                    self.var(&f[1]),
+                    self.var(&f[2]),
+                    self.var(&f[3]),
+                ],
+                value: self.var(&f[4]),
+            },
+            _ => return Err(AssembleError::UnimplementedInstruction(s.opcode.clone())),
+        })
+    }
+}
+pub fn parse_hex_or_bin(negative: bool, symbol: &str, binary: bool, offset: usize) -> f64 {
+    if offset >= symbol.len() {
+        return f64::NAN;
+    }
+    let digits = symbol[offset..].trim_start_matches('0');
+    let shift = if binary { 1 } else { 4 };
+    if digits.len() > 64 / shift {
+        return f64::NAN;
+    }
+    let mut acc = 0i64;
+    for c in digits.chars() {
+        let Some(digit) = c.to_digit(1 << shift) else {
+            return f64::NAN;
+        };
+        acc = acc.wrapping_shl(shift as u32) | digit as i64;
+    }
+    if negative {
+        acc.wrapping_neg() as f64
+    } else {
+        acc as f64
+    }
+}
+pub fn unescape(value: &str) -> Vec<u16> {
+    let chars: Vec<u16> = value.encode_utf16().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == 92 && i + 1 < chars.len() {
+            match chars[i + 1] {
+                110 => {
+                    out.push(10);
+                    i += 2;
+                    continue;
+                }
+                34 | 92 => {
+                    out.push(chars[i + 1]);
+                    i += 2;
+                    continue;
+                }
+                117 if i + 5 < chars.len() => {
+                    let mut code = 0;
+                    for &digit in &chars[i + 2..i + 6] {
+                        code = code << 4
+                            | char::from_u32(digit as u32).unwrap().to_digit(16).unwrap() as u16;
+                    }
+                    out.push(code);
+                    i += 6;
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        out.push(c);
+        i += 1;
+    }
+    out
+}
+
+// Source: Arc/arc-core/src/arc/util/Strings.java
+/// Arc's parser deliberately differs from Java Double.parseDouble: mantissa
+/// integers must fit a long, fractional digits truncate at eighteen, and D
+/// suffixes/Infinity/NaN are not accepted numeric literals.
+pub fn parse_decimal(value: &str) -> f64 {
+    let chars: Vec<u16> = value.encode_utf16().collect();
+    let len = chars.len();
+    if len == 0 {
+        return f64::NAN;
+    }
+    let (mut sign, mut start, mut end) = (1i64, 0usize, len);
+    if matches!(chars[len - 1], 70 | 102 | 46) {
+        end -= 1;
+    }
+    if chars[0] == 43 {
+        start = 1;
+    }
+    if chars[0] == 45 {
+        start = 1;
+        sign = -1;
+    }
+    if start >= end {
+        return f64::NAN;
+    }
+    let (mut dot, mut exponent_index) = (None, None);
+    for (i, &c) in chars.iter().enumerate().take(end).skip(start) {
+        if c == 46 {
+            if dot.replace(i).is_some() {
+                return f64::NAN;
+            }
+        }
+        if c == 101 || c == 69 {
+            if exponent_index.replace(i).is_some() {
+                return f64::NAN;
+            }
+        }
+    }
+    if let (Some(dot), Some(e)) = (dot, exponent_index) {
+        if dot > e {
+            return f64::NAN;
+        }
+    }
+    let mantissa_end = exponent_index.unwrap_or(end);
+    let exponent = if let Some(e) = exponent_index {
+        let Some(value) = parse_long(&chars[e + 1..end]) else {
+            return f64::NAN;
+        };
+        if value == i64::MIN {
+            return f64::NAN;
+        }
+        value
+    } else {
+        0
+    };
+    if let Some(dot) = dot {
+        let whole = if start == dot {
+            0
+        } else {
+            let Some(value) = parse_long(&chars[start..dot]) else {
+                return f64::NAN;
+            };
+            value
+        };
+        if whole < 0 {
+            return f64::NAN;
+        }
+        let digits = mantissa_end - (dot + 1);
+        if digits == 0 {
+            return whole as f64 * 10.0_f64.powf(exponent as f64) * sign as f64;
+        }
+        let used = digits.min(18);
+        let Some(decimal) = parse_long(&chars[dot + 1..dot + 1 + used]) else {
+            return f64::NAN;
+        };
+        if decimal < 0 {
+            return f64::NAN;
+        }
+        if chars[dot + 1 + used..mantissa_end]
+            .iter()
+            .any(|c| !(48..=57).contains(c))
+        {
+            return f64::NAN;
+        }
+        let pow = 10.0_f64.powi(used as i32);
+        let p = pow as i64;
+        let mantissa = if whole <= (i64::MAX - decimal) / p {
+            (whole * p + decimal) as f64 / pow
+        } else {
+            whole as f64 + decimal as f64 / pow
+        };
+        return mantissa * 10.0_f64.powf(exponent as f64) * sign as f64;
+    }
+    let Some(whole) = parse_long(&chars[start..mantissa_end]) else {
+        return f64::NAN;
+    };
+    if whole == i64::MIN {
+        return f64::NAN;
+    }
+    if exponent_index.is_some() {
+        whole as f64 * 10.0_f64.powf(exponent as f64) * sign as f64
+    } else {
+        whole.wrapping_mul(sign) as f64
+    }
+}
+fn parse_long(chars: &[u16]) -> Option<i64> {
+    if chars.is_empty() {
+        return None;
+    }
+    let mut negative = false;
+    let mut index = 0;
+    let mut limit = -i64::MAX;
+    if chars[0] < 48 {
+        match chars[0] {
+            45 => {
+                negative = true;
+                limit = i64::MIN;
+            }
+            43 => {}
+            _ => return None,
+        }
+        if chars.len() == 1 {
+            return None;
+        }
+        index = 1;
+    }
+    let mut result = 0i64;
+    let multmin = limit / 10;
+    for &c in &chars[index..] {
+        let digit = char::from_u32(c as u32)?.to_digit(10)? as i64;
+        if result < multmin {
+            return None;
+        }
+        result *= 10;
+        if result < limit + digit {
+            return None;
+        }
+        result -= digit;
+    }
+    Some(if negative { result } else { -result })
+}

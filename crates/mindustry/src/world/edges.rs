@@ -1,0 +1,52 @@
+// Source: core/src/mindustry/world/Edges.java
+use super::Tiles;
+use crate::arc::math::geom::Point2;
+
+/// Edge order is counter-clockwise by Arc Mathf.angle, starting at +X.
+pub fn get_edges(size: i32) -> Vec<Point2> {
+    assert!((1..=16).contains(&size));
+    let i = size - 1;
+    let bot = -(i / 2) - 1;
+    let top = (i as f32 / 2.0 + 0.5) as i32 + 1;
+    let mut edges = Vec::with_capacity((size * 4) as usize);
+    for j in 0..size {
+        edges.push(Point2::new(bot + 1 + j, bot));
+        edges.push(Point2::new(bot + 1 + j, top));
+        edges.push(Point2::new(bot, bot + j + 1));
+        edges.push(Point2::new(top, bot + j + 1));
+    }
+    edges.sort_by(|a, b| {
+        let angle = |p: &Point2| {
+            (p.y as f32)
+                .atan2(p.x as f32)
+                .to_degrees()
+                .rem_euclid(360.0)
+        };
+        angle(a).total_cmp(&angle(b))
+    });
+    edges
+}
+pub fn get_inside_edges(size: i32) -> Vec<Point2> {
+    let min = -(size - 1) / 2;
+    let max = ((size - 1) as f32 / 2.0 + 0.5) as i32;
+    get_edges(size)
+        .into_iter()
+        .map(|p| Point2::new(p.x.clamp(min, max), p.y.clamp(min, max)))
+        .collect()
+}
+pub fn get_facing_edge(
+    tiles: &Tiles,
+    size: i32,
+    tile_x: i32,
+    tile_y: i32,
+    other_x: i32,
+    other_y: i32,
+) -> Option<&super::Tile> {
+    if size <= 1 {
+        return tiles.get(tile_x, tile_y);
+    }
+    tiles.get(
+        tile_x + (other_x - tile_x).clamp(-(size - 1) / 2, size / 2),
+        tile_y + (other_y - tile_y).clamp(-(size - 1) / 2, size / 2),
+    )
+}

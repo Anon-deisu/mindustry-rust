@@ -1,0 +1,56 @@
+{
+  "core/src/mindustry/graphics/Layer.java": {
+    "upstream_sha256": "5fa120e7d7699b2d5b1509a2f5e1369b4831eb7a3c3044366e2d9c8dc5109ec4",
+    "rust_sha256": {
+      "crates/mindustry/src/graphics/layer.rs": "601ff93dedc4d56ab508b413cb03d2a0d7cd3f23548cea7e491e8f8ca3b8b515"
+    },
+    "module_tree_sha256": {
+      "crates/mindustry/src/lib.rs": "36237fc5cf637e165b359535ca146d45df15de80444df8f4f3dc50662d5a4133",
+      "crates/mindustry/src/graphics/mod.rs": "e72a72a510c4b031581a87f4dc4cea5c7d786417b5ca89d98cde90536116ada4"
+    },
+    "reviewed_by": "/root",
+    "evidence": {
+      "source_comparison": "All 35 f32 layer constants reviewed against the official source, including corrected OVERLAY_UI and expression offsets.",
+      "review_record": "docs/REVIEWS.md",
+      "module_inclusion": "lib.rs pub mod graphics -> graphics/mod.rs pub mod layer",
+      "build_command": "cargo check --workspace --offline --locked",
+      "build_log": "target/verification/workspace-check-10.log",
+      "build_log_sha256": "80e467fe91f538338c2d66725176cb19f9562c4f43cfb479eb00e6410d5549c5",
+      "build_exit_code": 0,
+      "scope": "Only this source file; no claim of complete rendering, UI, or gameplay.",
+      "initial_approval_build_log": "target/verification/workspace-check-09.log",
+      "initial_approval_build_log_sha256": "463d3edb2b0563d1dbec89fed1b7cce86da5263a91eefa33365cbe4686f25284",
+      "executable_build_command": "cargo build --workspace --offline --locked",
+      "executable_build_log": "target/verification/workspace-build-02.log",
+      "executable_build_log_sha256": "9a237b62181baf5e503a1380f931974d31e924c526c7909ce4d793fc44bb8e46",
+      "executable_build_exit_code": 0
+    }
+  },
+  "core/src/mindustry/graphics/Lod.java": {
+    "upstream_sha256": "171b7f0bc8202ec482eb57d06778249f6336c4146d1868d3092ce7c6e8e76b02",
+    "rust_sha256": {
+      "crates/mindustry/src/graphics/lod.rs": "20e2c3d1607dc39f2b9624f225ace391a5fb042b2a556011d45123aa39e56e8c"
+    },
+    "module_tree_sha256": {
+      "crates/mindustry/src/lib.rs": "36237fc5cf637e165b359535ca146d45df15de80444df8f4f3dc50662d5a4133",
+      "crates/mindustry/src/graphics/mod.rs": "e72a72a510c4b031581a87f4dc4cea5c7d786417b5ca89d98cde90536116ada4"
+    },
+    "reviewed_by": "/root",
+    "evidence": {
+      "source_comparison": "Initial values, disable reset, scale ratio, thresholds 1.4/0.8, fade 0.2, alpha clamp, and >= 1/255 comparisons reviewed line by line.",
+      "review_record": "docs/REVIEWS.md",
+      "module_inclusion": "lib.rs pub mod graphics -> graphics/mod.rs pub mod lod",
+      "build_command": "cargo check --workspace --offline --locked",
+      "build_log": "target/verification/workspace-check-10.log",
+      "build_log_sha256": "80e467fe91f538338c2d66725176cb19f9562c4f43cfb479eb00e6410d5549c5",
+      "build_exit_code": 0,
+      "scope": "Only this source file; no claim of complete rendering, UI, or gameplay.",
+      "initial_approval_build_log": "target/verification/workspace-check-09.log",
+      "initial_approval_build_log_sha256": "463d3edb2b0563d1dbec89fed1b7cce86da5263a91eefa33365cbe4686f25284",
+      "executable_build_command": "cargo build --workspace --offline --locked",
+      "executable_build_log": "target/verification/workspace-build-02.log",
+      "executable_build_log_sha256": "9a237b62181baf5e503a1380f931974d31e924c526c7909ce4d793fc44bb8e46",
+      "executable_build_exit_code": 0
+    }
+  }
+}

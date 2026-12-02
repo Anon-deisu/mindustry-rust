@@ -1,0 +1,135 @@
+// Source: core/src/mindustry/world/blocks/production/BurstDrill.java
+use super::{Drill, DrillBuild, ProductionContext, approach, lerp_delta};
+
+#[derive(Clone)]
+pub struct BurstDrill {
+    pub drill: Drill,
+    pub shake: f32,
+    pub speed_curve: fn(f32) -> f32,
+    pub inverted_time: f32,
+    pub arrow_spacing: f32,
+    pub arrow_offset: f32,
+    pub arrows: i32,
+    pub drill_sound_volume: f32,
+    pub drill_sound_pitch_rand: f32,
+    pub arrow_color: crate::arc::graphics::Color,
+    pub base_arrow_color: crate::arc::graphics::Color,
+    pub glow_color: crate::arc::graphics::Color,
+}
+impl BurstDrill {
+    pub fn new(mut drill: Drill) -> Self {
+        drill.hardness_drill_multiplier = 0.0;
+        drill.drill_effect_rnd = 0.0;
+        drill.block.ambient_sound_volume = 0.18;
+        Self {
+            drill,
+            shake: 2.0,
+            speed_curve: |value| value * value,
+            inverted_time: 200.0,
+            arrow_spacing: 4.0,
+            arrow_offset: 0.0,
+            arrows: 3,
+            drill_sound_volume: 0.6,
+            drill_sound_pitch_rand: 0.1,
+            arrow_color: crate::arc::graphics::Color::rgba8888(0xfeb380ff),
+            base_arrow_color: crate::arc::graphics::Color::rgba8888(0x6e7080ff),
+            glow_color: crate::arc::graphics::Color::rgba8888(0xfeb380ff),
+        }
+    }
+}
+pub struct BurstDrillBuild {
+    pub drill: DrillBuild,
+    pub smooth_progress: f32,
+    pub invert_time: f32,
+}
+impl BurstDrillBuild {
+    pub fn new(drill: DrillBuild) -> Self {
+        Self {
+            drill,
+            smooth_progress: 0.0,
+            invert_time: 0.0,
+        }
+    }
+    pub fn should_consume(&self, block: &BurstDrill) -> bool {
+        self.drill.base.items.as_ref().unwrap().total()
+            <= block.drill.block.item_capacity - self.drill.dominant_items
+            && self.drill.base.enabled
+    }
+    pub fn ambient_volume(&self, block: &BurstDrill) -> f32 {
+        self.drill.ambient_volume(&block.drill) * self.drill.progress(&block.drill).powi(4)
+    }
+    pub fn update_tile(
+        &mut self,
+        block: &BurstDrill,
+        delta: f32,
+        context: &mut impl ProductionContext,
+    ) {
+        let Some(item) = self.drill.dominant_item else {
+            return;
+        };
+        if self.invert_time > 0.0 {
+            self.invert_time -= self.drill.base.delta(delta) / block.inverted_time;
+        }
+        if context.dump_timer(
+            &self.drill.base,
+            block.drill.block.dump_time as f32 / self.drill.base.time_scale,
+        ) {
+            let item = if self.drill.base.items.as_ref().unwrap().get(item) > 0 {
+                Some(item)
+            } else {
+                None
+            };
+            context.dump(&mut self.drill.base, item);
+        }
+        let drill_time = block.drill.get_drill_time(item, 0);
+        self.smooth_progress = lerp_delta(
+            self.smooth_progress,
+            self.drill.progress / (drill_time - 20.0),
+            0.1,
+            delta,
+        );
+        if self.drill.base.items.as_ref().unwrap().total()
+            <= block.drill.block.item_capacity - self.drill.dominant_items
+            && self.drill.dominant_items > 0
+            && self.drill.base.efficiency > 0.0
+        {
+            self.drill.warmup = approach(
+                self.drill.warmup,
+                self.drill.progress / drill_time,
+                0.01 * delta,
+            );
+            let speed = (1.0
+                + (block.drill.liquid_boost_intensity - 1.0) * self.drill.base.optional_efficiency)
+                * self.drill.base.efficiency;
+            self.drill.time_drilled +=
+                (block.speed_curve)(self.drill.progress / drill_time) * speed;
+            self.drill.last_drill_speed =
+                1.0 / drill_time * speed * self.drill.dominant_items as f32;
+            self.drill.progress += self.drill.base.delta(delta) * speed;
+        } else {
+            self.drill.warmup = approach(self.drill.warmup, 0.0, 0.01 * delta);
+            self.drill.last_drill_speed = 0.0;
+            return;
+        }
+        if self.drill.dominant_items > 0
+            && self.drill.progress >= drill_time
+            && self.drill.base.items.as_ref().unwrap().total() < block.drill.block.item_capacity
+        {
+            for _ in 0..self.drill.dominant_items {
+                context.offload(&mut self.drill.base, item);
+            }
+            self.invert_time = 1.0;
+            self.drill.progress %= drill_time;
+            if context.was_visible(&self.drill.base) {
+                context.burst_drill_effect(
+                    &self.drill.base,
+                    block.shake,
+                    block.drill_sound_pitch_rand,
+                    block.drill_sound_volume,
+                    block.drill.drill_effect_rnd,
+                    item,
+                );
+            }
+        }
+    }
+}

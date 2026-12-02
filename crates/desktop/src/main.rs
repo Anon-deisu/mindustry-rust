@@ -1,0 +1,854 @@
+// Source: desktop/src/mindustry/desktop/DesktopLauncher.java
+// Source: core/src/mindustry/ClientLauncher.java
+mod audio_backend;
+mod camera;
+mod desktop_launcher;
+mod font;
+mod renderer;
+
+use audio_backend::NativeAudio;
+use camera::Camera;
+use desktop_launcher::DesktopConfig;
+use glutin::{
+    config::{ConfigTemplateBuilder, GlConfig},
+    context::{
+        ContextApi, ContextAttributesBuilder, GlProfile, PossiblyCurrentContext,
+        Version as GlVersion,
+    },
+    display::GetGlDisplay,
+    prelude::*,
+    surface::{Surface, SurfaceAttributesBuilder, SwapInterval, WindowSurface},
+};
+use glutin_winit::DisplayBuilder;
+use mindustry::{
+    audio::{MusicFrame, SoundControl},
+    content::ContentRegistry,
+    core::{ContentLoader, Logic, State, Version},
+    game::{Gamemode, Team, Waves},
+    graphics::{
+        BlockRenderer, MenuRenderer,
+        draw::{DrawList, RegionSource},
+    },
+    input::{InputState, Key},
+    ui::{Bundle, Ui, UiAction, UiInput},
+};
+use raw_window_handle::HasWindowHandle;
+use renderer::Renderer;
+use std::{
+    error::Error,
+    ffi::CString,
+    fs,
+    num::NonZeroU32,
+    path::{Path, PathBuf},
+    time::Instant,
+};
+use winit::{
+    application::ApplicationHandler,
+    dpi::LogicalSize,
+    event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent},
+    event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
+    keyboard::{KeyCode, PhysicalKey},
+    window::{Fullscreen, Icon, Window, WindowId},
+};
+
+struct NativeWindow {
+    renderer: Renderer,
+    context: PossiblyCurrentContext,
+    surface: Surface<WindowSurface>,
+    window: Window,
+}
+struct Application {
+    config: DesktopConfig,
+    ui: Ui,
+    native: Option<NativeWindow>,
+    input: InputState,
+    last_frame: Instant,
+    frames: u64,
+    draw_list: DrawList,
+    error: Option<String>,
+    pending_actions: Vec<UiAction>,
+    logic: Logic,
+    content: ContentRegistry,
+    waves: Waves,
+    blocks: BlockRenderer,
+    camera: Camera,
+    map_render_dirty: bool,
+    audio: Option<NativeAudio>,
+    sound: SoundControl,
+    clipboard: Option<arboard::Clipboard>,
+    ui_scale: f32,
+    fps_cap: i32,
+    next_frame: Instant,
+    menu_renderer: MenuRenderer,
+}
+
+impl Application {
+    fn new(config: DesktopConfig) -> Result<Self, Box<dyn Error>> {
+        let bundle = Bundle::parse(&fs::read_to_string(
+            config.assets.join("bundles/bundle.properties"),
+        )?)?;
+        let mut ui = Ui::new(bundle, Version::custom().combined());
+        ui.settings.settings.set_app_name("MindustryRust");
+        if let Some(directory) = &config.data_directory {
+            ui.settings.settings.set_data_directory(directory);
+        }
+        ui.settings.settings.load()?;
+        let system_locale=system_locale();
+        let locale=config.locale.clone().or_else(||ui.settings.settings.get_string("locale").filter(|locale|*locale!="default").map(str::to_owned)).unwrap_or_else(||system_locale.clone());
+        let settings=ui.settings.settings;
+        let mut bundle=ui.bundle;
+        let language=locale.split('_').next().unwrap();
+        for variant in if language==locale{vec![locale.as_str()]}else{vec![language,locale.as_str()]}{
+            let path=config.assets.join(format!("bundles/bundle_{variant}.properties"));
+            if path.is_file(){bundle.overlay(&fs::read_to_string(path)?)?;}
+        }
+        let mut ui=Ui::new(bundle,Version::custom().combined());
+        ui.settings.settings=settings;
+        ui.system_locale=system_locale;
+        let mut locales=vec!["en".into()];
+        for entry in fs::read_dir(config.assets.join("bundles"))?{let name=entry?.file_name();let name=name.to_string_lossy();if let Some(locale)=name.strip_prefix("bundle_").and_then(|s|s.strip_suffix(".properties")){locales.push(locale.to_owned());}}
+        ui.language.set_locales(locales);
+        ui.settings.loaded();
+        let ui_scale = ui.settings.settings.get_int("uiscale") as f32 / 100.0;
+        let fps_cap = ui.settings.settings.get_int("fpscap");
+        ui.set_contributors(&fs::read_to_string(config.assets.join("contributors"))?);
+        let mut loader = ContentLoader::new();
+        let (mut world, statuses) = loader.create_base_content()?;
+        let mut maps = Vec::new();
+        for path in map_files(&config.assets.join("maps"))? {
+            maps.push(mindustry::io::map_io::read_map_info(
+                &path,
+                &world,
+                &loader.registry,
+            )?);
+        }
+        ui.set_maps(maps);
+        let seed = world.rng.next_long();
+        let menu_renderer = MenuRenderer::generate(
+            &mut world,
+            &mut mindustry::arc::math::Rand::new(seed),
+            false,
+        );
+        let audio = if config.audio {
+            Some(NativeAudio::new(&config.assets)?)
+        } else {
+            None
+        };
+        let mut sound = SoundControl::default();
+        if let Some(audio) = &audio {
+            sound.reload(|name| audio.music_id(name));
+        }
+        let mut logic=Logic::new(world,statuses);
+        let units=mindustry::content::UnitTypes::load(&loader.registry,&mut logic.combat);
+        logic.units.unit_types=units.all.into_iter().map(|unit|(unit.id,unit)).collect();
+        let application = Self {
+            config,
+            ui,
+            native: None,
+            input: InputState::default(),
+            last_frame: Instant::now(),
+            frames: 0,
+            draw_list: DrawList::new(),
+            error: None,
+            pending_actions: Vec::new(),
+            logic,
+            content: loader.registry,
+            waves: Waves::default(),
+            blocks: BlockRenderer::new(),
+            camera: Camera::default(),
+            map_render_dirty: false,
+            audio,
+            sound,
+            clipboard: None,
+            ui_scale,
+            fps_cap,
+            next_frame: Instant::now(),
+            menu_renderer,
+        };
+        Ok(application)
+    }
+    fn create_window(&mut self, event_loop: &ActiveEventLoop) -> Result<(), Box<dyn Error>> {
+        let icon = image::open(self.config.assets.join("icons/icon.png"))?.into_rgba8();
+        let icon = Icon::from_rgba(icon.as_raw().clone(), icon.width(), icon.height())?;
+        let attributes = Window::default_attributes()
+            .with_title("Mindustry")
+            .with_inner_size(LogicalSize::new(self.config.width, self.config.height))
+            .with_maximized(self.config.maximized)
+            .with_visible(self.config.visible)
+            .with_window_icon(Some(icon));
+        let mut template = ConfigTemplateBuilder::new().with_alpha_size(8);
+        if self.config.samples != 0 {
+            template = template.with_multisampling(self.config.samples);
+        }
+        let (window, config) = DisplayBuilder::new()
+            .with_window_attributes(Some(attributes))
+            .build(event_loop, template, |configs| {
+                configs
+                    .max_by_key(|config| config.num_samples())
+                    .expect("OpenGL configuration")
+            })?;
+        let window = window.expect("DisplayBuilder was given window attributes");
+        let raw = window.window_handle()?.as_raw();
+        let display = config.display();
+        let attributes = ContextAttributesBuilder::new()
+            .with_profile(if self.config.core_profile {
+                GlProfile::Core
+            } else {
+                GlProfile::Compatibility
+            })
+            .with_context_api(ContextApi::OpenGl(Some(GlVersion::new(
+                self.config.gl.0,
+                self.config.gl.1,
+            ))))
+            .build(Some(raw));
+        let context = unsafe { display.create_context(&config, &attributes)? };
+        let size = window.inner_size();
+        let surface_attributes = SurfaceAttributesBuilder::<WindowSurface>::new().build(
+            raw,
+            NonZeroU32::new(size.width).unwrap(),
+            NonZeroU32::new(size.height).unwrap(),
+        );
+        let surface = unsafe { display.create_window_surface(&config, &surface_attributes)? };
+        let context = context.make_current(&surface)?;
+        surface.set_swap_interval(
+            &context,
+            if self.ui.settings.settings.get_bool("vsync") {
+                SwapInterval::Wait(NonZeroU32::new(1).unwrap())
+            } else {
+                SwapInterval::DontWait
+            },
+        )?;
+        let gl = unsafe {
+            glow::Context::from_loader_function(|name| {
+                display.get_proc_address(&CString::new(name).unwrap())
+            })
+        };
+        let mut renderer = Renderer::new(gl, &self.config.assets)?;
+        renderer.prepare_world(&self.logic.world)?;
+        renderer.register_rgba(
+            MenuRenderer::SHADOW_REGION,
+            self.menu_renderer.width as u32,
+            self.menu_renderer.height as u32,
+            &self.menu_renderer.shadow_pixels,
+        )?;
+        self.menu_renderer.cache(&self.logic.world, &renderer);
+        self.ui.resize(
+            size.width as f32,
+            size.height as f32,
+            window.scale_factor() as f32 * self.ui_scale,
+        );
+        self.native = Some(NativeWindow {
+            renderer,
+            context,
+            surface,
+            window,
+        });
+        self.apply_setting("fullscreen")?;
+        self.apply_setting("linear")?;
+        self.apply_setting("uiEdgePadding")?;
+        if let Some(path) = self.config.map.take() {
+            self.play_map(&path, Gamemode::Survival)?;
+        }
+        self.last_frame = Instant::now();
+        Ok(())
+    }
+    fn fail(&mut self, event_loop: &ActiveEventLoop, error: impl std::fmt::Display) {
+        self.error = Some(error.to_string());
+        event_loop.exit();
+    }
+    fn ui_input(&mut self, event: UiInput, event_loop: &ActiveEventLoop) {
+        for action in self.ui.input_game(event,&self.logic) {
+            if let Some(audio) = &mut self.audio {
+                audio.play_ui("uiButton");
+            }
+            match action {
+                UiAction::Quit => event_loop.exit(),
+                UiAction::SkipWave=>self.logic.skip_wave(),
+                UiAction::OpenUri(ref uri) => {
+                    if open_url(uri).is_err() {
+                        self.ui.show_error_message("@linkfail");
+                        if let Err(error) = self.copy_text(uri) {
+                            self.ui.show_error_message(error.to_string());
+                        }
+                    }
+                }
+                UiAction::CopyToClipboard(text) => match self.copy_text(&text) {
+                    Ok(()) => self.ui.show_info_fade("@copied"),
+                    Err(error) => self.ui.show_error_message(error.to_string()),
+                },
+                UiAction::SettingsChanged(change) => {
+                    if let Err(error) = self.apply_setting(&change.name) {
+                        self.ui.show_error_message(error.to_string());
+                    }
+                }
+                UiAction::SetPaused(paused) => self.logic.set_state(if paused {
+                    State::Paused
+                } else {
+                    State::Playing
+                }),
+                UiAction::PauseCommand(
+                    mindustry::ui::dialogs::paused_dialog::PauseCommand::ResetGame,
+                ) => self.logic.reset(),
+                UiAction::PlayMap { path, mode } => {
+                    if let Err(error) = self.play_map(&path, mode) {
+                        self.ui.show_error_message(error.to_string());
+                    }
+                }
+                UiAction::TogglePause => {
+                    let state = if self.logic.state.is_paused() {
+                        State::Playing
+                    } else {
+                        State::Paused
+                    };
+                    self.logic.set_state(state);
+                }
+                action => {
+                    eprintln!("UI action pending core integration: {action:?}");
+                    self.pending_actions.push(action);
+                }
+            }
+        }
+    }
+    fn copy_text(&mut self, text: &str) -> Result<(), Box<dyn Error>> {
+        if self.clipboard.is_none() {
+            self.clipboard = Some(arboard::Clipboard::new()?);
+        }
+        self.clipboard.as_mut().unwrap().set_text(text)?;
+        Ok(())
+    }
+    fn apply_setting(&mut self, name: &str) -> Result<(), Box<dyn Error>> {
+        let settings = &self.ui.settings.settings;
+        match name {
+            "fpscap" => self.fps_cap = settings.get_int("fpscap"),
+            "uiEdgePadding" => {
+                let padding = settings.get_int("uiEdgePadding") as f32;
+                self.ui.menu.platform.margin_top = padding;
+                self.ui.menu.platform.margin_bottom = padding;
+                self.ui.menu.platform.margin_left = padding;
+                self.ui.menu.platform.margin_right = padding;
+            }
+            "vsync" => {
+                if let Some(native) = &self.native {
+                    native.surface.set_swap_interval(
+                        &native.context,
+                        if settings.get_bool("vsync") {
+                            SwapInterval::Wait(NonZeroU32::new(1).unwrap())
+                        } else {
+                            SwapInterval::DontWait
+                        },
+                    )?;
+                }
+            }
+            "fullscreen" => {
+                if let Some(native) = &self.native {
+                    native
+                        .window
+                        .set_fullscreen(if settings.get_bool("fullscreen") {
+                            Some(Fullscreen::Borderless(None))
+                        } else {
+                            None
+                        });
+                }
+            }
+            "linear" => {
+                if let Some(native) = &mut self.native {
+                    native.renderer.set_linear(settings.get_bool("linear"));
+                }
+            }
+            "sfxvol" => {
+                if let Some(audio) = &mut self.audio {
+                    audio.set_sfx_volume(settings.get_int("sfxvol"));
+                }
+            }
+            _ => {}
+        }
+        self.ui.settings.settings.autosave()?;
+        Ok(())
+    }
+    fn play_map(&mut self, path: &Path, mode: Gamemode) -> Result<(), Box<dyn Error>> {
+        let info=mindustry::io::map_io::read_map_info(path,&self.logic.world,&self.content)?;
+        let rules=info.apply_rules(mode,&self.content,&mut self.waves)?;
+        self.logic.reset();
+        let registry=&self.content;
+        let units=&self.logic.units;
+        let mut filter_map=|map:&mindustry::maps::Map,world:&mut mindustry::core::World|->std::io::Result<()>{
+            map.apply_filters(world,registry,rules.default_team,rules.wave_team,|filter,world|{
+                let mut runtime=std::mem::take(&mut world.processors);
+                runtime.globals.update_time(0.0,1,0.0,world.width(),world.height());
+                let globals=runtime.globals.clone();
+                let result={let mut host=mindustry::world::blocks::logic::runtime::WorldLogicHost{world,units,runtime:&mut runtime,globals:&globals,current:None};filter.apply(&globals,&mut host,1.0).map(|_|()).map_err(|error|error.to_string())};
+                world.processors=runtime;result
+            }).map_err(|error|std::io::Error::new(std::io::ErrorKind::InvalidData,error))
+        };
+        let map=mindustry::io::map_io::load_map_with(path,&mut self.logic.world,&self.content,Some(&mut filter_map))?;
+        self.logic.state.rules = rules;
+        self.logic.state.map = map;
+        self.logic.world.default_team = self.logic.state.rules.default_team;
+        self.logic.on_world_load();
+        self.logic.play();
+        self.camera.x = self.logic.world.unit_width() * 0.5;
+        self.camera.y = self.logic.world.unit_height() * 0.5;
+        if let Some(core) = self.logic.world.buildings.values().find(|build| {
+            build.team == self.logic.state.rules.default_team
+                && self
+                    .logic
+                    .world
+                    .block(build.block)
+                    .flags
+                    .contains(&mindustry::world::meta::BlockFlag::Core)
+        }) {
+            self.camera.x = core.x;
+            self.camera.y = core.y;
+        }
+        self.map_render_dirty = true;
+        Ok(())
+    }
+    fn update_audio(&mut self, delta: f32) {
+        let Some(audio) = &mut self.audio else {
+            return;
+        };
+        let width = self
+            .native
+            .as_ref()
+            .map(|native| native.window.inner_size().width)
+            .unwrap_or(self.config.width);
+        audio.set_camera(
+            self.camera.x,
+            self.camera.y,
+            width as f32 / self.camera.scale,
+        );
+        audio.set_sfx_volume(self.ui.settings.settings.get_int("sfxvol"));
+        let ambient = self.logic.state.rules.ambient_music.as_mut().map(|list| {
+            list.iter_mut()
+                .filter_map(|music| music.get(|name| SoundControl::find_music(Some(name), audio)))
+                .collect::<Vec<_>>()
+        });
+        let dark = self.logic.state.rules.dark_music.as_mut().map(|list| {
+            list.iter_mut()
+                .filter_map(|music| music.get(|name| SoundControl::find_music(Some(name), audio)))
+                .collect::<Vec<_>>()
+        });
+        let state = &self.logic.state;
+        let core_health = self
+            .logic
+            .world
+            .buildings
+            .values()
+            .find(|build| {
+                build.team == state.rules.default_team
+                    && self
+                        .logic
+                        .world
+                        .block(build.block)
+                        .flags
+                        .contains(&mindustry::world::meta::BlockFlag::Core)
+            })
+            .map(|build| build.healthf());
+        let frame = MusicFrame {
+            delta: delta * 60.0,
+            tick: state.tick as f32,
+            now_millis: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis() as i64,
+            is_game: state.is_game(),
+            is_menu: state.is_menu(),
+            is_paused: state.is_paused(),
+            dialog_shown: self.ui.about.shown
+                || self.ui.custom.shown()
+                || self.ui.settings.shown
+                || self.ui.discord.shown,
+            editor: state.is_editor(),
+            editor_shown: state.is_editor(),
+            planet_shown: false,
+            menu_music: Some(audio.music_id("menu")),
+            editor_music: Some(audio.music_id("editor")),
+            planet_launch_music: Some(audio.music_id("launch")),
+            disable_music: state.rules.disable_music,
+            always_play_music: state.rules.always_play_music,
+            has_boss: state.boss().is_some(),
+            core_health_fraction: core_health,
+            wave: state.wave,
+            enemies: state.enemies,
+            music_volume_percent: self.ui.settings.settings.get_int("musicvol"),
+            rule_music_volume: state.rules.music_volume,
+            ambient_volume_percent: self.ui.settings.settings.get_int("ambientvol"),
+            ambient_music: ambient.as_deref(),
+            dark_music: dark.as_deref(),
+            boss_music: None,
+        };
+        self.sound.update(audio, &frame);
+        audio.update(delta);
+    }
+    fn redraw(&mut self, event_loop: &ActiveEventLoop) -> Result<(), Box<dyn Error>> {
+        let now = Instant::now();
+        let delta = (now - self.last_frame).as_secs_f32();
+        self.last_frame = now;
+        self.next_frame = if self.fps_cap > 240 {
+            now
+        } else {
+            now + std::time::Duration::from_secs_f64(1.0 / self.fps_cap as f64)
+        };
+        self.logic.update(delta);
+        self.ui.sync_game(&self.logic.state);
+        self.update_audio(delta);
+        self.ui.update(delta);
+        self.draw_list.commands.clear();
+        self.draw_list.lights.clear();
+        let native = self.native.as_mut().unwrap();
+        let size = native.window.inner_size();
+        if size.width == 0 || size.height == 0 {
+            return Ok(());
+        }
+        if self.logic.state.is_menu() {
+            self.menu_renderer
+                .draw_background(delta * 60.0, &mut self.draw_list);
+            let view =
+                self.menu_renderer
+                    .view(size.width as f32, size.height as f32, self.ui_scale);
+            let scale =
+                self.menu_renderer
+                    .scaling(size.width as f32, size.height as f32, self.ui_scale);
+            Camera {
+                x: view.x,
+                y: view.y,
+                scale,
+                target_scale: scale,
+            }
+            .project(&mut self.draw_list, size.width, size.height);
+            self.menu_renderer.draw_darkness(
+                size.width as f32,
+                size.height as f32,
+                &mut self.draw_list,
+            );
+        } else {
+            self.camera.update(delta * 60.0);
+            if self.map_render_dirty {
+                native.renderer.prepare_world(&self.logic.world)?;
+                self.blocks.reload(&self.logic.world, &native.renderer);
+                self.map_render_dirty = false;
+            }
+            self.blocks.draw_world(
+                &self.logic.world,
+                &native.renderer,
+                self.camera.view(size.width, size.height),
+                &mut self.draw_list,
+            );
+            let mut defense = std::mem::take(&mut self.logic.world.defense);
+            defense.draw(
+                &mut self.logic.world,
+                delta * 60.0,
+                self.logic.state.is_paused(),
+                true,
+                |name| RegionSource::region(&native.renderer, name),
+                |team| Team::get(team as i32).color,
+                &mut self.draw_list,
+            );
+            self.logic.world.defense = defense;
+            self.camera
+                .project(&mut self.draw_list, size.width, size.height);
+        }
+        self.ui.draw_hud(&mut self.draw_list,&self.logic,&[],None);
+        self.ui.draw(&mut self.draw_list);
+        native
+            .renderer
+            .draw(&mut self.draw_list, size.width, size.height)?;
+        self.frames += 1;
+        if self.config.frame_limit == Some(self.frames) {
+            if let Some(path) = &self.config.capture {
+                native.renderer.capture(path, size.width, size.height)?;
+            }
+            event_loop.exit();
+        }
+        native.surface.swap_buffers(&native.context)?;
+        self.input.end_frame();
+        self.ui.settings.settings.autosave()?;
+        Ok(())
+    }
+}
+
+impl ApplicationHandler for Application {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.native.is_none() {
+            if let Err(error) = self.create_window(event_loop) {
+                self.fail(event_loop, error);
+            }
+        }
+    }
+    fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
+        self.native.take();
+    }
+    fn window_event(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        window_id: WindowId,
+        event: WindowEvent,
+    ) {
+        if self.native.as_ref().map(|n| n.window.id()) != Some(window_id) {
+            return;
+        }
+        match event {
+            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::Resized(size) => {
+                if size.width != 0 && size.height != 0 {
+                    let native = self.native.as_mut().unwrap();
+                    native.surface.resize(
+                        &native.context,
+                        NonZeroU32::new(size.width).unwrap(),
+                        NonZeroU32::new(size.height).unwrap(),
+                    );
+                    self.ui.resize(
+                        size.width as f32,
+                        size.height as f32,
+                        native.window.scale_factor() as f32 * self.ui_scale,
+                    );
+                }
+            }
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                let size = self.native.as_ref().unwrap().window.inner_size();
+                self.ui.resize(
+                    size.width as f32,
+                    size.height as f32,
+                    scale_factor as f32 * self.ui_scale,
+                );
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                let height = self.native.as_ref().unwrap().window.inner_size().height;
+                let previous = self.input.pointer;
+                self.input.pointer = [position.x as f32, height as f32 - position.y as f32];
+                if self.logic.state.is_game() && self.input.pressed(Key::MouseForward) {
+                    self.camera.x -= (self.input.pointer[0] - previous[0]) / self.camera.scale;
+                    self.camera.y -= (self.input.pointer[1] - previous[1]) / self.camera.scale;
+                }
+                self.ui_input(
+                    UiInput::PointerMoved {
+                        x: self.input.pointer[0],
+                        y: self.input.pointer[1],
+                    },
+                    event_loop,
+                );
+            }
+            WindowEvent::MouseInput { state, button, .. } => {
+                if let Some(key) = mouse_key(button) {
+                    if state == ElementState::Pressed {
+                        self.input.key_down(key);
+                    } else {
+                        self.input.key_up(key);
+                    }
+                }
+                if button == MouseButton::Left {
+                    self.ui_input(
+                        if state == ElementState::Pressed {
+                            UiInput::PointerDown
+                        } else {
+                            UiInput::PointerUp
+                        },
+                        event_loop,
+                    );
+                }
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                let amount = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => y,
+                    MouseScrollDelta::PixelDelta(p) => p.y as f32 / 40.0,
+                };
+                self.input.scroll += amount;
+                if self.logic.state.is_game() {
+                    self.camera.zoom(amount);
+                }
+                self.ui_input(UiInput::Scroll { amount }, event_loop);
+            }
+            WindowEvent::KeyboardInput { event, .. } => {
+                if event.state == ElementState::Pressed {
+                    if event.physical_key == PhysicalKey::Code(KeyCode::Backspace) {
+                        self.ui_input(UiInput::KeyBackspace, event_loop);
+                    }
+                    if !self.input.pressed(Key::ControlLeft) && !self.input.pressed(Key::AltLeft) {
+                        if let Some(text) = &event.text {
+                            let text: String = text.chars().filter(|ch| !ch.is_control()).collect();
+                            if !text.is_empty() {
+                                self.ui_input(UiInput::Text(text), event_loop);
+                            }
+                        }
+                    }
+                }
+                if let PhysicalKey::Code(code) = event.physical_key {
+                    if let Some(key) = key_code(code) {
+                        if event.state == ElementState::Pressed {
+                            self.input.key_down(key);
+                        } else {
+                            self.input.key_up(key);
+                        }
+                    }
+                    if event.state == ElementState::Pressed && !event.repeat {
+                        match code {
+                            KeyCode::Escape => self.ui_input(UiInput::KeyEscape, event_loop),
+                            KeyCode::F11 => {
+                                let window = &self.native.as_ref().unwrap().window;
+                                window.set_fullscreen(if window.fullscreen().is_some() {
+                                    None
+                                } else {
+                                    Some(Fullscreen::Borderless(None))
+                                });
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            WindowEvent::Focused(false) => self.input.release_all(),
+            WindowEvent::Ime(winit::event::Ime::Commit(text)) => {
+                self.ui_input(UiInput::Text(text), event_loop)
+            }
+            WindowEvent::RedrawRequested => {
+                if let Err(error) = self.redraw(event_loop) {
+                    self.fail(event_loop, error);
+                }
+            }
+            _ => {}
+        }
+    }
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if let Some(native) = &self.native {
+            if Instant::now() >= self.next_frame {
+                native.window.request_redraw();
+            }
+            event_loop.set_control_flow(if self.fps_cap > 240 {
+                ControlFlow::Poll
+            } else {
+                ControlFlow::WaitUntil(self.next_frame)
+            });
+        }
+    }
+    fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        if let Err(error) = self.ui.settings.settings.force_save() {
+            self.error = Some(error.to_string());
+        }
+    }
+}
+
+fn mouse_key(button: MouseButton) -> Option<Key> {
+    Some(match button {
+        MouseButton::Left => Key::MouseLeft,
+        MouseButton::Right => Key::MouseRight,
+        MouseButton::Middle => Key::MouseMiddle,
+        MouseButton::Back => Key::MouseBack,
+        MouseButton::Forward => Key::MouseForward,
+        _ => return None,
+    })
+}
+fn key_code(code: KeyCode) -> Option<Key> {
+    Some(match code {
+        KeyCode::KeyA => Key::A,
+        KeyCode::KeyB => Key::B,
+        KeyCode::KeyC => Key::C,
+        KeyCode::KeyD => Key::D,
+        KeyCode::KeyE => Key::E,
+        KeyCode::KeyF => Key::F,
+        KeyCode::KeyG => Key::G,
+        KeyCode::KeyH => Key::H,
+        KeyCode::KeyJ => Key::J,
+        KeyCode::KeyM => Key::M,
+        KeyCode::KeyN => Key::N,
+        KeyCode::KeyP => Key::P,
+        KeyCode::KeyQ => Key::Q,
+        KeyCode::KeyR => Key::R,
+        KeyCode::KeyS => Key::S,
+        KeyCode::KeyT => Key::T,
+        KeyCode::KeyV => Key::V,
+        KeyCode::KeyW => Key::W,
+        KeyCode::KeyX => Key::X,
+        KeyCode::KeyZ => Key::Z,
+        KeyCode::Digit0 => Key::Num0,
+        KeyCode::Digit1 => Key::Num1,
+        KeyCode::Digit2 => Key::Num2,
+        KeyCode::Digit3 => Key::Num3,
+        KeyCode::Digit4 => Key::Num4,
+        KeyCode::Digit5 => Key::Num5,
+        KeyCode::Digit6 => Key::Num6,
+        KeyCode::Digit7 => Key::Num7,
+        KeyCode::Digit8 => Key::Num8,
+        KeyCode::Digit9 => Key::Num9,
+        KeyCode::ArrowLeft => Key::Left,
+        KeyCode::ArrowRight => Key::Right,
+        KeyCode::ArrowUp => Key::Up,
+        KeyCode::ArrowDown => Key::Down,
+        KeyCode::BracketLeft => Key::LeftBracket,
+        KeyCode::BracketRight => Key::RightBracket,
+        KeyCode::Comma => Key::Comma,
+        KeyCode::Period => Key::Period,
+        KeyCode::F1 => Key::F1,
+        KeyCode::F5 => Key::F5,
+        KeyCode::F6 => Key::F6,
+        KeyCode::F8 => Key::F8,
+        KeyCode::F11 => Key::F11,
+        KeyCode::F12 => Key::F12,
+        KeyCode::ShiftLeft => Key::ShiftLeft,
+        KeyCode::ControlLeft => Key::ControlLeft,
+        KeyCode::AltLeft => Key::AltLeft,
+        KeyCode::Escape => Key::Escape,
+        KeyCode::Space => Key::Space,
+        KeyCode::Tab => Key::Tab,
+        KeyCode::Enter => Key::Enter,
+        _ => return None,
+    })
+}
+fn open_url(uri: &str) -> Result<(), Box<dyn Error>> {
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("explorer.exe")
+            .arg(uri)
+            .spawn()?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open").arg(uri).spawn()?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open").arg(uri).spawn()?;
+    }
+    Ok(())
+}
+
+fn map_files(directory: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let mut files = Vec::new();
+    for entry in fs::read_dir(directory)? {
+        let entry = entry?;
+        let path = entry.path();
+        if entry.file_type()?.is_dir() {
+            files.extend(map_files(&path)?);
+        } else if path.extension().and_then(|s| s.to_str()) == Some("msav") {
+            files.push(path);
+        }
+    }
+    files.sort();
+    Ok(files)
+}
+
+fn system_locale()->String{
+    #[cfg(target_os="windows")]{
+        #[link(name="kernel32")] unsafe extern "system" {fn GetUserDefaultLocaleName(name:*mut u16,length:i32)->i32;}
+        let mut name=[0u16;85];let length=unsafe{GetUserDefaultLocaleName(name.as_mut_ptr(),name.len() as i32)};
+        String::from_utf16(&name[..(length-1) as usize]).unwrap().replace('-',"_")
+    }
+    #[cfg(not(target_os="windows"))]{std::env::var("LANG").unwrap_or_else(|_|"en".into()).split('.').next().unwrap().replace('-',"_")}
+}
+
+fn main() -> Result<(), Box<dyn Error>> {
+    if std::env::args().any(|arg| arg == "--help") {
+        println!(
+            "Mindustry Rust native desktop\n\n--assets <directory>  Official staged assets (default: target/assets)\n--locale <code>       Bundle locale\n-width <pixels> -height <pixels> -maximized <true|false>\n-gl <major.minor> -coreGl -compatibilityGl -antialias\n--hidden --frames <count> --capture <png>  Render inspection"
+        );
+        return Ok(());
+    }
+    let config = DesktopConfig::parse(std::env::args().skip(1))?;
+    let mut application = Application::new(config)?;
+    let event_loop = EventLoop::new()?;
+    event_loop.set_control_flow(ControlFlow::Poll);
+    event_loop.run_app(&mut application)?;
+    if let Some(error) = application.error {
+        return Err(error.into());
+    }
+    Ok(())
+}

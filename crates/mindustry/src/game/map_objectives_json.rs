@@ -1,0 +1,314 @@
+// Source: core/src/mindustry/game/MapObjectives.java
+// Source: core/src/mindustry/io/JsonIO.java
+use super::{MapObjective, MapObjectiveKind, MapObjectives, ObjectiveMarker};
+use crate::{
+    ContentId,
+    content::ContentRegistry,
+    ctype::{ContentKey, ContentType},
+};
+use serde_json::{Map, Value};
+
+impl MapObjectives {
+    pub fn to_json(&self, registry: &ContentRegistry) -> Result<Value, String> {
+        Ok(Value::Array(
+            self.all()
+                .iter()
+                .map(|objective| objective_to_json(objective, registry))
+                .collect::<Result<_, _>>()?,
+        ))
+    }
+    pub fn from_json(value: &Value, registry: &ContentRegistry) -> Result<Self, String> {
+        let array = value.as_array().ok_or("MapObjectives must be an array")?;
+        let mut all = Vec::with_capacity(array.len());
+        for value in array {
+            let object = value.as_object().ok_or("MapObjective must be an object")?;
+            let class = object
+                .get("class")
+                .and_then(Value::as_str)
+                .ok_or("MapObjective.class is required")?;
+            if class.chars().next().is_some_and(char::is_lowercase) {
+                return Ok(Self::default());
+            }
+            all.push(objective_from_json(object, class, registry)?);
+        }
+        let length = all.len();
+        for (index, value) in array.iter().enumerate() {
+            let parents: Vec<i32> = read(value.as_object().unwrap(), "parents", Vec::new())?;
+            all[index].parents = parents
+                .into_iter()
+                .filter(|&parent| parent >= 0 && (parent as usize) < length)
+                .map(|parent| parent as usize)
+                .collect();
+        }
+        Ok(Self::new(all))
+    }
+}
+
+fn objective_to_json(
+    objective: &MapObjective,
+    registry: &ContentRegistry,
+) -> Result<Value, String> {
+    let mut object = Map::new();
+    object.insert("class".into(), objective.kind.type_name().into());
+    object.insert("hidden".into(), objective.hidden.into());
+    object.insert(
+        "details".into(),
+        serde_json::to_value(&objective.details).map_err(|e| e.to_string())?,
+    );
+    object.insert(
+        "completionLogicCode".into(),
+        serde_json::to_value(&objective.completion_logic_code).map_err(|e| e.to_string())?,
+    );
+    object.insert(
+        "flagsAdded".into(),
+        serde_json::to_value(&objective.flags_added).map_err(|e| e.to_string())?,
+    );
+    object.insert(
+        "flagsRemoved".into(),
+        serde_json::to_value(&objective.flags_removed).map_err(|e| e.to_string())?,
+    );
+    object.insert(
+        "markers".into(),
+        Value::Array(
+            objective
+                .markers
+                .iter()
+                .map(|marker| marker.to_json(registry))
+                .collect::<Result<_, _>>()?,
+        ),
+    );
+    object.insert("completed".into(), objective.is_completed().into());
+    object.insert(
+        "parents".into(),
+        serde_json::to_value(&objective.parents).map_err(|e| e.to_string())?,
+    );
+    object.insert(
+        "editorPos".into(),
+        ((objective.editor_x << 16) | (objective.editor_y & 0xffff)).into(),
+    );
+    match &objective.kind {
+        MapObjectiveKind::Research { content } | MapObjectiveKind::Produce { content } => {
+            object.insert(
+                "content".into(),
+                name(registry, content.content_type, content.id)?.into(),
+            );
+        }
+        MapObjectiveKind::Item { item, amount } | MapObjectiveKind::CoreItem { item, amount } => {
+            object.insert(
+                "item".into(),
+                name(registry, ContentType::Item, *item)?.into(),
+            );
+            object.insert("amount".into(), (*amount).into());
+        }
+        MapObjectiveKind::BuildCount { block, count } => {
+            object.insert(
+                "block".into(),
+                name(registry, ContentType::Block, *block)?.into(),
+            );
+            object.insert("count".into(), (*count).into());
+        }
+        MapObjectiveKind::UnitCount { unit, count } => {
+            object.insert(
+                "unit".into(),
+                name(registry, ContentType::Unit, *unit)?.into(),
+            );
+            object.insert("count".into(), (*count).into());
+        }
+        MapObjectiveKind::DestroyUnits { count } => {
+            object.insert("count".into(), (*count).into());
+        }
+        MapObjectiveKind::Timer {
+            text,
+            duration,
+            countup,
+        } => {
+            object.insert(
+                "text".into(),
+                serde_json::to_value(text).map_err(|e| e.to_string())?,
+            );
+            object.insert("duration".into(), (*duration).into());
+            object.insert("countup".into(), (*countup).into());
+        }
+        MapObjectiveKind::DestroyBlock { x, y, team, block } => {
+            object.insert("pos".into(), serde_json::json!({"x": x, "y": y}));
+            object.insert("team".into(), (*team).into());
+            object.insert(
+                "block".into(),
+                name(registry, ContentType::Block, *block)?.into(),
+            );
+        }
+        MapObjectiveKind::DestroyBlocks {
+            positions,
+            team,
+            block,
+        } => {
+            object.insert(
+                "positions".into(),
+                Value::Array(
+                    positions
+                        .iter()
+                        .map(|&(x, y)| serde_json::json!({"x": x, "y": y}))
+                        .collect(),
+                ),
+            );
+            object.insert("team".into(), (*team).into());
+            object.insert(
+                "block".into(),
+                name(registry, ContentType::Block, *block)?.into(),
+            );
+        }
+        MapObjectiveKind::Flag { flag, text } => {
+            object.insert("flag".into(), flag.clone().into());
+            object.insert(
+                "text".into(),
+                serde_json::to_value(text).map_err(|e| e.to_string())?,
+            );
+        }
+        MapObjectiveKind::DestroyCore | MapObjectiveKind::CommandMode => {}
+    }
+    Ok(Value::Object(object))
+}
+
+fn objective_from_json(
+    object: &Map<String, Value>,
+    class: &str,
+    registry: &ContentRegistry,
+) -> Result<MapObjective, String> {
+    use MapObjectiveKind::*;
+    let kind = match class {
+        "Research" | "Produce" => {
+            let content = object
+                .get("content")
+                .and_then(Value::as_str)
+                .and_then(|name| registry.by_name(name))
+                .unwrap_or(ContentKey {
+                    content_type: ContentType::Item,
+                    id: 0,
+                });
+            if class == "Research" {
+                Research { content }
+            } else {
+                Produce { content }
+            }
+        }
+        "Item" | "CoreItem" => {
+            let item = content(object, "item", ContentType::Item, "copper", registry)?;
+            if class == "Item" {
+                Item {
+                    item,
+                    amount: read(object, "amount", 1)?,
+                }
+            } else {
+                CoreItem {
+                    item,
+                    amount: read(object, "amount", 2)?,
+                }
+            }
+        }
+        "BuildCount" => BuildCount {
+            block: content(object, "block", ContentType::Block, "conveyor", registry)?,
+            count: read(object, "count", 1)?,
+        },
+        "UnitCount" => UnitCount {
+            unit: content(object, "unit", ContentType::Unit, "dagger", registry)?,
+            count: read(object, "count", 1)?,
+        },
+        "DestroyUnits" => DestroyUnits {
+            count: read(object, "count", 1)?,
+        },
+        "Timer" => Timer {
+            text: read(object, "text", None)?,
+            duration: read(object, "duration", 60.0 * 30.0)?,
+            countup: read(object, "countup", 0.0)?,
+        },
+        "DestroyBlock" => {
+            let (x, y) = match object.get("pos") {
+                Some(value) => point(value)?,
+                None => (0, 0),
+            };
+            DestroyBlock {
+                x,
+                y,
+                team: read::<i32>(object, "team", 2)? as u8,
+                block: content(object, "block", ContentType::Block, "router", registry)?,
+            }
+        }
+        "DestroyBlocks" => {
+            let positions = match object.get("positions") {
+                Some(value) => value
+                    .as_array()
+                    .ok_or("DestroyBlocks.positions must be an array")?
+                    .iter()
+                    .map(point)
+                    .collect::<Result<_, _>>()?,
+                None => Vec::new(),
+            };
+            DestroyBlocks {
+                positions,
+                team: read::<i32>(object, "team", 2)? as u8,
+                block: content(object, "block", ContentType::Block, "router", registry)?,
+            }
+        }
+        "DestroyCore" => DestroyCore,
+        "CommandMode" => CommandMode,
+        "Flag" => Flag {
+            flag: read(object, "flag", "flag".into())?,
+            text: read(object, "text", None)?,
+        },
+        _ => return Err(format!("Unknown map objective class {class}")),
+    };
+    let mut objective = MapObjective::new(kind);
+    objective.hidden = read(object, "hidden", false)?;
+    objective.details = read(object, "details", None)?;
+    objective.completion_logic_code = read(object, "completionLogicCode", None)?;
+    objective.flags_added = read(object, "flagsAdded", Vec::new())?;
+    objective.flags_removed = read(object, "flagsRemoved", Vec::new())?;
+    objective.set_completed_from_save(read(object, "completed", false)?);
+    if let Some(value) = object.get("markers") {
+        objective.markers = value
+            .as_array()
+            .ok_or("MapObjective.markers must be an array")?
+            .iter()
+            .map(|value| ObjectiveMarker::from_json(value, registry))
+            .collect::<Result<_, _>>()?;
+    }
+    if let Some(value) = object.get("editorPos") {
+        let packed: i32 = serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
+        objective.editor_x = (packed >> 16) as i16 as i32;
+        objective.editor_y = packed as i16 as i32;
+    }
+    Ok(objective)
+}
+fn read<T: serde::de::DeserializeOwned>(
+    object: &Map<String, Value>,
+    key: &str,
+    default: T,
+) -> Result<T, String> {
+    match object.get(key) {
+        Some(value) => serde_json::from_value(value.clone()).map_err(|e| e.to_string()),
+        None => Ok(default),
+    }
+}
+fn point(value: &Value) -> Result<(i32, i32), String> {
+    let object = value.as_object().ok_or("Point2 must be an object")?;
+    Ok((read(object, "x", 0)?, read(object, "y", 0)?))
+}
+fn name(registry: &ContentRegistry, kind: ContentType, id: ContentId) -> Result<&str, String> {
+    registry
+        .name(kind, id)
+        .ok_or_else(|| format!("Unknown {kind} ID {id}"))
+}
+fn content(
+    object: &Map<String, Value>,
+    key: &str,
+    kind: ContentType,
+    default: &str,
+    registry: &ContentRegistry,
+) -> Result<ContentId, String> {
+    object
+        .get(key)
+        .and_then(Value::as_str)
+        .and_then(|name| registry.id(kind, name))
+        .or_else(|| registry.id(kind, default))
+        .ok_or_else(|| format!("Required default {kind} {default} is missing"))
+}

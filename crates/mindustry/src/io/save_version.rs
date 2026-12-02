@@ -1,0 +1,395 @@
+// Source: core/src/mindustry/io/SaveVersion.java
+use super::{
+    data::{Reads, Writes},
+    save_file_reader::{map_fallback, write_chunk},
+    type_io,
+};
+use crate::{
+    ContentId, content::ContentRegistry, ctype::ContentType, game::BlockPlan, world::Tiles,
+};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io::{self, Read, Write},
+};
+
+#[derive(Clone, Debug)]
+pub struct ContentHeader {
+    pub entries: Vec<(ContentType, Vec<String>)>,
+}
+impl ContentHeader {
+    pub fn resolve(
+        &self,
+        registry: &ContentRegistry,
+    ) -> BTreeMap<ContentType, Vec<Option<ContentId>>> {
+        self.entries
+            .iter()
+            .map(|(kind, names)| {
+                (
+                    *kind,
+                    names
+                        .iter()
+                        .map(|name| {
+                            registry.id(
+                                *kind,
+                                if *kind == ContentType::Block {
+                                    map_fallback(name)
+                                } else {
+                                    name
+                                },
+                            )
+                        })
+                        .collect(),
+                )
+            })
+            .collect()
+    }
+    pub fn name(&self, kind: ContentType, id: ContentId) -> Option<&str> {
+        self.entries
+            .iter()
+            .find(|(entry, _)| *entry == kind)?
+            .1
+            .get(id as usize)
+            .map(String::as_str)
+    }
+}
+pub fn read_content_header<R: Read>(input: &mut Reads<R>) -> io::Result<ContentHeader> {
+    let mapped = input.read_u8()?;
+    let mut entries = Vec::with_capacity(mapped as usize);
+    for _ in 0..mapped {
+        let ordinal = input.read_u8()?;
+        let kind = ContentType::from_ordinal(ordinal).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("Unknown content type: {ordinal}"),
+            )
+        })?;
+        let total = type_io::array_length(input.read_i16()? as i32)?;
+        let names = (0..total)
+            .map(|_| input.read_utf())
+            .collect::<io::Result<_>>()?;
+        entries.push((kind, names));
+    }
+    Ok(ContentHeader { entries })
+}
+pub fn write_content_header<W: Write>(
+    output: &mut Writes<W>,
+    header: &ContentHeader,
+) -> io::Result<()> {
+    output.write_u8(header.entries.len() as u8)?;
+    for (kind, names) in &header.entries {
+        output.write_u8(*kind as u8)?;
+        output.write_i16(names.len() as i16)?;
+        for name in names {
+            output.write_utf(name)?;
+        }
+    }
+    Ok(())
+}
+
+/// Building chunks are handed to the corresponding block's readAll implementation.
+#[derive(Clone, Debug)]
+pub struct StoredBuilding {
+    pub revision: i8,
+    pub data: Vec<u8>,
+}
+#[derive(Clone, Debug)]
+pub struct StoredMap {
+    pub tiles: Tiles,
+    pub buildings: BTreeMap<usize, StoredBuilding>,
+    pub linked_building_tiles: BTreeSet<usize>,
+    /// Tiles whose floor, overlay, or block declares saveData, even when all data is zero.
+    pub data_tiles: BTreeSet<usize>,
+}
+
+/// Decodes v10+ tile runs without resolving IDs or mutating a live world.
+pub fn read_map<R: Read>(input: &mut Reads<R>) -> io::Result<StoredMap> {
+    read_map_format(input, false)
+}
+/// v4-v9 use short building chunks and also permit the one-byte tile-data format.
+pub fn read_short_chunk_map<R: Read>(input: &mut Reads<R>) -> io::Result<StoredMap> {
+    read_map_format(input, true)
+}
+
+/// v1-v3 have no flags byte; the content definition determines building presence.
+pub fn read_legacy_map<R: Read>(
+    input: &mut Reads<R>,
+    mut has_building: impl FnMut(ContentId) -> bool,
+) -> io::Result<StoredMap> {
+    let width = input.read_u16()? as i32;
+    let height = input.read_u16()? as i32;
+    let mut tiles = Tiles::new(width, height);
+    let mut index = 0;
+    while index < tiles.array.len() {
+        let floor = input.read_i16()?;
+        let overlay = input.read_i16()?;
+        let run = input.read_u8()? as usize + 1;
+        let end = index + run;
+        let slice = tiles.array.get_mut(index..end).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidData, "floor run exceeds world size")
+        })?;
+        for tile in slice {
+            tile.floor = floor;
+            tile.overlay = overlay;
+        }
+        index = end;
+    }
+    let mut buildings = BTreeMap::new();
+    index = 0;
+    while index < tiles.array.len() {
+        let block = input.read_i16()?;
+        tiles.array[index].block = block;
+        if has_building(block) {
+            let length = input.read_u16()? as usize;
+            let bytes = input.read_bytes(length)?;
+            let mut chunk = Reads::new(bytes.as_slice());
+            let revision = chunk.read_i8()?;
+            let data = chunk.read_bytes(length - 1)?;
+            buildings.insert(index, StoredBuilding { revision, data });
+        } else {
+            let run = input.read_u8()? as usize;
+            let end = index + run + 1;
+            let slice = tiles.array.get_mut(index + 1..end).ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidData, "block run exceeds world size")
+            })?;
+            for tile in slice {
+                tile.block = block;
+            }
+            index += run;
+        }
+        index += 1;
+    }
+    Ok(StoredMap {
+        tiles,
+        buildings,
+        linked_building_tiles: BTreeSet::new(),
+        data_tiles: BTreeSet::new(),
+    })
+}
+fn read_map_format<R: Read>(input: &mut Reads<R>, legacy_short: bool) -> io::Result<StoredMap> {
+    let width = input.read_u16()? as i32;
+    let height = input.read_u16()? as i32;
+    let mut tiles = Tiles::new(width, height);
+    let mut index = 0;
+    while index < tiles.array.len() {
+        let floor = input.read_i16()?;
+        let overlay = input.read_i16()?;
+        let run = input.read_u8()? as usize + 1;
+        let end = index + run;
+        let slice = tiles.array.get_mut(index..end).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidData, "floor run exceeds world size")
+        })?;
+        for tile in slice {
+            tile.floor = floor;
+            tile.overlay = overlay;
+        }
+        index = end;
+    }
+    let mut buildings = BTreeMap::new();
+    let mut linked_building_tiles = BTreeSet::new();
+    let mut data_tiles = BTreeSet::new();
+    index = 0;
+    while index < tiles.array.len() {
+        let block = input.read_i16()?;
+        let flags = input.read_u8()?;
+        let had_building = flags & 1 != 0;
+        let old_data = legacy_short && flags & 2 != 0;
+        let data = flags & 4 != 0;
+        if data || old_data {
+            data_tiles.insert(index);
+        }
+        let tile = &mut tiles.array[index];
+        tile.block = block;
+        if data {
+            tile.data = input.read_i8()?;
+            tile.floor_data = input.read_i8()?;
+            tile.overlay_data = input.read_i8()?;
+            tile.extra_data = input.read_i32()?;
+        }
+        if had_building {
+            if input.read_bool()? {
+                let length = if legacy_short {
+                    input.read_u16()? as usize
+                } else {
+                    type_io::array_length(input.read_i32()?)?
+                };
+                let bytes = input.read_bytes(length)?;
+                let mut chunk = Reads::new(bytes.as_slice());
+                let revision = chunk.read_i8()?;
+                let data = chunk.read_bytes(length - 1)?;
+                buildings.insert(index, StoredBuilding { revision, data });
+            } else {
+                linked_building_tiles.insert(index);
+            }
+        } else if old_data || data {
+            if old_data {
+                tile.data = input.read_i8()?;
+            }
+        } else {
+            let run = input.read_u8()? as usize;
+            let end = index + run + 1;
+            let slice = tiles.array.get_mut(index + 1..end).ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidData, "block run exceeds world size")
+            })?;
+            for tile in slice {
+                tile.block = block;
+            }
+            index += run;
+        }
+        index += 1;
+    }
+    Ok(StoredMap {
+        tiles,
+        buildings,
+        linked_building_tiles,
+        data_tiles,
+    })
+}
+
+/// Emits the current seven-byte tile-data and 32-bit building-chunk format.
+pub fn write_map<W: Write>(output: &mut Writes<W>, map: &StoredMap) -> io::Result<()> {
+    let tiles = &map.tiles.array;
+    output.write_u16(map.tiles.width as u16)?;
+    output.write_u16(map.tiles.height as u16)?;
+    let mut index = 0;
+    while index < tiles.len() {
+        let tile = &tiles[index];
+        output.write_i16(tile.floor)?;
+        output.write_i16(tile.overlay)?;
+        let mut run = 0;
+        while index + run + 1 < tiles.len() && run < 255 {
+            let next = &tiles[index + run + 1];
+            if next.floor != tile.floor || next.overlay != tile.overlay {
+                break;
+            }
+            run += 1;
+        }
+        output.write_u8(run as u8)?;
+        index += run + 1;
+    }
+    index = 0;
+    while index < tiles.len() {
+        let tile = &tiles[index];
+        let building = map.buildings.get(&index);
+        let has_building = building.is_some() || map.linked_building_tiles.contains(&index);
+        let has_data = map.data_tiles.contains(&index);
+        output.write_i16(tile.block)?;
+        output.write_u8(has_building as u8 | ((has_data as u8) << 2))?;
+        if has_data {
+            output.write_i8(tile.data)?;
+            output.write_i8(tile.floor_data)?;
+            output.write_i8(tile.overlay_data)?;
+            output.write_i32(tile.extra_data)?;
+        }
+        if has_building {
+            output.write_bool(building.is_some())?;
+            if let Some(building) = building {
+                write_chunk(output, |output| {
+                    output.write_i8(building.revision)?;
+                    output.write_all(&building.data)
+                })?;
+            }
+        } else if !has_data {
+            let mut run = 0;
+            while index + run + 1 < tiles.len() && run < 255 {
+                let next = &tiles[index + run + 1];
+                if next.block != tile.block || map.data_tiles.contains(&(index + run + 1)) {
+                    break;
+                }
+                run += 1;
+            }
+            output.write_u8(run as u8)?;
+            index += run;
+        }
+        index += 1;
+    }
+    Ok(())
+}
+
+pub fn read_team_blocks<R: Read>(input: &mut Reads<R>) -> io::Result<Vec<(i32, Vec<BlockPlan>)>> {
+    let count = input.read_i32()?;
+    let mut teams = Vec::new();
+    for _ in 0..count {
+        let team = input.read_i32()?;
+        let amount = input.read_i32()?;
+        let mut used = BTreeSet::new();
+        let mut plans = Vec::new();
+        for _ in 0..amount {
+            let x = input.read_i16()?;
+            let y = input.read_i16()?;
+            let rotation = input.read_i16()?;
+            let block = input.read_i16()?;
+            let config = type_io::read_object(input)?;
+            if used.insert((x, y)) {
+                plans.push(BlockPlan {
+                    x,
+                    y,
+                    rotation,
+                    block,
+                    config,
+                    removed: false,
+                });
+            }
+        }
+        teams.push((team, plans));
+    }
+    Ok(teams)
+}
+pub fn write_team_blocks<W: Write>(
+    output: &mut Writes<W>,
+    teams: &[(i32, Vec<BlockPlan>)],
+) -> io::Result<()> {
+    output.write_i32(teams.len() as i32)?;
+    for (team, plans) in teams {
+        output.write_i32(*team)?;
+        output.write_i32(plans.len() as i32)?;
+        for plan in plans {
+            output.write_i16(plan.x)?;
+            output.write_i16(plan.y)?;
+            output.write_i16(plan.rotation)?;
+            output.write_i16(plan.block)?;
+            type_io::write_object(output, &plan.config)?;
+        }
+    }
+    Ok(())
+}
+pub fn read_entity_mapping<R: Read>(input: &mut Reads<R>) -> io::Result<BTreeMap<i16, String>> {
+    let amount = input.read_i16()?;
+    let mut mapping = BTreeMap::new();
+    for _ in 0..amount {
+        mapping.insert(input.read_i16()?, input.read_utf()?);
+    }
+    Ok(mapping)
+}
+pub fn write_entity_mapping<W: Write>(
+    output: &mut Writes<W>,
+    mapping: &BTreeMap<i16, String>,
+) -> io::Result<()> {
+    output.write_i16(mapping.len() as i16)?;
+    for (id, name) in mapping {
+        output.write_i16(*id)?;
+        output.write_utf(name)?;
+    }
+    Ok(())
+}
+pub fn read_custom_chunks<R: Read>(input: &mut Reads<R>) -> io::Result<Vec<(String, Vec<u8>)>> {
+    let amount = input.read_i32()?;
+    let mut chunks = Vec::new();
+    for _ in 0..amount {
+        let name = input.read_utf()?;
+        let length = type_io::array_length(input.read_i32()?)?;
+        chunks.push((name, input.read_bytes(length)?));
+    }
+    Ok(chunks)
+}
+pub fn write_custom_chunks<W: Write>(
+    output: &mut Writes<W>,
+    chunks: &[(String, Vec<u8>)],
+) -> io::Result<()> {
+    output.write_i32(chunks.len() as i32)?;
+    for (name, bytes) in chunks {
+        output.write_utf(name)?;
+        output.write_i32(bytes.len() as i32)?;
+        output.write_all(bytes)?;
+    }
+    Ok(())
+}

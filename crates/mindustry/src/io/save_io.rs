@@ -1,0 +1,185 @@
+// Source: core/src/mindustry/io/SaveIO.java
+use super::{
+    data::{Reads, Writes},
+    save_file_reader::{read_region, read_string_map},
+    type_io::array_length,
+};
+use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};
+use std::{
+    collections::BTreeMap,
+    fs::File,
+    io::{self, Read, Write},
+    path::{Path, PathBuf},
+};
+
+pub const HEADER: [u8; 4] = *b"MSAV";
+pub const CURRENT_VERSION: i32 = 13;
+
+pub fn read_header<R: Read>(input: &mut Reads<R>) -> io::Result<()> {
+    let mut bytes = [0; 4];
+    input.read_exact(&mut bytes)?;
+    if bytes != HEADER {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("Incorrect header! Expecting: {HEADER:?}; Actual: {bytes:?}"),
+        ));
+    }
+    Ok(())
+}
+pub fn read_version<R: Read>(input: &mut Reads<R>) -> io::Result<i32> {
+    let version = input.read_i32()?;
+    if !(1..=CURRENT_VERSION).contains(&version) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "Unknown save version: {version}. Are you trying to load a save from a newer version?"
+            ),
+        ));
+    }
+    Ok(version)
+}
+pub fn get_stream(file: &Path) -> io::Result<Reads<ZlibDecoder<File>>> {
+    Ok(Reads::new(ZlibDecoder::new(File::open(file)?)))
+}
+pub fn get_backup_stream(file: &Path) -> io::Result<Reads<ZlibDecoder<File>>> {
+    get_stream(&backup_file_for(file))
+}
+pub fn file_for(directory: &Path, slot: i32) -> PathBuf {
+    directory.join(format!("{slot}.msav"))
+}
+pub fn backup_file_for(file: &Path) -> PathBuf {
+    let name = file
+        .file_name()
+        .expect("save file has a name")
+        .to_string_lossy();
+    let extension = file
+        .extension()
+        .map_or(std::borrow::Cow::Borrowed(""), |s| s.to_string_lossy());
+    file.with_file_name(format!("{name}-backup.{extension}"))
+}
+pub fn read_metadata<R: Read>(input: &mut Reads<R>) -> io::Result<(i32, BTreeMap<String, String>)> {
+    read_header(input)?;
+    let version = read_version(input)?;
+    let mut tags = BTreeMap::new();
+    read_region("meta", input, |input| {
+        tags = read_string_map(input)?;
+        Ok(())
+    })?;
+    Ok((version, tags))
+}
+
+pub fn get_meta<R: Read>(
+    input: &mut Reads<R>,
+    registry: &crate::content::ContentRegistry,
+    maps: Option<&[crate::maps::Map]>,
+) -> io::Result<super::SaveMeta> {
+    let (_, tags) = read_metadata(input)?;
+    let rules = super::json_io::read(tags.get("rules").map_or("{}", String::as_str), registry)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    let version = tags
+        .get("version")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    let saved = tags.get("saved").and_then(|v| v.parse().ok()).unwrap_or(0);
+    let playtime = tags
+        .get("playtime")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    let build = tags.get("build").and_then(|v| v.parse().ok()).unwrap_or(0);
+    let wave = tags.get("wave").and_then(|v| v.parse().ok()).unwrap_or(0);
+    let name = tags.get("mapname").cloned().unwrap_or_default();
+    super::SaveMeta::new(
+        version, saved, playtime, build, &name, wave, rules, tags, maps,
+    )
+}
+
+/// Serialized regions are retained intact until their domain loaders run.
+/// This is a wire document, not a substitute for a loaded game state.
+#[derive(Clone, Debug)]
+pub struct SaveDocument {
+    pub version: i32,
+    pub regions: Vec<SaveRegion>,
+}
+#[derive(Clone, Debug)]
+pub struct SaveRegion {
+    pub name: &'static str,
+    pub bytes: Vec<u8>,
+}
+impl SaveDocument {
+    pub fn region(&self, name: &str) -> Option<&[u8]> {
+        self.regions
+            .iter()
+            .find(|region| region.name == name)
+            .map(|region| region.bytes.as_slice())
+    }
+    pub fn metadata(&self) -> io::Result<BTreeMap<String, String>> {
+        let bytes = self
+            .region("meta")
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing meta region"))?;
+        read_string_map(&mut Reads::new(bytes))
+    }
+}
+pub fn region_names(version: i32) -> io::Result<&'static [&'static str]> {
+    Ok(match version {
+        1..=6 => &["meta", "content", "map", "entities"],
+        7 => &["meta", "content", "map", "entities", "custom"],
+        8..=10 => &["meta", "content", "map", "entities", "markers", "custom"],
+        11 => &[
+            "meta", "content", "patches", "map", "entities", "markers", "custom",
+        ],
+        12..=13 => &[
+            "meta", "patches", "content", "map", "entities", "markers", "custom",
+        ],
+        _ => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("Unknown save version: {version}"),
+            ));
+        }
+    })
+}
+pub fn read_document<R: Read>(input: &mut Reads<R>) -> io::Result<SaveDocument> {
+    read_header(input)?;
+    let version = read_version(input)?;
+    let mut regions = Vec::new();
+    for &name in region_names(version)? {
+        let length = array_length(input.read_i32()?)?;
+        regions.push(SaveRegion {
+            name,
+            bytes: input.read_bytes(length)?,
+        });
+    }
+    Ok(SaveDocument { version, regions })
+}
+pub fn read_file(file: &Path) -> io::Result<SaveDocument> {
+    read_document(&mut get_stream(file)?)
+}
+pub fn write_document<W: Write>(output: &mut Writes<W>, document: &SaveDocument) -> io::Result<()> {
+    let names = region_names(document.version)?;
+    if document.regions.len() != names.len()
+        || document
+            .regions
+            .iter()
+            .zip(names)
+            .any(|(r, name)| r.name != *name)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "save regions do not match the selected format version",
+        ));
+    }
+    output.write_all(&HEADER)?;
+    output.write_i32(document.version)?;
+    for region in &document.regions {
+        output.write_i32(region.bytes.len() as i32)?;
+        output.write_all(&region.bytes)?;
+    }
+    Ok(())
+}
+pub fn write_file(file: &Path, document: &SaveDocument) -> io::Result<()> {
+    let encoder = ZlibEncoder::new(File::create(file)?, Compression::default());
+    let mut output = Writes::new(encoder);
+    write_document(&mut output, document)?;
+    output.into_inner().finish()?;
+    Ok(())
+}

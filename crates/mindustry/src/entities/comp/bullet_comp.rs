@@ -1,0 +1,461 @@
+// Source: core/src/mindustry/entities/comp/BulletComp.java
+use crate::arc::math::geom::{Geometry, Rect};
+use crate::entities::{
+    bullet::BulletType,
+    mover::{Mover, MovingBullet},
+};
+use crate::{
+    ContentId, EntityId, TeamId, TilePosition,
+    arc::math::{Mathf, Vec2},
+};
+
+#[derive(Clone, Copy, Debug)]
+pub struct BulletTarget {
+    pub id: EntityId,
+    pub team: Option<TeamId>,
+    pub position: Vec2,
+    pub rotation: Option<f32>,
+    pub health: Option<f32>,
+    pub valid: bool,
+    pub flying: Option<bool>,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct BulletBuilding {
+    pub target: BulletTarget,
+    pub tile_position: TilePosition,
+    pub under_bullets: bool,
+    pub dead: bool,
+    pub absorb_lasers: bool,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct BulletTile {
+    pub has_surface: bool,
+    pub block_is_air: bool,
+    pub static_wall: bool,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct StickyTarget {
+    pub id: EntityId,
+    pub x: f32,
+    pub y: f32,
+    pub rotation: f32,
+    pub rotation_offset: f32,
+}
+
+/// Integration boundary for type polymorphism, world lookup, damage, and visuals.
+/// Every hook is required: no event or collision can silently disappear.
+pub trait BulletContext {
+    fn groups_clearing(&self) -> bool;
+    fn world_size(&self) -> (i32, i32);
+    fn target(&self, id: EntityId) -> Option<BulletTarget>;
+    fn building_at(&self, x: i32, y: i32) -> Option<BulletBuilding>;
+    fn tile_at(&self, x: i32, y: i32) -> Option<BulletTile>;
+    fn aim_building(&self, tile: TilePosition) -> Option<EntityId>;
+    fn building_collides(&mut self, bullet: &Bullet, building: EntityId) -> bool;
+    fn type_test_collision(&mut self, bullet: &Bullet, building: EntityId) -> bool;
+    fn building_collision(&mut self, bullet: &mut Bullet, building: EntityId) -> bool;
+    fn init_type(&mut self, bullet: &mut Bullet, definition: &BulletType);
+    fn update_type(&mut self, bullet: &mut Bullet, definition: &BulletType, delta: f32);
+    fn hit(&mut self, bullet: &mut Bullet, definition: &BulletType, x: f32, y: f32);
+    fn hit_entity(
+        &mut self,
+        bullet: &mut Bullet,
+        definition: &BulletType,
+        target: EntityId,
+        health: f32,
+    );
+    fn hit_tile(
+        &mut self,
+        bullet: &mut Bullet,
+        definition: &BulletType,
+        building: EntityId,
+        x: f32,
+        y: f32,
+        initial_health: f32,
+        direct: bool,
+    );
+    fn despawned(&mut self, bullet: &mut Bullet, definition: &BulletType);
+    fn removed(&mut self, bullet: &mut Bullet, definition: &BulletType);
+}
+
+pub struct Bullet {
+    pub id: EntityId,
+    pub type_id: ContentId,
+    pub team: TeamId,
+    pub owner: Option<EntityId>,
+    pub shooter: Option<EntityId>,
+    pub x: f32,
+    pub y: f32,
+    pub last_x: f32,
+    pub last_y: f32,
+    pub damage: f32,
+    /// Retains the owner's multiplier when that owner leaves the entity store.
+    pub owner_damage_multiplier: f32,
+    pub time: f32,
+    pub lifetime: f32,
+    pub rotation: f32,
+    pub vel: Vec2,
+    pub collided: Vec<EntityId>,
+    pub fdata: f32,
+    pub keep_alive: bool,
+    pub just_spawned: bool,
+    pub aim_tile: Option<TilePosition>,
+    pub aim_x: f32,
+    pub aim_y: f32,
+    pub origin_x: f32,
+    pub origin_y: f32,
+    pub building_damage_multiplier: f32,
+    pub mover: Option<Mover>,
+    pub absorbed: bool,
+    pub hit: bool,
+    pub added: bool,
+    pub frags: i32,
+    pub sticky_target: Option<StickyTarget>,
+    pub timers: [f32; 6],
+    pub trail: Option<crate::graphics::Trail>,
+}
+impl Bullet {
+    pub fn new(id: EntityId, type_id: ContentId, team: TeamId) -> Self {
+        Self {
+            id,
+            type_id,
+            team,
+            owner: None,
+            shooter: None,
+            x: 0.0,
+            y: 0.0,
+            last_x: 0.0,
+            last_y: 0.0,
+            damage: 0.0,
+            owner_damage_multiplier: 1.0,
+            time: 0.0,
+            lifetime: 0.0,
+            rotation: 0.0,
+            vel: Vec2::new(0.0, 0.0),
+            collided: Vec::with_capacity(6),
+            fdata: 0.0,
+            keep_alive: false,
+            just_spawned: true,
+            aim_tile: None,
+            aim_x: 0.0,
+            aim_y: 0.0,
+            origin_x: 0.0,
+            origin_y: 0.0,
+            building_damage_multiplier: 0.0,
+            mover: None,
+            absorbed: false,
+            hit: false,
+            added: false,
+            frags: 0,
+            sticky_target: None,
+            timers: [0.0; 6],
+            trail: None,
+        }
+    }
+    pub fn add(&mut self, definition: &BulletType, context: &mut impl BulletContext) {
+        self.added = true;
+        context.init_type(self, definition);
+    }
+    pub fn remove(&mut self, definition: &BulletType, context: &mut impl BulletContext) {
+        self.added = false;
+        if context.groups_clearing() {
+            return;
+        }
+        if !self.hit {
+            context.despawned(self, definition);
+        }
+        context.removed(self, definition);
+        self.collided.clear();
+    }
+    pub fn absorb(&mut self, definition: &BulletType, context: &mut impl BulletContext) {
+        self.absorbed = true;
+        self.remove(definition, context);
+    }
+    pub fn has_collided(&self, id: EntityId) -> bool {
+        self.collided.contains(&id)
+    }
+    pub fn collides(&self, definition: &BulletType, other: BulletTarget) -> bool {
+        definition.collides
+            && other.team.is_some_and(|team| team != self.team)
+            && other.flying.is_none_or(|flying| {
+                if flying {
+                    definition.collides_air
+                } else {
+                    definition.collides_ground
+                }
+            })
+            && !(definition.pierce && self.has_collided(other.id))
+            && self.sticky_target.is_none()
+    }
+    pub fn collision(
+        &mut self,
+        definition: &BulletType,
+        context: &mut impl BulletContext,
+        other: BulletTarget,
+        x: f32,
+        y: f32,
+    ) {
+        if definition.sticky {
+            if self.sticky_target.is_none() {
+                self.x = x + self.vel.x;
+                self.y = y + self.vel.y;
+                self.stick_to(definition, other);
+            }
+        } else {
+            context.hit(self, definition, x, y);
+            if !definition.pierce {
+                self.hit = true;
+                self.remove(definition, context);
+            } else {
+                self.collided.push(other.id);
+            }
+            context.hit_entity(self, definition, other.id, other.health.unwrap_or(0.0));
+        }
+    }
+    pub fn stick_to(&mut self, definition: &BulletType, other: BulletTarget) {
+        self.lifetime += definition.sticky_extra_lifetime;
+        self.sticky_target = Some(StickyTarget {
+            id: other.id,
+            x: self.x - other.position.x,
+            y: self.y - other.position.y,
+            rotation: other.rotation.unwrap_or(0.0),
+            rotation_offset: self.rotation,
+        });
+    }
+    pub fn update(
+        &mut self,
+        definition: &BulletType,
+        context: &mut impl BulletContext,
+        delta: f32,
+    ) {
+        if !self.just_spawned {
+            self.x += self.vel.x * delta;
+            self.y += self.vel.y * delta;
+            let scale = Mathf::max_zero(1.0 - definition.drag * delta);
+            self.vel.x *= scale;
+            self.vel.y *= scale;
+        }
+        self.just_spawned = false;
+        if let Some(mover) = self.mover.clone() {
+            mover(self, delta);
+        }
+        if definition.accel != 0.0 {
+            self.vel
+                .set_length(self.vel.len() + definition.accel * delta);
+        }
+        context.update_type(self, definition, delta);
+        if let Some(sticky) = self.sticky_target {
+            if let Some(target) = context.target(sticky.id) {
+                if target.health.is_some() && target.valid {
+                    let rotate = target
+                        .rotation
+                        .map_or(0.0, |rotation| rotation - sticky.rotation);
+                    let mut offset = Vec2::new(sticky.x, sticky.y);
+                    offset.rotate(rotate);
+                    self.x = offset.x + target.position.x;
+                    self.y = offset.y + target.position.y;
+                    self.rotation = rotate + sticky.rotation_offset;
+                    self.vel.set_angle(self.rotation);
+                }
+            }
+        } else if definition.collides_tiles && definition.collides && definition.collides_ground {
+            self.tile_raycast(
+                definition,
+                context,
+                Self::to_tile(self.last_x),
+                Self::to_tile(self.last_y),
+                Self::to_tile(self.x),
+                Self::to_tile(self.y),
+            );
+        }
+        if definition.remove_after_pierce
+            && definition.pierce_cap != -1
+            && self.collided.len() as i32 >= definition.pierce_cap
+        {
+            self.hit = true;
+            self.remove(definition, context);
+        }
+        if self.keep_alive {
+            self.time -= delta;
+            self.keep_alive = false;
+        }
+    }
+    pub fn turn(&mut self, definition: &BulletType, x: f32, y: f32, delta: f32) {
+        let mut offset = Vec2::new(x * delta, y * delta);
+        offset.rotate(self.vel.angle());
+        self.vel.x += offset.x;
+        self.vel.y += offset.y;
+        self.vel.limit(definition.speed);
+    }
+    pub fn check_under_build(
+        &self,
+        definition: &BulletType,
+        context: &impl BulletContext,
+        build: BulletBuilding,
+        x: f32,
+        y: f32,
+    ) -> bool {
+        !build.under_bullets
+            || self.aim_tile.and_then(|tile| context.aim_building(tile)) == Some(build.target.id)
+            || definition.hit_under
+            || build.target.team == Some(self.team)
+            || (definition.pierce
+                && self.aim_tile.is_some_and(|tile| {
+                    let aim_x = (tile >> 16) as i16 as f32 * 8.0;
+                    let aim_y = tile as i16 as f32 * 8.0;
+                    Mathf::dst(x, y, self.origin_x, self.origin_y)
+                        > Mathf::dst(aim_x, aim_y, self.origin_x, self.origin_y) + 2.0
+                }))
+            || (self.aim_x == -1.0 && self.aim_y == -1.0)
+    }
+    pub fn tile_raycast(
+        &mut self,
+        definition: &BulletType,
+        context: &mut impl BulletContext,
+        x1: i32,
+        y1: i32,
+        x2: i32,
+        y2: i32,
+    ) {
+        let (mut x, mut y) = (x1, y1);
+        let dx = (x2 - x).abs();
+        let dy = (y2 - y).abs();
+        let sx = if x < x2 { 1 } else { -1 };
+        let sy = if y < y2 { 1 } else { -1 };
+        let mut error = dx - dy;
+        let (width, height) = context.world_size();
+        while x >= 0 && y >= 0 && x < width && y < height {
+            let build = context.building_at(x, y);
+            if definition.collide_floor || definition.collide_terrain {
+                let tile = context.tile_at(x, y);
+                if (definition.collide_floor
+                    && tile.is_none_or(|tile| tile.has_surface || !tile.block_is_air))
+                    || (definition.collide_terrain && tile.is_some_and(|tile| tile.static_wall))
+                {
+                    self.remove(definition, context);
+                    self.hit = true;
+                    return;
+                }
+            }
+            if let Some(build) = build {
+                if self.added
+                    && self.check_under_build(
+                        definition,
+                        context,
+                        build,
+                        x as f32 * 8.0,
+                        y as f32 * 8.0,
+                    )
+                    && context.building_collides(self, build.target.id)
+                    && context.type_test_collision(self, build.target.id)
+                    && !build.dead
+                    && (definition.collides_team || build.target.team != Some(self.team))
+                    && !(definition.pierce_building && self.has_collided(build.target.id))
+                {
+                    if definition.sticky {
+                        if build.target.team != Some(self.team) {
+                            // The Java endpoint is intentionally tile coordinates, not world coordinates.
+                            if let Some(hit) = Geometry::raycast_rect(
+                                self.last_x,
+                                self.last_y,
+                                x as f32,
+                                y as f32,
+                                Rect::new(x as f32 * 8.0 - 4.0, y as f32 * 8.0 - 4.0, 8.0, 8.0),
+                            ) {
+                                self.x = hit.x;
+                                self.y = hit.y;
+                            }
+                            self.stick_to(definition, build.target);
+                            return;
+                        }
+                    } else {
+                        let mut remove = false;
+                        let mut do_remove = false;
+                        let health = build.target.health.unwrap_or(0.0);
+                        if build.target.team != Some(self.team) {
+                            remove = context.building_collision(self, build.target.id);
+                        }
+                        if remove || definition.collides_team {
+                            if Mathf::dst2(self.last_x, self.last_y, x as f32 * 8.0, y as f32 * 8.0)
+                                < Mathf::dst2(self.last_x, self.last_y, self.x, self.y)
+                            {
+                                self.x = x as f32 * 8.0;
+                                self.y = y as f32 * 8.0;
+                            }
+                            if !definition.pierce_building {
+                                self.hit = true;
+                                do_remove = true;
+                            } else {
+                                self.collided.push(build.target.id);
+                            }
+                        }
+                        context.hit_tile(
+                            self,
+                            definition,
+                            build.target.id,
+                            x as f32 * 8.0,
+                            y as f32 * 8.0,
+                            health,
+                            true,
+                        );
+                        if do_remove {
+                            self.remove(definition, context);
+                        }
+                        if definition.laser_bullet && build.absorb_lasers {
+                            self.hit = true;
+                            self.remove(definition, context);
+                            return;
+                        }
+                        if definition.pierce_building {
+                            return;
+                        }
+                    }
+                }
+            }
+            if x == x2 && y == y2 {
+                break;
+            }
+            let twice = 2 * error;
+            if twice > -dy {
+                error -= dy;
+                x += sx;
+            }
+            if twice < dx {
+                error += dx;
+                y += sy;
+            }
+        }
+    }
+    pub fn init_vel(&mut self, angle: f32, amount: f32) {
+        self.vel.trns(angle, amount);
+        self.rotation = angle;
+    }
+    pub fn set_rotation(&mut self, angle: f32) {
+        self.rotation = angle;
+        self.vel.set_angle(angle);
+    }
+    pub fn rotation(&self) -> f32 {
+        if self.vel.is_zero_margin(0.001) {
+            self.rotation
+        } else {
+            self.vel.angle()
+        }
+    }
+    pub fn fin(&self) -> f32 {
+        self.time / self.lifetime
+    }
+    fn to_tile(value: f32) -> i32 {
+        (value / 8.0 + 0.5).floor() as i32
+    }
+}
+impl MovingBullet for Bullet {
+    fn time(&self) -> f32 {
+        self.time
+    }
+    fn move_relative(&mut self, x: f32, y: f32, delta: f32) {
+        let mut offset = Vec2::new(x * delta, y * delta);
+        offset.rotate(self.rotation());
+        self.x += offset.x;
+        self.y += offset.y;
+    }
+}

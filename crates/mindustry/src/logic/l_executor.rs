@@ -1,0 +1,676 @@
+// Source: core/src/mindustry/logic/LExecutor.java
+use super::{
+    ConditionOp, LAccess, LAssembler, LVar, LogicObject, LogicOp, VarRef, logic_op::java_round,
+};
+use crate::{
+    EntityId, TeamId,
+    arc::{graphics::Color, math::Rand},
+};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
+
+#[derive(Clone, Debug)]
+pub enum LInstruction {
+    GetBlock {
+        layer: super::TileLayer,
+        dest: VarRef,
+        x: VarRef,
+        y: VarRef,
+    },
+    SetBlock {
+        layer: super::TileLayer,
+        block: VarRef,
+        x: VarRef,
+        y: VarRef,
+        team: VarRef,
+        rotation: VarRef,
+    },
+    Draw {
+        kind: u8,
+        values: [VarRef; 6],
+    },
+    DrawFlush {
+        target: VarRef,
+    },
+    Noop,
+    End,
+    Stop,
+    Set {
+        to: VarRef,
+        from: VarRef,
+    },
+    Op {
+        op: LogicOp,
+        dest: VarRef,
+        a: VarRef,
+        b: VarRef,
+    },
+    Select {
+        result: VarRef,
+        op: ConditionOp,
+        comp0: VarRef,
+        comp1: VarRef,
+        a: VarRef,
+        b: VarRef,
+    },
+    Jump {
+        address: i32,
+        op: ConditionOp,
+        a: VarRef,
+        b: VarRef,
+    },
+    Wait {
+        value: VarRef,
+        cur_time: Rc<Cell<f32>>,
+    },
+    Print {
+        value: VarRef,
+    },
+    PrintChar {
+        value: VarRef,
+    },
+    Format {
+        value: VarRef,
+    },
+    PrintFlush {
+        target: VarRef,
+    },
+    GetLink {
+        output: VarRef,
+        index: VarRef,
+    },
+    Read {
+        target: VarRef,
+        position: VarRef,
+        output: VarRef,
+    },
+    Write {
+        target: VarRef,
+        position: VarRef,
+        value: VarRef,
+    },
+    Sense {
+        from: VarRef,
+        to: VarRef,
+        sense: VarRef,
+    },
+    Lookup {
+        dest: VarRef,
+        from: VarRef,
+        kind: u8,
+    },
+    PackColor {
+        result: VarRef,
+        rgba: [VarRef; 4],
+    },
+    UnpackColor {
+        rgba: [VarRef; 4],
+        value: VarRef,
+    },
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct LogicAccess {
+    pub team: TeamId,
+    pub privileged: bool,
+    pub processor: Option<EntityId>,
+}
+
+/// Implemented by the live world. Permission checks here correspond to
+/// LReadable/LWritable/LPrintable/Senseable, not a second simulation model.
+pub trait LogicHost {
+    fn get_block(&self, x: i32, y: i32, layer: super::TileLayer) -> Option<LogicObject>;
+    fn set_block(
+        &mut self,
+        x: i32,
+        y: i32,
+        layer: super::TileLayer,
+        block: crate::ContentId,
+        team: TeamId,
+        rotation: i32,
+    );
+    fn headless(&self) -> bool;
+    fn logic_font_metrics(&self) -> (i32, i32);
+    fn logic_font_has_glyph(&self, character: u16) -> bool;
+    fn display_root_index(&self, building: EntityId) -> Option<i32>;
+    fn draw(&mut self, target: EntityId, commands: &[i64], access: LogicAccess);
+    fn read(
+        &mut self,
+        target: &LogicObject,
+        position: &LVar,
+        output: &mut LVar,
+        access: LogicAccess,
+    );
+    fn write(&mut self, target: &LogicObject, position: &LVar, value: &LVar, access: LogicAccess);
+    fn print(&mut self, target: EntityId, text: &[u16], access: LogicAccess);
+    fn sense(
+        &mut self,
+        target: &LogicObject,
+        property: &LogicObject,
+        output: &mut LVar,
+        access: LogicAccess,
+    );
+    fn name(&self, object: &LogicObject) -> Vec<u16>;
+    fn emoji(&self, kind: u8, id: i16) -> Option<u16>;
+    fn lookup_content(&self, kind: u8, id: i32) -> Option<LogicObject>;
+}
+
+pub struct LExecutor {
+    pub instructions: Vec<LInstruction>,
+    /// Network-synchronized variable references, in original insertion order.
+    pub vars: Vec<VarRef>,
+    pub counter: VarRef,
+    pub unit: VarRef,
+    pub thisv: VarRef,
+    pub ipt: VarRef,
+    pub query_result: Option<VarRef>,
+    pub yield_now: bool,
+    pub stop: bool,
+    pub graphics_buffer: Vec<i64>,
+    pub text_buffer: Vec<u16>,
+    pub links: Vec<Option<EntityId>>,
+    pub team: TeamId,
+    pub privileged: bool,
+    pub processor: Option<EntityId>,
+    pub random: Rc<RefCell<Rand>>,
+}
+impl LExecutor {
+    pub fn run_logic_script(
+        code: &str,
+        max_instructions: usize,
+        looping: bool,
+        globals: &super::GlobalVars,
+        host: &mut dyn LogicHost,
+        delta: f32,
+    ) -> Result<Self, super::AssembleError> {
+        let assembler = LAssembler::assemble(code, true, globals)?;
+        let mut executor = Self::load(assembler, 0);
+        for _ in 1..max_instructions {
+            let counter = executor.counter.borrow().numval;
+            if (!looping && counter >= executor.instructions.len() as f64 || counter < 0.0)
+                || executor.yield_now
+            {
+                break;
+            }
+            executor.run_once(host, delta);
+        }
+        Ok(executor)
+    }
+    pub const MAX_INSTRUCTIONS: usize = 1000;
+    pub const MAX_GRAPHICS_BUFFER: usize = 256;
+    pub const MAX_DISPLAY_BUFFER: usize = 1024;
+    pub const MAX_TEXT_BUFFER: usize = 400;
+    pub fn load(mut builder: LAssembler, ipt: i32) -> Self {
+        let vars: Vec<_> = builder
+            .vars
+            .iter()
+            .filter(|v| {
+                let v = v.borrow();
+                !v.constant || (!v.name.starts_with('_') && !v.name.starts_with('@'))
+            })
+            .cloned()
+            .collect();
+        for (index, var) in vars.iter().enumerate() {
+            var.borrow_mut().id = index as i32;
+        }
+        let counter = builder.get_var("@counter").unwrap();
+        let unit = builder.get_var("@unit").unwrap();
+        let thisv = builder.get_var("@this").unwrap();
+        let ipt = builder.put_number("@ipt", ipt as f64);
+        let query_result = if builder.privileged {
+            Some(builder.put_object("@queries", None))
+        } else {
+            None
+        };
+        Self {
+            instructions: builder.instructions,
+            vars,
+            counter,
+            unit,
+            thisv,
+            ipt,
+            query_result,
+            yield_now: false,
+            stop: false,
+            graphics_buffer: Vec::new(),
+            text_buffer: Vec::new(),
+            links: Vec::new(),
+            team: 0,
+            privileged: builder.privileged,
+            processor: None,
+            random: builder.random,
+        }
+    }
+    pub fn initialized(&self) -> bool {
+        !self.instructions.is_empty()
+    }
+    pub fn optional_var(&self, index: i32) -> Option<VarRef> {
+        if index < 0 {
+            None
+        } else {
+            self.vars.get(index as usize).cloned()
+        }
+    }
+    pub fn optional_var_named(&self, name: &str) -> Option<VarRef> {
+        self.vars.iter().find(|v| v.borrow().name == name).cloned()
+    }
+    pub fn text(&self) -> String {
+        String::from_utf16_lossy(&self.text_buffer)
+    }
+    pub fn access(&self) -> LogicAccess {
+        LogicAccess {
+            team: self.team,
+            privileged: self.privileged,
+            processor: self.processor,
+        }
+    }
+    pub fn run_once(&mut self, host: &mut dyn LogicHost, delta: f32) {
+        let address = {
+            let mut counter = self.counter.borrow_mut();
+            if counter.numval >= self.instructions.len() as f64 || counter.numval < 0.0 {
+                counter.numval = 0.0;
+            }
+            if !(counter.numval < self.instructions.len() as f64) {
+                return;
+            }
+            counter.isobj = false;
+            let address = counter.numval as i32 as usize;
+            counter.numval += 1.0;
+            address
+        };
+        self.execute(self.instructions[address].clone(), host, delta);
+    }
+    pub fn execute(&mut self, instruction: LInstruction, host: &mut dyn LogicHost, delta: f32) {
+        match instruction {
+            LInstruction::GetBlock { layer, dest, x, y } => {
+                let x = crate::arc::math::Mathf::round(x.borrow().numf());
+                let y = crate::arc::math::Mathf::round(y.borrow().numf());
+                dest.borrow_mut().setobj(host.get_block(x, y, layer));
+            }
+            LInstruction::SetBlock {
+                layer,
+                block,
+                x,
+                y,
+                team,
+                rotation,
+            } => {
+                let block = block.borrow().obj().cloned();
+                if let Some(LogicObject::Content { kind: 1, id }) = block {
+                    host.set_block(
+                        x.borrow().numi(),
+                        y.borrow().numi(),
+                        layer,
+                        id,
+                        team.borrow().team().unwrap_or(0),
+                        rotation.borrow().numi().clamp(0, 3),
+                    );
+                }
+            }
+            LInstruction::Draw { kind, values } => self.draw(kind, &values, host),
+            LInstruction::DrawFlush { target } => {
+                if let Some(target) = target.borrow().building() {
+                    host.draw(target, &self.graphics_buffer, self.access());
+                }
+                self.graphics_buffer.clear();
+            }
+            LInstruction::Noop => {}
+            LInstruction::End => self.counter.borrow_mut().numval = self.instructions.len() as f64,
+            LInstruction::Stop => {
+                self.counter.borrow_mut().numval -= 1.0;
+                self.yield_now = true;
+                self.stop = true;
+            }
+            LInstruction::Set { to, from } => {
+                let value = from.borrow().clone();
+                if !to.borrow().constant {
+                    to.borrow_mut().set(&value);
+                }
+            }
+            LInstruction::Op { op, dest, a, b } => {
+                let value = op.eval(&a.borrow(), &b.borrow(), &mut self.random.borrow_mut());
+                dest.borrow_mut().setnum(value);
+            }
+            LInstruction::Select {
+                result,
+                op,
+                comp0,
+                comp1,
+                a,
+                b,
+            } => {
+                let source = if op.test(&comp0.borrow(), &comp1.borrow()) {
+                    a
+                } else {
+                    b
+                };
+                let value = source.borrow().clone();
+                if !result.borrow().constant {
+                    result.borrow_mut().set(&value);
+                }
+            }
+            LInstruction::Jump { address, op, a, b } => {
+                if address != -1 && op.test(&a.borrow(), &b.borrow()) {
+                    self.counter.borrow_mut().numval = address as f64;
+                }
+            }
+            LInstruction::Wait { value, cur_time } => {
+                let value = value.borrow().num();
+                if value <= 0.0 {
+                    self.yield_now = true;
+                    cur_time.set(0.0);
+                } else if cur_time.get() as f64 >= value {
+                    cur_time.set(0.0);
+                } else {
+                    self.counter.borrow_mut().numval -= 1.0;
+                    self.yield_now = true;
+                    cur_time.set(cur_time.get() + delta / 60.0);
+                }
+            }
+            LInstruction::Print { value } => {
+                if self.text_buffer.len() >= Self::MAX_TEXT_BUFFER {
+                    return;
+                }
+                let value = value.borrow();
+                let text = print_value(&value, host);
+                if value.isobj {
+                    let amount = text
+                        .len()
+                        .min(Self::MAX_TEXT_BUFFER - self.text_buffer.len());
+                    self.text_buffer.extend_from_slice(&text[..amount]);
+                } else {
+                    self.text_buffer.extend_from_slice(&text);
+                }
+            }
+            LInstruction::PrintChar { value } => {
+                if self.text_buffer.len() >= Self::MAX_TEXT_BUFFER {
+                    return;
+                }
+                let value = value.borrow();
+                if value.isobj {
+                    if let Some(LogicObject::Content { kind, id }) = value.obj() {
+                        if let Some(emoji) = host.emoji(*kind, *id) {
+                            self.text_buffer.push(emoji);
+                        }
+                    }
+                } else {
+                    self.text_buffer.push(value.numval.floor() as i32 as u16);
+                }
+            }
+            LInstruction::Format { value } => {
+                let mut placeholder = None;
+                let mut number = 10;
+                for index in 0..self.text_buffer.len().saturating_sub(2) {
+                    if self.text_buffer[index] == 123 && self.text_buffer[index + 2] == 125 {
+                        let digit = self.text_buffer[index + 1];
+                        if (48..=57).contains(&digit) && digit - 48 < number {
+                            number = digit - 48;
+                            placeholder = Some(index);
+                        }
+                    }
+                }
+                if let Some(index) = placeholder {
+                    let text = print_value(&value.borrow(), host);
+                    self.text_buffer.splice(index..index + 3, text);
+                    self.text_buffer.truncate(Self::MAX_TEXT_BUFFER);
+                }
+            }
+            LInstruction::PrintFlush { target } => {
+                if let Some(building) = target.borrow().building() {
+                    host.print(building, &self.text_buffer, self.access());
+                }
+                self.text_buffer.clear();
+            }
+            LInstruction::GetLink { output, index } => {
+                let index = index.borrow().numi();
+                let object = if index < 0 {
+                    None
+                } else {
+                    self.links
+                        .get(index as usize)
+                        .copied()
+                        .flatten()
+                        .map(LogicObject::Building)
+                };
+                output.borrow_mut().setobj(object);
+            }
+            LInstruction::Read {
+                target,
+                position,
+                output,
+            } => {
+                let target = target.borrow().obj().cloned();
+                let position = position.borrow().clone();
+                let address = position.numi();
+                match target {
+                    Some(LogicObject::String(value)) => {
+                        let result = if address < 0 {
+                            f64::NAN
+                        } else {
+                            value
+                                .get(address as usize)
+                                .map(|c| *c as f64)
+                                .unwrap_or(f64::NAN)
+                        };
+                        output.borrow_mut().setnum(result);
+                    }
+                    Some(LogicObject::Sequence(value)) => {
+                        let result = if address < 0 {
+                            None
+                        } else {
+                            value.get(address as usize).cloned().flatten()
+                        };
+                        output.borrow_mut().setobj(result);
+                    }
+                    Some(target) => {
+                        let mut result = output.borrow().clone();
+                        host.read(&target, &position, &mut result, self.access());
+                        *output.borrow_mut() = result;
+                    }
+                    None => output.borrow_mut().setobj(None),
+                }
+            }
+            LInstruction::Write {
+                target,
+                position,
+                value,
+            } => {
+                let target = target.borrow().obj().cloned();
+                let position = position.borrow().clone();
+                let value = value.borrow().clone();
+                if let Some(target) = target {
+                    host.write(&target, &position, &value, self.access());
+                }
+            }
+            LInstruction::Sense { from, to, sense } => {
+                let target = from.borrow().obj().cloned();
+                let property = sense.borrow().obj().cloned();
+                if target.is_none() && property == Some(LogicObject::Access(LAccess::Dead)) {
+                    to.borrow_mut().setnum(1.0);
+                    return;
+                }
+                if matches!(
+                    property,
+                    Some(LogicObject::Access(LAccess::Size | LAccess::BufferSize))
+                ) {
+                    let size = match &target {
+                        Some(LogicObject::String(text)) => Some(text.len()),
+                        Some(LogicObject::Sequence(seq)) => Some(seq.len()),
+                        _ => None,
+                    };
+                    if let Some(size) = size {
+                        to.borrow_mut().setnum(size as f64);
+                        return;
+                    }
+                }
+                match (target, property) {
+                    (Some(target), Some(property)) if !matches!(&property,LogicObject::Access(access) if access.privileged() && !self.privileged) => {
+                        host.sense(&target, &property, &mut to.borrow_mut(), self.access())
+                    }
+                    _ => to.borrow_mut().setobj(None),
+                }
+            }
+            LInstruction::Lookup { dest, from, kind } => {
+                let id = from.borrow().numi();
+                dest.borrow_mut().setobj(host.lookup_content(kind, id));
+            }
+            LInstruction::PackColor { result, rgba } => {
+                let c = rgba.map(|v| v.borrow().numf().clamp(0.0, 1.0));
+                result
+                    .borrow_mut()
+                    .setnum(Color::new(c[0], c[1], c[2], c[3]).to_double_bits());
+            }
+            LInstruction::UnpackColor { rgba, value } => {
+                let c = Color::from_double(value.borrow().num());
+                for (v, n) in rgba.into_iter().zip([c.r, c.g, c.b, c.a]) {
+                    v.borrow_mut().setnum(n as f64);
+                }
+            }
+        }
+    }
+}
+impl LExecutor {
+    fn draw(&mut self, kind: u8, values: &[VarRef; 6], host: &dyn LogicHost) {
+        if host.headless() || self.graphics_buffer.len() >= Self::MAX_GRAPHICS_BUFFER {
+            return;
+        }
+        let values = values.each_ref().map(|v| v.borrow().clone());
+        let [x, y, p1, p2, p3, p4] = &values;
+        if kind == 2 {
+            let value = x.num().to_bits() as u32;
+            self.graphics_buffer.push(display_command(
+                1,
+                [
+                    (value >> 24) as i32,
+                    ((value >> 16) & 255) as i32,
+                    ((value >> 8) & 255) as i32,
+                    (value & 255) as i32,
+                    0,
+                    0,
+                ],
+            ));
+        } else if kind == 11 {
+            if !self.text_buffer.is_empty() {
+                let (advance, line_height) = host.logic_font_metrics();
+                let align = p1.numi();
+                let (mut max_width, mut lines, mut line_width) = (0i32, 1i32, 0i32);
+                for &c in &self.text_buffer {
+                    if c == 10 {
+                        max_width = max_width.max(line_width);
+                        line_width = 0;
+                        lines += 1;
+                    } else {
+                        line_width += 1;
+                    }
+                }
+                max_width = max_width.max(line_width);
+                let width = max_width.wrapping_mul(advance) as f32;
+                let height = lines.wrapping_mul(line_height) as f32;
+                let ha = ((if align & 8 != 0 { -1.0 } else { 0.0 })
+                    + 1.0
+                    + (if align & 16 != 0 { 1.0 } else { 0.0 }))
+                    / 2.0;
+                let va = ((if align & 4 != 0 { -1.0 } else { 0.0 })
+                    + 1.0
+                    + (if align & 2 != 0 { 1.0 } else { 0.0 }))
+                    / 2.0;
+                let x_offset = (width * ha) as i32;
+                let x_offset = x_offset.wrapping_neg();
+                let y_offset = ((height * va) as i32)
+                    .wrapping_neg()
+                    .wrapping_add((lines - 1).wrapping_mul(line_height));
+                let (mut cur_x, mut cur_y) = (x.numi(), y.numi());
+                for &c in &self.text_buffer {
+                    if c == 10 {
+                        cur_y = cur_y.wrapping_sub(line_height);
+                        cur_x = x.numi();
+                        continue;
+                    }
+                    if host.logic_font_has_glyph(c) {
+                        self.graphics_buffer.push(display_command(
+                            11,
+                            [
+                                pack_sign(cur_x.wrapping_add(x_offset)),
+                                pack_sign(cur_y.wrapping_add(y_offset)),
+                                c as i32,
+                                0,
+                                0,
+                                0,
+                            ],
+                        ));
+                    }
+                    cur_x = cur_x.wrapping_add(advance);
+                    if self.graphics_buffer.len() >= Self::MAX_GRAPHICS_BUFFER {
+                        break;
+                    }
+                }
+                self.text_buffer.clear();
+            }
+        } else {
+            let (mut num1, mut num4, mut xval, mut yval) = (
+                pack_sign(p1.numi()),
+                pack_sign(p4.numi()),
+                pack_sign(x.numi()),
+                pack_sign(y.numi()),
+            );
+            if kind == 10 {
+                let packed = match p1.obj() {
+                    Some(LogicObject::Content { kind, id }) => {
+                        (*id as i32) << 5 | (*kind as i32 & 31)
+                    }
+                    Some(LogicObject::Building(id)) => host
+                        .display_root_index(*id)
+                        .map(|index| index << 5 | 30)
+                        .unwrap_or(-1),
+                    _ => -1,
+                };
+                num1 = packed & 1023;
+                num4 = packed >> 10;
+            } else if kind == 13 {
+                xval = pack_sign((x.numf() / 0.05) as i32);
+                yval = pack_sign((y.numf() / 0.05) as i32);
+            }
+            self.graphics_buffer.push(display_command(
+                kind,
+                [
+                    xval,
+                    yval,
+                    num1,
+                    pack_sign(p2.numi()),
+                    pack_sign(p3.numi()),
+                    num4,
+                ],
+            ));
+        }
+    }
+}
+pub fn pack_sign(value: i32) -> i32 {
+    value.wrapping_abs() & 511 | if value < 0 { 512 } else { 0 }
+}
+/// Generated DisplayCmdStruct packs the command followed by six 10-bit fields.
+pub fn display_command(kind: u8, values: [i32; 6]) -> i64 {
+    let mut result = (kind & 15) as u64;
+    for (index, value) in values.into_iter().enumerate() {
+        result |= ((value as u64) & 1023) << (4 + index * 10);
+    }
+    result as i64
+}
+fn print_value(value: &LVar, host: &dyn LogicHost) -> Vec<u16> {
+    if value.isobj {
+        match &value.objval {
+            None => "null".encode_utf16().collect(),
+            Some(LogicObject::String(value)) => value.to_vec(),
+            Some(LogicObject::Access(access)) => access.name().encode_utf16().collect(),
+            Some(value) => host.name(value),
+        }
+    } else {
+        let value = if (value.numval - java_round(value.numval) as f64).abs() < 0.00001 {
+            java_round(value.numval).to_string()
+        } else {
+            super::logic_op::java_double_string(value.numval)
+        };
+        value.encode_utf16().collect()
+    }
+}

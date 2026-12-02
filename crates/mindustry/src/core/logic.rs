@@ -1,0 +1,613 @@
+// Source: core/src/mindustry/core/Logic.java
+//! The authoritative game loop. Campaign persistence, weather entities and
+//! remaining global event listeners are still being connected to their ports.
+use super::World;
+use crate::{
+    ai::{
+        pathfinder::MAX_UPDATE, UnitWaveSpawnHost, WaveSpawnEvent, WaveSpawnHost, WaveSpawner,
+        WorldPathAdapter, WorldPathfinder,
+    },
+    asyncs::{PhysicsProcess, UnitPhysicsContext},
+    content::StatusEffects,
+    entities::{CombatWorld, UnitWorld},
+    game::{
+        event_type::Trigger, FogControl, FogEvent, GameState, GameStats, State, StateChangeEvent,
+    },
+    type_::StatusEffect,
+    world::{
+        blocks::{distribution::runtime::LogisticsState, production::runtime::ProductionRuntime},
+        consumers::{ConsumerContext, ConsumptionState},
+        meta::BlockFlag,
+        Building,
+    },
+    ContentId, EntityId, TeamId,
+};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+#[derive(Clone, Debug)]
+pub enum LogicEvent {
+    Trigger(Trigger),
+    StateChanged(StateChangeEvent),
+    Play,
+    Reset,
+    Wave,
+    GameOver { winner: TeamId },
+    SectorCaptured,
+}
+
+/// Values read from the current planet/preset. The campaign loader supplies
+/// these from real content rather than substituting non-campaign defaults.
+#[derive(Clone, Debug)]
+pub struct CampaignSimulation {
+    pub wave_time_multiplier: f32,
+    pub enemy_spawn_multiplier: f32,
+    pub allow_launch_loadout: bool,
+    pub preset_add_starting_items: bool,
+    pub attack_after_waves: bool,
+}
+
+pub struct Logic {
+    pub world: World,
+    pub state: GameState,
+    pub combat: CombatWorld,
+    pub units: UnitWorld,
+    pub pathfinder: WorldPathfinder,
+    pub spawner: WaveSpawner,
+    pub fog: FogControl,
+    pub fog_render_events: Vec<FogEvent>,
+    pub fog_discovered_buildings: Vec<EntityId>,
+    pub physics: PhysicsProcess,
+    pub events: Vec<LogicEvent>,
+    pub wave_events: Vec<WaveSpawnEvent>,
+    pub network_client: bool,
+    pub player_team: TeamId,
+    pub campaign: Option<CampaignSimulation>,
+}
+
+impl Logic {
+    pub fn new(world: World, status_effects: Vec<StatusEffect>) -> Self {
+        let state = GameState::default();
+        let pathfinder = WorldPathfinder::new(&WorldPathAdapter {
+            world: &world,
+            rules: &state.rules,
+            status_damage: &|id| status_effects[id as usize].damage,
+            building_solid: &Building::check_solid,
+        });
+        let mut units = UnitWorld::default();
+        units.status_effects = status_effects;
+        units.boss_status = StatusEffects::BOSS;
+        let mut physics_random = crate::arc::math::Rand::new(
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos() as i64,
+        );
+        let physics = PhysicsProcess::new(std::array::from_fn(|_| physics_random.next_long()));
+        Self {
+            world,
+            state,
+            combat: CombatWorld::default(),
+            units,
+            pathfinder,
+            spawner: WaveSpawner::new(),
+            fog: FogControl::default(),
+            fog_render_events: Vec::new(),
+            fog_discovered_buildings: Vec::new(),
+            physics,
+            events: Vec::new(),
+            wave_events: Vec::new(),
+            network_client: false,
+            player_team: 1,
+            campaign: None,
+        }
+    }
+
+    pub fn set_state(&mut self, state: State) {
+        let events = &mut self.events;
+        self.state.set(state, |event, _| {
+            events.push(LogicEvent::StateChanged(event))
+        });
+    }
+
+    /// Called after the save/map loader has populated World and GameState.
+    pub fn on_world_load(&mut self) {
+        self.world.default_team = self.state.rules.default_team;
+        let spawn_overlay = self
+            .world
+            .blocks
+            .iter()
+            .find(|block| block.name == "spawn")
+            .unwrap()
+            .id;
+        self.spawner.reset(&self.world, spawn_overlay);
+        for unit in self.units.units.values_mut() {
+            unit.physics.has_physics_ref = false;
+        }
+        self.physics.init(&UnitPhysicsContext {
+            units: &mut self.units,
+            world: &self.world,
+            network_client: self.network_client,
+        });
+        self.fog
+            .world_loaded(self.world.width(), self.world.height());
+        self.pathfinder.world_loaded(&WorldPathAdapter {
+            world: &self.world,
+            rules: &self.state.rules,
+            status_damage: &|id| self.units.status_effects[id as usize].damage,
+            building_solid: &Building::check_solid,
+        });
+        self.refresh_building_teams();
+        self.refresh_team_stats();
+        self.refresh_pathfinder();
+    }
+
+    pub fn play(&mut self) {
+        self.set_state(State::Playing);
+        let initial = if self.state.rules.initial_wave_spacing <= 0.0 {
+            self.state.rules.wave_spacing * 2.0
+        } else {
+            self.state.rules.initial_wave_spacing
+        };
+        let multiplier = self.wave_time_multiplier();
+        self.state.wavetime = initial * multiplier;
+        self.state.stats = GameStats::default();
+        self.state.tick = 0.0;
+        self.events.push(LogicEvent::Play);
+
+        // Seq.shuffle performs backwards Fisher-Yates with an inclusive bound.
+        let mut weather_indexes: Vec<_> = (0..self.state.rules.weather.len()).collect();
+        for i in (1..weather_indexes.len()).rev() {
+            let other = self.world.rng.next_int_bound(i as i32 + 1) as usize;
+            weather_indexes.swap(i, other);
+        }
+        let mut sum = 0.0;
+        for index in weather_indexes {
+            let weather = &mut self.state.rules.weather[index];
+            weather.cooldown = sum + self.world.rng.random_max(weather.max_frequency);
+            sum += weather.cooldown;
+        }
+
+        let add_starting = if self.state.is_campaign() {
+            let campaign = self.campaign.as_ref().unwrap();
+            !campaign.allow_launch_loadout || campaign.preset_add_starting_items
+        } else {
+            true
+        };
+        self.refresh_building_teams();
+        for team in self.state.teams.get_active(&self.state.rules).to_vec() {
+            let cores = self.state.teams.cores(team).to_vec();
+            if add_starting {
+                if let Some(&position) = cores.first() {
+                    let Some(LogisticsState::Core(core)) =
+                        self.world.logistics.states.get(&position)
+                    else {
+                        unreachable!("Registered core has CoreBuild runtime state");
+                    };
+                    let capacity = core.storage_capacity;
+                    let building = self.world.build_at_mut(position).unwrap();
+                    let items = building.items.as_mut().unwrap();
+                    items.clear();
+                    for stack in &self.state.rules.loadout {
+                        items.add(
+                            stack.item,
+                            stack.amount.min(capacity - items.get(stack.item)),
+                        );
+                    }
+                }
+            }
+            for position in cores {
+                let core = self.world.build_at_mut(position).unwrap();
+                core.heal(core.max_health);
+            }
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.physics.reset();
+        self.combat.clear();
+        self.units.units.clear();
+        self.events.push(LogicEvent::Reset);
+        self.world.resize(0, 0);
+        self.world.time = 0.0;
+        self.spawner = WaveSpawner::new();
+        self.fog.stop();
+        self.fog_render_events.clear();
+        self.fog_discovered_buildings.clear();
+        let previous = self.state.get_state();
+        self.state = GameState::default();
+        self.events.push(LogicEvent::StateChanged(StateChangeEvent {
+            from: previous,
+            to: State::Menu,
+        }));
+        self.pathfinder = WorldPathfinder::new(&WorldPathAdapter {
+            world: &self.world,
+            rules: &self.state.rules,
+            status_damage: &|id| self.units.status_effects[id as usize].damage,
+            building_solid: &Building::check_solid,
+        });
+    }
+
+    pub fn is_waiting_wave(&self) -> bool {
+        (self.state.rules.wait_enemies
+            || (self.state.wave >= self.state.rules.win_wave && self.state.rules.win_wave > 0))
+            && self.state.enemies > 0
+    }
+
+    fn wave_time_multiplier(&self) -> f32 {
+        if self.state.is_campaign() {
+            self.campaign.as_ref().unwrap().wave_time_multiplier
+        } else {
+            1.0
+        }
+    }
+
+    pub fn run_wave_with(&mut self, host: &mut impl WaveSpawnHost) {
+        self.spawner
+            .spawn_enemies(&mut self.world, &mut self.state, host);
+        self.state.wave = self.state.wave.wrapping_add(1);
+        self.state.wavetime = self.state.rules.wave_spacing * self.wave_time_multiplier();
+        self.events.push(LogicEvent::Wave);
+    }
+
+    pub fn run_wave(&mut self) {
+        self.units.rules = self.state.rules.clone();
+        let core_commands = self
+            .world
+            .logistics
+            .states
+            .iter()
+            .filter_map(|(&position, state)| {
+                if let LogisticsState::Core(core) = state {
+                    core.command_position.map(|command| (position, command))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let mut host = UnitWaveSpawnHost::new(
+            &mut self.units,
+            &self.state.rules,
+            self.campaign
+                .as_ref()
+                .map(|campaign| campaign.enemy_spawn_multiplier),
+            core_commands,
+            &mut self.wave_events,
+        );
+        self.spawner
+            .spawn_enemies(&mut self.world, &mut self.state, &mut host);
+        self.state.wave = self.state.wave.wrapping_add(1);
+        self.state.wavetime = self.state.rules.wave_spacing * self.wave_time_multiplier();
+        self.events.push(LogicEvent::Wave);
+    }
+
+    pub fn skip_wave(&mut self) {
+        self.run_wave();
+    }
+
+    /// Desktop delta is in seconds; Arc simulation delta is in 60 Hz ticks.
+    pub fn update(&mut self, delta_seconds: f32) {
+        if self.state.is_playing() {
+            let mut context = UnitPhysicsContext {
+                units: &mut self.units,
+                world: &self.world,
+                network_client: self.network_client,
+            };
+            context.register_added_units(&mut self.physics);
+            self.physics.begin(&mut context);
+        }
+        self.events.push(LogicEvent::Trigger(Trigger::Update));
+        let run_state_check = !self.network_client
+            && !self.world.is_invalid_map()
+            && !self.state.is_editor()
+            && self.state.rules.can_game_over;
+        if !self.state.is_game() {
+            return;
+        }
+        if !self.network_client {
+            self.state.enemies = self
+                .units
+                .units
+                .values()
+                .filter(|unit| {
+                    unit.team == self.state.rules.wave_team
+                        && self.units.unit_type(unit.type_id).is_enemy
+                })
+                .count() as i32;
+        }
+        if !self.state.is_paused() {
+            self.events
+                .push(LogicEvent::Trigger(Trigger::BeforeGameUpdate));
+            let raw_delta = delta_seconds * 60.0;
+            // These are the original Logic.update and ClientLauncher delta-provider branches.
+            self.state.tick += if delta_seconds.is_nan() || delta_seconds.is_infinite() {
+                0.0
+            } else {
+                raw_delta as f64
+            };
+            let delta = if raw_delta.is_nan() || raw_delta.is_infinite() {
+                1.0
+            } else {
+                crate::arc::math::Mathf::clamp_range(raw_delta, 0.0001, 4.0)
+            };
+            self.state.update_id = self.state.update_id.wrapping_add(1);
+            self.refresh_building_teams();
+            self.refresh_team_stats();
+            if self.state.rules.fog {
+                let events = &mut self.fog_render_events;
+                self.fog_discovered_buildings.extend(self.fog.update_world(
+                    &mut self.world,
+                    &mut self.units,
+                    &self.state,
+                    now_millis() as i64,
+                    Some(self.player_team),
+                    |event| events.push(event),
+                ));
+            }
+            self.world.time += delta;
+            self.spawner.update(delta);
+            self.sync_runtime_rules();
+
+            if self.state.rules.waves
+                && self.state.rules.wave_timer
+                && !self.state.game_over
+                && !self.is_waiting_wave()
+            {
+                self.state.wavetime = (self.state.wavetime - delta).max(0.0);
+            }
+            if !self.network_client && self.state.wavetime <= 0.0 && self.state.rules.waves {
+                self.run_wave();
+            }
+            self.state.env_attrs.clear();
+            self.state.env_attrs.add(&self.state.rules.attributes);
+
+            self.refresh_pathfinder();
+            if !self.network_client {
+                crate::ai::types::update_unit_ai(
+                    &mut self.world,
+                    &mut self.units,
+                    &self.state,
+                    &mut self.pathfinder,
+                    &self.combat,
+                    &self.fog,
+                    delta,
+                );
+            }
+            self.units
+                .update(&mut self.world, &mut self.combat, &self.state.rules, delta);
+            if !self.state.is_editor() {
+                self.update_buildings(delta);
+                let mut processors = std::mem::take(&mut self.world.processors);
+                processors.update(&mut self.world, &self.units, &self.state, delta);
+                self.world.processors = processors;
+                self.combat.update_with_units(
+                    &mut self.world,
+                    &mut self.units,
+                    &self.state.rules,
+                    delta,
+                );
+            }
+            self.events
+                .push(LogicEvent::Trigger(Trigger::AfterGameUpdate));
+        }
+        if run_state_check {
+            self.check_game_state();
+        }
+    }
+
+    fn sync_runtime_rules(&mut self) {
+        self.world.default_team = self.state.rules.default_team;
+        self.world.logistics.core_incinerates = self.state.rules.core_incinerates;
+        self.world.logistics.core_build_config = self.state.rules.core_build_and_config;
+        self.world.logistics.cheating_teams = (0..=255u8)
+            .filter(|&team| self.state.rules.teams.get(team).cheat)
+            .collect();
+    }
+
+    fn refresh_building_teams(&mut self) {
+        // Keep surviving core order, including the preferred first storage core.
+        for id in 0..=255u8 {
+            let data = self.state.teams.get_mut(id);
+            data.cores.retain(|position| {
+                self.world.build_at(*position).is_some_and(|building| {
+                    building.team == id
+                        && self
+                            .world
+                            .block(building.block)
+                            .flags
+                            .contains(&BlockFlag::Core)
+                })
+            });
+            data.buildings.clear();
+            data.building_types.clear();
+        }
+        for building in self.world.buildings.values() {
+            let data = self.state.teams.get_mut(building.team);
+            data.buildings.push(building.tile);
+            data.building_types
+                .entry(building.block)
+                .or_default()
+                .push(building.tile);
+            if self
+                .world
+                .block(building.block)
+                .flags
+                .contains(&BlockFlag::Core)
+                && !data.cores.contains(&building.tile)
+            {
+                data.cores.push(building.tile);
+            }
+        }
+        self.state.teams.get_active(&self.state.rules);
+        for id in 0..=255u8 {
+            self.state.teams.update_active(id, &self.state.rules);
+        }
+    }
+
+    fn refresh_team_stats(&mut self) {
+        self.state.teams.begin_stats_update();
+        let type_count = self
+            .units
+            .unit_types
+            .keys()
+            .next_back()
+            .map_or(0, |id| *id as usize + 1);
+        for unit in self.units.units.values() {
+            self.state.teams.record_unit(
+                unit.team,
+                unit.id,
+                unit.type_id,
+                unit.has_effect(self.units.boss_status),
+                &self.state.rules,
+                type_count,
+            );
+            count_payloads(&mut self.state.teams, &unit.payloads, type_count);
+        }
+        self.state.teams.finish_stats_update(&self.state.rules);
+    }
+
+    fn refresh_pathfinder(&mut self) {
+        let status_damage = |id: ContentId| self.units.status_effects[id as usize].damage;
+        let adapter = WorldPathAdapter {
+            world: &self.world,
+            rules: &self.state.rules,
+            status_damage: &status_damage,
+            building_solid: &Building::check_solid,
+        };
+        self.pathfinder.synchronize(&adapter);
+        self.pathfinder.pathfinder.update(Some(MAX_UPDATE));
+    }
+
+    fn update_buildings(&mut self, delta: f32) {
+        self.world.update_power_graphs(delta);
+        for building in self.world.buildings.values_mut() {
+            if self.world.production.blocks.contains_key(&building.block)
+                || self.world.defense.handles(building.block)
+            {
+                continue;
+            }
+            let block = &self.world.blocks[building.block as usize];
+            if building.sleeping {
+                continue;
+            }
+            building.update_time_scale(delta);
+            let mut consumption = ConsumptionState::base(building);
+            consumption.cheating = self.state.rules.teams.get(building.team).cheat;
+            building.update_consumption(
+                block,
+                delta,
+                consumption,
+                ConsumerContext {
+                    items: &self.world.items,
+                    liquids: &self.world.liquids,
+                },
+            );
+        }
+        self.world.update_logistics_buildings(delta);
+        ProductionRuntime::update_world(&mut self.world, delta);
+        let mut defense = std::mem::take(&mut self.world.defense);
+        defense.update(&mut self.world, &mut self.combat, delta);
+        self.world.defense = defense;
+    }
+
+    pub fn update_game_over(&mut self, winner: TeamId) {
+        self.state.game_over = true;
+        self.state.won = self.player_team == winner;
+    }
+
+    fn announce_game_over(&mut self, winner: TeamId) {
+        self.state.game_over = true;
+        self.events.push(LogicEvent::GameOver { winner });
+    }
+
+    fn check_game_state(&mut self) {
+        let rules = &self.state.rules;
+        let no_player_core = self.state.teams.player_cores(rules).is_empty();
+        let wave_complete = self.state.enemies == 0
+            && rules.win_wave > 0
+            && self.state.wave >= rules.win_wave
+            && !self.spawner.is_spawning(self.network_client);
+        if self.state.is_campaign() {
+            if no_player_core && !self.state.game_over {
+                self.announce_game_over(self.state.rules.wave_team);
+            }
+            if self.state.rules.waves
+                && self.spawner.count_spawns()
+                    + self.state.teams.cores(self.state.rules.wave_team).len()
+                    == 0
+            {
+                self.state.rules.waves = false;
+            }
+            if (self.state.rules.waves && wave_complete)
+                || (self.state.rules.attack_mode
+                    && self
+                        .state
+                        .teams
+                        .cores(self.state.rules.wave_team)
+                        .is_empty())
+            {
+                if self.campaign.as_ref().unwrap().attack_after_waves
+                    && !self.state.rules.attack_mode
+                {
+                    self.state.rules.attack_mode = true;
+                    self.state.rules.waves = false;
+                } else {
+                    self.sector_capture();
+                }
+            }
+        } else if !rules.attack_mode && no_player_core && !self.state.game_over {
+            self.announce_game_over(self.state.rules.wave_team);
+        } else if rules.attack_mode {
+            let alive: Vec<_> = self
+                .state
+                .teams
+                .active
+                .iter()
+                .copied()
+                .filter(|&team| {
+                    team != 0
+                        && self
+                            .state
+                            .teams
+                            .get(team)
+                            .is_some_and(|data| data.is_alive())
+                })
+                .collect();
+            if (alive.len() <= 1 || (!rules.pvp && no_player_core)) && !self.state.game_over {
+                self.announce_game_over(alive.first().copied().unwrap_or(0));
+            }
+        } else if !self.state.game_over && rules.waves && wave_complete {
+            self.announce_game_over(self.state.rules.default_team);
+        }
+    }
+
+    pub fn sector_capture(&mut self) {
+        self.state.rules.waves = false;
+        if self.state.rules.sector.is_none() {
+            self.state.rules.attack_mode = false;
+            return;
+        }
+        self.events.push(LogicEvent::SectorCaptured);
+        self.state.rules.attack_mode = false;
+        self.state.rules.disable_world_processors = true;
+    }
+}
+
+fn now_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64
+}
+
+fn count_payloads(
+    teams: &mut crate::game::Teams,
+    payloads: &[crate::world::blocks::payloads::Payload],
+    type_count: usize,
+) {
+    for payload in payloads {
+        if let crate::world::blocks::payloads::Payload::Unit(payload) = payload {
+            teams.record_payload_unit(payload.unit.team, payload.unit.type_id, type_count);
+            count_payloads(teams, &payload.unit.payloads, type_count);
+        }
+    }
+}

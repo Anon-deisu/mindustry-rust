@@ -1,0 +1,426 @@
+// Source: core/src/mindustry/world/blocks/power/PowerGraph.java
+
+use std::collections::{HashSet, VecDeque};
+use std::sync::atomic::{AtomicI32, Ordering};
+
+use crate::world::{Block, Building};
+use crate::{ContentId, TilePosition};
+
+/// Access to the live buildings owned by the world. Graphs store tile IDs, not
+/// copies of buildings, so batteries and consumers share their real modules.
+pub trait PowerWorld {
+    fn building(&self, position: TilePosition) -> &Building;
+    fn building_mut(&mut self, position: TilePosition) -> &mut Building;
+    fn block(&self, id: ContentId) -> &Block;
+    fn power_production(&self, position: TilePosition) -> f32;
+    fn requested_power(&self, position: TilePosition) -> f32;
+    fn cheating(&self, position: TilePosition) -> bool;
+    fn power_connections(&self, position: TilePosition) -> Vec<TilePosition>;
+}
+
+static NEXT_GRAPH_ID: AtomicI32 = AtomicI32::new(0);
+const FLOAT_TOLERANCE: f32 = 0.000001;
+
+fn zero(value: f32) -> bool {
+    value.abs() <= FLOAT_TOLERANCE
+}
+fn equal(a: f32, b: f32) -> bool {
+    (a - b).abs() <= FLOAT_TOLERANCE
+}
+
+#[derive(Debug)]
+pub struct PowerGraph {
+    pub producers: Vec<TilePosition>,
+    pub consumers: Vec<TilePosition>,
+    pub batteries: Vec<TilePosition>,
+    pub all: Vec<TilePosition>,
+    pub updater_active: bool,
+    has_updater: bool,
+    power_balance: [f32; 60],
+    balance_index: usize,
+    balance_samples: usize,
+    last_power_produced: f32,
+    last_power_needed: f32,
+    last_power_stored: f32,
+    last_scaled_power_in: f32,
+    last_scaled_power_out: f32,
+    last_capacity: f32,
+    energy_delta: f32,
+    graph_id: i32,
+}
+
+impl Default for PowerGraph {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl PowerGraph {
+    pub fn new() -> Self {
+        Self::with_updater(true)
+    }
+
+    pub fn without_updater() -> Self {
+        Self::with_updater(false)
+    }
+
+    fn with_updater(has_updater: bool) -> Self {
+        Self {
+            producers: Vec::new(),
+            consumers: Vec::new(),
+            batteries: Vec::new(),
+            all: Vec::new(),
+            updater_active: false,
+            has_updater,
+            power_balance: [0.0; 60],
+            balance_index: 0,
+            balance_samples: 0,
+            last_power_produced: 0.0,
+            last_power_needed: 0.0,
+            last_power_stored: 0.0,
+            last_scaled_power_in: 0.0,
+            last_scaled_power_out: 0.0,
+            last_capacity: 0.0,
+            energy_delta: 0.0,
+            graph_id: NEXT_GRAPH_ID.fetch_add(1, Ordering::Relaxed),
+        }
+    }
+
+    pub fn id(&self) -> i32 {
+        self.graph_id
+    }
+    pub fn last_scaled_power_in(&self) -> f32 {
+        self.last_scaled_power_in
+    }
+    pub fn last_scaled_power_out(&self) -> f32 {
+        self.last_scaled_power_out
+    }
+    pub fn last_capacity(&self) -> f32 {
+        self.last_capacity
+    }
+    pub fn last_power_needed(&self) -> f32 {
+        self.last_power_needed
+    }
+    pub fn last_power_produced(&self) -> f32 {
+        self.last_power_produced
+    }
+    pub fn last_power_stored(&self) -> f32 {
+        self.last_power_stored
+    }
+    pub fn has_power_balance_samples(&self) -> bool {
+        self.balance_samples >= 60
+    }
+
+    pub fn power_balance(&self) -> f32 {
+        if self.balance_samples == 0 {
+            return 0.0;
+        }
+        let mut total = 0.0;
+        for i in 0..self.balance_samples.min(60) {
+            total += self.power_balance[i];
+        }
+        total / self.balance_samples.min(60) as f32
+    }
+
+    pub fn satisfaction(&self) -> f32 {
+        if zero(self.last_power_produced) {
+            0.0
+        } else if zero(self.last_power_needed) {
+            1.0
+        } else {
+            (self.last_power_produced / self.last_power_needed).clamp(0.0, 1.0)
+        }
+    }
+
+    pub fn power_produced(&self, world: &impl PowerWorld, delta: f32) -> f32 {
+        let mut total = 0.0;
+        for &id in &self.producers {
+            total += world.power_production(id) * world.building(id).delta(delta);
+        }
+        total
+    }
+
+    pub fn power_needed(&self, world: &impl PowerWorld, delta: f32) -> f32 {
+        let mut total = 0.0;
+        for &id in &self.consumers {
+            let building = world.building(id);
+            if building.should_consume_power {
+                total += world.requested_power(id) * building.delta(delta);
+            }
+        }
+        total
+    }
+
+    pub fn battery_stored(&self, world: &impl PowerWorld) -> f32 {
+        let mut total = 0.0;
+        for &id in &self.batteries {
+            let b = world.building(id);
+            if b.enabled {
+                total += b.power.as_ref().unwrap().status
+                    * world.block(b.block).cons_power.as_ref().unwrap().capacity;
+            }
+        }
+        total
+    }
+
+    pub fn battery_capacity(&self, world: &impl PowerWorld) -> f32 {
+        let mut total = 0.0;
+        for &id in &self.batteries {
+            let b = world.building(id);
+            if b.enabled {
+                total += (1.0 - b.power.as_ref().unwrap().status)
+                    * world.block(b.block).cons_power.as_ref().unwrap().capacity;
+            }
+        }
+        total
+    }
+
+    pub fn total_battery_capacity(&self, world: &impl PowerWorld) -> f32 {
+        let mut total = 0.0;
+        for &id in &self.batteries {
+            let b = world.building(id);
+            if b.enabled {
+                total += world.block(b.block).cons_power.as_ref().unwrap().capacity;
+            }
+        }
+        total
+    }
+
+    pub fn use_batteries(&mut self, world: &mut impl PowerWorld, needed: f32) -> f32 {
+        let stored = self.battery_stored(world);
+        if equal(stored, 0.0) {
+            return 0.0;
+        }
+        let used = stored.min(needed);
+        let fraction = (needed / stored).min(1.0);
+        for &id in &self.batteries {
+            let b = world.building_mut(id);
+            if b.enabled {
+                b.power.as_mut().unwrap().status *= 1.0 - fraction;
+            }
+        }
+        used
+    }
+
+    pub fn charge_batteries(&mut self, world: &mut impl PowerWorld, excess: f32) -> f32 {
+        let capacity = self.battery_capacity(world);
+        let charged_fraction = (excess / capacity).min(1.0);
+        if equal(capacity, 0.0) {
+            return 0.0;
+        }
+        for &id in &self.batteries {
+            let b = world.building(id);
+            if b.enabled && world.block(b.block).cons_power.as_ref().unwrap().capacity > 0.0 {
+                let status = &mut world.building_mut(id).power.as_mut().unwrap().status;
+                *status += (1.0 - *status) * charged_fraction;
+            }
+        }
+        excess.min(capacity)
+    }
+
+    pub fn transfer_power(&mut self, world: &mut impl PowerWorld, amount: f32) {
+        if amount > 0.0 {
+            self.charge_batteries(world, amount);
+        } else {
+            self.use_batteries(world, -amount);
+        }
+        self.energy_delta += amount;
+    }
+
+    pub fn distribute_power(
+        &self,
+        world: &mut impl PowerWorld,
+        needed: f32,
+        produced: f32,
+        charged: bool,
+        delta: f32,
+    ) {
+        let coverage = if zero(needed) && zero(produced) && !charged && zero(self.last_power_stored)
+        {
+            0.0
+        } else if zero(needed) {
+            1.0
+        } else {
+            (produced / needed).min(1.0)
+        };
+        for &id in &self.consumers {
+            let b = world.building(id);
+            let cons = world.block(b.block).cons_power.as_ref().unwrap();
+            let status = if cons.buffered {
+                if zero(cons.capacity) {
+                    continue;
+                }
+                let rate = world.requested_power(id) * coverage * b.delta(delta);
+                (b.power.as_ref().unwrap().status + rate / cons.capacity).clamp(0.0, 1.0)
+            } else if b.should_consume_power {
+                coverage
+            } else {
+                let estimate = produced / (needed + cons.usage * b.delta(delta));
+                if estimate.is_nan() {
+                    0.0
+                } else {
+                    estimate.min(1.0)
+                }
+            };
+            world.building_mut(id).power.as_mut().unwrap().status = status;
+        }
+    }
+
+    pub fn update(&mut self, world: &mut impl PowerWorld, delta: f32) {
+        if self.consumers.first().is_some_and(|&id| world.cheating(id)) {
+            for &id in &self.consumers {
+                world.building_mut(id).power.as_mut().unwrap().status = 1.0;
+            }
+            self.last_power_needed = 1.0;
+            self.last_power_produced = 1.0;
+            return;
+        }
+        let needed = self.power_needed(world, delta);
+        let mut produced = self.power_produced(world, delta);
+        self.last_power_needed = needed;
+        self.last_power_produced = produced;
+        self.last_scaled_power_in = (produced + self.energy_delta) / delta;
+        self.last_scaled_power_out = needed / delta;
+        self.last_capacity = self.total_battery_capacity(world);
+        self.last_power_stored = self.battery_stored(world);
+        self.power_balance[self.balance_index] = (produced - needed + self.energy_delta) / delta;
+        self.balance_index = (self.balance_index + 1) % 60;
+        self.balance_samples = (self.balance_samples + 1).min(60);
+        self.energy_delta = 0.0;
+        if !(self.consumers.is_empty() && self.producers.is_empty() && self.batteries.is_empty()) {
+            let mut charged = false;
+            if !equal(needed, produced) {
+                if needed > produced {
+                    let used = self.use_batteries(world, needed - produced);
+                    produced += used;
+                    self.last_power_produced += used;
+                } else if produced > needed {
+                    charged = true;
+                    produced -= self.charge_batteries(world, produced - needed);
+                }
+            }
+            self.distribute_power(world, needed, produced, charged, delta);
+        }
+    }
+
+    pub fn add(&mut self, world: &mut impl PowerWorld, id: TilePosition) {
+        let b = world.building(id);
+        let Some(power) = b.power.as_ref() else {
+            return;
+        };
+        if power.graph == self.graph_id && power.init {
+            return;
+        }
+        let block = world.block(b.block);
+        let produces = block.outputs_power;
+        let consumes = block.consumes_power;
+        let buffered = block.cons_power.as_ref().is_some_and(|p| p.buffered);
+        let has_consumer = block.cons_power.is_some();
+        let power = world.building_mut(id).power.as_mut().unwrap();
+        power.graph = self.graph_id;
+        power.init = true;
+        self.all.push(id);
+        if produces && consumes && !buffered {
+            self.producers.push(id);
+            self.consumers.push(id);
+        } else if produces && consumes {
+            self.batteries.push(id);
+        } else if produces {
+            self.producers.push(id);
+        } else if consumes && has_consumer {
+            self.consumers.push(id);
+        }
+    }
+
+    /// Returns the ID of the surviving graph, choosing the larger graph just
+    /// as Java's addGraph does. The graph scheduler must unregister the loser.
+    pub fn merge(&mut self, other: &mut Self, world: &mut impl PowerWorld) -> i32 {
+        if self.graph_id == other.graph_id {
+            return self.graph_id;
+        }
+        if other.all.len() > self.all.len() {
+            return other.merge(self, world);
+        }
+        other.updater_active = false;
+        for &id in &other.all {
+            self.add(world, id);
+        }
+        self.check_add();
+        self.graph_id
+    }
+
+    pub fn check_add(&mut self) {
+        if self.has_updater {
+            self.updater_active = true;
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.all.clear();
+        self.producers.clear();
+        self.consumers.clear();
+        self.batteries.clear();
+        self.updater_active = false;
+    }
+
+    pub fn remove_list(&mut self, tile: TilePosition) {
+        for list in [
+            &mut self.all,
+            &mut self.producers,
+            &mut self.consumers,
+            &mut self.batteries,
+        ] {
+            if let Some(index) = list.iter().position(|&id| id == tile) {
+                list.swap_remove(index);
+            }
+        }
+    }
+
+    pub fn reflow(&mut self, world: &mut impl PowerWorld, tile: TilePosition) {
+        let mut queue = VecDeque::from([tile]);
+        let mut closed = HashSet::new();
+        while let Some(child) = queue.pop_front() {
+            self.add(world, child);
+            self.check_add();
+            for next in world.power_connections(child) {
+                if closed.insert(next) {
+                    queue.push_back(next);
+                }
+            }
+        }
+    }
+
+    /// Invalidates this graph and returns the newly separated branches.
+    pub fn remove(
+        &mut self,
+        world: &mut impl PowerWorld,
+        tile: TilePosition,
+        delta: f32,
+    ) -> Vec<Self> {
+        let mut graphs = Vec::new();
+        for other in world.power_connections(tile) {
+            if world.building(other).power.as_ref().unwrap().graph != self.graph_id {
+                continue;
+            }
+            let mut graph = Self::new();
+            graph.check_add();
+            graph.add(world, other);
+            let mut queue = VecDeque::from([other]);
+            while let Some(child) = queue.pop_front() {
+                graph.add(world, child);
+                for next in world.power_connections(child) {
+                    if next != tile
+                        && world.building(next).power.as_ref().unwrap().graph != graph.graph_id
+                    {
+                        graph.add(world, next);
+                        queue.push_back(next);
+                    }
+                }
+            }
+            graph.update(world, delta);
+            graphs.push(graph);
+        }
+        self.updater_active = false;
+        graphs
+    }
+}

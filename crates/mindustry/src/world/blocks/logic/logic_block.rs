@@ -1,0 +1,440 @@
+// Source: core/src/mindustry/world/blocks/logic/LogicBlock.java
+use crate::{
+    EntityId,
+    core::World,
+    game::Rules,
+    logic::{
+        AssembleError, GlobalVars, LAssembler, LExecutor, LVar, LogicHost, LogicObject, VarRef,
+    },
+    world::{
+        Block, Building,
+        meta::{BlockGroup, env},
+    },
+};
+use std::{collections::HashSet, io};
+
+#[derive(Clone, Debug)]
+pub struct LogicBlock {
+    pub max_instruction_scale: i32,
+    pub instructions_per_tick: i32,
+    pub max_instructions_per_tick: i32,
+    pub range: f32,
+}
+impl Default for LogicBlock {
+    fn default() -> Self {
+        Self {
+            max_instruction_scale: 5,
+            instructions_per_tick: 1,
+            max_instructions_per_tick: 40,
+            range: 80.0,
+        }
+    }
+}
+impl LogicBlock {
+    pub const MAX_BYTE_LEN: usize = 1024 * 100;
+    pub const MAX_COMPRESSED_LEN: usize = 16000;
+    pub const MAX_LINKS: i32 = 6000;
+    pub const MAX_NAME_LENGTH: usize = 32;
+    pub fn apply(&self, block: &mut Block) {
+        block.update = true;
+        block.solid = true;
+        block.configurable = true;
+        block.group = BlockGroup::Logic;
+        block.schematic_priority = 5;
+        block.ignore_resize_config = true;
+        block.draw_cached = true;
+        block.draw_dynamic = false;
+        block.env_enabled = env::ANY;
+    }
+    pub fn accessible(block: &Block, rules: &Rules) -> bool {
+        !block.privileged || rules.editor || rules.allow_edit_world_processors
+    }
+    pub fn link_name(block: &Block) -> &str {
+        let split: Vec<_> = block.name.split('-').collect();
+        if split.len() == 1 {
+            return &block.name;
+        }
+        let last = split[split.len() - 1];
+        if last == "large" || last.parse::<f32>().is_ok() {
+            split[split.len() - 2]
+        } else {
+            last
+        }
+    }
+    pub fn compress(code: &[u8], links: &[LogicLink]) -> io::Result<Vec<u8>> {
+        use crate::io::data::Writes;
+        let encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+        let mut output = Writes::new(encoder);
+        output.write_u8(1)?;
+        output.write_i32(code.len() as i32)?;
+        output.write_all(code)?;
+        output.write_i32(links.len() as i32)?;
+        for link in links {
+            output.write_utf(&link.name)?;
+            output.write_i16(link.x as i16)?;
+            output.write_i16(link.y as i16)?;
+        }
+        output.into_inner().finish()
+    }
+    pub fn decompress(data: &[u8]) -> io::Result<(String, Vec<LogicLink>)> {
+        use crate::io::data::Reads;
+        let mut input = Reads::new(flate2::read::ZlibDecoder::new(data));
+        let version = input.read_u8()?;
+        let amount = usize::try_from(input.read_i32()?)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        if amount > Self::MAX_BYTE_LEN {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("Malformed logic data! Length: {amount}"),
+            ));
+        }
+        let code = String::from_utf8_lossy(&input.read_bytes(amount)?).into_owned();
+        let total = input.read_i32()?.min(Self::MAX_LINKS);
+        let mut links = Vec::new();
+        for _ in 0..total {
+            if version == 0 {
+                input.read_i32()?;
+            } else {
+                let name = input.read_utf()?;
+                let x = input.read_i16()?;
+                let y = input.read_i16()?;
+                links.push(LogicLink::new(x as i32, y as i32, name, false));
+            }
+        }
+        Ok((code, links))
+    }
+    pub fn valid_link(
+        &self,
+        base: &Building,
+        world: &World,
+        other: Option<&Building>,
+        rules: &Rules,
+    ) -> bool {
+        let Some(other) = other else {
+            return false;
+        };
+        let own = world.block(base.block);
+        let block = world.block(other.block);
+        let range = self.range + block.size as f32 * 4.0;
+        let dx = other.x - base.x;
+        let dy = other.y - base.y;
+        !other.dead
+            && (own.privileged
+                || !block.privileged
+                    && other.team == base.team
+                    && dx * dx + dy * dy <= range * range)
+            && !(own.privileged
+                && !rules.world_processor_player_link
+                && other.team == rules.default_team)
+            && block.subclass.as_deref() != Some("ConstructBlock")
+    }
+}
+#[derive(Clone, Debug)]
+pub struct LogicLink {
+    pub valid: bool,
+    pub x: i32,
+    pub y: i32,
+    pub name: String,
+    pub last_build: Option<EntityId>,
+    pub last_block: Option<i16>,
+    pub logic_var: Option<VarRef>,
+}
+impl LogicLink {
+    pub fn new(x: i32, y: i32, name: String, valid: bool) -> Self {
+        Self {
+            valid,
+            x,
+            y,
+            name,
+            last_build: None,
+            last_block: None,
+            logic_var: None,
+        }
+    }
+    pub fn try_set(&mut self, executor: &LExecutor, value: Option<EntityId>) {
+        if self.logic_var.is_none() {
+            self.logic_var = executor.optional_var_named(&self.name);
+        }
+        if let Some(var) = &self.logic_var {
+            var.borrow_mut().setlink(value.map(LogicObject::Building));
+        }
+    }
+    pub fn copy(&self) -> Self {
+        Self::new(self.x, self.y, self.name.clone(), self.valid)
+    }
+}
+pub struct LogicBuild {
+    pub code: String,
+    pub executor: LExecutor,
+    pub accumulator: f32,
+    pub links: Vec<LogicLink>,
+    pub checked_duplicates: bool,
+    pub ipt: i32,
+    pub tag: Option<String>,
+    pub icon_tag: u16,
+    pub links_var: Option<VarRef>,
+}
+impl LogicBuild {
+    pub fn new(definition: &LogicBlock, privileged: bool, globals: &GlobalVars) -> Self {
+        Self {
+            code: String::new(),
+            executor: LExecutor::load(
+                LAssembler::new(privileged, globals),
+                definition.instructions_per_tick,
+            ),
+            accumulator: 0.0,
+            links: Vec::new(),
+            checked_duplicates: false,
+            ipt: definition.instructions_per_tick,
+            tag: None,
+            icon_tag: 0,
+            links_var: None,
+        }
+    }
+    pub fn find_link_name(&self, block: &Block) -> String {
+        let name = LogicBlock::link_name(block);
+        let taken: HashSet<i32> = self
+            .links
+            .iter()
+            .filter_map(|link| {
+                link.name
+                    .strip_prefix(name)
+                    .and_then(|number| number.parse().ok())
+            })
+            .collect();
+        let mut id = 1;
+        while taken.contains(&id) {
+            id += 1;
+        }
+        format!("{name}{id}")
+    }
+    pub fn update_code(
+        &mut self,
+        code: &str,
+        keep: bool,
+        definition: &LogicBlock,
+        base: &Building,
+        world: &World,
+        rules: &Rules,
+        globals: &GlobalVars,
+    ) -> Result<(), AssembleError> {
+        let mut assembler =
+            LAssembler::assemble(code, world.block(base.block).privileged, globals)?;
+        let mut connections = Vec::new();
+        for link in &mut self.links {
+            let target = world.build(link.x, link.y);
+            link.valid = definition.valid_link(base, world, target, rules);
+            if link.valid {
+                let target = target.unwrap();
+                link.logic_var =
+                    Some(assembler.put_object(&link.name, Some(LogicObject::Building(target.id))));
+                connections.push(Some(target.id));
+            }
+        }
+        self.links_var = Some(assembler.put_number("@links", connections.len() as f64));
+        assembler.put_number("@ipt", definition.instructions_per_tick as f64);
+        let old_unit = if keep {
+            for var in &self.executor.vars {
+                let var = var.borrow();
+                if !var.constant {
+                    if let Some(dest) = assembler.get_var(&var.name) {
+                        if !dest.borrow().constant {
+                            dest.borrow_mut().set(&var);
+                        }
+                    }
+                }
+            }
+            self.executor.unit.borrow().objval.clone()
+        } else {
+            None
+        };
+        assembler
+            .get_var("@this")
+            .unwrap()
+            .borrow_mut()
+            .setconst(Some(LogicObject::Building(base.id)));
+        assembler.put_number("@thisx", World::conv(base.x) as f64);
+        assembler.put_number("@thisy", World::conv(base.y) as f64);
+        self.executor = LExecutor::load(assembler, self.ipt);
+        self.executor.links = connections;
+        self.executor.processor = Some(base.id);
+        self.executor.team = base.team;
+        self.executor.unit.borrow_mut().setconst(old_unit);
+        self.code = code.to_owned();
+        Ok(())
+    }
+    pub fn refresh_links(
+        &mut self,
+        definition: &LogicBlock,
+        base: &Building,
+        world: &World,
+        rules: &Rules,
+    ) {
+        if !self.checked_duplicates {
+            self.checked_duplicates = true;
+            let mut used = HashSet::new();
+            self.links.retain(|link| {
+                world
+                    .build(link.x, link.y)
+                    .is_none_or(|b| used.insert(b.id))
+            });
+        }
+        let mut changed = false;
+        loop {
+            let mut restart = false;
+            for index in 0..self.links.len() {
+                let current = world.build(self.links[index].x, self.links[index].y);
+                let valid = definition.valid_link(base, world, current, rules);
+                let current_id = current.map(|b| b.id);
+                let last_block = self.links[index].last_block;
+                if self.links[index].last_build.is_none() {
+                    self.links[index].last_build = current_id;
+                    self.links[index].last_block = current.map(|b| b.block);
+                }
+                if valid != self.links[index].valid || self.links[index].last_build != current_id {
+                    changed = true;
+                    self.links[index].valid = valid;
+                    self.links[index].last_build = current_id;
+                    self.links[index].last_block = current.map(|b| b.block);
+                    self.links[index].try_set(&self.executor, None);
+                    if valid {
+                        let current = current.unwrap();
+                        let block = world.block(current.block);
+                        if last_block.is_some_and(|old| old != current.block)
+                            || last_block.is_none()
+                                && !self.links[index]
+                                    .name
+                                    .starts_with(LogicBlock::link_name(block))
+                        {
+                            self.links[index].logic_var = None;
+                            self.links[index].name.clear();
+                            self.links[index].name = self.find_link_name(block);
+                        }
+                        let removed_before = self.links[..index]
+                            .iter()
+                            .filter(|other| {
+                                world
+                                    .build(other.x, other.y)
+                                    .is_some_and(|b| b.id == current.id)
+                            })
+                            .count();
+                        let mut link = self.links.remove(index);
+                        self.links.retain_mut(|other| {
+                            let remove = world
+                                .build(other.x, other.y)
+                                .is_some_and(|b| b.id == current.id);
+                            if remove {
+                                other.try_set(&self.executor, None);
+                            }
+                            !remove
+                        });
+                        link.try_set(&self.executor, Some(current.id));
+                        self.links.insert(index - removed_before, link);
+                        restart = true;
+                        break;
+                    }
+                }
+            }
+            if !restart {
+                break;
+            }
+        }
+        if changed {
+            self.update_links(world);
+        }
+    }
+    pub fn update_links(&mut self, world: &World) {
+        if let Some(var) = &self.links_var {
+            self.executor.links = self
+                .links
+                .iter()
+                .filter(|link| link.valid)
+                .map(|link| world.build(link.x, link.y).map(|b| b.id))
+                .collect();
+            var.borrow_mut().numval = self.executor.links.len() as f64;
+        }
+    }
+    pub fn update(
+        &mut self,
+        definition: &LogicBlock,
+        base: &Building,
+        disable_world_processors: bool,
+        host: &mut dyn LogicHost,
+        delta: f32,
+    ) {
+        self.executor.team = base.team;
+        if disable_world_processors && self.executor.privileged {
+            return;
+        }
+        if base.enabled && self.executor.initialized() {
+            self.accumulator = self
+                .accumulator
+                .min((definition.max_instruction_scale * self.ipt) as f32);
+            while self.accumulator >= 1.0 {
+                self.executor.run_once(host, delta);
+                if self.executor.yield_now {
+                    self.executor.yield_now = false;
+                    break;
+                }
+                self.accumulator -= 1.0;
+            }
+            self.accumulator += base.edelta(delta) * self.ipt as f32;
+        }
+    }
+    pub fn read(&self, position: &LVar, output: &mut LVar) {
+        if let Some(LogicObject::String(name)) = position.obj() {
+            let name = String::from_utf16_lossy(name);
+            if let Some(var) = self.executor.optional_var_named(&name) {
+                if !output.constant {
+                    output.set(&var.borrow());
+                }
+            } else {
+                output.setobj(
+                    self.links
+                        .iter()
+                        .find(|link| link.name == name && link.valid)
+                        .and_then(|link| link.last_build)
+                        .map(LogicObject::Building),
+                );
+            }
+        } else {
+            let index = position.numi();
+            output.setobj(if index < 0 {
+                None
+            } else {
+                self.executor
+                    .links
+                    .get(index as usize)
+                    .copied()
+                    .flatten()
+                    .map(LogicObject::Building)
+            });
+        }
+    }
+    pub fn write(&mut self, position: &LVar, value: &LVar) {
+        if let Some(LogicObject::String(name)) = position.obj() {
+            if let Some(var) = self
+                .executor
+                .optional_var_named(&String::from_utf16_lossy(name))
+            {
+                if !var.borrow().constant {
+                    var.borrow_mut().set(value);
+                }
+            }
+        }
+    }
+    pub fn relative_connections(&self, base: &Building) -> Vec<LogicLink> {
+        self.links
+            .iter()
+            .map(|link| {
+                let mut link = link.copy();
+                link.x -= base.tile_x();
+                link.y -= base.tile_y();
+                link
+            })
+            .collect()
+    }
+    pub fn config(&self, base: &Building) -> io::Result<Vec<u8>> {
+        LogicBlock::compress(self.code.as_bytes(), &self.relative_connections(base))
+    }
+}

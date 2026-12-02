@@ -1,0 +1,40 @@
+# Mindustry Rust
+
+以 [Anuken/Mindustry](https://github.com/Anuken/Mindustry) 为基准的逐文件 Rust 移植。目标包含全部游戏功能和前端 UI；当前处于移植阶段，不是已完成的游戏发行版。
+
+远端 `main` 已先单独清空：清理提交 `9807e23be02c947028d2e9ac0ec9e0afd4c2962e` 对应 Git 空树（0 个文件），保留原提交作为历史父节点。此后从零开始的新实现只参考官方 Mindustry 和 Arc，不复用残留实现。清理与后续同步记录见 `docs/REPOSITORY.md`。
+
+## 工作区
+
+- `crates/mindustry`：按上游包组织的核心实现。
+- `crates/desktop`：原生桌面入口。
+- `docs/PORT_STATUS.md`：自动生成的逐模块移植状态。
+- `docs/port-manifest.json`：上游全部文件及 Java → Rust 关联清单。
+- `docs/arc-manifest.json`：固定 Arc 依赖的完整文件与实现关联清单。
+- `docs/PORTING.md`：来源标记和逐文件验收约定。
+- `docs/FEATURE_MATRIX.md`：原版完整功能范围、现有证据与尚未完成/验证的行为。
+- `reference/`：本地固定版本的上游参考与资源，不提交到此仓库。
+
+Rust 工具链要求见根目录 `Cargo.toml`。必要构建检查：
+
+```powershell
+cargo check --workspace
+```
+
+编译通过只证明当前代码可编译，不代表游戏功能或 UI 已完成。运行与资源要求见 `docs/ASSETS.md`；实际完成范围以逐文件状态和验收记录为准。
+
+首次集成已通过 `cargo check --workspace --offline --locked` 和 `cargo build --workspace --offline --locked`，生成 Windows 原生桌面可执行文件；提交快照采用最新 check10 / build02 成功记录。仅 `Layer.java` / `Lod.java` 两个文件获逐文件验收；其余来源关联保持部分移植，且包含尚未接入编译模块树的文件。完整游戏与原版 UI 仍在实现和运行验收中。
+
+新工作目录获取固定官方源码和资源的步骤见 `docs/BOOTSTRAP.md`。
+
+## 更新移植清单
+
+```powershell
+python tools/port_inventory.py
+```
+
+需要 Python 3.10+、固定官方提交的完整 Git tree/提交元数据及本地官方源码。清单覆盖全部上游路径，未下载的文件明确标为缺失。清单只盘点来源与实现关联，不执行测试；自动关联标为 `partial`，完整移植需要逐文件人工验收。
+
+## 许可与来源
+
+本项目移植自 Anuken 及 Mindustry 贡献者的原始实现，沿用上游 GPL-3.0 许可；完整文本见 `LICENSE`。第三方资源保持各自许可和归属，见 `NOTICE` 及资源中的说明文件。项目不是 Anuken 官方发行版。

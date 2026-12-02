@@ -1,0 +1,186 @@
+// Source: core/src/mindustry/logic/LVar.java
+use super::LAccess;
+use crate::{ContentId, EntityId, TeamId};
+use std::rc::Rc;
+pub type VarRef = Rc<std::cell::RefCell<LVar>>;
+
+/// References to game objects remain IDs; they do not duplicate the world model.
+/// Java strings are UTF-16 code units, including unpaired surrogate characters.
+#[derive(Clone, Debug, PartialEq)]
+pub enum LogicObject {
+    String(Rc<[u16]>),
+    Building(EntityId),
+    Unit(EntityId),
+    Team(TeamId),
+    Content { kind: u8, id: ContentId },
+    Access(LAccess),
+    Sequence(Rc<LogicSequence>),
+    Object(u64),
+}
+
+impl LogicObject {
+    pub fn string(value: &str) -> Self {
+        Self::String(value.encode_utf16().collect::<Vec<_>>().into())
+    }
+    pub fn equals(a: &Option<Self>, b: &Option<Self>) -> bool {
+        match (a, b) {
+            (Some(Self::Sequence(a)), Some(Self::Sequence(b))) => Rc::ptr_eq(a, b) || a == b,
+            _ => a == b,
+        }
+    }
+}
+// Source: Arc/arc-core/src/arc/struct/Seq.java
+#[derive(Clone, Debug)]
+pub struct LogicSequence {
+    pub ordered: bool,
+    pub items: Vec<Option<LogicObject>>,
+}
+impl PartialEq for LogicSequence {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self, other) || self.ordered && other.ordered && self.items == other.items
+    }
+}
+impl std::ops::Deref for LogicSequence {
+    type Target = Vec<Option<LogicObject>>;
+    fn deref(&self) -> &Self::Target {
+        &self.items
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct LVar {
+    pub name: String,
+    pub id: i32,
+    pub isobj: bool,
+    pub constant: bool,
+    pub objval: Option<LogicObject>,
+    pub numval: f64,
+    pub sync_time: i64,
+}
+
+impl LVar {
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            id: -1,
+            isobj: false,
+            constant: false,
+            objval: None,
+            numval: 0.0,
+            sync_time: 0,
+        }
+    }
+    pub fn building(&self) -> Option<EntityId> {
+        match self.obj() {
+            Some(LogicObject::Building(id)) => Some(*id),
+            _ => None,
+        }
+    }
+    pub fn obj(&self) -> Option<&LogicObject> {
+        if self.isobj {
+            self.objval.as_ref()
+        } else {
+            None
+        }
+    }
+    pub fn team(&self) -> Option<TeamId> {
+        if self.isobj {
+            match self.objval {
+                Some(LogicObject::Team(id)) => Some(id),
+                _ => None,
+            }
+        } else {
+            let id = self.numval as i32;
+            if (0..256).contains(&id) {
+                Some(id as TeamId)
+            } else {
+                None
+            }
+        }
+    }
+    pub fn bool(&self) -> bool {
+        if self.isobj {
+            self.objval.is_some()
+        } else {
+            self.numval.abs() >= 0.00001
+        }
+    }
+    pub fn num(&self) -> f64 {
+        if self.isobj {
+            f64::from(self.objval.is_some())
+        } else if Self::invalid(self.numval) {
+            0.0
+        } else {
+            self.numval
+        }
+    }
+    pub fn num_or_nan(&self) -> f64 {
+        if self.isobj {
+            if self.objval.is_some() { 1.0 } else { f64::NAN }
+        } else if Self::invalid(self.numval) {
+            0.0
+        } else {
+            self.numval
+        }
+    }
+    pub fn numf(&self) -> f32 {
+        self.num() as f32
+    }
+    pub fn numf_world(&self) -> f32 {
+        self.numf() * 8.0
+    }
+    pub fn numf_or_nan(&self) -> f32 {
+        self.num_or_nan() as f32
+    }
+    pub fn numi(&self) -> i32 {
+        self.num() as i32
+    }
+    pub fn setbool(&mut self, value: bool) {
+        self.setnum(f64::from(value));
+    }
+    pub fn setnum(&mut self, value: f64) {
+        if self.constant {
+            return;
+        }
+        self.objval = None;
+        if Self::invalid(value) {
+            self.isobj = true;
+        } else {
+            self.numval = value;
+            self.isobj = false;
+        }
+    }
+    pub fn setobj(&mut self, value: Option<LogicObject>) {
+        if self.constant {
+            return;
+        }
+        self.objval = value;
+        self.isobj = true;
+    }
+    pub fn setconst(&mut self, value: Option<LogicObject>) {
+        self.objval = value;
+        self.isobj = true;
+    }
+    pub fn setlink(&mut self, value: Option<LogicObject>) {
+        self.isobj = true;
+        self.constant = value.is_some();
+        self.objval = value;
+    }
+    /// As upstream, callers perform the constant check. Setting an object to
+    /// @counter intentionally retains its numeric instruction pointer.
+    pub fn set(&mut self, other: &Self) {
+        self.isobj = other.isobj;
+        if self.isobj {
+            self.objval = other.objval.clone();
+        } else {
+            self.numval = if Self::invalid(other.numval) {
+                0.0
+            } else {
+                other.numval
+            };
+        }
+    }
+    pub fn invalid(value: f64) -> bool {
+        !value.is_finite()
+    }
+}

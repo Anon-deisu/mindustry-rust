@@ -1,0 +1,117 @@
+// Source: core/src/mindustry/world/blocks/distribution/Sorter.java
+
+use super::ItemWorld;
+use crate::{ContentId, TilePosition};
+use std::io::{self, Read, Write};
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Sorter {
+    pub invert: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct SorterBuild {
+    pub sort_item: Option<ContentId>,
+}
+
+impl SorterBuild {
+    pub const VERSION: u8 = 2;
+
+    pub fn configure(&mut self, item: Option<ContentId>) {
+        self.sort_item = item;
+    }
+
+    pub fn tile_target(
+        &self,
+        block: &Sorter,
+        world: &impl ItemWorld,
+        position: TilePosition,
+        source: TilePosition,
+        item: ContentId,
+        rotation: &mut i32,
+        flip: bool,
+    ) -> Option<TilePosition> {
+        let direction = world.facing_direction(source, position);
+        if direction == -1 {
+            return None;
+        }
+        let instant = |id: TilePosition| world.block(world.building(id).block).instant_transfer;
+        if ((Some(item) == self.sort_item) != block.invert) == world.building(position).enabled {
+            let target = world.nearby(position, direction);
+            if instant(source) && target.is_some_and(instant) {
+                None
+            } else {
+                target
+            }
+        } else {
+            let a = world.nearby(position, (direction - 1).rem_euclid(4));
+            let b = world.nearby(position, (direction + 1).rem_euclid(4));
+            let accepts = |id: TilePosition| {
+                !(instant(id) && instant(source)) && world.accept_item(id, position, item)
+            };
+            let accepts_a = a.is_some_and(accepts);
+            let accepts_b = b.is_some_and(accepts);
+            match (accepts_a, accepts_b) {
+                (true, false) => a,
+                (false, true) => b,
+                (false, false) => None,
+                (true, true) => {
+                    let result = if *rotation & (1 << direction) == 0 {
+                        a
+                    } else {
+                        b
+                    };
+                    if flip {
+                        *rotation ^= 1 << direction;
+                    }
+                    result
+                }
+            }
+        }
+    }
+
+    pub fn accept_item(
+        &self,
+        block: &Sorter,
+        world: &impl ItemWorld,
+        position: TilePosition,
+        source: TilePosition,
+        item: ContentId,
+    ) -> bool {
+        let mut rotation = world.building(position).rotation;
+        self.tile_target(block, world, position, source, item, &mut rotation, false)
+            .is_some_and(|target| {
+                world.accept_item(target, position, item)
+                    && world.building(target).team == world.building(position).team
+            })
+    }
+
+    pub fn handle_item(
+        &self,
+        block: &Sorter,
+        world: &mut impl ItemWorld,
+        position: TilePosition,
+        source: TilePosition,
+        item: ContentId,
+    ) {
+        let mut rotation = world.building(position).rotation;
+        let target = self
+            .tile_target(block, world, position, source, item, &mut rotation, true)
+            .unwrap();
+        world.building_mut(position).rotation = rotation;
+        world.handle_item(target, position, item);
+    }
+
+    pub fn write(&self, output: &mut impl Write) -> io::Result<()> {
+        output.write_all(&self.sort_item.unwrap_or(-1).to_be_bytes())
+    }
+
+    /// Reads the current (revision 2) subclass payload after Building data.
+    pub fn read_current(&mut self, input: &mut impl Read) -> io::Result<()> {
+        let mut bytes = [0; 2];
+        input.read_exact(&mut bytes)?;
+        let id = i16::from_be_bytes(bytes);
+        self.sort_item = if id == -1 { None } else { Some(id) };
+        Ok(())
+    }
+}

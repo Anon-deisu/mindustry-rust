@@ -1,0 +1,605 @@
+// Source: core/src/mindustry/world/Block.java
+use super::{
+    blocks::Attributes,
+    consumers::ConsumePower,
+    meta::{BlockFlag, BlockGroup},
+};
+use crate::{
+    ContentId, TeamId,
+    type_::{Category, ItemStack},
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BlockKind {
+    Block,
+    Floor,
+    OverlayFloor,
+    OreBlock,
+}
+
+/// Shared block definition. Primitive defaults retain their upstream values.
+#[derive(Clone, Debug)]
+pub struct Block {
+    pub content: crate::ctype::UnlockableContent,
+    pub kind: BlockKind,
+    pub cache_layer: i32,
+    pub building_cache_layer: crate::graphics::building_cache_layer::BuildingCacheLayer,
+    pub subclass: Option<String>,
+    pub group: BlockGroup,
+    pub flags: Vec<BlockFlag>,
+    pub category: Category,
+    pub build_visibility: super::meta::BuildVisibility,
+    pub requirements: Vec<ItemStack>,
+    pub research_cost: Option<Vec<ItemStack>>,
+    pub research_cost_multipliers: std::collections::BTreeMap<ContentId, f32>,
+    pub cons_power: Option<ConsumePower>,
+    pub consumers: Vec<super::consumers::Consumer>,
+    pub item_filter: Vec<bool>,
+    pub liquid_filter: Vec<bool>,
+    pub item_drop: Option<ContentId>,
+    pub force_team: Option<TeamId>,
+    pub attributes: Attributes,
+    pub has_items: bool,
+    pub has_liquids: bool,
+    pub has_power: bool,
+    pub outputs_liquid: bool,
+    pub consumes_power: bool,
+    pub outputs_power: bool,
+    pub connected_power: bool,
+    pub conductive_power: bool,
+    pub outputs_payload: bool,
+    pub accepts_unit_payloads: bool,
+    pub accepts_payload: bool,
+    pub accepts_items: bool,
+    pub always_allow_deposit: bool,
+    pub allowed_in_payloads: bool,
+    pub deposit_cooldown: f32,
+    pub separate_item_capacity: bool,
+    pub item_capacity: i32,
+    pub liquid_capacity: f32,
+    pub liquid_pressure: f32,
+    pub output_facing: bool,
+    pub no_side_blend: bool,
+    pub display_flow: bool,
+    pub in_editor: bool,
+    pub editor_configurable: bool,
+    pub save_config: bool,
+    pub copy_config: bool,
+    pub clear_on_double_tap: bool,
+    pub update: bool,
+    pub destructible: bool,
+    pub unloadable: bool,
+    pub is_duct: bool,
+    pub allow_resupply: bool,
+    pub solid: bool,
+    pub solidifes: bool,
+    pub team_passable: bool,
+    pub under_bullets: bool,
+    pub rotate: bool,
+    pub rotate_draw: bool,
+    pub rotate_draw_editor: bool,
+    pub visual_rotation_offset: f32,
+    pub lock_rotation: bool,
+    pub ignore_line_rotation: bool,
+    pub invert_flip: bool,
+    pub variants: i32,
+    pub draw_arrow: bool,
+    pub draw_team_overlay: bool,
+    pub save_data: bool,
+    pub breakable: bool,
+    pub unit_move_breakable: bool,
+    pub rebuildable: bool,
+    pub privileged: bool,
+    pub requires_water: bool,
+    pub placeable_liquid: bool,
+    pub placeable_player: bool,
+    pub placeable_on: bool,
+    pub insulated: bool,
+    pub square_sprite: bool,
+    pub absorb_lasers: bool,
+    pub enable_draw_status: bool,
+    pub draw_disabled: bool,
+    pub auto_reset_enabled: bool,
+    pub no_update_disabled: bool,
+    pub update_in_units: bool,
+    pub always_update_in_units: bool,
+    pub can_pickup: bool,
+    pub deconstruct_drop_all_liquid: bool,
+    pub use_color: bool,
+    pub player_unmineable: bool,
+    pub scaled_health: f32,
+    pub health: i32,
+    pub armor: f32,
+    pub base_explosiveness: f32,
+    pub explosiveness_scale: f32,
+    pub flammability_scale: f32,
+    pub base_shake: f32,
+    pub destroy_bullet_same_team: bool,
+    pub draw_cracks: bool,
+    pub create_rubble: bool,
+    pub floating: bool,
+    pub size: i32,
+    pub offset: f32,
+    pub size_offset: i32,
+    pub clip_size: f32,
+    pub light_clip_size: f32,
+    pub place_overlap_range: f32,
+    pub crush_damage_multiplier: f32,
+    pub crush_fragile: bool,
+    pub timers: i32,
+    pub draw_dynamic: bool,
+    pub draw_cached: bool,
+    pub fills_tile: bool,
+    pub force_dark: bool,
+    pub always_replace: bool,
+    pub replaceable: bool,
+    pub priority: f32,
+    pub unit_cap_modifier: i32,
+    pub configurable: bool,
+    pub ignore_resize_config: bool,
+    pub commandable: bool,
+    pub allow_config_inventory: bool,
+    pub diagonal_config_inventory: bool,
+    pub selection_rows: i32,
+    pub selection_columns: i32,
+    pub logic_configurable: bool,
+    pub delay_landing_config: bool,
+    pub consumes_tap: bool,
+    pub draw_liquid_light: bool,
+    pub env_required: i32,
+    pub env_enabled: i32,
+    pub env_disabled: i32,
+    pub sync: bool,
+    pub conveyor_placement: bool,
+    pub allow_diagonal: bool,
+    pub swap_diagonal_placement: bool,
+    pub allow_rectangle_placement: bool,
+    pub schematic_priority: i32,
+    pub has_color: bool,
+    pub targetable: bool,
+    pub attacks: bool,
+    pub suppressable: bool,
+    pub can_overdrive: bool,
+    pub outline_icon: bool,
+    pub outline_radius: i32,
+    pub outlined_icon: i32,
+    pub has_shadow: bool,
+    pub custom_shadow: bool,
+    pub place_pitch_change: bool,
+    pub break_pitch_change: bool,
+    pub destroy_sound_volume: f32,
+    pub destroy_pitch_min: f32,
+    pub destroy_pitch_max: f32,
+    pub albedo: f32,
+    pub emit_light: bool,
+    pub obstructs_light: bool,
+    pub light_radius: f32,
+    pub fog_radius: i32,
+    pub ambient_sound_volume: f32,
+    pub build_time: f32,
+    pub build_cost_multiplier: f32,
+    pub deconstruct_threshold: f32,
+    pub instant_deconstruct: bool,
+    pub instant_build: bool,
+    pub ignore_build_darkness: bool,
+    pub research_cost_multiplier: f32,
+    pub instant_transfer: bool,
+    pub max_consecutive: i32,
+    pub quick_rotate: bool,
+    pub allow_derelict_repair: bool,
+    pub select_scroll: f32,
+    pub has_consumers: bool,
+    pub region_rotated1: i32,
+    pub region_rotated2: i32,
+    pub dump_time: i32,
+}
+impl Block {
+    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
+        Self {
+            content: crate::ctype::UnlockableContent::new(
+                id,
+                crate::ctype::ContentType::Block,
+                name,
+            ),
+            kind: BlockKind::Block,
+            cache_layer: 7,
+            building_cache_layer: crate::graphics::building_cache_layer::BuildingCacheLayer::Normal,
+            subclass: None,
+            group: BlockGroup::None,
+            flags: Vec::new(),
+            category: Category::Distribution,
+            build_visibility: super::meta::BuildVisibility::Hidden,
+            requirements: Vec::new(),
+            research_cost: None,
+            research_cost_multipliers: std::collections::BTreeMap::new(),
+            cons_power: None,
+            consumers: Vec::new(),
+            item_filter: Vec::new(),
+            liquid_filter: Vec::new(),
+            item_drop: None,
+            force_team: None,
+            attributes: Attributes::default(),
+            has_items: false,
+            has_liquids: false,
+            has_power: false,
+            outputs_liquid: false,
+            consumes_power: true,
+            outputs_power: false,
+            connected_power: true,
+            conductive_power: false,
+            outputs_payload: false,
+            accepts_unit_payloads: false,
+            accepts_payload: false,
+            accepts_items: false,
+            always_allow_deposit: false,
+            allowed_in_payloads: true,
+            deposit_cooldown: -1.0,
+            separate_item_capacity: false,
+            item_capacity: 10,
+            liquid_capacity: -1.0,
+            liquid_pressure: 1.0,
+            output_facing: true,
+            no_side_blend: false,
+            display_flow: true,
+            in_editor: true,
+            editor_configurable: false,
+            save_config: false,
+            copy_config: true,
+            clear_on_double_tap: false,
+            update: false,
+            destructible: false,
+            unloadable: true,
+            is_duct: false,
+            allow_resupply: false,
+            solid: false,
+            solidifes: false,
+            team_passable: false,
+            under_bullets: false,
+            rotate: false,
+            rotate_draw: true,
+            rotate_draw_editor: true,
+            visual_rotation_offset: 0.0,
+            lock_rotation: true,
+            ignore_line_rotation: false,
+            invert_flip: false,
+            variants: 0,
+            draw_arrow: true,
+            draw_team_overlay: true,
+            save_data: false,
+            breakable: false,
+            unit_move_breakable: false,
+            rebuildable: true,
+            privileged: false,
+            requires_water: false,
+            placeable_liquid: false,
+            placeable_player: true,
+            placeable_on: true,
+            insulated: false,
+            square_sprite: true,
+            absorb_lasers: false,
+            enable_draw_status: true,
+            draw_disabled: true,
+            auto_reset_enabled: true,
+            no_update_disabled: false,
+            update_in_units: true,
+            always_update_in_units: false,
+            can_pickup: true,
+            deconstruct_drop_all_liquid: false,
+            use_color: true,
+            player_unmineable: false,
+            scaled_health: -1.0,
+            health: -1,
+            armor: 0.0,
+            base_explosiveness: 0.0,
+            explosiveness_scale: 1.0,
+            flammability_scale: 1.0,
+            base_shake: 3.0,
+            destroy_bullet_same_team: false,
+            draw_cracks: true,
+            create_rubble: true,
+            floating: false,
+            size: 1,
+            offset: 0.0,
+            size_offset: 0,
+            clip_size: -1.0,
+            light_clip_size: 0.0,
+            place_overlap_range: 50.0,
+            crush_damage_multiplier: 1.0,
+            crush_fragile: false,
+            timers: 0,
+            draw_dynamic: true,
+            draw_cached: false,
+            fills_tile: true,
+            force_dark: false,
+            always_replace: false,
+            replaceable: true,
+            priority: 0.0,
+            unit_cap_modifier: 0,
+            configurable: false,
+            ignore_resize_config: false,
+            commandable: false,
+            allow_config_inventory: true,
+            diagonal_config_inventory: false,
+            selection_rows: 5,
+            selection_columns: 4,
+            logic_configurable: false,
+            delay_landing_config: false,
+            consumes_tap: false,
+            draw_liquid_light: true,
+            env_required: 0,
+            env_enabled: 1,
+            env_disabled: 0,
+            sync: false,
+            conveyor_placement: false,
+            allow_diagonal: true,
+            swap_diagonal_placement: false,
+            allow_rectangle_placement: false,
+            schematic_priority: 0,
+            has_color: false,
+            targetable: true,
+            attacks: false,
+            suppressable: false,
+            can_overdrive: true,
+            outline_icon: false,
+            outline_radius: 4,
+            outlined_icon: -1,
+            has_shadow: true,
+            custom_shadow: false,
+            place_pitch_change: true,
+            break_pitch_change: true,
+            destroy_sound_volume: 1.0,
+            destroy_pitch_min: 1.0,
+            destroy_pitch_max: 1.0,
+            albedo: 0.0,
+            emit_light: false,
+            obstructs_light: true,
+            light_radius: 60.0,
+            fog_radius: -1,
+            ambient_sound_volume: 0.05,
+            build_time: -1.0,
+            build_cost_multiplier: 1.0,
+            deconstruct_threshold: 0.0,
+            instant_deconstruct: false,
+            instant_build: false,
+            ignore_build_darkness: false,
+            research_cost_multiplier: 1.0,
+            instant_transfer: false,
+            max_consecutive: 2,
+            quick_rotate: true,
+            allow_derelict_repair: true,
+            select_scroll: 0.0,
+            has_consumers: false,
+            region_rotated1: -1,
+            region_rotated2: -1,
+            dump_time: 5,
+        }
+    }
+    pub fn synthetic(&self) -> bool {
+        self.update || self.destructible
+    }
+    pub fn consumes_item(&self, item: ContentId) -> bool {
+        self.item_filter[item as usize]
+    }
+    pub fn consumes_liquid(&self, liquid: ContentId) -> bool {
+        self.liquid_filter[liquid as usize]
+    }
+    pub fn add_consumer(&mut self, consumer: super::consumers::Consumer) {
+        self.consumers.push(consumer);
+    }
+    pub fn init_consumers(
+        &mut self,
+        items: &[crate::type_::Item],
+        liquids: &[crate::type_::Liquid],
+    ) {
+        let item_count = items.len();
+        let liquid_count = liquids.len();
+        let content = super::consumers::ConsumerContext { items, liquids };
+        self.item_filter = vec![false; item_count];
+        self.liquid_filter = vec![false; liquid_count];
+        for consumer in self.consumers.clone() {
+            consumer.apply(self, content);
+        }
+        self.has_consumers = !self.consumers.is_empty();
+        if self.liquid_capacity < 0.0 {
+            let mut amount: f32 = 1.0;
+            for consumer in &self.consumers {
+                match consumer {
+                    super::consumers::Consumer::Liquid(c) => amount = amount.max(c.amount * 60.0),
+                    super::consumers::Consumer::Liquids(c) => {
+                        for stack in &c.liquids {
+                            amount = amount.max(stack.amount * 60.0);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            self.liquid_capacity = (10.0 * amount + 0.5).floor();
+        }
+    }
+    pub fn is_air(&self) -> bool {
+        self.id == 0
+    }
+    pub fn can_be_built(&self) -> bool {
+        !matches!(
+            self.build_visibility,
+            super::meta::BuildVisibility::Hidden | super::meta::BuildVisibility::DebugOnly
+        )
+    }
+    pub fn logic_visible(&self) -> bool {
+        !matches!(self.build_visibility, super::meta::BuildVisibility::Hidden)
+    }
+    pub fn init_build_time(&mut self, mut item_cost: impl FnMut(ContentId) -> f32) {
+        if !self.requirements.is_empty() && self.build_time < 0.0 {
+            self.build_time = self
+                .requirements
+                .iter()
+                .map(|stack| stack.amount as f32 * item_cost(stack.item))
+                .sum();
+        }
+        if self.build_time < 0.0 {
+            self.build_time = 20.0;
+        }
+        self.build_time *= self.build_cost_multiplier;
+    }
+    pub fn set_stats(
+        &mut self,
+        mut localize: impl FnMut(&str) -> String,
+        content: super::consumers::ConsumerContext<'_>,
+    ) {
+        use super::meta::{Stat, StatUnit, StatValue, Stats};
+        let mut stats = Stats::default();
+        stats.use_categories = true;
+        stats.time_period = self.stats.time_period;
+        stats.add(
+            Stat::SIZE,
+            StatValue::Text(format!("{}x{}", self.size, self.size)),
+        );
+        if self.synthetic() {
+            stats.add_value(Stat::HEALTH, self.health as f32);
+            if self.armor > 0.0 {
+                stats.add_value(Stat::ARMOR, self.armor);
+            }
+        }
+        if self.can_be_built() && !self.requirements.is_empty() {
+            stats.add_number(Stat::BUILD_TIME, self.build_time / 60.0, StatUnit::SECONDS);
+            stats.add(
+                Stat::BUILD_COST,
+                StatValue::Items {
+                    stacks: self.requirements.clone(),
+                    display_name: false,
+                    time_period: None,
+                },
+            );
+        }
+        if self.instant_transfer {
+            stats.add(
+                Stat::ITEMS_MOVED,
+                StatValue::Text(StatUnit::INSTANT.localized(&mut localize)),
+            );
+            stats.add_value(Stat::MAX_CONSECUTIVE, self.max_consecutive as f32);
+        }
+        for consumer in &self.consumers {
+            consumer.display(&mut stats, content);
+        }
+        if self.has_liquids {
+            stats.add_number(
+                Stat::LIQUID_CAPACITY,
+                self.liquid_capacity,
+                StatUnit::LIQUID_UNITS,
+            );
+        }
+        if self.has_items {
+            if self.item_capacity > 0 {
+                stats.add_number(
+                    Stat::ITEM_CAPACITY,
+                    self.item_capacity as f32,
+                    StatUnit::ITEMS,
+                );
+            } else if self.instant_transfer || self.item_capacity == 0 {
+                stats.add(
+                    Stat::ITEM_CAPACITY,
+                    StatValue::Text(format!(
+                        "{}. {}",
+                        localize("none"),
+                        localize("unabletoclog")
+                    )),
+                );
+            }
+        }
+        self.stats = stats;
+    }
+    pub fn is_multiblock(&self) -> bool {
+        self.size > 1
+    }
+    pub fn is_floor(&self) -> bool {
+        self.kind != BlockKind::Block
+    }
+    pub fn is_overlay(&self) -> bool {
+        matches!(self.kind, BlockKind::OverlayFloor | BlockKind::OreBlock)
+    }
+    pub fn is_static(&self) -> bool {
+        self.cache_layer == 8
+    }
+    pub fn is_darkened(&self) -> bool {
+        self.solid && ((!self.synthetic() && self.fills_tile) || self.force_dark)
+    }
+    pub fn supports_env(&self, env: i32) -> bool {
+        self.env_enabled & env != 0
+            && self.env_disabled & env == 0
+            && (self.env_required == 0 || self.env_required & env == self.env_required)
+    }
+    pub fn can_replace(&self, other: &Self) -> bool {
+        if other.always_replace {
+            return true;
+        }
+        if other.privileged {
+            return false;
+        }
+        other.replaceable
+            && (other.id != self.id || (self.rotate && self.quick_rotate))
+            && ((self.group != BlockGroup::None && self.group == other.group)
+                || self.id == other.id)
+            && (self.size == other.size
+                || (self.size >= other.size
+                    && ((self.subclass.is_some() && self.subclass == other.subclass)
+                        || self.group.any_replace())))
+    }
+    /// Size/health initialization; requirement material health multipliers come from the content registry.
+    pub fn init_geometry(&mut self, mut item_health_scaling: impl FnMut(ContentId) -> f32) {
+        if self.custom_shadow {
+            self.has_shadow = false;
+        }
+        if self.under_bullets {
+            self.priority = -2.0;
+        }
+        if self.fog_radius > 0 && !self.flags.contains(&BlockFlag::HasFogRadius) {
+            self.flags.push(BlockFlag::HasFogRadius);
+        }
+        if self.sync && !self.flags.contains(&BlockFlag::Synced) {
+            self.flags.push(BlockFlag::Synced);
+        }
+        if self.health == -1 {
+            let round = self.scaled_health < 0.0;
+            if round {
+                let scaling = 1.0
+                    + self
+                        .requirements
+                        .iter()
+                        .map(|stack| item_health_scaling(stack.item))
+                        .sum::<f32>();
+                self.scaled_health = 40.0 * scaling;
+            }
+            let health = (self.size * self.size) as f32 * self.scaled_health;
+            self.health = if round {
+                ((health / 5.0 + 0.5).floor() * 5.0) as i32
+            } else {
+                health as i32
+            };
+        }
+        self.clip_size = self.clip_size.max(self.size as f32 * super::TILE_SIZE);
+        self.light_clip_size = self.light_clip_size.max(self.clip_size);
+        if self.has_liquids && self.draw_liquid_light {
+            self.emit_light = true;
+            self.light_clip_size = self.light_clip_size.max(self.size as f32 * 60.0);
+        }
+        if self.emit_light {
+            self.light_clip_size = self.light_clip_size.max(self.light_radius * 2.0);
+        }
+        if self.group == BlockGroup::Transportation || self.category == Category::Distribution {
+            self.accepts_items = true;
+        }
+        self.offset = ((self.size + 1) % 2) as f32 * super::TILE_SIZE / 2.0;
+        self.size_offset = -(self.size - 1) / 2;
+    }
+}
+impl std::ops::Deref for Block {
+    type Target = crate::ctype::UnlockableContent;
+    fn deref(&self) -> &Self::Target {
+        &self.content
+    }
+}
+impl std::ops::DerefMut for Block {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.content
+    }
+}

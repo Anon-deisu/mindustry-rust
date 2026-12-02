@@ -1,0 +1,103 @@
+// Source: core/src/mindustry/world/blocks/distribution/Junction.java
+
+use super::ItemWorld;
+use crate::world::directional_item_buffer::DirectionalItemBuffer;
+use crate::{ContentId, TilePosition};
+use std::io::{self, Read, Write};
+
+#[derive(Clone, Copy, Debug)]
+pub struct Junction {
+    pub speed: f32,
+    pub capacity: usize,
+    pub displayed_speed: f32,
+}
+impl Default for Junction {
+    fn default() -> Self {
+        Self {
+            speed: 26.0,
+            capacity: 6,
+            displayed_speed: 13.0,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct JunctionBuild {
+    pub buffer: DirectionalItemBuffer,
+}
+
+impl JunctionBuild {
+    pub const VERSION: u8 = 1;
+    pub fn new(block: &Junction) -> Self {
+        Self {
+            buffer: DirectionalItemBuffer::new(block.capacity),
+        }
+    }
+    pub fn accept_stack(&self) -> i32 {
+        0
+    }
+
+    pub fn accept_item(
+        &self,
+        world: &impl ItemWorld,
+        position: TilePosition,
+        source: TilePosition,
+    ) -> bool {
+        let relative = world.facing_direction(source, position);
+        if relative == -1 || !self.buffer.accepts(relative as usize) {
+            return false;
+        }
+        world
+            .nearby(position, relative)
+            .is_some_and(|next| world.building(next).team == world.building(position).team)
+    }
+
+    pub fn handle_item(
+        &mut self,
+        world: &impl ItemWorld,
+        position: TilePosition,
+        source: TilePosition,
+        item: ContentId,
+        time: f32,
+    ) {
+        let relative = world.facing_direction(source, position);
+        self.buffer.accept(relative as usize, item, time);
+    }
+
+    pub fn update(
+        &mut self,
+        block: &Junction,
+        world: &mut impl ItemWorld,
+        position: TilePosition,
+        time: f32,
+    ) {
+        let time_scale = world.building(position).time_scale;
+        for direction in 0..4 {
+            if self.buffer.indexes[direction] > 0 {
+                if self.buffer.indexes[direction] > block.capacity as i32 {
+                    self.buffer.indexes[direction] = block.capacity as i32;
+                }
+                if let Some(item) = self.buffer.poll(direction, block.speed / time_scale, time) {
+                    if item == -1 {
+                        continue;
+                    }
+                    if let Some(destination) = world.nearby(position, direction as i32) {
+                        if world.accept_item(destination, position, item)
+                            && world.building(destination).team == world.building(position).team
+                        {
+                            world.handle_item(destination, position, item);
+                            self.buffer.remove(direction);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn write(&self, output: &mut impl Write) -> io::Result<()> {
+        self.buffer.write(output)
+    }
+    pub fn read(&mut self, input: &mut impl Read, revision: u8) -> io::Result<()> {
+        self.buffer.read(input, revision == 0)
+    }
+}

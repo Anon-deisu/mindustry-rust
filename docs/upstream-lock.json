@@ -1,0 +1,14 @@
+{
+  "repository": "https://github.com/Anuken/Mindustry",
+  "commit": "19a0f40d44514f4802a8b79770456e7e32e34da0",
+  "commit_date": "2026-11-18T19:30:03Z",
+  "git_tree": "f580942b9ab393f669e493cd25bfbc104ddd4b81",
+  "tree_api_url": "https://api.github.com/repos/Anuken/Mindustry/git/trees/19a0f40d44514f4802a8b79770456e7e32e34da0?recursive=1",
+  "dependencies": {
+    "arc": {
+      "repository": "https://github.com/Anuken/Arc",
+      "commit": "7445105cd2683daf5b9ac7033ebb07265d3e814d",
+      "tree_api_url": "https://api.github.com/repos/Anuken/Arc/git/trees/7445105cd2683daf5b9ac7033ebb07265d3e814d?recursive=1"
+    }
+  }
+}

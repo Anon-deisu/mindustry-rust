@@ -1,0 +1,691 @@
+// Source: core/src/mindustry/world/blocks/production/Drill.java
+// Source: core/src/mindustry/world/blocks/production/BurstDrill.java
+// Source: core/src/mindustry/world/blocks/production/SolidPump.java
+// Source: core/src/mindustry/world/blocks/production/Incinerator.java
+// Source: core/src/mindustry/world/blocks/production/ItemIncinerator.java
+// Source: core/src/mindustry/world/blocks/production/WallCrafter.java
+use super::{
+    ProductionBlock, ProductionRuntime,
+    runtime::{ProductionState, drill_samples, linked_tiles},
+};
+use crate::{
+    ContentId,
+    arc::{
+        graphics::Color,
+        math::{Mathf, Rand},
+    },
+    core::World,
+    graphics::{
+        block_renderer::BlockRenderer,
+        draw::{BlendMode, DrawList, RegionSource},
+        drawf::Drawf,
+        layer::Layer,
+        light_renderer::{LightRenderer, Lighting},
+        lod::Lod,
+    },
+    world::{
+        Building, TILE_SIZE,
+        draw::{DrawContext, Drawer, sprite},
+    },
+};
+
+impl ProductionRuntime {
+    fn drawer_context<'a>(
+        &'a self,
+        world: &'a World,
+        building: &'a Building,
+        lod: &Lod,
+    ) -> Option<(&'a Drawer, DrawContext<'a>)> {
+        let definition = self.blocks.get(&building.block)?;
+        let block = definition.block();
+        let mut context = DrawContext {
+            world,
+            building,
+            block,
+            lod: *lod,
+            warmup: 0.0,
+            total_progress: 0.0,
+            progress: 0.0,
+            heat: 0.0,
+            heat_fraction: 0.0,
+            heat_requirement: 0.0,
+            side_heat: [0.0; 4],
+            liquid_drop: None,
+            output_liquids: &[],
+            liquid_output_directions: &[],
+        };
+        if let Some(crafter) = definition.crafter() {
+            let ProductionState::Crafter {
+                progress,
+                total_progress,
+                warmup,
+                ..
+            } = &self.states[&building.id]
+            else {
+                unreachable!()
+            };
+            context.progress = progress.clamp(0.0, 1.0);
+            context.total_progress = *total_progress;
+            context.warmup = *warmup;
+            context.output_liquids = crafter.output_liquids.as_deref().unwrap_or(&[]);
+            context.liquid_output_directions = &crafter.liquid_output_directions;
+            context.liquid_drop = context.output_liquids.first().map(|stack| stack.liquid);
+            match definition {
+                ProductionBlock::HeatCrafter(heat) => {
+                    let state = &self.heat_states[&building.id];
+                    context.heat = state.heat;
+                    context.side_heat = state.side_heat;
+                    context.heat_requirement = heat.heat_requirement;
+                }
+                ProductionBlock::HeatProducer(heat) => {
+                    context.heat = self.heat_states[&building.id].heat;
+                    context.heat_fraction = context.heat / heat.heat_output;
+                }
+                _ => {}
+            }
+            return Some((&crafter.drawer, context));
+        }
+        let drawer = match definition {
+            ProductionBlock::Pump(pump) => {
+                let ProductionState::Pump {
+                    warmup,
+                    total_progress,
+                    cons_timer,
+                } = &self.states[&building.id]
+                else {
+                    unreachable!()
+                };
+                context.warmup = *warmup;
+                context.total_progress = *total_progress;
+                context.progress = (*cons_timer / pump.consume_time).clamp(0.0, 1.0);
+                for tile in linked_tiles(world, building, &pump.block) {
+                    if let Some(liquid) = world.floors[&tile.floor].liquid_drop {
+                        context.liquid_drop = Some(liquid);
+                    }
+                }
+                &pump.drawer
+            }
+            ProductionBlock::Separator(separator) => {
+                let ProductionState::Separator {
+                    warmup,
+                    total_progress,
+                    progress,
+                    ..
+                } = &self.states[&building.id]
+                else {
+                    unreachable!()
+                };
+                context.warmup = *warmup;
+                context.total_progress = *total_progress;
+                context.progress = *progress;
+                &separator.drawer
+            }
+            ProductionBlock::HeatConductor(conductor) => {
+                let state = &self.heat_states[&building.id];
+                context.heat = state.heat;
+                context.warmup = state.heat;
+                context.side_heat = state.side_heat;
+                context.heat_requirement = conductor.visual_max_heat;
+                context.heat_fraction = state.heat
+                    / conductor.visual_max_heat
+                    / if conductor.split_heat { 3.0 } else { 1.0 };
+                &conductor.drawer
+            }
+            _ => return None,
+        };
+        Some((drawer, context))
+    }
+    pub fn draws_own_cracks(&self, block: ContentId) -> bool {
+        matches!(
+            self.blocks.get(&block),
+            Some(
+                ProductionBlock::Drill(_)
+                    | ProductionBlock::BurstDrill(_)
+                    | ProductionBlock::SolidPump(_)
+                    | ProductionBlock::Fracker(_)
+            )
+        )
+    }
+    pub fn draw(
+        &self,
+        world: &World,
+        building: &Building,
+        regions: &impl RegionSource,
+        draw: &mut DrawList,
+        random: &mut Rand,
+        lod: &Lod,
+    ) -> bool {
+        let Some(definition) = self.blocks.get(&building.block) else {
+            return false;
+        };
+        if let Some((drawer, context)) = self.drawer_context(world, building, lod) {
+            drawer.draw(&context, regions, draw, random);
+            return true;
+        }
+        let block = definition.block();
+        let (x, y) = (building.x, building.y);
+        let region = regions.region(&block.name);
+        match definition {
+            ProductionBlock::Drill(drill) => {
+                let ProductionState::Drill {
+                    warmup,
+                    time_drilled,
+                    ..
+                } = self.states[&building.id]
+                else {
+                    unreachable!()
+                };
+                sprite(draw, &region, x, y, 0.0);
+                draw.z = Layer::BLOCK_CRACKS;
+                BlockRenderer::draw_cracks(building, block, regions, draw);
+                draw.z = Layer::BLOCK_AFTER_CRACKS;
+                if drill.draw_rim {
+                    draw.color = drill.heat_color;
+                    draw.color.a = warmup * 0.6 * (0.7 + Mathf::absin(world.time, 3.0, 0.3));
+                    draw.blend = BlendMode::Additive;
+                    sprite(
+                        draw,
+                        &regions.region(&format!("{}-rim", block.name)),
+                        x,
+                        y,
+                        0.0,
+                    );
+                    draw.blend = BlendMode::Normal;
+                    draw.color = Color::WHITE;
+                }
+                let rotator = regions.region(&format!("{}-rotator", block.name));
+                if drill.draw_spin_sprite {
+                    Drawf::spin_sprite(draw, &rotator, x, y, time_drilled * drill.rotate_speed);
+                } else {
+                    sprite(draw, &rotator, x, y, time_drilled * drill.rotate_speed);
+                }
+                sprite(
+                    draw,
+                    &regions.region(&format!("{}-top", block.name)),
+                    x,
+                    y,
+                    0.0,
+                );
+                draw_drill_item(world, building, drill, regions, draw);
+            }
+            ProductionBlock::BurstDrill(burst) => {
+                let ProductionState::BurstDrill {
+                    smooth_progress,
+                    invert_time,
+                    ..
+                } = self.states[&building.id]
+                else {
+                    unreachable!()
+                };
+                sprite(draw, &region, x, y, 0.0);
+                draw.z = Layer::BLOCK_CRACKS;
+                BlockRenderer::draw_cracks(building, block, regions, draw);
+                draw.z = Layer::BLOCK;
+                sprite(
+                    draw,
+                    &regions.region(&format!("{}-top", block.name)),
+                    x,
+                    y,
+                    0.0,
+                );
+                let invert = format!("{}-top-invert", block.name);
+                if invert_time > 0.0 && regions.has_region(&invert) {
+                    draw.color.a = 1.0 - (1.0 - invert_time).powi(3);
+                    sprite(draw, &regions.region(&invert), x, y, 0.0);
+                    draw.color = Color::WHITE;
+                }
+                draw_drill_item(world, building, &burst.drill, regions, draw);
+                for i in 0..4 {
+                    for j in 0..burst.arrows {
+                        let alpha = (smooth_progress * burst.arrows as f32
+                            - (burst.arrows - 1 - j) as f32)
+                            .clamp(0.0, 1.0);
+                        let angle = (i * 90 + 45) as f32;
+                        let distance = j as f32 * burst.arrow_spacing + burst.arrow_offset;
+                        let (ax, ay) = (
+                            x + Mathf::cos_deg(angle) * distance,
+                            y + Mathf::sin_deg(angle) * distance,
+                        );
+                        draw.z = Layer::BLOCK;
+                        draw.color = burst.base_arrow_color;
+                        draw.color.lerp(burst.arrow_color, alpha);
+                        sprite(
+                            draw,
+                            &regions.region(&format!("{}-arrow", block.name)),
+                            ax,
+                            ay,
+                            (i * 90) as f32,
+                        );
+                        draw.color = burst.arrow_color;
+                        let blur = format!("{}-arrow-blur", block.name);
+                        if regions.has_region(&blur) {
+                            draw.z = Layer::BLOCK_ADDITIVE;
+                            draw.blend = BlendMode::Additive;
+                            draw.color.a = Mathf::pow(alpha, 10.0);
+                            sprite(draw, &regions.region(&blur), ax, ay, (i * 90) as f32);
+                            draw.blend = BlendMode::Normal;
+                            draw.color = Color::WHITE;
+                        }
+                    }
+                }
+                draw.color = Color::WHITE;
+                let glow = format!("{}-glow", block.name);
+                if regions.has_region(&glow) {
+                    Drawf::additive(
+                        draw,
+                        &regions.region(&glow),
+                        burst.glow_color,
+                        Mathf::pow(smooth_progress, 3.0),
+                        x,
+                        y,
+                        0.0,
+                        Layer::BLOCK_ADDITIVE,
+                    );
+                }
+            }
+            ProductionBlock::SolidPump(_) | ProductionBlock::Fracker(_) => {
+                let pump = match definition {
+                    ProductionBlock::SolidPump(pump) => pump,
+                    ProductionBlock::Fracker(fracker) => &fracker.pump,
+                    _ => unreachable!(),
+                };
+                let pump_time = match self.states[&building.id] {
+                    ProductionState::SolidPump { pump_time, .. }
+                    | ProductionState::Fracker { pump_time, .. } => pump_time,
+                    _ => unreachable!(),
+                };
+                sprite(draw, &region, x, y, 0.0);
+                draw.z = Layer::BLOCK_CRACKS;
+                BlockRenderer::draw_cracks(building, block, regions, draw);
+                draw.z = Layer::BLOCK_AFTER_CRACKS;
+                Drawf::liquid(
+                    draw,
+                    &regions.region(&format!("{}-liquid", block.name)),
+                    x,
+                    y,
+                    building.liquids.as_ref().unwrap().get(pump.result) / block.liquid_capacity,
+                    world.liquids[pump.result as usize].color,
+                    0.0,
+                );
+                Drawf::spin_sprite(
+                    draw,
+                    &regions.region(&format!("{}-rotator", block.name)),
+                    x,
+                    y,
+                    pump_time * pump.rotate_speed,
+                );
+                sprite(
+                    draw,
+                    &regions.region(&format!("{}-top", block.name)),
+                    x,
+                    y,
+                    0.0,
+                );
+            }
+            ProductionBlock::Incinerator(incinerator) => {
+                sprite(
+                    draw,
+                    &region,
+                    x,
+                    y,
+                    if block.rotate && block.rotate_draw {
+                        building.rotation as f32 * 90.0
+                    } else {
+                        0.0
+                    },
+                );
+                BlockRenderer::draw_team_top(building, block, regions, draw);
+                let ProductionState::Incinerator { heat } = self.states[&building.id] else {
+                    unreachable!()
+                };
+                if heat > 0.0 {
+                    let alpha =
+                        (0.7 + Mathf::absin(world.time, 8.0, 0.3) + random.random_max(0.06) - 0.06)
+                            * heat;
+                    draw.color = incinerator.flame_color;
+                    draw.color.a = alpha;
+                    draw.sprite("circle", x, y, 4.0, 4.0, 0.0);
+                    draw.color = Color::new(1.0, 1.0, 1.0, heat);
+                    draw.sprite("circle", x, y, 2.0, 2.0, 0.0);
+                    draw.color = Color::WHITE;
+                }
+            }
+            ProductionBlock::ItemIncinerator(_) => {
+                sprite(
+                    draw,
+                    &region,
+                    x,
+                    y,
+                    if block.rotate && block.rotate_draw {
+                        building.rotation as f32 * 90.0
+                    } else {
+                        0.0
+                    },
+                );
+                BlockRenderer::draw_team_top(building, block, regions, draw);
+                let liquid = format!("{}-liquid", block.name);
+                if regions.has_region(&liquid) {
+                    let module = building.liquids.as_ref().unwrap();
+                    let current = module.current();
+                    Drawf::liquid(
+                        draw,
+                        &regions.region(&liquid),
+                        x,
+                        y,
+                        module.get(current) / block.liquid_capacity,
+                        world.liquids[current as usize].color,
+                        0.0,
+                    );
+                }
+                let top = format!("{}-top", block.name);
+                if regions.has_region(&top) {
+                    sprite(draw, &regions.region(&top), x, y, 0.0);
+                }
+            }
+            ProductionBlock::WallCrafter(crafter) => {
+                let ProductionState::WallCrafter(state) = &self.states[&building.id] else {
+                    unreachable!()
+                };
+                sprite(draw, &region, x, y, 0.0);
+                sprite(
+                    draw,
+                    &regions.region(&format!("{}-top", block.name)),
+                    x,
+                    y,
+                    building.rotation as f32 * 90.0,
+                );
+                let (dx, dy) =
+                    [(0.6, 0.0), (0.0, 0.6), (-0.6, 0.0), (0.0, -0.6)][building.rotation as usize];
+                let bs = if building.rotation == 0 || building.rotation == 3 {
+                    1.0
+                } else {
+                    -1.0
+                };
+                for (index, (cx, cy)) in crafter
+                    .scan(
+                        world,
+                        building.tile_x(),
+                        building.tile_y(),
+                        building.rotation,
+                    )
+                    .positions
+                    .into_iter()
+                    .enumerate()
+                {
+                    let sign = if index >= block.size as usize / 2 && block.size % 2 == 0 {
+                        -1.0
+                    } else {
+                        1.0
+                    };
+                    let (vx, vy) = ((cx as f32 - dx) * TILE_SIZE, (cy as f32 - dy) * TILE_SIZE);
+                    draw.z = Layer::BLOCK_OVER;
+                    sprite(
+                        draw,
+                        &regions.region(&format!("{}-rotator-bottom", block.name)),
+                        vx,
+                        vy,
+                        state.total_time * crafter.rotate_speed * sign * bs,
+                    );
+                    sprite(
+                        draw,
+                        &regions.region(&format!("{}-rotator", block.name)),
+                        vx,
+                        vy,
+                        0.0,
+                    );
+                }
+            }
+            ProductionBlock::BeamDrill(beam) => {
+                draw_beam(
+                    world,
+                    building,
+                    beam,
+                    &self.states[&building.id],
+                    regions,
+                    draw,
+                    lod,
+                );
+            }
+            _ => unreachable!("drawer-backed production types are dispatched above"),
+        }
+        true
+    }
+    pub fn draw_light(
+        &self,
+        world: &World,
+        building: &Building,
+        regions: &impl RegionSource,
+        lights: &mut LightRenderer,
+        lighting: &Lighting,
+        lod: &Lod,
+    ) {
+        if let Some((drawer, context)) = self.drawer_context(world, building, lod) {
+            drawer.draw_light(&context, regions, lights, lighting);
+        }
+    }
+}
+
+fn draw_drill_item(
+    world: &World,
+    building: &Building,
+    drill: &super::Drill,
+    regions: &impl RegionSource,
+    draw: &mut DrawList,
+) {
+    if drill.draw_mine_item {
+        if let Some((ore, _)) = drill.count_ore(drill_samples(world, building, drill)) {
+            draw.color = world.items[ore.item as usize].color;
+            let name = format!("{}-item", drill.block.name);
+            let name = if regions.has_region(&name) {
+                name
+            } else {
+                format!("drill-item-{}", drill.block.size)
+            };
+            sprite(draw, &regions.region(&name), building.x, building.y, 0.0);
+            draw.color = Color::WHITE;
+        }
+    }
+}
+
+// Source: core/src/mindustry/world/blocks/production/BeamDrill.java
+fn draw_beam(
+    world: &World,
+    building: &Building,
+    beam: &super::BeamDrill,
+    state: &ProductionState,
+    regions: &impl RegionSource,
+    draw: &mut DrawList,
+    lod: &Lod,
+) {
+    let ProductionState::BeamDrill(state) = state else {
+        unreachable!()
+    };
+    let (x, y) = (building.x, building.y);
+    let name = &beam.block.name;
+    sprite(draw, &regions.region(name), x, y, 0.0);
+    sprite(
+        draw,
+        &regions.region(&format!("{name}-top")),
+        x,
+        y,
+        building.rotation as f32 * 90.0,
+    );
+    let facing = if state.facing.lasers.is_empty() {
+        beam.scan(
+            world,
+            building.tile_x(),
+            building.tile_y(),
+            building.rotation,
+        )
+    } else {
+        state.facing.clone()
+    };
+    let (dx, dy) = [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)][building.rotation as usize];
+    let (ddx, ddy) =
+        [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)][(building.rotation as usize + 1) % 4];
+    let mut random = Rand::new(0);
+    for (index, target) in facing.facing.iter().enumerate() {
+        let Some(target) = target else {
+            continue;
+        };
+        let tile = world.tile_at(target.position).unwrap();
+        let Some(item) = super::beam_drill::wall_drop(world, tile) else {
+            continue;
+        };
+        let (px, py) = facing.lasers[index];
+        let (tx, ty) = (tile.x as i32, tile.y as i32);
+        let (lx, ly) = (
+            tx as f32 * TILE_SIZE - dx / 2.0 * TILE_SIZE,
+            ty as f32 * TILE_SIZE - dy / 2.0 * TILE_SIZE,
+        );
+        let width = (beam.laser_width
+            + Mathf::absin(
+                world.time + index as f32 * 5.0 + (building.id % 9) as f32 * 9.0,
+                beam.glow_scl,
+                beam.pulse_intensity,
+            ))
+            * state.warmup;
+        draw.z = Layer::POWER - 1.0;
+        draw.mix = beam.glow_color;
+        draw.mix.a = Mathf::absin(
+            world.time + index as f32 * 5.0 + building.id.wrapping_mul(9) as f32,
+            beam.glow_scl,
+            beam.glow_intensity,
+        );
+        if (px - tx).abs() + (py - ty).abs() == 0 {
+            draw.scale = [width, width];
+            if state.boost_warmup < 0.99 {
+                draw.color.a = 1.0 - state.boost_warmup;
+                sprite(
+                    draw,
+                    &beam_region(regions, name, "-beam-center", "drill-laser-center"),
+                    lx,
+                    ly,
+                    0.0,
+                );
+            }
+            if state.boost_warmup > 0.01 {
+                draw.color.a = state.boost_warmup;
+                sprite(
+                    draw,
+                    &beam_region(
+                        regions,
+                        name,
+                        "-beam-boost-center",
+                        "drill-laser-boost-center",
+                    ),
+                    lx,
+                    ly,
+                    0.0,
+                );
+            }
+            draw.scale = [1.0, 1.0];
+        } else {
+            let (sx, sy) = (
+                (px as f32 - dx / 2.0) * TILE_SIZE,
+                (py as f32 - dy / 2.0) * TILE_SIZE,
+            );
+            if state.boost_warmup < 0.99 {
+                draw.color.a = 1.0 - state.boost_warmup;
+                Drawf::laser_edge(
+                    draw,
+                    &beam_region(regions, name, "-beam", "drill-laser"),
+                    &beam_region(regions, name, "-beam-end", "drill-laser-end"),
+                    sx,
+                    sy,
+                    lx,
+                    ly,
+                    width,
+                    lod,
+                );
+            }
+            if state.boost_warmup > 0.001 {
+                draw.color.a = state.boost_warmup;
+                Drawf::laser_edge(
+                    draw,
+                    &beam_region(regions, name, "-beam-boost", "drill-laser-boost"),
+                    &beam_region(regions, name, "-beam-boost-end", "drill-laser-boost-end"),
+                    sx,
+                    sy,
+                    lx,
+                    ly,
+                    width,
+                    lod,
+                );
+            }
+        }
+        draw.color = Color::WHITE;
+        draw.mix = Color::CLEAR;
+        if lod.l2 {
+            draw.z = Layer::EFFECT;
+            draw.stroke = state.warmup;
+            random.set_state(index as i64, building.id as i64);
+            let color = world.items[item as usize].color;
+            let mut spark = beam.spark_color;
+            spark.lerp(beam.boost_heat_color, state.boost_warmup);
+            for _ in 0..beam.sparks {
+                let fin = (world.time / beam.spark_life
+                    + random.random_max(beam.spark_recurrence + 1.0))
+                    % beam.spark_recurrence;
+                let offset = random.range(2.0);
+                let angle = building.rotation as f32 * 90.0 + random.range(beam.spark_spread);
+                let distance = beam.spark_range * fin;
+                let (vx, vy) = (
+                    Mathf::cos_deg(angle) * distance,
+                    Mathf::sin_deg(angle) * distance,
+                );
+                draw.color = spark;
+                draw.color.lerp(color, fin);
+                draw.color.a *= lod.alpha2;
+                if fin <= 1.0 {
+                    let angle = Mathf::atan2(vx, vy) * 180.0 / std::f32::consts::PI;
+                    let length = Mathf::slope(fin) * beam.spark_size;
+                    let start = [lx + vx + offset * ddx, ly + vy + offset * ddy];
+                    draw.line(
+                        start,
+                        [
+                            start[0] + Mathf::cos_deg(angle) * length,
+                            start[1] + Mathf::sin_deg(angle) * length,
+                        ],
+                    );
+                }
+            }
+            draw.reset();
+        }
+    }
+    let glow = format!("{name}-glow");
+    if regions.has_region(&glow) {
+        draw.z = Layer::BLOCK_ADDITIVE;
+        draw.blend = BlendMode::Additive;
+        draw.color = beam.heat_color;
+        draw.color.lerp(beam.boost_heat_color, state.boost_warmup);
+        draw.color.a = state.warmup
+            * (beam.heat_color.a
+                * (1.0 - beam.heat_pulse
+                    + Mathf::absin(world.time, beam.heat_pulse_scl, beam.heat_pulse)));
+        sprite(
+            draw,
+            &regions.region(&glow),
+            x,
+            y,
+            building.rotation as f32 * 90.0,
+        );
+        draw.blend = BlendMode::Normal;
+        draw.color = Color::WHITE;
+    }
+    draw.blend = BlendMode::Normal;
+    draw.reset();
+}
+fn beam_region(
+    regions: &impl RegionSource,
+    name: &str,
+    suffix: &str,
+    default_name: &str,
+) -> crate::graphics::draw::TextureRegion {
+    let name = format!("{name}{suffix}");
+    regions.region(if regions.has_region(&name) {
+        &name
+    } else {
+        default_name
+    })
+}

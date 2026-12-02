@@ -1,0 +1,437 @@
+// Source: core/src/mindustry/entities/comp/BuildingComp.java
+use super::{
+    Block, Tile,
+    consumers::{ConsumerContext, ConsumptionState},
+    modules::{BlockModule, ItemModule, LiquidModule, PowerModule},
+};
+use crate::{ContentId, EntityId, TeamId, TilePosition};
+use std::io::{self, Read, Write};
+
+#[derive(Clone, Debug)]
+pub struct Building {
+    pub id: EntityId,
+    pub tile: TilePosition,
+    pub block: ContentId,
+    pub team: TeamId,
+    pub x: f32,
+    pub y: f32,
+    pub health: f32,
+    pub max_health: f32,
+    pub dead: bool,
+    pub proximity: Vec<TilePosition>,
+    pub cdump: i32,
+    pub rotation: i32,
+    pub enabled: bool,
+    pub last_disabler: Option<TilePosition>,
+    pub visual_liquid: f32,
+    pub visible_flags: i64,
+    pub was_visible: bool,
+    pub power: Option<PowerModule>,
+    pub items: Option<ItemModule>,
+    pub liquids: Option<LiquidModule>,
+    pub efficiency: f32,
+    pub optional_efficiency: f32,
+    pub potential_efficiency: f32,
+    pub should_consume_power: bool,
+    pub time_scale: f32,
+    pub time_scale_duration: f32,
+    pub heal_suppression_time: f32,
+    pub last_heal_time: f32,
+    pub last_damage_time: f32,
+    pub sleeping: bool,
+    pub sleep_time: f32,
+    pub dump_accum: f32,
+    pub timers: Vec<f32>,
+}
+impl Building {
+    pub fn new(block: &Block, team: TeamId, content_counts: (usize, usize), graph_id: i32) -> Self {
+        Self {
+            id: 0,
+            tile: 0,
+            block: block.id,
+            team,
+            x: 0.0,
+            y: 0.0,
+            health: block.health as f32,
+            max_health: block.health as f32,
+            dead: false,
+            proximity: Vec::new(),
+            cdump: 0,
+            rotation: 0,
+            enabled: true,
+            last_disabler: None,
+            visual_liquid: 0.0,
+            visible_flags: 0,
+            was_visible: false,
+            power: block.has_power.then(|| PowerModule::new(graph_id)),
+            items: block.has_items.then(|| ItemModule::new(content_counts.0)),
+            liquids: block
+                .has_liquids
+                .then(|| LiquidModule::new(content_counts.1)),
+            efficiency: 0.0,
+            optional_efficiency: 0.0,
+            potential_efficiency: 0.0,
+            should_consume_power: false,
+            time_scale: 1.0,
+            time_scale_duration: 0.0,
+            heal_suppression_time: -1.0,
+            last_heal_time: -1200.0,
+            last_damage_time: -300.0,
+            sleeping: false,
+            sleep_time: 0.0,
+            dump_accum: 0.0,
+            timers: vec![0.0; block.timers as usize],
+        }
+    }
+    pub fn set_tile(&mut self, tile: &Tile, block: &Block, rotation: i32) {
+        self.tile = tile.pos();
+        self.x = tile.drawx(block);
+        self.y = tile.drawy(block);
+        self.rotation = rotation;
+        self.proximity.clear();
+    }
+    pub fn pos(&self) -> TilePosition {
+        self.tile
+    }
+    pub fn tile_x(&self) -> i32 {
+        (self.tile >> 16) as i16 as i32
+    }
+    pub fn tile_y(&self) -> i32 {
+        self.tile as i16 as i32
+    }
+    pub fn delta(&self, delta: f32) -> f32 {
+        delta * self.time_scale
+    }
+    pub fn edelta(&self, delta: f32) -> f32 {
+        self.efficiency * self.delta(delta)
+    }
+    pub fn get_progress_increase(&self, base_time: f32, delta: f32) -> f32 {
+        1.0 / base_time * self.edelta(delta)
+    }
+    pub fn should_consume(&self) -> bool {
+        self.enabled
+    }
+    /// Base BuildingComp is non-solid; concrete building types override via runtime dispatch.
+    pub fn check_solid(&self) -> bool {
+        false
+    }
+    pub fn healthf(&self) -> f32 {
+        self.health / self.max_health
+    }
+    pub fn damaged(&self) -> bool {
+        self.health < self.max_health
+    }
+    pub fn heal(&mut self, amount: f32) {
+        self.health = (self.health + amount).min(self.max_health);
+    }
+    pub fn apply_boost(&mut self, intensity: f32, duration: f32, can_overdrive: bool) {
+        if !can_overdrive {
+            return;
+        }
+        if intensity >= self.time_scale - 0.001 {
+            self.time_scale_duration = self.time_scale_duration.max(duration);
+        }
+        self.time_scale = self.time_scale.max(intensity);
+    }
+    pub fn apply_slowdown(&mut self, intensity: f32, duration: f32) {
+        if intensity <= self.time_scale + 0.001 {
+            self.time_scale_duration = self.time_scale_duration.max(duration);
+        }
+        self.time_scale = self.time_scale.min(intensity);
+    }
+    pub fn update_time_scale(&mut self, delta: f32) {
+        self.time_scale_duration -= delta;
+        if self.time_scale_duration <= 0.0 {
+            self.time_scale = 1.0;
+        }
+    }
+    pub fn apply_heal_suppression(&mut self, amount: f32, time: f32) {
+        self.heal_suppression_time = self.heal_suppression_time.max(time + amount);
+    }
+    pub fn is_heal_suppressed(&self, suppressable: bool, time: f32) -> bool {
+        suppressable && time <= self.heal_suppression_time
+    }
+    pub fn was_recently_healed(&self, duration: f32, time: f32) -> bool {
+        self.last_heal_time + duration >= time
+    }
+    pub fn was_recently_damaged(&self, time: f32) -> bool {
+        self.last_damage_time + 300.0 >= time
+    }
+    pub fn no_sleep(&mut self) {
+        self.sleep_time = 0.0;
+        self.sleeping = false;
+    }
+    pub fn sleep(&mut self, delta: f32) {
+        self.sleep_time += delta;
+        if self.sleep_time >= 60.0 {
+            self.sleeping = true;
+        }
+    }
+    pub fn timer(&mut self, index: usize, interval: f32, time: f32) -> bool {
+        let triggered = time - self.timers[index] >= interval || time < self.timers[index];
+        if triggered {
+            self.timers[index] = time;
+        }
+        triggered
+    }
+    pub fn handle_item(&mut self, item: ContentId) {
+        self.items.as_mut().unwrap().add(item, 1);
+    }
+    pub fn handle_stack(&mut self, item: ContentId, amount: i32) {
+        self.no_sleep();
+        self.items.as_mut().unwrap().add(item, amount);
+    }
+    pub fn remove_stack(&mut self, item: ContentId, amount: i32) -> i32 {
+        let Some(items) = &self.items else {
+            return 0;
+        };
+        let amount = amount.min(items.get(item));
+        self.no_sleep();
+        self.items.as_mut().unwrap().remove(item, amount);
+        amount
+    }
+    pub fn accept_item(&self, block: &Block, item: ContentId) -> bool {
+        block.consumes_item(item) && self.items.as_ref().unwrap().get(item) < block.item_capacity
+    }
+    pub fn accept_liquid(&self, block: &Block, liquid: ContentId) -> bool {
+        block.has_liquids && block.consumes_liquid(liquid)
+    }
+    pub fn handle_liquid(&mut self, liquid: ContentId, amount: f32) {
+        self.liquids.as_mut().unwrap().add(liquid, amount);
+    }
+    pub fn consume(&mut self, block: &Block, content: ConsumerContext<'_>) {
+        for consumer in &block.consumers {
+            consumer.trigger(self, content);
+        }
+    }
+    pub fn can_consume(&self) -> bool {
+        self.potential_efficiency > 0.0
+    }
+    pub fn status(
+        &self,
+        tick: f64,
+        should_consume: bool,
+        production_valid: bool,
+    ) -> super::meta::BlockStatus {
+        use super::meta::BlockStatus;
+        if !self.enabled {
+            return BlockStatus::LogicDisable;
+        }
+        if !should_consume {
+            return BlockStatus::NoOutput;
+        }
+        if self.efficiency <= 0.0 || !production_valid {
+            return BlockStatus::NoInput;
+        }
+        if (tick / 30.0) % 1.0 < self.efficiency as f64 {
+            BlockStatus::Active
+        } else {
+            BlockStatus::NoInput
+        }
+    }
+    pub fn update_consumption(
+        &mut self,
+        block: &Block,
+        delta: f32,
+        state: ConsumptionState,
+        content: ConsumerContext<'_>,
+    ) {
+        if !block.has_consumers || state.cheating {
+            self.potential_efficiency = if self.enabled && state.production_valid {
+                1.0
+            } else {
+                0.0
+            };
+            self.efficiency = if state.should_consume {
+                self.potential_efficiency
+            } else {
+                0.0
+            };
+            self.optional_efficiency = self.efficiency;
+            self.should_consume_power = true;
+            self.efficiency *= state.efficiency_scale;
+            self.optional_efficiency *= state.efficiency_scale;
+            return;
+        }
+        if !self.enabled {
+            self.potential_efficiency = 0.0;
+            self.efficiency = 0.0;
+            self.optional_efficiency = 0.0;
+            self.should_consume_power = false;
+            return;
+        }
+        let update = state.should_consume && state.production_valid;
+        self.efficiency = 1.0;
+        self.optional_efficiency = 1.0;
+        self.should_consume_power = true;
+        let mut min_efficiency: f32 = 1.0;
+        for consumer in block
+            .consumers
+            .iter()
+            .filter(|c| !c.ignore() && !c.base().optional)
+        {
+            let result = consumer.efficiency(self, delta, state, content);
+            if !consumer.is_power() && result <= 0.0000001 {
+                self.should_consume_power = false;
+            }
+            min_efficiency = min_efficiency.min(result);
+        }
+        for consumer in block
+            .consumers
+            .iter()
+            .filter(|c| !c.ignore() && c.base().optional)
+        {
+            self.optional_efficiency = self
+                .optional_efficiency
+                .min(consumer.efficiency(self, delta, state, content));
+        }
+        self.efficiency = min_efficiency;
+        self.optional_efficiency = self.optional_efficiency.min(min_efficiency);
+        self.potential_efficiency = self.efficiency;
+        if !update {
+            self.efficiency = 0.0;
+            self.optional_efficiency = 0.0;
+        }
+        self.efficiency *= state.efficiency_scale;
+        self.optional_efficiency *= state.efficiency_scale;
+        if update && self.efficiency > 0.0 {
+            for consumer in block
+                .consumers
+                .iter()
+                .filter(|c| !c.ignore() && c.base().update)
+            {
+                consumer.update(self, delta, content);
+            }
+        }
+    }
+    pub fn module_bitmask(&self) -> u8 {
+        u8::from(self.items.is_some())
+            | (u8::from(self.power.is_some()) << 1)
+            | (u8::from(self.liquids.is_some()) << 2)
+            | 8
+            | (u8::from(self.time_scale != 1.0) << 4)
+            | (u8::from(self.last_disabler.is_some()) << 5)
+    }
+    pub fn write_base<W: Write>(&self, out: &mut W, fog: bool) -> io::Result<()> {
+        let visibility = fog && self.visible_flags != 0;
+        out.write_all(&self.health.to_be_bytes())?;
+        out.write_all(&[
+            self.rotation as u8 | 0x80,
+            self.team,
+            if visibility { 4 } else { 3 },
+            u8::from(self.enabled),
+            self.module_bitmask(),
+        ])?;
+        if let Some(module) = &self.items {
+            module.write(out)?;
+        }
+        if let Some(module) = &self.power {
+            module.write(out)?;
+        }
+        if let Some(module) = &self.liquids {
+            module.write(out)?;
+        }
+        if self.time_scale != 1.0 {
+            out.write_all(&self.time_scale.to_be_bytes())?;
+            out.write_all(&self.time_scale_duration.to_be_bytes())?;
+        }
+        if let Some(disabler) = self.last_disabler {
+            out.write_all(&disabler.to_be_bytes())?;
+        }
+        out.write_all(&[
+            (self.efficiency.clamp(0.0, 1.0) * 255.0) as u8,
+            (self.optional_efficiency.clamp(0.0, 1.0) * 255.0) as u8,
+        ])?;
+        if visibility {
+            out.write_all(&self.visible_flags.to_be_bytes())?;
+        }
+        Ok(())
+    }
+    pub fn read_base<R: Read>(
+        &mut self,
+        input: &mut R,
+        block: &Block,
+        counts: (usize, usize),
+    ) -> io::Result<()> {
+        self.read_base_mapped(input, block, counts, Some, Some)
+    }
+    pub fn read_base_mapped<R: Read>(
+        &mut self,
+        input: &mut R,
+        block: &Block,
+        counts: (usize, usize),
+        mut item_map: impl FnMut(ContentId) -> Option<ContentId>,
+        mut liquid_map: impl FnMut(ContentId) -> Option<ContentId>,
+    ) -> io::Result<()> {
+        fn byte<R: Read>(input: &mut R) -> io::Result<u8> {
+            let mut b = [0];
+            input.read_exact(&mut b)?;
+            Ok(b[0])
+        }
+        fn float<R: Read>(input: &mut R) -> io::Result<f32> {
+            let mut b = [0; 4];
+            input.read_exact(&mut b)?;
+            Ok(f32::from_be_bytes(b))
+        }
+        self.health = float(input)?.min(block.health as f32);
+        let rot = byte(input)?;
+        self.team = byte(input)?;
+        self.rotation = (rot & 0x7f) as i32;
+        let mut bits = self.module_bitmask();
+        let mut version = 0;
+        let legacy = rot & 0x80 == 0;
+        if !legacy {
+            version = byte(input)?;
+            if version >= 1 {
+                self.enabled = byte(input)? == 1;
+            }
+            if version >= 2 {
+                bits = byte(input)?;
+            }
+        }
+        if bits & 1 != 0 {
+            if let Some(module) = &mut self.items {
+                module.read_mapped(input, legacy, &mut item_map)?;
+            } else {
+                ItemModule::new(counts.0).read_mapped(input, legacy, &mut item_map)?;
+            }
+        }
+        if bits & 2 != 0 {
+            if let Some(module) = &mut self.power {
+                module.read(input, legacy)?;
+            } else {
+                PowerModule::new(0).read(input, legacy)?;
+            }
+        }
+        if bits & 4 != 0 {
+            if let Some(module) = &mut self.liquids {
+                module.read_mapped(input, legacy, &mut liquid_map)?;
+            } else {
+                LiquidModule::new(counts.1).read_mapped(input, legacy, &mut liquid_map)?;
+            }
+        }
+        if bits & 16 != 0 {
+            self.time_scale = float(input)?;
+            self.time_scale_duration = float(input)?;
+        }
+        if bits & 32 != 0 {
+            let mut b = [0; 4];
+            input.read_exact(&mut b)?;
+            self.last_disabler = Some(i32::from_be_bytes(b));
+        }
+        if version <= 2 {
+            byte(input)?;
+        }
+        if version >= 3 {
+            self.efficiency = byte(input)? as f32 / 255.0;
+            self.potential_efficiency = self.efficiency;
+            self.optional_efficiency = byte(input)? as f32 / 255.0;
+        }
+        if version == 4 {
+            let mut b = [0; 8];
+            input.read_exact(&mut b)?;
+            self.visible_flags = i64::from_be_bytes(b);
+        }
+        Ok(())
+    }
+}

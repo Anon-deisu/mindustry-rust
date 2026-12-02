@@ -1,0 +1,228 @@
+//! Java properties bundles used by the original UI. Locale bundles overlay the base bundle.
+
+use std::collections::BTreeMap;
+
+#[derive(Clone, Debug, Default)]
+pub struct Bundle {
+    entries: BTreeMap<String, String>,
+}
+
+impl Bundle {
+    pub fn parse(source: &str) -> Result<Self, String> {
+        let mut bundle = Self::default();
+        bundle.overlay(source)?;
+        Ok(bundle)
+    }
+
+    pub fn overlay(&mut self, source: &str) -> Result<(), String> {
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum Mode {
+            None,
+            Slash,
+            Unicode,
+            Continue,
+            KeyDone,
+            Ignore,
+        }
+        let mut mode = Mode::None;
+        let mut unicode = 0_u16;
+        let mut count = 0;
+        let mut buffer = Vec::<u16>::new();
+        let mut key_length: Option<usize> = None;
+        let mut first_character = true;
+        let characters: Vec<u16> = source.encode_utf16().collect();
+        let mut index = 0;
+        while index < characters.len() {
+            let mut character = characters[index];
+            index += 1;
+            if mode == Mode::Unicode {
+                let digit = char::from_u32(character as u32)
+                    .and_then(|ch| ch.to_digit(16))
+                    .ok_or("Invalid Unicode sequence: illegal character")?;
+                unicode = (unicode << 4) + digit as u16;
+                count += 1;
+                if count < 4 {
+                    continue;
+                }
+                mode = Mode::None;
+                buffer.push(unicode);
+                continue;
+            }
+            if mode == Mode::Slash {
+                mode = Mode::None;
+                match character {
+                    13 => {
+                        mode = Mode::Continue;
+                        continue;
+                    }
+                    10 => {
+                        mode = Mode::Ignore;
+                        continue;
+                    }
+                    98 => character = 8,
+                    102 => character = 12,
+                    110 => character = 10,
+                    114 => character = 13,
+                    116 => character = 9,
+                    117 => {
+                        mode = Mode::Unicode;
+                        unicode = 0;
+                        count = 0;
+                        continue;
+                    }
+                    _ => {}
+                }
+            } else {
+                match character {
+                    35 | 33 if first_character => {
+                        while index < characters.len() {
+                            let next = characters[index];
+                            index += 1;
+                            if next == 13 || next == 10 {
+                                break;
+                            }
+                        }
+                        continue;
+                    }
+                    10 if mode == Mode::Continue => {
+                        mode = Mode::Ignore;
+                        continue;
+                    }
+                    10 | 13 => {
+                        mode = Mode::None;
+                        first_character = true;
+                        if !buffer.is_empty() || key_length == Some(0) {
+                            self.insert_utf16(&buffer, key_length.unwrap_or(buffer.len()))?;
+                        }
+                        key_length = None;
+                        buffer.clear();
+                        continue;
+                    }
+                    92 => {
+                        if mode == Mode::KeyDone {
+                            key_length = Some(buffer.len());
+                        }
+                        mode = Mode::Slash;
+                        continue;
+                    }
+                    58 | 61 if key_length.is_none() => {
+                        mode = Mode::None;
+                        key_length = Some(buffer.len());
+                        continue;
+                    }
+                    _ => {}
+                }
+                if java_whitespace(character) {
+                    if mode == Mode::Continue {
+                        mode = Mode::Ignore;
+                    }
+                    if buffer.is_empty() || Some(buffer.len()) == key_length || mode == Mode::Ignore
+                    {
+                        continue;
+                    }
+                    if key_length.is_none() {
+                        mode = Mode::KeyDone;
+                        continue;
+                    }
+                }
+                if mode == Mode::Ignore || mode == Mode::Continue {
+                    mode = Mode::None;
+                }
+            }
+            first_character = false;
+            if mode == Mode::KeyDone {
+                key_length = Some(buffer.len());
+                mode = Mode::None;
+            }
+            buffer.push(character);
+        }
+        if mode == Mode::Unicode {
+            return Err("Invalid Unicode sequence: expected format \\uxxxx".to_owned());
+        }
+        if key_length.is_none() && !buffer.is_empty() {
+            key_length = Some(buffer.len());
+        }
+        if let Some(key_length) = key_length {
+            if mode == Mode::Slash {
+                buffer.push(0);
+            }
+            self.insert_utf16(&buffer, key_length)?;
+        }
+        Ok(())
+    }
+
+    fn insert_utf16(&mut self, buffer: &[u16], key_length: usize) -> Result<(), String> {
+        let key = String::from_utf16(&buffer[..key_length]).map_err(|error| error.to_string())?;
+        let value = String::from_utf16(&buffer[key_length..]).map_err(|error| error.to_string())?;
+        self.entries.insert(key, value);
+        Ok(())
+    }
+
+    pub fn entries(&self) -> &BTreeMap<String, String> {
+        &self.entries
+    }
+    pub fn into_entries(self) -> BTreeMap<String, String> {
+        self.entries
+    }
+
+    pub fn get(&self, key: &str) -> Option<&str> {
+        self.entries.get(key).map(String::as_str)
+    }
+
+    /// Arc scene strings beginning with `@` are bundle keys.
+    pub fn resolve<'a>(&'a self, text: &'a str) -> &'a str {
+        match text.strip_prefix('@') {
+            Some(key) => self
+                .get(key)
+                .expect("Localized scene text key is present in the bundle"),
+            None => text,
+        }
+    }
+
+    pub fn format(&self, key: &str, arguments: &[&str]) -> String {
+        let pattern = self
+            .get(key)
+            .expect("Localized format key is present in the bundle");
+        let mut output = String::new();
+        let mut placeholder = -1_i32;
+        let mut previous = '\0';
+        let mut chars = pattern.chars().peekable();
+        while let Some(character) = chars.next() {
+            if placeholder < 0 {
+                if character == '{' {
+                    if chars.peek() == Some(&'{') {
+                        chars.next();
+                        output.push('{');
+                    } else {
+                        placeholder = 0;
+                    }
+                } else {
+                    output.push(character);
+                }
+            } else if character == '}' {
+                assert_ne!(
+                    previous, '{',
+                    "Missing argument index after a left curly brace"
+                );
+                output.push_str(arguments[placeholder as usize]);
+                placeholder = -1;
+            } else {
+                assert!(
+                    character.is_ascii_digit(),
+                    "Unexpected character while parsing argument index"
+                );
+                placeholder = placeholder
+                    .wrapping_mul(10)
+                    .wrapping_add(character as i32 - '0' as i32);
+            }
+            previous = character;
+        }
+        assert!(placeholder < 0, "Unmatched braces in the pattern");
+        output
+    }
+}
+
+fn java_whitespace(character: u16) -> bool {
+    matches!(character, 0x0009..=0x000d | 0x001c..=0x0020 | 0x1680 | 0x2000..=0x2006
+        | 0x2008..=0x200a | 0x2028 | 0x2029 | 0x205f | 0x3000)
+}
