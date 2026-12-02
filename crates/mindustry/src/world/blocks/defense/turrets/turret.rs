@@ -242,6 +242,11 @@ pub struct TurretPlayerControl {
     pub aim: Vec2,
     pub shooting: bool,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TurretTargetId {
+    Entity(WeaponTargetId),
+    Fire(EntityId),
+}
 #[derive(Clone)]
 pub struct QueuedTurretShot {
     pub execute_at: f32,
@@ -284,7 +289,7 @@ pub enum TurretEvent {
 
 #[derive(Clone)]
 pub struct TurretBuild {
-    pub block:ContentId,
+    pub block: ContentId,
     pub base: ReloadTurretBuild,
     pub recoil_offset: Vec2,
     pub ammo: Vec<ItemEntry>,
@@ -299,7 +304,7 @@ pub struct TurretBuild {
     pub total_shots: i32,
     pub barrel_counter: i32,
     pub logic_shooting: bool,
-    pub target: Option<WeaponTargetId>,
+    pub target: Option<TurretTargetId>,
     pub target_pos: Vec2,
     pub player_control: Option<TurretPlayerControl>,
     pub was_shooting: bool,
@@ -314,7 +319,7 @@ pub struct TurretBuild {
 impl Default for TurretBuild {
     fn default() -> Self {
         Self {
-            block:-1,
+            block: -1,
             base: ReloadTurretBuild::default(),
             recoil_offset: Vec2::ZERO,
             ammo: Vec::new(),

@@ -1,6 +1,9 @@
 // Source: core/src/mindustry/world/blocks/liquid/LiquidRouter.java
 
 use super::LiquidWorld;
+
+#[derive(Debug,Clone,Copy,Default)]
+pub struct LiquidRouter {pub liquid_padding:f32}
 use crate::{ContentId, TilePosition};
 
 #[derive(Debug, Clone, Copy, Default)]

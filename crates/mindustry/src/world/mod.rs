@@ -21,3 +21,5 @@ pub use item_buffer::ItemBuffer;
 pub const TILE_SIZE: f32 = 8.0;
 
 pub mod draw;
+pub mod world_params;
+pub use world_params::WorldParams;

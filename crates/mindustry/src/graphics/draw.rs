@@ -40,6 +40,17 @@ pub enum Primitive {
         points: [[f32; 2]; 4],
         colors: [Color; 4],
     },
+    /// Shaders.BlockBuildShader: batch color tints the outline, alpha affects
+    /// the whole image. Progress is the diamond reveal, not sprite opacity.
+    BlockBuild {
+        region: String,
+        center: [f32; 2],
+        size: [f32; 2],
+        rotation: f32,
+        progress: f32,
+        time: f32,
+        alpha: f32,
+    },
     Polygon(Vec<[f32; 2]>),
     Polyline {
         points: Vec<[f32; 2]>,
@@ -165,6 +176,26 @@ impl DrawList {
             region: region.into(),
             points,
             colors,
+        });
+    }
+    pub fn block_build(
+        &mut self,
+        region: impl Into<String>,
+        center: [f32; 2],
+        size: [f32; 2],
+        rotation: f32,
+        progress: f32,
+        time: f32,
+        alpha: f32,
+    ) {
+        self.push(Primitive::BlockBuild {
+            region: region.into(),
+            center,
+            size,
+            rotation,
+            progress,
+            time,
+            alpha,
         });
     }
     pub fn triangle(&mut self, points: [[f32; 2]; 3]) {

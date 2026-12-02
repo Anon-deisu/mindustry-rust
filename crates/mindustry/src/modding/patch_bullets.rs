@@ -1,0 +1,308 @@
+// Source: core/src/mindustry/mod/DataPatcher.java
+// Source: core/src/mindustry/mod/ContentParser.java
+use super::patch_fields::{Field, PatchObject};
+use crate::{ctype::ContentType, entities::bullet::*};
+impl PatchObject for BulletType {
+    fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
+        Ok(match name {
+            "lifetime" => Field::F32(&mut self.lifetime),
+            "speed" => Field::F32(&mut self.speed),
+            "damage" => Field::F32(&mut self.damage),
+            "hitSize" => Field::F32(&mut self.hit_size),
+            "drawSize" => Field::F32(&mut self.draw_size),
+            "drag" => Field::F32(&mut self.drag),
+            "accel" => Field::F32(&mut self.accel),
+            "pierce" => Field::Bool(&mut self.pierce),
+            "pierceBuilding" => Field::Bool(&mut self.pierce_building),
+            "pierceCap" => Field::I32(&mut self.pierce_cap),
+            "pierceDamageFactor" => Field::F32(&mut self.pierce_damage_factor),
+            "removeAfterPierce" => Field::Bool(&mut self.remove_after_pierce),
+            "laserBullet" => Field::Bool(&mut self.laser_bullet),
+            "laserAbsorb" => Field::Bool(&mut self.laser_absorb),
+            "collidesTiles" => Field::Bool(&mut self.collides_tiles),
+            "collidesTeam" => Field::Bool(&mut self.collides_team),
+            "collidesAir" => Field::Bool(&mut self.collides_air),
+            "collidesGround" => Field::Bool(&mut self.collides_ground),
+            "collides" => Field::Bool(&mut self.collides),
+            "collideFloor" => Field::Bool(&mut self.collide_floor),
+            "collideTerrain" => Field::Bool(&mut self.collide_terrain),
+            "hittable" => Field::Bool(&mut self.hittable),
+            "reflectable" => Field::Bool(&mut self.reflectable),
+            "absorbable" => Field::Bool(&mut self.absorbable),
+            "hitUnder" => Field::Bool(&mut self.hit_under),
+            "sticky" => Field::Bool(&mut self.sticky),
+            "stickyExtraLifetime" => Field::F32(&mut self.sticky_extra_lifetime),
+            "underwater" => Field::Bool(&mut self.underwater),
+            "buildingDamageMultiplier" => Field::F32(&mut self.building_damage_multiplier),
+            "shieldDamageMultiplier" => Field::F32(&mut self.shield_damage_multiplier),
+            "maxRange" => Field::F32(&mut self.max_range),
+            "rangeOverride" => Field::F32(&mut self.range_override),
+            "range" => Field::F32(&mut self.range),
+            "healPercent" => Field::F32(&mut self.heal_percent),
+            "healAmount" => Field::F32(&mut self.heal_amount),
+            "fragBullet" => Field::OptionalContent(&mut self.frag_bullet, ContentType::Bullet),
+            "fragOnAbsorb" => Field::Bool(&mut self.frag_on_absorb),
+            "fragOnHit" => Field::Bool(&mut self.frag_on_hit),
+            "fragOnDespawn" => Field::Bool(&mut self.frag_on_despawn),
+            "fragBullets" => Field::I32(&mut self.frag_bullets),
+            "fragRandomSpread" => Field::F32(&mut self.frag_random_spread),
+            "fragSpread" => Field::F32(&mut self.frag_spread),
+            "fragAngle" => Field::F32(&mut self.frag_angle),
+            "fragVelocityMin" => Field::F32(&mut self.frag_velocity_min),
+            "fragVelocityMax" => Field::F32(&mut self.frag_velocity_max),
+            "fragLifeMin" => Field::F32(&mut self.frag_life_min),
+            "fragLifeMax" => Field::F32(&mut self.frag_life_max),
+            "fragOffsetMin" => Field::F32(&mut self.frag_offset_min),
+            "fragOffsetMax" => Field::F32(&mut self.frag_offset_max),
+            "pierceFragCap" => Field::I32(&mut self.pierce_frag_cap),
+            "weaveMag" => Field::F32(&mut self.weave_mag),
+            "weaveScale" => Field::F32(&mut self.weave_scale),
+            "weaveRandom" => Field::Bool(&mut self.weave_random),
+            "rotateSpeed" => Field::F32(&mut self.rotate_speed),
+            "angleOffset" => Field::F32(&mut self.angle_offset),
+            "randomAngleOffset" => Field::F32(&mut self.random_angle_offset),
+            "createChance" => Field::F32(&mut self.create_chance),
+            "ignoreSpawnAngle" => Field::Bool(&mut self.ignore_spawn_angle),
+            "lifeScaleRandMin" => Field::F32(&mut self.life_scale_rand_min),
+            "lifeScaleRandMax" => Field::F32(&mut self.life_scale_rand_max),
+            "velocityScaleRandMin" => Field::F32(&mut self.velocity_scale_rand_min),
+            "velocityScaleRandMax" => Field::F32(&mut self.velocity_scale_rand_max),
+            "keepVelocity" => Field::Bool(&mut self.keep_velocity),
+            "scaleKeepVelocity" => Field::Bool(&mut self.scale_keep_velocity),
+            "killShooter" => Field::Bool(&mut self.kill_shooter),
+            "instantDisappear" => Field::Bool(&mut self.instant_disappear),
+            "pierceArmor" => Field::Bool(&mut self.pierce_armor),
+            "armorMultiplier" => Field::F32(&mut self.armor_multiplier),
+            "blockArmorMultiplier" => Field::F32(&mut self.block_armor_multiplier),
+            "despawnHit" => Field::Bool(&mut self.despawn_hit),
+            "hitEffect" => Field::Text(&mut self.hit_effect),
+            "despawnEffect" => Field::Text(&mut self.despawn_effect),
+            "intervalBullet" => {
+                Field::OptionalContent(&mut self.interval_bullet, ContentType::Bullet)
+            }
+            "bulletInterval" => Field::F32(&mut self.bullet_interval),
+            "intervalBullets" => Field::I32(&mut self.interval_bullets),
+            "intervalDelay" => Field::F32(&mut self.interval_delay),
+            "intervalRandomSpread" => Field::F32(&mut self.interval_random_spread),
+            "intervalSpread" => Field::F32(&mut self.interval_spread),
+            "intervalAngle" => Field::F32(&mut self.interval_angle),
+            "homingPower" => Field::F32(&mut self.homing_power),
+            "homingRange" => Field::F32(&mut self.homing_range),
+            "homingDelay" => Field::F32(&mut self.homing_delay),
+            "splashDamage" => Field::F32(&mut self.splash_damage),
+            "splashDamageRadius" => Field::F32(&mut self.splash_damage_radius),
+            "splashDamagePierce" => Field::Bool(&mut self.splash_damage_pierce),
+            "spawnBullets" => Field::ContentVec(&mut self.spawn_bullets, ContentType::Bullet),
+            "spawnBulletRandomSpread" => Field::F32(&mut self.spawn_bullet_random_spread),
+            "layer" => Field::F32(&mut self.layer),
+            "trailLength" => Field::I32(&mut self.trail_length),
+            "trailWidth" => Field::F32(&mut self.trail_width),
+            "trailColor" => Field::Color(&mut self.trail_color),
+            "trailSinMag" => Field::F32(&mut self.trail_sin_mag),
+            "trailSinScl" => Field::F32(&mut self.trail_sin_scl),
+            "setDefaults" => Field::Bool(&mut self.set_defaults),
+            "scaleLife" => Field::Bool(&mut self.scale_life),
+            "inaccuracy" => Field::F32(&mut self.inaccuracy),
+            "recoil" => Field::F32(&mut self.recoil),
+            "optimalLifeFract" => Field::F32(&mut self.optimal_life_fract),
+            "chargeEffect" => Field::Text(&mut self.charge_effect),
+            "shootEffect" => Field::Text(&mut self.shoot_effect),
+            "smokeEffect" => Field::Text(&mut self.smoke_effect),
+            "hitColor" => Field::Color(&mut self.hit_color),
+            "maxDamageFraction" => Field::F32(&mut self.max_damage_fraction),
+            "lifesteal" => Field::F32(&mut self.lifesteal),
+            "knockback" => Field::F32(&mut self.knockback),
+            "impact" => Field::Bool(&mut self.impact),
+            "status" => Field::Content(&mut self.status, ContentType::Status),
+            "statusDuration" => Field::F32(&mut self.status_duration),
+            "statusChance" => Field::F32(&mut self.status_chance),
+            "ammoMultiplier" => Field::F32(&mut self.ammo_multiplier),
+            "hitSound" => Field::Text(&mut self.hit_sound),
+            "hitSoundVolume" => Field::F32(&mut self.hit_sound_volume),
+            "hitSoundPitch" => Field::F32(&mut self.hit_sound_pitch),
+            "hitSoundPitchRange" => Field::F32(&mut self.hit_sound_pitch_range),
+            "despawnSound" => Field::Text(&mut self.despawn_sound),
+            "lightColor" => Field::Color(&mut self.light_color),
+            "lightOpacity" => Field::F32(&mut self.light_opacity),
+            "lightRadius" => Field::F32(&mut self.light_radius),
+            "trailChance" => Field::F32(&mut self.trail_chance),
+            "trailInterval" => Field::F32(&mut self.trail_interval),
+            "trailMinVelocity" => Field::F32(&mut self.trail_min_velocity),
+            "trailEffect" => Field::Text(&mut self.trail_effect),
+            "trailSpread" => Field::F32(&mut self.trail_spread),
+            "trailParam" => Field::F32(&mut self.trail_param),
+            "trailRotation" => Field::Bool(&mut self.trail_rotation),
+            "rangeChange" => Field::F32(&mut self.range_change),
+            "minRangeChange" => Field::F32(&mut self.min_range_change),
+            "extraRangeMargin" => Field::F32(&mut self.extra_range_margin),
+            "reloadMultiplier" => Field::F32(&mut self.reload_multiplier),
+            "targetBlocks" => Field::Bool(&mut self.target_blocks),
+            "targetMissiles" => Field::Bool(&mut self.target_missiles),
+            "shootSound" => Field::Text(&mut self.shoot_sound),
+            "scaledSplashDamage" => Field::Bool(&mut self.scaled_splash_damage),
+            "hitShake" => Field::F32(&mut self.hit_shake),
+            "despawnShake" => Field::F32(&mut self.despawn_shake),
+            "lightningType" => {
+                Field::OptionalContent(&mut self.lightning_type, ContentType::Bullet)
+            }
+            "lightning" => Field::I32(&mut self.lightning),
+            "lightningLength" => Field::I32(&mut self.lightning_length),
+            "lightningLengthRand" => Field::I32(&mut self.lightning_length_rand),
+            "lightningDamage" => Field::F32(&mut self.lightning_damage),
+            "lightningCone" => Field::F32(&mut self.lightning_cone),
+            "lightningAngle" => Field::F32(&mut self.lightning_angle),
+            "lightningColor" => Field::Color(&mut self.lightning_color),
+            "makeFire" => Field::Bool(&mut self.make_fire),
+            "delayFrags" => Field::Bool(&mut self.delay_frags),
+            "incendAmount" => Field::I32(&mut self.incend_amount),
+            "incendSpread" => Field::F32(&mut self.incend_spread),
+            "incendChance" => Field::F32(&mut self.incend_chance),
+            "id" | "minfo" | "removed" => {
+                return Err(format!("Field '{name}' cannot be edited (@NoPatch)"));
+            }
+            _ => {
+                return Err(format!(
+                    "Unknown or not-yet-mapped BulletType field '{name}'"
+                ));
+            }
+        })
+    }
+}
+impl PatchObject for BasicBulletType {
+    fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
+        Ok(match name {
+            "backColor" => Field::Color(&mut self.back_color),
+            "frontColor" => Field::Color(&mut self.front_color),
+            "mixColorFrom" => Field::Color(&mut self.mix_color_from),
+            "mixColorTo" => Field::Color(&mut self.mix_color_to),
+            "width" => Field::F32(&mut self.width),
+            "height" => Field::F32(&mut self.height),
+            "shrinkX" => Field::F32(&mut self.shrink_x),
+            "shrinkY" => Field::F32(&mut self.shrink_y),
+            "spin" => Field::F32(&mut self.spin),
+            "rotationOffset" => Field::F32(&mut self.rotation_offset),
+            "sprite" => Field::Text(&mut self.sprite),
+            "backRegion" => Field::Text(&mut self.back_region),
+            "frontRegion" => Field::Text(&mut self.front_region),
+            _ => return self.base.field(name),
+        })
+    }
+}
+impl PatchObject for BombBulletType {
+    fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
+        self.basic.field(name)
+    }
+}
+impl PatchObject for MissileBulletType {
+    fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
+        self.basic.field(name)
+    }
+}
+impl PatchObject for LaserBoltBulletType {
+    fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
+        Ok(match name {
+            "width" => Field::F32(&mut self.width),
+            "height" => Field::F32(&mut self.height),
+            _ => return self.basic.field(name),
+        })
+    }
+}
+impl PatchObject for ArtilleryBulletType {
+    fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
+        Ok(match name {
+            "trailMult" => Field::F32(&mut self.trail_mult),
+            "trailSize" => Field::F32(&mut self.trail_size),
+            _ => return self.basic.field(name),
+        })
+    }
+}
+impl PatchObject for FireBulletType {
+    fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
+        Ok(match name {
+            "colorFrom" => Field::Color(&mut self.color_from),
+            "colorMid" => Field::Color(&mut self.color_mid),
+            "colorTo" => Field::Color(&mut self.color_to),
+            "radius" => Field::F32(&mut self.radius),
+            "velMin" => Field::F32(&mut self.vel_min),
+            "velMax" => Field::F32(&mut self.vel_max),
+            "fireTrailChance" => Field::F32(&mut self.fire_trail_chance),
+            "trailEffect2" => Field::Text(&mut self.trail_effect2),
+            "fireEffectChance" => Field::F32(&mut self.fire_effect_chance),
+            "fireEffectChance2" => Field::F32(&mut self.fire_effect_chance2),
+            _ => return self.base.field(name),
+        })
+    }
+}
+impl PatchObject for SpaceLiquidBulletType {
+    fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
+        Ok(match name {
+            "orbSize" => Field::F32(&mut self.orb_size),
+            _ => return self.base.field(name),
+        })
+    }
+}
+impl PatchObject for LightningBulletType {
+    fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
+        self.base.field(name)
+    }
+}
+impl PatchObject for LaserBulletType {
+    fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
+        Ok(match name {
+            "laserEffect" => Field::Text(&mut self.laser_effect),
+            "length" => Field::F32(&mut self.length),
+            "width" => Field::F32(&mut self.width),
+            "lengthFalloff" => Field::F32(&mut self.length_falloff),
+            "sideLength" => Field::F32(&mut self.side_length),
+            "sideWidth" => Field::F32(&mut self.side_width),
+            "sideAngle" => Field::F32(&mut self.side_angle),
+            "lightningSpacing" => Field::F32(&mut self.lightning_spacing),
+            "lightningDelay" => Field::F32(&mut self.lightning_delay),
+            "lightningAngleRand" => Field::F32(&mut self.lightning_angle_rand),
+            "largeHit" => Field::Bool(&mut self.large_hit),
+            _ => return self.base.field(name),
+        })
+    }
+}
+impl PatchObject for BulletDefinition {
+    fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
+        match self {
+            Self::Base(value) => value.field(name),
+            Self::Basic(value) => value.field(name),
+            Self::Bomb(value) => value.field(name),
+            Self::Missile(value) => value.field(name),
+            Self::LaserBolt(value) => value.field(name),
+            Self::Artillery(value) => value.field(name),
+            Self::Fire(value) => value.field(name),
+            Self::SpaceLiquid(value) => value.field(name),
+            Self::Lightning(value) => value.field(name),
+            Self::Laser(value) => value.field(name),
+            Self::Liquid(value) => value.field(name),
+            Self::Flak(value) => value.field(name),
+        }
+    }
+}
+
+impl PatchObject for LiquidBulletType {
+    fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
+        Ok(match name {
+            "liquid" => Field::OptionalContent(&mut self.liquid, ContentType::Liquid),
+            "puddleSize" => Field::F32(&mut self.puddle_size),
+            "orbSize" => Field::F32(&mut self.orb_size),
+            "boilTime" => Field::F32(&mut self.boil_time),
+            _ => return self.base.field(name),
+        })
+    }
+}
+
+impl PatchObject for FlakBulletType {
+    fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
+        Ok(match name {
+            "explodeRange" => Field::F32(&mut self.explode_range),
+            "explodeDelay" => Field::F32(&mut self.explode_delay),
+            "flakDelay" => Field::F32(&mut self.flak_delay),
+            "flakInterval" => Field::F32(&mut self.flak_interval),
+            _ => return self.basic.field(name),
+        })
+    }
+}

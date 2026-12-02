@@ -81,7 +81,8 @@ impl Camera {
                         *v *= self.scale;
                     }
                 }
-                Primitive::SpriteSlice { center, size, .. } => {
+                Primitive::SpriteSlice { center, size, .. }
+                | Primitive::BlockBuild { center, size, .. } => {
                     point(center);
                     for v in size {
                         *v *= self.scale;

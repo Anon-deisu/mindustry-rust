@@ -1,50 +1,167 @@
 // Source: core/src/mindustry/world/blocks/distribution/DuctJunction.java
-use std::io::{self,Read,Write};
-use crate::{ContentId,TilePosition,arc::graphics::Color,world::{Block,meta::BlockGroup}};
 use super::ItemWorld;
-#[derive(Clone,Debug)]
-pub struct DuctJunction{pub speed:f32,pub transparent_color:Color}
-impl Default for DuctJunction{fn default()->Self{Self{speed:5.0,transparent_color:Color::new(0.4,0.4,0.4,0.1)}}}
-impl DuctJunction{
-    pub fn apply(&self,block:&mut Block){block.update=true;block.solid=false;block.under_bullets=true;block.group=BlockGroup::Transportation;
-        block.unloadable=false;block.floating=true;block.no_update_disabled=true;block.has_items=true;block.priority=-1.0;block.env_enabled=7;}
-    pub fn init(&self,block:&mut Block){block.item_capacity=4;}
+use crate::{
+    ContentId, TilePosition,
+    arc::graphics::Color,
+    world::{Block, meta::BlockGroup},
+};
+use std::io::{self, Read, Write};
+#[derive(Clone, Debug)]
+pub struct DuctJunction {
+    pub speed: f32,
+    pub transparent_color: Color,
 }
-#[derive(Clone,Debug,Default)]
-pub struct DuctJunctionBuild{pub item_data:[Option<ContentId>;4],pub times:[f32;4]}
-impl DuctJunctionBuild{
-    pub fn update(&mut self,config:&DuctJunction,world:&mut impl ItemWorld,position:TilePosition,delta:f32){
-        let increment=world.building(position).edelta(delta)/config.speed*2.0;
-        for direction in 0..4{
-            if let Some(item)=self.item_data[direction]{
-                self.times[direction]+=increment;
-                if self.times[direction]>=1.0-1.0/config.speed{
-                    if let Some(next)=world.nearby(position,direction as i32){
-                        if world.building(next).team==world.building(position).team&&world.accept_item(next,position,item){
-                            world.handle_item(next,position,item);self.item_data[direction]=None;world.building_mut(position).items.as_mut().unwrap().remove(item,1);self.times[direction]%=1.0-1.0/config.speed;
+impl Default for DuctJunction {
+    fn default() -> Self {
+        Self {
+            speed: 5.0,
+            transparent_color: Color::new(0.4, 0.4, 0.4, 0.1),
+        }
+    }
+}
+impl DuctJunction {
+    pub fn apply(&self, block: &mut Block) {
+        block.update = true;
+        block.solid = false;
+        block.under_bullets = true;
+        block.group = BlockGroup::Transportation;
+        block.unloadable = false;
+        block.floating = true;
+        block.no_update_disabled = true;
+        block.has_items = true;
+        block.priority = -1.0;
+        block.env_enabled = 7;
+    }
+    pub fn init(&self, block: &mut Block) {
+        block.item_capacity = 4;
+    }
+}
+#[derive(Clone, Debug, Default)]
+pub struct DuctJunctionBuild {
+    pub item_data: [Option<ContentId>; 4],
+    pub times: [f32; 4],
+}
+impl DuctJunctionBuild {
+    pub fn update(
+        &mut self,
+        config: &DuctJunction,
+        world: &mut impl ItemWorld,
+        position: TilePosition,
+        delta: f32,
+    ) {
+        let increment = world.building(position).edelta(delta) / config.speed * 2.0;
+        for direction in 0..4 {
+            if let Some(item) = self.item_data[direction] {
+                self.times[direction] += increment;
+                if self.times[direction] >= 1.0 - 1.0 / config.speed {
+                    if let Some(next) = world.nearby(position, direction as i32) {
+                        if world.building(next).team == world.building(position).team
+                            && world.accept_item(next, position, item)
+                        {
+                            world.handle_item(next, position, item);
+                            self.item_data[direction] = None;
+                            world
+                                .building_mut(position)
+                                .items
+                                .as_mut()
+                                .unwrap()
+                                .remove(item, 1);
+                            self.times[direction] %= 1.0 - 1.0 / config.speed;
                         }
                     }
                 }
-            }else{self.times[direction]=0.0;}
+            } else {
+                self.times[direction] = 0.0;
+            }
         }
     }
-    pub fn handle_item(&mut self,world:&mut impl ItemWorld,position:TilePosition,source:TilePosition,item:ContentId){
-        let relative=world.facing_direction(source,position);if relative==-1{return;}
-        self.item_data[relative as usize]=Some(item);self.times[relative as usize]=-1.0;world.building_mut(position).items.as_mut().unwrap().add(item,1);
+    pub fn handle_item(
+        &mut self,
+        world: &mut impl ItemWorld,
+        position: TilePosition,
+        source: TilePosition,
+        item: ContentId,
+    ) {
+        let relative = world.facing_direction(source, position);
+        if relative == -1 {
+            return;
+        }
+        self.item_data[relative as usize] = Some(item);
+        self.times[relative as usize] = -1.0;
+        world
+            .building_mut(position)
+            .items
+            .as_mut()
+            .unwrap()
+            .add(item, 1);
     }
-    pub fn accept_item(&self,world:&impl ItemWorld,position:TilePosition,source:TilePosition)->bool{
-        let relative=world.facing_direction(source,position);if relative==-1||self.item_data[relative as usize].is_some(){return false;}
-        world.nearby(position,relative).is_some_and(|next|world.building(next).team==world.building(position).team)
+    pub fn accept_item(
+        &self,
+        world: &impl ItemWorld,
+        position: TilePosition,
+        source: TilePosition,
+    ) -> bool {
+        let relative = world.facing_direction(source, position);
+        if relative == -1 || self.item_data[relative as usize].is_some() {
+            return false;
+        }
+        world
+            .nearby(position, relative)
+            .is_some_and(|next| world.building(next).team == world.building(position).team)
     }
-    pub fn remove_stack(&mut self,world:&mut impl ItemWorld,position:TilePosition,item:ContentId,mut amount:i32)->i32{
-        let mut removed=0;
-        for slot in &mut self.item_data{if amount<=0{break;}if *slot==Some(item){amount-=1;removed+=1;*slot=None;world.building_mut(position).items.as_mut().unwrap().remove(item,1);}}
+    pub fn remove_stack(
+        &mut self,
+        world: &mut impl ItemWorld,
+        position: TilePosition,
+        item: ContentId,
+        mut amount: i32,
+    ) -> i32 {
+        let mut removed = 0;
+        for slot in &mut self.item_data {
+            if amount <= 0 {
+                break;
+            }
+            if *slot == Some(item) {
+                amount -= 1;
+                removed += 1;
+                *slot = None;
+                world
+                    .building_mut(position)
+                    .items
+                    .as_mut()
+                    .unwrap()
+                    .remove(item, 1);
+            }
+        }
         removed
     }
-    pub fn item_offset(&self,config:&DuctJunction,direction:usize,tile_size:f32)->[f32;2]{
-        let progress=(((self.times[direction]+1.0)/(2.0-1.0/config.speed)).clamp(0.0,1.0)-0.5)*2.0;
-        let [x,y]=[[1.0,0.0],[0.0,1.0],[-1.0,0.0],[0.0,-1.0]][direction];[x*tile_size/2.0*progress,y*tile_size/2.0*progress]
+    pub fn item_offset(&self, config: &DuctJunction, direction: usize, tile_size: f32) -> [f32; 2] {
+        let progress =
+            (((self.times[direction] + 1.0) / (2.0 - 1.0 / config.speed)).clamp(0.0, 1.0) - 0.5)
+                * 2.0;
+        let [x, y] = [[1.0, 0.0], [0.0, 1.0], [-1.0, 0.0], [0.0, -1.0]][direction];
+        [
+            x * tile_size / 2.0 * progress,
+            y * tile_size / 2.0 * progress,
+        ]
     }
-    pub fn write(&self,output:&mut impl Write)->io::Result<()>{for i in 0..4{output.write_all(&self.times[i].to_be_bytes())?;output.write_all(&self.item_data[i].unwrap_or(-1).to_be_bytes())?;}Ok(())}
-    pub fn read(&mut self,input:&mut impl Read)->io::Result<()>{for i in 0..4{let mut time=[0;4];input.read_exact(&mut time)?;self.times[i]=f32::from_be_bytes(time);let mut item=[0;2];input.read_exact(&mut item)?;let item=i16::from_be_bytes(item);self.item_data[i]=if item==-1{None}else{Some(item)};}Ok(())}
+    pub fn write(&self, output: &mut impl Write) -> io::Result<()> {
+        for i in 0..4 {
+            output.write_all(&self.times[i].to_be_bytes())?;
+            output.write_all(&self.item_data[i].unwrap_or(-1).to_be_bytes())?;
+        }
+        Ok(())
+    }
+    pub fn read(&mut self, input: &mut impl Read) -> io::Result<()> {
+        for i in 0..4 {
+            let mut time = [0; 4];
+            input.read_exact(&mut time)?;
+            self.times[i] = f32::from_be_bytes(time);
+            let mut item = [0; 2];
+            input.read_exact(&mut item)?;
+            let item = i16::from_be_bytes(item);
+            self.item_data[i] = if item == -1 { None } else { Some(item) };
+        }
+        Ok(())
+    }
 }

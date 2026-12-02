@@ -1,0 +1,580 @@
+// Source: core/src/mindustry/game/SectorInfo.java
+use crate::{
+    ContentId, TilePosition,
+    arc::{math::windowed_mean::WindowedMean, util::interval::Interval},
+    content::{Blocks, ContentRegistry},
+    ctype::{ContentKey, ContentType},
+    type_::{ItemSeq, ItemStack, SectorId},
+};
+use std::collections::HashMap;
+
+#[derive(Clone, Debug)]
+pub struct ExportStat {
+    pub counter: f32,
+    pub means: WindowedMean,
+    pub loaded: bool,
+    pub mean: f32,
+}
+impl Default for ExportStat {
+    fn default() -> Self {
+        Self {
+            counter: 0.0,
+            means: WindowedMean::new(SectorInfo::VALUE_WINDOW),
+            loaded: false,
+            mean: 0.0,
+        }
+    }
+}
+impl std::fmt::Display for ExportStat {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.mean.fmt(formatter)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct SectorInfo {
+    pub production: HashMap<ContentId, ExportStat>,
+    pub raw_production: HashMap<ContentId, ExportStat>,
+    pub export: HashMap<ContentId, ExportStat>,
+    pub imports: HashMap<ContentId, ExportStat>,
+    pub items: ItemSeq,
+    pub best_core_type: ContentId,
+    pub storage_capacity: i32,
+    pub has_core: bool,
+    pub last_preset_name: Option<String>,
+    pub last_width: i32,
+    pub last_height: i32,
+    pub was_captured: bool,
+    pub origin: Option<SectorId>,
+    pub destination: Option<SectorId>,
+    pub resources: Vec<ContentKey>,
+    pub waves: bool,
+    pub attack: bool,
+    pub has_spawns: bool,
+    pub attempts: i32,
+    pub wave: i32,
+    pub win_wave: i32,
+    pub wave_spacing: f32,
+    pub spawn_position: TilePosition,
+    pub minutes_captured: f32,
+    pub light_coverage: f32,
+    pub name: Option<String>,
+    pub icon: Option<String>,
+    pub content_icon: Option<ContentKey>,
+    pub wave_version: i32,
+    pub shown: bool,
+    pub import_cooldown_timers: HashMap<ContentId, f32>,
+    pub import_rate_cache: Option<Vec<f32>>,
+    pub last_imported: ItemSeq,
+    time: Interval,
+    core_deltas: Option<Vec<i32>>,
+    production_deltas: Option<Vec<i32>>,
+}
+impl SectorInfo {
+    pub const VALUE_WINDOW: usize = 60;
+    pub const REFRESH_PERIOD: f32 = 60.0;
+    pub fn new(item_count: usize, best_core_type: ContentId) -> Self {
+        Self {
+            production: HashMap::new(),
+            raw_production: HashMap::new(),
+            export: HashMap::new(),
+            imports: HashMap::new(),
+            items: ItemSeq::new(item_count),
+            best_core_type,
+            storage_capacity: 0,
+            has_core: true,
+            last_preset_name: None,
+            last_width: 0,
+            last_height: 0,
+            was_captured: false,
+            origin: None,
+            destination: None,
+            resources: Vec::new(),
+            waves: true,
+            attack: false,
+            has_spawns: true,
+            attempts: 0,
+            wave: 1,
+            win_wave: -1,
+            wave_spacing: 2.0 * 60.0 * 60.0,
+            spawn_position: 0,
+            minutes_captured: 0.0,
+            light_coverage: 0.0,
+            name: None,
+            icon: None,
+            content_icon: None,
+            wave_version: -1,
+            shown: false,
+            import_cooldown_timers: HashMap::new(),
+            import_rate_cache: None,
+            last_imported: ItemSeq::new(item_count),
+            time: Interval::new(1),
+            core_deltas: None,
+            production_deltas: None,
+        }
+    }
+    pub fn sector_data_matches(&self, preset: Option<(&str, i32, i32)>) -> bool {
+        match preset {
+            Some((name, width, height)) => {
+                width == self.last_width
+                    && height == self.last_height
+                    && self.last_preset_name.as_deref() == Some(name)
+            }
+            None => self.last_preset_name.is_none(),
+        }
+    }
+    pub fn handle_core_item(&mut self, item: ContentId, amount: i32, item_count: usize) {
+        let values = self.core_deltas.get_or_insert_with(|| vec![0; item_count]);
+        values[item as usize] = values[item as usize].wrapping_add(amount);
+    }
+    pub fn handle_production(&mut self, item: ContentId, amount: i32, item_count: usize) {
+        let values = self
+            .production_deltas
+            .get_or_insert_with(|| vec![0; item_count]);
+        values[item as usize] = values[item as usize].wrapping_add(amount);
+    }
+    pub fn handle_item_export(&mut self, item: ContentId, amount: i32) {
+        self.export.entry(item).or_default().counter += amount as f32;
+    }
+    pub fn handle_stack_export(&mut self, stack: ItemStack) {
+        self.handle_item_export(stack.item, stack.amount);
+    }
+    pub fn handle_item_import(&mut self, item: ContentId, amount: i32) {
+        self.imports.entry(item).or_default().counter += amount as f32;
+    }
+    pub fn get_export(&mut self, item: ContentId) -> f32 {
+        self.export.entry(item).or_default().mean
+    }
+    pub fn has_export(&self, item: ContentId) -> bool {
+        self.export.get(&item).is_some_and(|stat| stat.mean > 0.0)
+    }
+    pub fn export_rates(&self) -> HashMap<ContentId, f32> {
+        self.export
+            .iter()
+            .map(|(&item, stat)| (item, stat.mean))
+            .collect()
+    }
+    pub fn any_exports(&self) -> bool {
+        if self.export.is_empty() {
+            return false;
+        }
+        self.export
+            .values()
+            .fold(0.0, |total, stat| total + stat.mean)
+            >= 0.01
+    }
+    /// Import sources have already passed the source's base/destination/identity checks.
+    pub fn refresh_import_rates<'a>(
+        &mut self,
+        item_count: usize,
+        sources: impl IntoIterator<Item = &'a SectorInfo>,
+    ) {
+        let rates = self
+            .import_rate_cache
+            .get_or_insert_with(|| vec![0.0; item_count]);
+        if rates.len() != item_count {
+            *rates = vec![0.0; item_count];
+        } else {
+            rates.fill(0.0);
+        }
+        for source in sources {
+            for (&item, stat) in &source.export {
+                rates[item as usize] += stat.mean;
+            }
+        }
+    }
+    pub fn import_stats<'a>(
+        sources: impl IntoIterator<Item = &'a SectorInfo>,
+    ) -> HashMap<ContentId, ExportStat> {
+        let mut imports: HashMap<ContentId, ExportStat> = HashMap::new();
+        for source in sources {
+            for (&item, stat) in &source.export {
+                imports.entry(item).or_default().mean += stat.mean;
+            }
+        }
+        imports
+    }
+    pub fn get_import_rate(&self, item: ContentId) -> f32 {
+        self.import_rate_cache.as_ref().unwrap()[item as usize]
+    }
+    /// `time` is Arc Time.time, not a delta; network clients do not update statistics.
+    pub fn update(
+        &mut self,
+        time: f32,
+        network_client: bool,
+        item_count: usize,
+        mut import_rate: impl FnMut(ContentId) -> f32,
+    ) {
+        if network_client || !self.time.get(0, Self::REFRESH_PERIOD, time) {
+            return;
+        }
+        Self::update_stats(&mut self.export);
+        Self::update_stats(&mut self.imports);
+        let core_deltas = self.core_deltas.get_or_insert_with(|| vec![0; item_count]);
+        let production_deltas = self
+            .production_deltas
+            .get_or_insert_with(|| vec![0; item_count]);
+        for index in 0..item_count {
+            let item = index as ContentId;
+            Self::update_delta(item, &mut self.production, core_deltas);
+            Self::update_delta(item, &mut self.raw_production, production_deltas);
+            let raw = self.raw_production[&item].mean;
+            let production = self.production.get_mut(&item).unwrap();
+            production.mean = java_min(production.mean, raw);
+            if let Some(export) = self.export.get_mut(&item) {
+                export.mean = java_min(export.mean, raw + java_max(-production.mean, 0.0));
+            }
+            if let Some(import) = self.imports.get_mut(&item) {
+                import.mean = java_min(import.mean, import_rate(item));
+            }
+        }
+        core_deltas.fill(0);
+        production_deltas.fill(0);
+    }
+    fn update_stats(map: &mut HashMap<ContentId, ExportStat>) {
+        for stat in map.values_mut() {
+            if !stat.loaded {
+                stat.means.fill(stat.mean);
+                stat.loaded = true;
+            }
+            stat.means.add(java_max(stat.counter, 0.0));
+            stat.counter = 0.0;
+            stat.mean = stat.means.raw_mean();
+        }
+    }
+    fn update_delta(item: ContentId, map: &mut HashMap<ContentId, ExportStat>, deltas: &[i32]) {
+        let stat = map.entry(item).or_default();
+        if !stat.loaded {
+            stat.means.fill(stat.mean);
+            stat.loaded = true;
+        }
+        stat.means.add(deltas[item as usize] as f32);
+        stat.mean = stat.means.raw_mean();
+    }
+    pub fn write_to_state(
+        &mut self,
+        state: &mut super::GameState,
+        world: &mut crate::core::World,
+        allow_waves: bool,
+        capture_wave: Option<i32>,
+    ) {
+        if !state.teams.cores(state.rules.wave_team).is_empty() {
+            self.attack = true;
+            if !allow_waves {
+                self.win_wave = 0;
+            }
+        }
+        if self.win_wave <= 0 && !self.attack && allow_waves {
+            self.win_wave = 30;
+        }
+        if let Some(capture_wave) = capture_wave {
+            if capture_wave > 0 && !allow_waves {
+                self.win_wave = capture_wave;
+            }
+        }
+        state.wave = self.wave;
+        state.rules.waves = self.waves;
+        state.rules.wave_spacing = self.wave_spacing;
+        state.rules.win_wave = self.win_wave;
+        state.rules.attack_mode = self.attack;
+        if let Some(&position) = state.teams.cores(state.rules.default_team).first() {
+            let capacity = core_storage_capacity(world, position);
+            let storage = world
+                .build_at_mut(position)
+                .unwrap()
+                .items
+                .as_mut()
+                .unwrap();
+            storage.clear();
+            self.items.each(|item, amount| storage.add(item, amount));
+            let mut stored = Vec::new();
+            storage.each(|item, amount| stored.push((item, amount)));
+            for (item, amount) in stored {
+                storage.set(item, amount.clamp(0, capacity));
+            }
+        }
+    }
+    /// Caller saves the returned state and invokes the planet generator's beforeSaveWrite.
+    pub fn prepare(
+        &mut self,
+        state: &super::GameState,
+        world: &crate::core::World,
+        units: &crate::entities::UnitWorld,
+        preset_name: Option<&str>,
+        spawn_count: usize,
+        launch_pad_efficiencies: impl IntoIterator<Item = f32>,
+    ) {
+        self.items.clear();
+        let cores = state.teams.cores(state.rules.default_team);
+        let core = cores
+            .first()
+            .map(|&position| world.build_at(position).unwrap());
+        if let Some(core) = core {
+            let storage = core.items.as_ref().unwrap();
+            for index in 0..storage.length() {
+                self.items
+                    .set(index as ContentId, storage.get(index as ContentId));
+            }
+            if self.spawn_position == 0 {
+                self.spawn_position = core.pos();
+            }
+        }
+        self.wave_spacing = state.rules.wave_spacing;
+        self.wave = state.wave;
+        self.win_wave = state.rules.win_wave;
+        self.waves = state.rules.waves;
+        self.attack = state.rules.attack_mode;
+        self.has_core = core.is_some();
+        self.best_core_type = if core.is_none() {
+            Blocks::AIR
+        } else {
+            // Seq.max preserves the first entry when two values compare equal.
+            let mut best = world.build_at(cores[0]).unwrap().block;
+            for &position in &cores[1..] {
+                let candidate = world.build_at(position).unwrap().block;
+                if world.block(candidate).size > world.block(best).size {
+                    best = candidate;
+                }
+            }
+            best
+        };
+        self.storage_capacity = core.map_or(0, |core| core_storage_capacity(world, core.pos()));
+        self.has_spawns = spawn_count > 0;
+        self.last_preset_name = preset_name.map(str::to_owned);
+        self.last_width = world.width();
+        self.last_height = world.height();
+        self.light_coverage = 0.0;
+        if let Some(team) = state.teams.get(state.rules.default_team) {
+            for &position in &team.buildings {
+                let building = world.build_at(position).unwrap();
+                let block = world.block(building.block);
+                if block.emit_light {
+                    self.light_coverage += block.light_radius * building.efficiency;
+                }
+            }
+            for &id in &team.units {
+                let unit = &units.units[&id];
+                self.light_coverage += units.unit_type(unit.type_id).light_radius / 2.0;
+            }
+        }
+        for (&item, stat) in &mut self.production {
+            stat.mean = java_min(stat.mean, self.raw_production.entry(item).or_default().mean);
+        }
+        if !launch_pad_efficiencies
+            .into_iter()
+            .any(|efficiency| efficiency > 0.0)
+        {
+            self.export.clear();
+        }
+    }
+    pub fn to_json(&self, registry: &ContentRegistry) -> Result<serde_json::Value, String> {
+        use serde_json::{Map, Value};
+        let mut object = Map::new();
+        macro_rules! fields { ($($field:ident => $name:literal),* $(,)?) => { $(object.insert($name.into(), serde_json::to_value(&self.$field).map_err(|e| e.to_string())?);)* }; }
+        fields!(storage_capacity => "storageCapacity", has_core => "hasCore", last_preset_name => "lastPresetName",
+            last_width => "lastWidth", last_height => "lastHeight", was_captured => "wasCaptured", waves => "waves",
+            attack => "attack", has_spawns => "hasSpawns", attempts => "attempts", wave => "wave", win_wave => "winWave",
+            wave_spacing => "waveSpacing", spawn_position => "spawnPosition", minutes_captured => "minutesCaptured",
+            light_coverage => "lightCoverage", name => "name", icon => "icon", wave_version => "waveVersion", shown => "shown");
+        for (field, stats) in [
+            ("production", &self.production),
+            ("rawProduction", &self.raw_production),
+            ("export", &self.export),
+            ("imports", &self.imports),
+        ] {
+            let mut values = Map::new();
+            for (&item, stat) in stats {
+                values.insert(
+                    content_name(registry, ContentType::Item, item)?.into(),
+                    serde_json::json!({"mean":stat.mean}),
+                );
+            }
+            object.insert(field.into(), Value::Object(values));
+        }
+        object.insert("items".into(), self.items.to_json(registry));
+        object.insert(
+            "bestCoreType".into(),
+            content_name(registry, ContentType::Block, self.best_core_type)?.into(),
+        );
+        for (field, sector) in [("origin", self.origin), ("destination", self.destination)] {
+            object.insert(
+                field.into(),
+                match sector {
+                    Some(sector) => format!(
+                        "{}-{}",
+                        content_name(registry, ContentType::Planet, sector.planet)?,
+                        sector.id
+                    )
+                    .into(),
+                    None => Value::Null,
+                },
+            );
+        }
+        object.insert(
+            "resources".into(),
+            Value::Array(
+                self.resources
+                    .iter()
+                    .map(|key| content_name(registry, key.content_type, key.id).map(Value::from))
+                    .collect::<Result<_, _>>()?,
+            ),
+        );
+        object.insert(
+            "contentIcon".into(),
+            match self.content_icon {
+                Some(key) => content_name(registry, key.content_type, key.id)?.into(),
+                None => Value::Null,
+            },
+        );
+        let mut timers = Map::new();
+        for (&item, &time) in &self.import_cooldown_timers {
+            timers.insert(
+                content_name(registry, ContentType::Item, item)?.into(),
+                time.into(),
+            );
+        }
+        object.insert("importCooldownTimers".into(), Value::Object(timers));
+        Ok(Value::Object(object))
+    }
+    pub fn from_json(
+        value: &serde_json::Value,
+        registry: &ContentRegistry,
+    ) -> Result<Self, String> {
+        let object = value.as_object().ok_or("SectorInfo must be an object")?;
+        let mut info = Self::new(registry.count(ContentType::Item), Blocks::CORE_SHARD);
+        macro_rules! fields { ($($field:ident => $name:literal),* $(,)?) => { $(if let Some(value) = object.get($name) { info.$field = serde_json::from_value(value.clone()).map_err(|e| format!("SectorInfo.{}: {e}",$name))?; })* }; }
+        fields!(storage_capacity => "storageCapacity", has_core => "hasCore", last_preset_name => "lastPresetName",
+            last_width => "lastWidth", last_height => "lastHeight", was_captured => "wasCaptured", waves => "waves",
+            attack => "attack", has_spawns => "hasSpawns", attempts => "attempts", wave => "wave", win_wave => "winWave",
+            wave_spacing => "waveSpacing", spawn_position => "spawnPosition", minutes_captured => "minutesCaptured",
+            light_coverage => "lightCoverage", name => "name", icon => "icon", wave_version => "waveVersion", shown => "shown");
+        for (field, stats) in [
+            ("production", &mut info.production),
+            ("rawProduction", &mut info.raw_production),
+            ("export", &mut info.export),
+            ("imports", &mut info.imports),
+        ] {
+            if let Some(value) = object.get(field) {
+                for (name, value) in value
+                    .as_object()
+                    .ok_or_else(|| format!("SectorInfo.{field} must be an object"))?
+                {
+                    let item = registry
+                        .id(ContentType::Item, name)
+                        .unwrap_or(crate::content::Items::COPPER);
+                    let entry = value.as_object().ok_or("ExportStat must be an object")?;
+                    let mean = match entry.get("mean") {
+                        Some(value) => {
+                            serde_json::from_value(value.clone()).map_err(|e| e.to_string())?
+                        }
+                        None => 0.0,
+                    };
+                    stats.insert(
+                        item,
+                        ExportStat {
+                            mean,
+                            ..ExportStat::default()
+                        },
+                    );
+                }
+            }
+        }
+        if let Some(value) = object.get("items") {
+            info.items.read_json(value, registry)?;
+        }
+        if let Some(value) = object.get("bestCoreType") {
+            let name = value
+                .as_str()
+                .ok_or("SectorInfo.bestCoreType must be a block name")?;
+            info.best_core_type = registry
+                .id(ContentType::Block, name)
+                .or_else(|| {
+                    registry.id(
+                        ContentType::Block,
+                        crate::io::save_file_reader::map_fallback(name),
+                    )
+                })
+                .unwrap_or(Blocks::AIR);
+        }
+        for (field, destination) in [
+            ("origin", &mut info.origin),
+            ("destination", &mut info.destination),
+        ] {
+            if let Some(value) = object.get(field) {
+                *destination = if value.is_null() {
+                    None
+                } else {
+                    let name = value.as_str().ok_or("Sector reference must be a string")?;
+                    let (planet, index) = name
+                        .rsplit_once('-')
+                        .ok_or("Sector reference has no index")?;
+                    Some(SectorId {
+                        planet: registry
+                            .id(ContentType::Planet, planet)
+                            .ok_or_else(|| format!("Unknown planet {planet}"))?,
+                        id: index.parse::<i32>().map_err(|e| e.to_string())?,
+                    })
+                };
+            }
+        }
+        if let Some(value) = object.get("resources") {
+            // Sector.loadInfo removes unresolved references after deserialization.
+            info.resources = value
+                .as_array()
+                .ok_or("SectorInfo.resources must be an array")?
+                .iter()
+                .filter_map(|value| value.as_str().and_then(|name| registry.by_name(name)))
+                .collect();
+        }
+        if let Some(value) = object.get("contentIcon") {
+            info.content_icon = value.as_str().and_then(|name| registry.by_name(name));
+        }
+        if let Some(value) = object.get("importCooldownTimers") {
+            for (name, value) in value
+                .as_object()
+                .ok_or("SectorInfo.importCooldownTimers must be an object")?
+            {
+                info.import_cooldown_timers.insert(
+                    registry
+                        .id(ContentType::Item, name)
+                        .unwrap_or(crate::content::Items::COPPER),
+                    serde_json::from_value(value.clone()).map_err(|e| e.to_string())?,
+                );
+            }
+        }
+        Ok(info)
+    }
+}
+
+fn content_name(
+    registry: &ContentRegistry,
+    kind: ContentType,
+    id: ContentId,
+) -> Result<&str, String> {
+    registry
+        .name(kind, id)
+        .ok_or_else(|| format!("Unknown {kind} content ID {id}"))
+}
+
+pub(crate) fn core_storage_capacity(world: &crate::core::World, position: TilePosition) -> i32 {
+    match &world.logistics.states[&position] {
+        crate::world::blocks::distribution::runtime::LogisticsState::Core(core) => {
+            core.storage_capacity
+        }
+        _ => panic!("Sector core position does not refer to CoreBuild"),
+    }
+}
+fn java_min(a: f32, b: f32) -> f32 {
+    if a.is_nan() || b.is_nan() {
+        f32::NAN
+    } else {
+        a.min(b)
+    }
+}
+fn java_max(a: f32, b: f32) -> f32 {
+    if a.is_nan() || b.is_nan() {
+        f32::NAN
+    } else {
+        a.max(b)
+    }
+}

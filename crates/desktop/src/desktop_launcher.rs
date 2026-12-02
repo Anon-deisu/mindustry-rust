@@ -16,6 +16,7 @@ pub struct DesktopConfig {
     pub frame_limit: Option<u64>,
     pub capture: Option<PathBuf>,
     pub map: Option<PathBuf>,
+    pub input_script: Option<PathBuf>,
 }
 impl Default for DesktopConfig {
     fn default() -> Self {
@@ -34,6 +35,7 @@ impl Default for DesktopConfig {
             frame_limit: None,
             capture: None,
             map: None,
+            input_script: None,
         }
     }
 }
@@ -62,6 +64,7 @@ impl DesktopConfig {
                 "--no-audio" => result.audio = false,
                 "--locale" => result.locale = Some(value()?),
                 "--map" => result.map = Some(value()?.into()),
+                "--input-script" => result.input_script = Some(value()?.into()),
                 "--hidden" => result.visible = false,
                 "--frames" => result.frame_limit = Some(value()?.parse()?),
                 "--capture" => result.capture = Some(value()?.into()),

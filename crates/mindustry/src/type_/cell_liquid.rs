@@ -43,6 +43,7 @@ pub trait CellLiquidWorld {
     fn damage_building(&mut self, tile: TilePosition, amount: f32);
     fn puddle(&self, tile: TilePosition) -> Option<(ContentId, f32)>;
     fn subtract_puddle(&mut self, tile: TilePosition, amount: f32);
+    fn add_puddle_liquid(&mut self, tile: TilePosition, amount: f32);
     fn remove_puddle(&mut self, tile: TilePosition);
     fn neoplasm_reacted(&mut self);
 }
@@ -59,7 +60,7 @@ impl CellLiquid {
         world: &mut impl CellLiquidWorld,
         tile: TilePosition,
         liquid: ContentId,
-        amount: &mut f32,
+        amount: f32,
         max_liquid: f32,
         delta: f32,
         fire_enabled: bool,
@@ -71,7 +72,7 @@ impl CellLiquid {
         let Some(target) = self.spread_target else {
             return;
         };
-        let scaling = (*amount / max_liquid).clamp(0.0, 1.0).powf(2.0);
+        let scaling = (amount / max_liquid).clamp(0.0, 1.0).powf(2.0);
         let mut reacted = false;
         const D4: [(i32, i32); 4] = [(1, 0), (0, 1), (-1, 0), (0, -1)];
         for (dx, dy) in D4.into_iter().chain([(0, 0)]) {
@@ -104,7 +105,7 @@ impl CellLiquid {
                             (self.max_spread * delta * scaling).max(other_amount * 0.25 * scaling),
                         );
                         world.subtract_puddle(other, converted);
-                        *amount += converted;
+                        world.add_puddle_liquid(tile, converted);
                         reacted = true;
                         if other_amount - converted <= max_liquid / 3.0 {
                             world.remove_puddle(other);

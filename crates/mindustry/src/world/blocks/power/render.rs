@@ -185,7 +185,7 @@ impl LogisticsRuntime {
                 );
                 true
             }
-            _ => false,
+            _ => LogisticsRuntime::draw_distribution(world, building, regions, draw)||LogisticsRuntime::draw_liquid(world,building,regions,draw),
         }
     }
 }

@@ -1,0 +1,665 @@
+// Source: core/src/mindustry/game/Saves.java
+use super::{GameState, Gamemode, State};
+use crate::{
+    arc::settings::{SettingValue, Settings},
+    content::{ContentRegistry, Planets},
+    ctype::ContentType,
+    io::{SaveMeta, SaveOptions, save_io},
+    maps::Map,
+    type_::{Planet, Sector, SectorId, SectorPreset},
+};
+use std::{
+    collections::HashSet,
+    fs, io,
+    path::{Path, PathBuf},
+};
+
+/// The implementation must serialize and restore the canonical runtime, including entities/assets.
+/// A retained SaveDocument is not a SaveBackend implementation.
+pub trait SaveBackend {
+    fn load(&mut self, file: &Path) -> io::Result<()>;
+    fn save(&mut self, file: &Path, options: &SaveOptions) -> io::Result<()>;
+}
+pub trait SavePreviewBackend {
+    type Texture;
+    fn loaded(&self, asset_path: &Path) -> bool;
+    fn unload(&mut self, asset_path: &Path);
+    fn save_preview(&mut self, png_path: &Path) -> io::Result<()>;
+    fn load_preview(&mut self, asset_path: &Path);
+    fn texture(&self, asset_path: &Path) -> Option<&Self::Texture>;
+}
+
+#[derive(Clone, Debug)]
+pub struct SaveSlot {
+    pub id: i32,
+    pub file: PathBuf,
+    pub requested_preview: bool,
+    pub meta: Option<SaveMeta>,
+}
+impl SaveSlot {
+    pub fn new(id: i32, file: PathBuf) -> Self {
+        Self {
+            id,
+            file,
+            requested_preview: false,
+            meta: None,
+        }
+    }
+    pub fn index(&self) -> &str {
+        self.file.file_stem().unwrap().to_str().unwrap()
+    }
+    pub fn preview_file(&self, preview_directory: &Path) -> PathBuf {
+        preview_directory.join(format!("save_slot_{}.png", self.index()))
+    }
+    pub fn load_preview_file(&self, preview_directory: &Path) -> PathBuf {
+        preview_directory.join(format!("save_slot_{}.png.spreview", self.index()))
+    }
+    pub fn is_hidden(&self) -> bool {
+        self.is_sector()
+    }
+    pub fn timestamp(&self) -> i64 {
+        self.meta.as_ref().unwrap().timestamp
+    }
+    pub fn map(&self) -> Option<&Map> {
+        self.meta.as_ref().unwrap().map.as_ref()
+    }
+    pub fn name<'a>(&self, settings: &'a Settings) -> &'a str {
+        settings.get_string_or(&format!("save-{}-name", self.index()), "untitled")
+    }
+    pub fn set_name(&self, name: String, settings: &mut Settings) {
+        settings.put(
+            format!("save-{}-name", self.index()),
+            SettingValue::String(name),
+        );
+    }
+    pub fn mods(&self) -> &[String] {
+        &self.meta.as_ref().unwrap().mods
+    }
+    pub fn sector(&self) -> Option<SectorId> {
+        self.meta.as_ref().and_then(|meta| meta.rules.sector)
+    }
+    pub fn is_sector(&self) -> bool {
+        self.sector().is_some()
+    }
+    pub fn mode(&self) -> Gamemode {
+        self.meta.as_ref().unwrap().rules.mode()
+    }
+    pub fn build(&self) -> i32 {
+        self.meta.as_ref().unwrap().build
+    }
+    pub fn wave(&self) -> i32 {
+        self.meta.as_ref().unwrap().wave
+    }
+    pub fn is_autosave(&self, settings: &Settings) -> bool {
+        settings.get_bool_or(&format!("save-{}-autosave", self.index()), true)
+    }
+    pub fn set_autosave(&self, enabled: bool, settings: &mut Settings) {
+        settings.put(
+            format!("save-{}-autosave", self.index()),
+            SettingValue::Bool(enabled),
+        );
+    }
+    pub fn has_external_assets(&self) -> bool {
+        self.meta
+            .as_ref()
+            .unwrap()
+            .tags
+            .get("hasExternalAssets")
+            .is_some_and(|value| value == "true")
+    }
+    pub fn missing_mods(&self, installed: &[String]) -> Vec<String> {
+        self.mods()
+            .iter()
+            .filter(|name| !installed.contains(name))
+            .cloned()
+            .collect()
+    }
+    pub fn preview_texture<'a, P: SavePreviewBackend>(
+        &mut self,
+        directory: &Path,
+        backend: &'a mut P,
+    ) -> Option<&'a P::Texture> {
+        if !self.preview_file(directory).exists() {
+            return None;
+        }
+        let asset = self.load_preview_file(directory);
+        if backend.loaded(&asset) {
+            return backend.texture(&asset);
+        }
+        if !self.requested_preview {
+            backend.load_preview(&asset);
+            self.requested_preview = true;
+        }
+        None
+    }
+    pub fn play_time(&self, current: Option<i32>, total_playtime: i64) -> String {
+        let millis = if current == Some(self.id) {
+            total_playtime
+        } else {
+            self.meta.as_ref().unwrap().time_played
+        };
+        let seconds = millis.wrapping_abs() / 1000;
+        let minutes = seconds / 60;
+        let hours = minutes / 60;
+        format!(
+            "{}{hours}:{:02}:{:02}",
+            if millis < 0 { "-" } else { "" },
+            minutes % 60,
+            seconds % 60
+        )
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct SaveLoadReport {
+    pub failures: Vec<(PathBuf, String)>,
+    pub had_serpulo_remaps: bool,
+}
+pub struct Saves {
+    saves: Vec<SaveSlot>,
+    current: Option<i32>,
+    last_sector_save: Option<i32>,
+    saving: bool,
+    time: f32,
+    total_playtime: i64,
+    last_timestamp: i64,
+    next_id: i32,
+    saving_deadlines: Vec<f32>,
+    preview_queue: Vec<i32>,
+    pub directory: PathBuf,
+    pub preview_directory: PathBuf,
+}
+impl Saves {
+    pub fn new(directory: PathBuf, preview_directory: PathBuf) -> Self {
+        Self {
+            saves: Vec::new(),
+            current: None,
+            last_sector_save: None,
+            saving: false,
+            time: 0.0,
+            total_playtime: 0,
+            last_timestamp: 0,
+            next_id: 0,
+            saving_deadlines: Vec::new(),
+            preview_queue: Vec::new(),
+            directory,
+            preview_directory,
+        }
+    }
+    pub fn state_changed(&mut self, to: State) {
+        if to == State::Menu {
+            self.total_playtime = 0;
+            self.last_timestamp = 0;
+            self.current = None;
+        }
+    }
+    pub fn get_current(&self) -> Option<&SaveSlot> {
+        self.current.map(|id| self.slot(id))
+    }
+    pub fn get_last_sector(&self) -> Option<&SaveSlot> {
+        self.last_sector_save.map(|id| self.slot(id))
+    }
+    pub fn get_save_slots(&self) -> &[SaveSlot] {
+        &self.saves
+    }
+    pub fn get_total_playtime(&self) -> i64 {
+        self.total_playtime
+    }
+    pub fn reset_save(&mut self) {
+        self.current = None;
+    }
+    pub fn is_saving(&self) -> bool {
+        self.saving
+    }
+    pub fn slot(&self, id: i32) -> &SaveSlot {
+        self.saves.iter().find(|slot| slot.id == id).unwrap()
+    }
+    pub fn slot_mut(&mut self, id: i32) -> &mut SaveSlot {
+        self.saves.iter_mut().find(|slot| slot.id == id).unwrap()
+    }
+    fn allocate(&mut self, file: PathBuf) -> i32 {
+        let id = self.next_id;
+        self.next_id = self.next_id.wrapping_add(1);
+        self.saves.push(SaveSlot::new(id, file));
+        id
+    }
+    pub fn get_next_slot_file(&self) -> PathBuf {
+        let mut index = 0;
+        loop {
+            let file = self.directory.join(format!("{index}.msav"));
+            if !file.exists() {
+                return file;
+            }
+            index += 1;
+        }
+    }
+    pub fn get_sector_file(&self, sector: SectorId, registry: &ContentRegistry) -> PathBuf {
+        self.directory.join(format!(
+            "sector-{}-{}.msav",
+            registry.name(ContentType::Planet, sector.planet).unwrap(),
+            sector.id
+        ))
+    }
+    pub fn load_slots(
+        &mut self,
+        registry: &ContentRegistry,
+        maps: Option<&[Map]>,
+        settings: &mut Settings,
+        planets: &mut [Planet],
+        presets: &[SectorPreset],
+    ) -> io::Result<SaveLoadReport> {
+        self.saves.clear();
+        self.next_id = 0;
+        let mut report = SaveLoadReport::default();
+        let mut files = Vec::new();
+        walk(&self.directory, &mut files)?;
+        let files: Vec<_> = files
+            .into_iter()
+            .filter(|file| {
+                !file
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .contains("backup")
+            })
+            .collect();
+        // Original loading uses the shared executor. Scoped workers read independent files.
+        let workers = std::thread::available_parallelism()?.get();
+        let chunks = files.len().div_ceil(workers).max(1);
+        let results = std::thread::scope(|scope| {
+            let handles: Vec<_> = files
+                .chunks(chunks)
+                .map(|chunk| {
+                    scope.spawn(move || {
+                        chunk
+                            .iter()
+                            .map(|path| (path.clone(), read_meta(path, registry, maps)))
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .flat_map(|handle| handle.join().unwrap())
+                .collect::<Vec<_>>()
+        });
+        for (file, result) in results {
+            match result {
+                Ok(meta) => {
+                    let id = self.allocate(file);
+                    self.slot_mut(id).meta = Some(meta);
+                }
+                Err(error) => report.failures.push((file, error.to_string())),
+            }
+        }
+        let old_ids = [
+            27, 245, 244, 243, 242, 247, 246, 237, 150, 157, 138, 251, 103,
+        ];
+        let removals: Vec<_> = self
+            .saves
+            .iter()
+            .filter(|slot| {
+                slot.sector()
+                    .is_some_and(|key| key.planet == Planets::SERPULO && old_ids.contains(&key.id))
+                    && slot.build() < 157
+                    && slot.build() > 146
+            })
+            .map(|slot| slot.id)
+            .collect();
+        for id in removals {
+            let slot = self.slot(id);
+            let key = slot.sector().unwrap();
+            let name = registry.name(ContentType::Planet, key.planet).unwrap();
+            planets[key.planet as usize].sectors[key.id as usize].clear_info(
+                name,
+                registry.count(ContentType::Item),
+                settings,
+            );
+            if let Err(error) = fs::remove_file(&slot.file) {
+                report.failures.push((slot.file.clone(), error.to_string()));
+            }
+            self.saves.retain(|slot| slot.id != id);
+        }
+        self.last_sector_save = self
+            .saves
+            .iter()
+            .find(|slot| {
+                slot.is_sector()
+                    && slot.name(settings) == settings.get_string_or("last-sector-save", "<none>")
+            })
+            .map(|slot| slot.id);
+        struct Remap {
+            slot: i32,
+            source: SectorId,
+            info: super::SectorInfo,
+            temp: PathBuf,
+            destination: SectorId,
+            file: PathBuf,
+        }
+        let mut remaps = Vec::new();
+        let mut remapped = HashSet::new();
+        for slot in &mut self.saves {
+            let Some(source) = slot.sector() else {
+                continue;
+            };
+            let metadata = slot.meta.as_ref().unwrap();
+            let target = if let Some(name) = metadata.tags.get("sectorPreset") {
+                if name.is_empty() {
+                    None
+                } else {
+                    registry
+                        .id(ContentType::Sector, name)
+                        .map(|id| &presets[id as usize])
+                        .filter(|preset| preset.sector != Some(source) && preset.require_unlock)
+                        .and_then(|preset| preset.sector)
+                }
+            } else {
+                presets
+                    .iter()
+                    .find(|preset| {
+                        preset.planet == source.planet && preset.original_position == source.id
+                    })
+                    .filter(|preset| preset.sector != Some(source) && preset.require_unlock)
+                    .and_then(|preset| preset.sector)
+            };
+            if let Some(destination) = target {
+                let name = registry
+                    .name(ContentType::Planet, destination.planet)
+                    .unwrap();
+                let file = self
+                    .directory
+                    .join(format!("sector-{name}-{}.msav", destination.id));
+                if slot.file != file {
+                    let source_name = registry.name(ContentType::Planet, source.planet).unwrap();
+                    let value = settings
+                        .get_json(&format!("{source_name}-s-{}-info", source.id), || {
+                            serde_json::json!({})
+                        });
+                    let info =
+                        super::SectorInfo::from_json(&value, registry).map_err(io::Error::other)?;
+                    let temp = self
+                        .directory
+                        .join(format!("remap_{source_name}_{}.msav", source.id));
+                    match fs::rename(&slot.file, &temp) {
+                        Ok(()) => {
+                            remaps.push(Remap {
+                                slot: slot.id,
+                                source,
+                                info,
+                                temp,
+                                destination,
+                                file,
+                            });
+                            remapped.insert(destination);
+                        }
+                        Err(error) => report.failures.push((slot.file.clone(), error.to_string())),
+                    }
+                }
+                planets[destination.planet as usize].sectors[destination.id as usize].save =
+                    Some(slot.id);
+                slot.meta.as_mut().unwrap().rules.sector = Some(destination);
+            } else {
+                planets[source.planet as usize].sectors[source.id as usize].save = Some(slot.id);
+            }
+        }
+        for remap in remaps {
+            if remap.source.planet == Planets::SERPULO {
+                report.had_serpulo_remaps = true;
+            }
+            let name = registry
+                .name(ContentType::Planet, remap.destination.planet)
+                .unwrap();
+            settings.put_json(
+                &format!("{name}-s-{}-info", remap.destination.id),
+                &remap.info.to_json(registry).map_err(io::Error::other)?,
+            )?;
+            let target = &mut planets[remap.destination.planet as usize].sectors
+                [remap.destination.id as usize];
+            target.load_info(name, settings, registry)?;
+            target.save = Some(remap.slot);
+            match fs::rename(&remap.temp, &remap.file) {
+                Ok(()) => self.slot_mut(remap.slot).file = remap.file,
+                Err(error) => report.failures.push((remap.temp, error.to_string())),
+            }
+            if !remapped.contains(&remap.source) {
+                let name = registry
+                    .name(ContentType::Planet, remap.source.planet)
+                    .unwrap();
+                planets[remap.source.planet as usize].sectors[remap.source.id as usize].clear_info(
+                    name,
+                    registry.count(ContentType::Item),
+                    settings,
+                );
+            }
+        }
+        Ok(report)
+    }
+    pub fn load_slot(
+        &mut self,
+        id: i32,
+        backend: &mut impl SaveBackend,
+        registry: &ContentRegistry,
+        maps: Option<&[Map]>,
+    ) -> io::Result<()> {
+        let file = self.slot(id).file.clone();
+        backend.load(&file)?;
+        let meta = read_meta(&file, registry, maps)?;
+        self.total_playtime = meta.time_played;
+        self.slot_mut(id).meta = Some(meta);
+        self.current = Some(id);
+        self.preview_queue.push(id);
+        Ok(())
+    }
+    pub fn save_slot(
+        &mut self,
+        id: i32,
+        state: &GameState,
+        backend: &mut impl SaveBackend,
+        registry: &ContentRegistry,
+        maps: Option<&[Map]>,
+    ) -> io::Result<()> {
+        let previous = self.total_playtime;
+        let file = self.slot(id).file.clone();
+        backend.save(&file, &SaveOptions::default())?;
+        self.slot_mut(id).meta = Some(read_meta(&file, registry, maps)?);
+        if state.is_game() {
+            self.current = Some(id);
+        }
+        self.total_playtime = previous;
+        self.preview_queue.push(id);
+        Ok(())
+    }
+    pub fn save_sector(
+        &mut self,
+        sector: &mut Sector,
+        state: &GameState,
+        settings: &mut Settings,
+        backend: &mut impl SaveBackend,
+        registry: &ContentRegistry,
+        maps: Option<&[Map]>,
+    ) -> io::Result<()> {
+        let id = match sector.save {
+            Some(id) => id,
+            None => {
+                let id = self.allocate(self.get_sector_file(sector.key, registry));
+                self.slot(id)
+                    .set_name(self.slot(id).index().to_owned(), settings);
+                sector.save = Some(id);
+                id
+            }
+        };
+        self.slot(id).set_autosave(true, settings);
+        self.save_slot(id, state, backend, registry, maps)?;
+        self.last_sector_save = Some(id);
+        settings.put(
+            "last-sector-save",
+            SettingValue::String(self.slot(id).name(settings).to_owned()),
+        );
+        Ok(())
+    }
+    pub fn add_save(
+        &mut self,
+        name: String,
+        state: &GameState,
+        settings: &mut Settings,
+        backend: &mut impl SaveBackend,
+        registry: &ContentRegistry,
+        maps: Option<&[Map]>,
+    ) -> io::Result<i32> {
+        let id = self.allocate(self.get_next_slot_file());
+        self.slot(id).set_name(name, settings);
+        self.save_slot(id, state, backend, registry, maps)?;
+        Ok(id)
+    }
+    pub fn import_save(
+        &mut self,
+        from: &Path,
+        settings: &mut Settings,
+        registry: &ContentRegistry,
+        maps: Option<&[Map]>,
+    ) -> io::Result<i32> {
+        let id = self.allocate(self.get_next_slot_file());
+        let target = self.slot(id).file.clone();
+        fs::copy(from, &target)?;
+        let preview = self.slot(id).preview_file(&self.preview_directory);
+        if preview.exists() {
+            fs::remove_file(preview)?;
+            self.slot_mut(id).requested_preview = false;
+        }
+        self.slot(id).set_name(
+            from.file_stem().unwrap().to_string_lossy().into_owned(),
+            settings,
+        );
+        self.slot_mut(id).meta = Some(read_meta(&target, registry, maps)?);
+        self.current = Some(id);
+        Ok(id)
+    }
+    pub fn export_file(
+        &self,
+        id: i32,
+        target: &Path,
+        backend: &mut impl SaveBackend,
+    ) -> io::Result<()> {
+        let slot = self.slot(id);
+        if self.current == Some(id) && slot.has_external_assets() {
+            backend.save(
+                target,
+                &SaveOptions {
+                    embed_assets: true,
+                    ..SaveOptions::default()
+                },
+            )
+        } else {
+            fs::copy(&slot.file, target).map(|_| ())
+        }
+    }
+    pub fn delete(&mut self, id: i32, previews: &mut impl SavePreviewBackend) -> io::Result<()> {
+        let slot = self.slot(id);
+        let backup = save_io::backup_file_for(&slot.file);
+        if backup.exists() {
+            fs::remove_file(backup)?;
+        }
+        fs::remove_file(&slot.file)?;
+        let asset = slot.load_preview_file(&self.preview_directory);
+        if previews.loaded(&asset) {
+            previews.unload(&asset);
+        }
+        self.saves.retain(|slot| slot.id != id);
+        if self.current == Some(id) {
+            self.current = None;
+        }
+        Ok(())
+    }
+    pub fn delete_all(&mut self, previews: &mut impl SavePreviewBackend) -> io::Result<()> {
+        let ids: Vec<_> = self
+            .saves
+            .iter()
+            .filter(|slot| !slot.is_sector())
+            .map(|slot| slot.id)
+            .collect();
+        for id in ids {
+            self.delete(id, previews)?;
+        }
+        Ok(())
+    }
+    pub fn flush_previews(&mut self, previews: &mut impl SavePreviewBackend) -> io::Result<()> {
+        for id in std::mem::take(&mut self.preview_queue) {
+            let slot = self.slot(id);
+            let asset = slot.load_preview_file(&self.preview_directory);
+            if previews.loaded(&asset) {
+                previews.unload(&asset);
+            }
+            previews.save_preview(&slot.preview_file(&self.preview_directory))?;
+            self.slot_mut(id).requested_preview = false;
+        }
+        Ok(())
+    }
+    /// The returned playtime delta is added to the currently active planet's CampaignStats.
+    pub fn update(
+        &mut self,
+        delta: f32,
+        now_ms: i64,
+        state: &GameState,
+        scene_has_dialog: bool,
+        settings: &Settings,
+        disable_save: bool,
+        backend: &mut impl SaveBackend,
+        registry: &ContentRegistry,
+        maps: Option<&[Map]>,
+    ) -> io::Result<i64> {
+        for deadline in &mut self.saving_deadlines {
+            *deadline -= delta;
+            if *deadline <= 0.0 {
+                self.saving = false;
+            }
+        }
+        self.saving_deadlines.retain(|deadline| *deadline > 0.0);
+        let mut change = 0;
+        if self.current.is_some() && state.is_game() && !(state.is_paused() && scene_has_dialog) {
+            if self.last_timestamp != 0 {
+                change = now_ms.wrapping_sub(self.last_timestamp);
+                self.total_playtime = self.total_playtime.wrapping_add(change);
+            }
+            self.last_timestamp = now_ms;
+        }
+        let eligible = state.is_game()
+            && !state.game_over
+            && self
+                .current
+                .is_some_and(|id| self.slot(id).is_autosave(settings));
+        if eligible {
+            self.time += delta;
+            if self.time > settings.get_int("saveinterval") as f32 * 60.0 && !disable_save {
+                self.saving = true;
+                let result = self.save_slot(self.current.unwrap(), state, backend, registry, maps);
+                self.saving_deadlines.push(3.0);
+                self.time = 0.0;
+                result?;
+            }
+        } else {
+            self.time = 0.0;
+        }
+        Ok(if state.is_campaign() { change } else { 0 })
+    }
+}
+fn walk(directory: &Path, files: &mut Vec<PathBuf>) -> io::Result<()> {
+    if !directory.exists() {
+        return Ok(());
+    }
+    for entry in fs::read_dir(directory)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            walk(&entry.path(), files)?;
+        } else {
+            files.push(entry.path());
+        }
+    }
+    Ok(())
+}
+fn read_meta(
+    path: &Path,
+    registry: &ContentRegistry,
+    maps: Option<&[Map]>,
+) -> io::Result<SaveMeta> {
+    save_io::get_meta(&mut save_io::get_stream(path)?, registry, maps)
+}

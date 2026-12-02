@@ -5,7 +5,7 @@ generator does not produce block runtimes and does not establish parity.
 Source pin: Anuken/Mindustry 19a0f40d44514f4802a8b79770456e7e32e34da0.
 Run from the repository root with PYTHONUTF8=1 and the pinned reference checkout.
 """
-import collections, json, pathlib, re
+import collections, hashlib, json, pathlib, re
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 JAVA = ROOT/'reference/Mindustry/core/src/mindustry'
@@ -24,7 +24,10 @@ def split(s, separator=';'):
             continue
         if c=='"': quote=True
         elif c in '({[': stack.append(c)
-        elif c in ')}]': stack.pop()
+        elif c in ')}]':
+            stack.pop()
+            if separator==';' and c=='}' and not stack and re.match(r'\s*for\s*\(',s[start:i+1]):
+                out.append(s[start:i+1].strip());start=i+1
         elif c==separator and not stack:
             out.append(s[start:i].strip()); start=i+1
     if s[start:].strip(): out.append(s[start:].strip())
@@ -51,6 +54,10 @@ def upper(s): return snake(s).upper()
 def pascal(s): return s[0].upper()+s[1:]
 
 source=clean((JAVA/'content/Blocks.java').read_text())
+fx_source=clean((JAVA/'content/Fx.java').read_text())
+fx_lifetimes={match[1]:split(match[2],',')[0] for match in re.finditer(r'\b(\w+)\s*=\s*new Effect\(([^)]*?),\s*(?:e|\(e\))\s*->',fx_source)}
+implemented_fx=set(re.findall(r'\(\s*\d+,\s*"(\w+)"', (RUST/'content/fx.rs').read_text()))
+compound_effects={}
 records=[]
 for m in re.finditer(r'^        (?:(\w+) = )?new (\w+)\(([^\n]*?)\)(?=\{|;)',source,re.M):
     variable,cls,args=m.groups(); arguments=split(args,',')
@@ -129,15 +136,24 @@ logistics={c:('liquid' if c=='Conduit' else 'distribution')+'/'+snake(c)+'.rs' f
 logistics['ArmoredConveyor']='distribution/conveyor.rs'
 logistics['ArmoredConduit']='liquid/conduit.rs'
 logistics.update({c:None for c in ['LiquidRouter','LiquidJunction','StorageBlock']})
+logistics['LiquidRouter']='liquid/liquid_router.rs'
 logistics['CoreBlock']='storage/core_block.rs'
 logistics['StorageBlock']='storage/storage_block.rs'
 power_classes=('PowerNode','Battery','ConsumeGenerator','SolarGenerator','ThermalGenerator')
 for name in power_classes:logistics[name]='power/'+snake(name)+'.rs'
+duct_classes=('Duct','DuctJunction','DuctRouter','OverflowDuct')
+for name in duct_classes:logistics[name]='distribution/'+snake(name)+'.rs'
+logistics['Unloader']='storage/unloader.rs'
+logistics['DirectionalUnloader']='distribution/directional_unloader.rs'
+environment_typed={'CharacterOverlay':'overlay.floor.block','RuneOverlay':'overlay.floor.block','Cliff':'block','RemoveOre':'overlay.floor.block','RemoveWall':'block'}
+logic_typed={'LogicBlock':'Processor','MemoryBlock':'Memory','MessageBlock':'Message','LogicDisplay':'Display'}
+payload_typed={'PayloadBlock':('Block','block'),'PayloadConveyor':('Conveyor','block'),'PayloadRouter':('Router','conveyor.block'),'PayloadVoid':('Void','payload.block')}
 cache={v:i for i,v in enumerate(['water','mud','tar','slag','arkycite','cryofluid','space','normal','walls'])}
 omissions=[]; translated=0
 drawer_outer_assignments=[]
 bullet_outer_assignments=[]
 turret_outer_fields={}
+drawer_sequences={}
 
 def expression(raw,ty,fields_available=None):
     raw=raw.strip()
@@ -152,27 +168,32 @@ def expression(raw,ty,fields_available=None):
             return json.dumps(''.join(json.loads(part.strip()) for part in raw.split('+')))+'.into()'
         if raw.startswith('"'): return raw+'.into()'
         if re.fullmatch(r'(Fx|Sounds)\.\w+',raw):return json.dumps(raw.split('.')[-1])+'.into()'
+        if raw.startswith('new MultiEffect('):return json.dumps(compound_effect(raw))+'.into()'
         raise ValueError(raw)
     if ty=='LiquidStack':
         match=re.fullmatch(r'new LiquidStack\((.*)\)',raw,re.S)
         if not match:raise ValueError(raw)
         values=split(match[1],',')
         return 'LiquidStack::new('+expression(values[0],'ContentId')+', '+expression(values[1],'f32')+')'
+    if ty=='Vec<Color>' and raw.startswith('new Color[]{'):
+        return 'vec!['+', '.join(expression(value,'Color') for value in split(raw[len('new Color[]{'):-1],','))+']'
     if ty=='Drawer': return drawer(raw)
     if ty=='PartProgress':
-        match=re.fullmatch(r'PartProgress\.(\w+)((?:\.(?:inv|mul|add|delay|curve)\([^)]*\))*)',raw)
+        match=re.fullmatch(r'PartProgress\.(\w+)((?:\.(?:inv|mul|add|delay|curve|min)\([^)]*\))*)',raw)
         if not match:raise ValueError(raw)
         result='PartProgress::'+pascal(match[1])
         for call in re.finditer(r'\.(\w+)\(([^)]*)\)',match[2]):
-            result+='.'+snake(call[1])+'('+', '.join(expression(arg,'f32') for arg in split(call[2],','))+')'
+            result+='.'+snake(call[1])+'('+', '.join(expression(arg,'PartProgress' if call[1]=='min' else 'f32') for arg in split(call[2],','))+')'
         return result
     if ty=='Color':
         m=re.fullmatch(r'(.+?)(?:\.cpy\(\))?\.(a|mul)\(([^)]+)\)',raw)
-        if m: return '*('+expression(m[1],'Color')+').'+m[2]+'('+expression(m[3],'f32')+')'
+        if m: return '{ let mut color = '+expression(m[1],'Color')+'; color.'+m[2]+'('+expression(m[3],'f32')+'); color }'
         m=re.fullmatch(r'new Color\((.*)\)',raw)
         if m:return 'Color::new('+', '.join(expression(value,'f32') for value in split(m[1],','))+')'
         m=re.fullmatch(r'(Items|Liquids)\.(\w+)\.color',raw)
         if m:return m[1].lower()+'['+m[1]+'::'+upper(m[2])+' as usize].color'
+        m=re.fullmatch(r'Team\.(\w+)\.color',raw)
+        if m:return 'crate::game::Team::get('+expression('Team.'+m[1],'TeamId')+').color'
         m=re.fullmatch(r'Color.valueOf\("([0-9a-fA-F]+)"\)',raw)
         if m: return 'Color::rgba8888(0x'+m[1]+('ff' if len(m[1])==6 else '')+')'
         if re.fullmatch(r'Pal\.\w+',raw): return 'Pal::'+upper(raw[4:])
@@ -183,6 +204,8 @@ def expression(raw,ty,fields_available=None):
         if m:return 'DrawInterp::Pow'+m[2]+'('+m[1]+'.0)'
         if raw in ('Interp.linear','Interp.slope','Interp.one','Interp.zero'):return 'DrawInterp::'+pascal(raw.split('.')[1])
         raise ValueError(raw)
+    match=re.fullmatch(r'Fx\.(\w+)\.lifetime',raw)
+    if match:return expression(fx_lifetimes[match[1]],ty)
     if ty=='BlendMode' and raw.startswith('Blending.'):
         return 'crate::graphics::draw::BlendMode::'+{'additive':'Additive','normal':'Normal','disabled':'Disabled'}[raw.split('.')[1]]
     if ty in ['Category','BuildVisibility','BlockGroup','BuildingCacheLayer']:
@@ -192,6 +215,10 @@ def expression(raw,ty,fields_available=None):
     raw=re.sub(r'\bLayer\.(\w+)',lambda m:'Layer::'+upper(m[1]),raw)
     raw=re.sub(r'\bDrawf\.(\w+)',lambda m:'crate::graphics::drawf::Drawf::'+upper(m[1]),raw)
     raw=raw.replace('this','id').replace('wallHealthMultiplier','4').replace('tilesize','8').replace('Vars.maxBlockSize','16')
+    if fields_available:
+        for field in fields_available:
+            java=re.sub(r'_([a-z])',lambda m:m[1].upper(),field)
+            raw=re.sub(r'\b'+java+r'\b','config.'+field,raw)
     raw=raw.replace('Mathf.PI','3.1415927').replace('Mathf.sqrt2','1.4142135623730951')
     raw=re.sub(r'\b(Items|Liquids|StatusEffects|UnitTypes)\.(\w+)',lambda m:m[1]+'::'+upper(m[2]),raw)
     raw=re.sub(r'\bEnv\.(\w+)',lambda m:'env::'+upper(m[1]),raw)
@@ -201,8 +228,10 @@ def expression(raw,ty,fields_available=None):
     if raw in ('true','false','id'): return raw
     if re.fullmatch(r'(Items|Liquids|StatusEffects|UnitTypes|Self|env|Attribute)::\w+',raw): return raw
     if raw in ('Integer.MAX_VALUE','Integer.MIN_VALUE'): return 'i32::'+('MAX' if raw.endswith('MAX_VALUE') else 'MIN')
+    if raw in ('Float.MAX_VALUE','Float.MIN_VALUE'):return 'f32::MAX' if raw.endswith('MAX_VALUE') else 'f32::from_bits(1)'
     raw=re.sub(r'(\d+(?:\.\d+)?)f\b',r'\1',raw)
-    checked=re.sub(r'(?:env|Layer|crate::graphics::drawf::Drawf)::[A-Z_]+','0',raw)
+    checked=re.sub(r'config\.\w+','0',raw)
+    checked=re.sub(r'(?:env|Layer|crate::graphics::drawf::Drawf)::[A-Z_]+','0',checked)
     if not re.fullmatch(r'[\d\s.+*/()|~\-]+',checked):
         raise ValueError(raw)
     raw=raw.replace('~','!')
@@ -220,6 +249,11 @@ def draw_part(raw):
     else:raise ValueError(raw)
     lines=['let mut part = '+constructor+';'];outer=[]
     for statement in statements:
+        movement=re.fullmatch(r'moves.add\(new PartMove\((.*)\)\)',statement,re.S)
+        if movement:
+            values=split(movement[1],',')
+            lines.append('part.moves.push(PartMove::new('+expression(values[0],'PartProgress')+', '+', '.join(expression(value,'f32') for value in values[1:])+'));')
+            continue
         match=re.fullmatch(r'(\w+)\s*=\s*(.*)',statement,re.S)
         if not match:raise ValueError(statement)
         field=snake(match[1]);value=match[2]
@@ -267,7 +301,11 @@ def drawer(raw):
     if not re.search(r'pub use \w+::'+cls+r';',exports):raise ValueError(raw)
     icon=None
     if cls=='DrawMulti':
-        result='Drawer::multi(vec!['+', '.join(drawer(value) for value in arguments)+'])'
+        additions=re.fullmatch(r'(\w+).add\((.*)\)',arguments[0],re.S) if len(arguments)==1 else None
+        if additions:
+            sequence=drawer_sequences[additions[1]]+[drawer(value) for value in split(additions[2],',')]
+            result='Drawer::multi(vec!['+', '.join(sequence)+'])'
+        else:result='Drawer::multi(vec!['+', '.join(drawer(value) for value in arguments)+'])'
         for statement in initializers:
             m=re.fullmatch(r'iconOverride\s*=\s*new String\[\]\{(.*)\}',statement,re.S)
             if not m:raise ValueError(statement)
@@ -346,6 +384,20 @@ def item_stacks(raw):
     if matches: return 'vec!['+', '.join('ItemStack::new('+expression(i,'ContentId')+', '+expression(n,'i32')+')' for i,n in matches)+']'
     raise ValueError(raw)
 
+def compound_effect(raw):
+    cls,args,statements=anonymous(raw)
+    if cls!='MultiEffect' or statements:raise ValueError(raw)
+    children=[]
+    for arg in args:
+        match=re.fullmatch(r'Fx\.(\w+)',arg)
+        if match:
+            if match[1] not in implemented_fx:raise ValueError(arg)
+            children.append(match[1])
+        else:children.append(compound_effect(arg))
+    name='block-effect-'+hashlib.sha256(raw.encode()).hexdigest()[:16]
+    compound_effects[name]=children
+    return name
+
 def special(stmt,target):
     dynamic=re.fullmatch(r'consume\(new (Consume(?:ItemFlammable|ItemExplosive|ItemRadioactive|LiquidFlammable|Coolant))\((.*)\)\)',stmt,re.S)
     if dynamic:
@@ -390,15 +442,16 @@ def special(stmt,target):
 
 def bullet_expression(raw):
     cls,args,statements=anonymous(raw)
-    supported=('BulletType','BasicBulletType','ArtilleryBulletType','MissileBulletType','LaserBoltBulletType','BombBulletType','FireBulletType','LightningBulletType')
+    supported=('BulletType','BasicBulletType','ArtilleryBulletType','MissileBulletType','LaserBoltBulletType','BombBulletType','FireBulletType','LightningBulletType','LaserBulletType','LiquidBulletType','FlakBulletType')
     if cls not in supported:raise ValueError(raw)
     path='entities/bullet/'+snake(cls)+'.rs'
     available=struct_fields('entities/bullet/bullet_type.rs','BulletType')
-    if cls not in ('BulletType','FireBulletType','LightningBulletType'):
+    if cls not in ('BulletType','FireBulletType','LightningBulletType','LaserBulletType','LiquidBulletType'):
         available |= struct_fields('entities/bullet/basic_bullet_type.rs','BasicBulletType')
     available |= struct_fields(path,cls)
-    if not args:constructor=cls+'::default()'
-    elif cls=='BulletType' or len(args)==2:
+    if cls=='LiquidBulletType':constructor='LiquidBulletType::new(Some(&world.liquids['+expression(args[0],'ContentId')+' as usize]))'
+    elif not args:constructor=cls+'::default()'
+    elif cls=='BulletType' or cls=='LaserBulletType' or len(args)==2:
         constructor=cls+'::new('+', '.join(expression(arg,'f32') for arg in args)+')'
     elif len(args)==3:
         constructor=cls+'::with_sprite('+expression(args[0],'f32')+', '+expression(args[1],'f32')+', '+args[2]+')'
@@ -473,12 +526,16 @@ def turret_initialization(record):
         try:
             match=re.fullmatch(r'(\w+)\s*=\s*(.*)',statement,re.S)
             coolant=re.fullmatch(r'(?:coolant\s*=\s*)?consumeCoolant\((.*)\)',statement,re.S)
+            liquid_coolant=re.fullmatch(r'coolant\s*=\s*consume\(new ConsumeLiquid\((.*)\)\)',statement,re.S)
             nested=re.fullmatch(r'shoot\.(\w+)\s*=\s*(.*)',statement,re.S)
             limit=re.fullmatch(r'limitRange\((.*)\)',statement,re.S)
             if coolant:
                 values=split(coolant[1],',');amount=expression(values[0],'f32')
                 constructor='ConsumeCoolant::new('+amount+')' if len(values)==1 else 'ConsumeCoolant::with_phase('+amount+', '+', '.join(expression(value,'bool') for value in values[1:])+')'
                 lines.append('{ let mut coolant = '+constructor+'; coolant.base.optional = true; coolant.base.booster = true; coolant.base.update = false; config.coolant = Some(TurretCoolant::Coolant(coolant.clone())); config.block.add_consumer(Consumer::Coolant(coolant)); }')
+            elif liquid_coolant:
+                values=split(liquid_coolant[1],',')
+                lines.append('{ let mut coolant = ConsumeLiquid::new('+expression(values[0],'ContentId')+', '+expression(values[1],'f32')+'); coolant.base.optional = true; coolant.base.booster = true; coolant.base.update = false; config.coolant = Some(TurretCoolant::Liquid(coolant.clone())); config.block.add_consumer(Consumer::Liquid(coolant)); }')
             elif nested:
                 key=snake(nested[1]);ty=struct_fields('entities/pattern/shoot_pattern.rs','ShootPattern')[key]
                 lines.append('pattern_base_mut(&mut config.shoot).'+key+' = '+expression(nested[2],ty)+';')
@@ -489,7 +546,7 @@ def turret_initialization(record):
                 if key in bf:continue # Already loaded into the shared canonical Block.
                 if key not in available:raise ValueError(statement)
                 if key=='shoot':parsed=shooting_pattern(value)
-                else:parsed=expression(value,available[key])
+                else:parsed=expression(value,available[key],available)
                 lines.append('config.'+key+' = '+parsed+';')
             else:continue
             handled.add(statement)
@@ -522,17 +579,22 @@ out=['// Source: core/src/mindustry/content/Blocks.java',
      'consumers::{Consumer, ConsumeItems, ConsumeLiquid, ConsumeLiquids, ConsumePower, ConsumeItemFlammable, ConsumeItemExplosive, ConsumeItemRadioactive, ConsumeLiquidFlammable, ConsumeCoolant},',
      'blocks::{environment::Floor, production::{GenericCrafter, Drill, Pump, Separator, runtime::{ProductionBlock, ProductionRuntime}},',
      'defense::{Wall, ShieldWall, MendProjector, OverdriveProjector, ForceProjector, runtime::{DefenseBlock, DefenseRuntime}},',
-     'distribution::{Conveyor, Router, Junction, Sorter, OverflowGate, runtime::{LogisticsBlock, LogisticsRuntime}}, liquid::Conduit}}};',
+     'distribution::{Conveyor, Router, Junction, Sorter, OverflowGate, Duct, DuctJunction, DuctRouter, OverflowDuct, DirectionalUnloader, runtime::{LogisticsBlock, LogisticsRuntime}}, liquid::{Conduit, LiquidRouter}}}};',
      'use crate::world::blocks::{production::{AttributeCrafter, HeatCrafter, SolidPump, Fracker, Incinerator, ItemIncinerator, BeamDrill, BurstDrill, WallCrafter}, heat::{HeatProducer, HeatConductor}};',
-     'use crate::world::blocks::environment::{AirBlock, EmptyFloor, SpawnBlock, OverlayFloor, StaticWall};',
+     'use crate::world::blocks::environment::{AirBlock, EmptyFloor, SpawnBlock, OverlayFloor, StaticWall, CharacterOverlay, RuneOverlay, Cliff, RemoveOre, RemoveWall, EnvironmentRuntime, EnvironmentBlock};',
      'use crate::{arc::graphics::Color, graphics::pal::Pal};',
      'use crate::{world::draw::*, graphics::layer::Layer};',
      'use crate::graphics::building_cache_layer::BuildingCacheLayer;',
-     'use crate::world::blocks::storage::{CoreBlock, StorageBlock};',
+     'use crate::world::blocks::storage::{CoreBlock, StorageBlock, Unloader};',
+     'use crate::world::blocks::logic::{LogicBlock, MemoryBlock, MessageBlock, LogicDisplay, runtime::LogicDefinition};',
+     'use crate::world::blocks::payloads::{PayloadBlock, PayloadConveyor, PayloadRouter, PayloadVoid, PayloadDefinition, PayloadRuntime};',
      'use crate::world::blocks::power::{PowerNode, Battery, ConsumeGenerator, SolarGenerator, ThermalGenerator};',
      'use crate::{entities::{CombatWorld, bullet::*, pattern::*, part::*}, world::blocks::defense::turrets::{ItemTurret, LiquidTurret, PowerTurret, TurretCoolant, TurretDefinition}};',
      '', 'pub struct Blocks {', '    pub all: Vec<Block>,', '    pub floors: BTreeMap<ContentId, Floor>,',
      '    pub static_walls: BTreeMap<ContentId, StaticWall>,',
+     '    pub environment: EnvironmentRuntime,',
+     '    pub logic_definitions: BTreeMap<ContentId, LogicDefinition>,',
+     '    pub payloads: PayloadRuntime,',
      '    pub logistics: LogisticsRuntime,', '    pub production: ProductionRuntime,', '    pub defense: DefenseRuntime,', '}',
      'impl Blocks {',f'    pub const COUNT: usize = {len(records)};']
 for i,r in enumerate(records): out.append('    pub const '+upper(r['variable'])+f': ContentId = {i};')
@@ -540,15 +602,43 @@ out += ['    pub fn load(registry: &mut ContentRegistry, items: &[Item], liquids
         '        let mut all = Vec::with_capacity(Self::COUNT);',
         '        let mut floors: BTreeMap<ContentId, Floor> = BTreeMap::new();',
         '        let mut static_walls: BTreeMap<ContentId, StaticWall> = BTreeMap::new();',
+        '        let mut environment = EnvironmentRuntime::default();',
+        '        let mut logic_definitions = BTreeMap::new();',
+        '        let mut payloads = PayloadRuntime::default();',
         '        let mut logistics = LogisticsRuntime::default();',
         '        let mut production = ProductionRuntime::default();',
         '        let mut defense = DefenseRuntime::default();']
 
 for r in records:
-    cls=r['cls']; line=r['line']; floor='Floor' in ancestry(cls); config=cls in typed; log=cls in logistics
+    drawer_sequences.clear()
+    cls=r['cls']; line=r['line']; floor='Floor' in ancestry(cls); config=cls in typed or cls in payload_typed; log=cls in logistics
     out+=['',f'        // Blocks.java:{line} — {cls}', '        {',f'            let id = registry.register(ContentType::Block, "{r["name"]}")?;']
     cf={}; cp={}; block_path='b'; finish=[]
-    if floor:
+    if cls in payload_typed:
+        variant,nested=payload_typed[cls]
+        cf=fields('world/blocks/payloads/'+snake(cls)+'.rs');block_path='config.'+nested
+        constructor=f'{cls}::new(id, "{r["name"]}")'
+        if cls in ('PayloadRouter','PayloadVoid'):
+            base_cls='PayloadConveyor' if cls=='PayloadRouter' else 'PayloadBlock'
+            base=fields('world/blocks/payloads/'+snake(base_cls)+'.rs')
+            cp={field:'config.'+nested[:-len('block')] for field in base};cf=base|cf
+            constructor=f'{cls}::new({base_cls}::new(id, "{r["name"]}"))'
+        out.append(f'            let mut config = {constructor};')
+        finish=['payloads.definitions.insert(id, PayloadDefinition::'+variant+'(config));']
+    elif cls in logic_typed:
+        cf=fields('world/blocks/logic/'+snake(cls)+'.rs');block_path='b'
+        out += [f'            let mut b = Block::new(id, "{r["name"]}");',f'            let mut config = {cls}::default();','            config.apply(&mut b);']
+        finish=['logic_definitions.insert(id, LogicDefinition::'+logic_typed[cls]+'(config));']
+    elif cls in environment_typed:
+        nested=environment_typed[cls]
+        cf=fields('world/blocks/environment/'+snake(cls)+'.rs');block_path='config.'+nested
+        out.append(f'            let mut config = {cls}::new(id, "{r["name"]}");')
+        finish=[]
+        if floor:
+            cp={field:'config.overlay.floor.' for field in ff};cf=ff|cf
+            finish.append('floors.insert(id, config.overlay.floor.clone());')
+        finish.append('environment.definitions.insert(id, EnvironmentBlock::'+cls+'(config));')
+    elif floor:
         variants=r['args'][1] if cls=='Floor' and len(r['args'])>1 else '3'
         constructor=f'Floor::with_variants(id, "{r["name"]}", {variants})'
         if cls in ('AirBlock','EmptyFloor','OverlayFloor'): constructor=f'{cls}::new(id, "{r["name"]}").floor'
@@ -580,6 +670,8 @@ for r in records:
         elif cls=='BurstDrill':
             base=fields('world/blocks/production/drill.rs');cp={f:'config.drill.' for f in base};cf=base|cf
             constructor=f'BurstDrill::new(Drill::new(id, "{r["name"]}"))'
+        elif cls=='ShieldWall':
+            base=fields('world/blocks/defense/wall.rs');cp={f:'config.wall.' for f in base};cf=base|cf
         elif cls=='WallCrafter': constructor=f'WallCrafter::new(id, "{r["name"]}", Items::SAND)'
         out.append(f'            let mut config = {constructor};')
         finish=[('production.blocks.insert(id, ' if variant.startswith('Production') else 'defense.register(')+variant+'(config)'+(');' if variant.startswith('Production') else ');')]
@@ -595,7 +687,7 @@ for r in records:
                     base=fields('world/blocks/power/power_generator.rs');cp={field:'config.generator.' for field in base};cf=base|cf
                 logtype={'ArmoredConveyor':'Conveyor','ArmoredConduit':'Conduit'}.get(cls,cls)
                 out.append(f'            let mut config = {logtype}::default();')
-                if cls in power_classes:out.append('            config.apply(&mut b);')
+                if cls in power_classes+duct_classes+('Unloader','DirectionalUnloader'):out.append('            config.apply(&mut b);')
             else: cf={}
             variant={'StorageBlock':'Storage','CoreBlock':'Core'}.get(cls,cls)
             finish=['logistics.definitions.insert(id, LogisticsBlock::'+variant+(' (config)' if path else '')+');']
@@ -606,7 +698,7 @@ for r in records:
         if ancestor not in ('Block',): inherited += ctor(ancestor)
     statements=[]
     for stmt in inherited+r['init']:
-        chained=re.fullmatch(r'((?:\w+\s*=\s*){2,})(true|false|[\d.]+f?|\w+)',stmt)
+        chained=re.fullmatch(r'((?:\w+\s*=\s*){2,})([\s\S]+)',stmt)
         if chained:
             statements.extend([(name+' = '+chained[2],stmt in r['init']) for name in re.findall(r'(\w+)\s*=',chained[1])])
         else: statements.append((stmt,stmt in r['init']))
@@ -617,7 +709,15 @@ for r in records:
             wall_assign=re.fullmatch(r'((?:\w+\.asFloor\(\)\.wall\s*=\s*)+)this',stmt)
             multiplier=re.fullmatch(r'(drillMultipliers|itemDurationMultipliers).put\((Items\.\w+),\s*(.*)\)',stmt,re.S)
             color_field=re.fullmatch(r'(\w+)\.(r|g|b|a)\s*=\s*(.*)',stmt,re.S)
-            if wall_assign:
+            sequence=re.fullmatch(r'var (\w+)\s*=\s*Seq.with\((.*)\)',stmt,re.S)
+            if sequence:
+                drawer_sequences[sequence[1]]=[drawer(value) for value in split(sequence[2],',')]
+            elif stmt.startswith('for(') and drawer_sequences:
+                for addition in expand_draw_statements([stmt]):
+                    match=re.fullmatch(r'(\w+).add\((.*)\)',addition,re.S)
+                    if not match:raise ValueError(addition)
+                    drawer_sequences[match[1]].extend(drawer(value) for value in split(match[2],','))
+            elif wall_assign:
                 for floor_name in re.findall(r'(\w+)\.asFloor',wall_assign[1]):
                     special_lines.append('floors.get_mut(&Self::'+upper(floor_name)+').unwrap().wall = id;')
             elif multiplier and snake(multiplier[1]) in cf:
@@ -627,6 +727,7 @@ for r in records:
                 field=snake(color_field[1]);typed_lines.append(cp.get(field,'config.')+field+'.'+color_field[2]+' = '+expression(color_field[3],'f32')+';')
             elif m:
                 key,op,value=m.groups(); field=snake(key)
+                if field=='bot_color' and cls in ('Conduit','ArmoredConduit'):field='bottom_color'
                 if own and field=='item_consumer' and cls in ('ForceProjector','WallCrafter'):
                     item=re.search(r'Items\.(\w+)',value)[1]
                     typed_lines += ['{ let mut c = ConsumeItems::new(vec![ItemStack::new(Items::'+upper(item)+', 1)]);',
@@ -674,8 +775,10 @@ for r in records:
     if cls=='WallCrafter': out.append('            config.init();')
     if cls=='BeamDrill': out.append('            config.block.clip_size = config.block.clip_size.max(config.block.size as f32 * 8.0 + (config.range + 2) as f32 * 8.0 * 2.0);')
     if cls=='AirBlock': out.append('            config.decoration = Some(id);')
-    if cls in ('PowerNode','ConsumeGenerator','ThermalGenerator'):out.append('            config.init(&mut b);')
+    if cls in ('PowerNode','ConsumeGenerator','ThermalGenerator','DuctJunction'):out.append('            config.init(&mut b);')
     if cls=='Battery':out.append('            config.init();')
+    if cls=='PayloadConveyor':out.append('            config.init();')
+    if cls=='PayloadRouter':out.append('            config.conveyor.init();')
     if cls=='Separator': out.append('            config.consumed_items = config.block.consumers.iter().filter_map(|c| if let Consumer::Items(c) = c { Some(c.items.iter().copied()) } else { None }).flatten().collect();')
     if r['name'] not in turret_records:out.append(f'            initialize(&mut {block_path}, items, liquids);')
     out.append(f'            all.push({block_path}.clone());')
@@ -690,14 +793,20 @@ for m in re.finditer(r'\(\(ShallowLiquid\)(\w+)\)\.set\(Blocks\.(\w+),\s*Blocks\
             '            target.is_liquid = true; target.block.variants = variants; target.status = liquid.status;',
             '            target.liquid_drop = liquid.liquid_drop; target.block.cache_layer = liquid.block.cache_layer; target.shallow = true;',
             f'            all[Self::{upper(target)} as usize] = target.block.clone();','        }']
+for match in re.finditer(r'Seq.with\(([^)]+)\)\s*\.each\(b -> b.asFloor\(\).wall = (\w+)\)',source):
+    for floor in split(match[1],','):
+        out.append('        floors.get_mut(&Self::'+upper(floor)+').unwrap().wall = Self::'+upper(match[2])+';')
 out += ['        for floor in floors.values_mut() {',
         '            if floor.block.id != Self::AIR { floor.init(|name| registry.id(ContentType::Block, name)); }',
-        '        }', '        Ok(Self { all, floors, static_walls, logistics, production, defense })', '    }',
+        '        }', '        Ok(Self { all, floors, static_walls, environment, logic_definitions, payloads, logistics, production, defense })', '    }',
         '    pub fn get(&self, id: ContentId) -> &Block { &self.all[id as usize] }',
         '    pub fn into_world(self, items: Vec<crate::type_::Item>, liquids: Vec<crate::type_::Liquid>) -> crate::core::World {',
         '        let mut world = crate::core::World::new(self.all, items.len(), liquids.len());',
         '        world.items = items; world.liquids = liquids; world.floors = self.floors;',
         '        world.static_walls = self.static_walls;',
+        '        world.environment = self.environment;',
+        '        world.processors.definitions = self.logic_definitions;',
+        '        world.payloads = self.payloads;',
         '        world.logistics = self.logistics; world.production = self.production; world.defense = self.defense;',
         '        world', '    }','}',
         'fn initialize(block: &mut Block, items: &[Item], liquids: &[Liquid]) {',
@@ -725,6 +834,16 @@ if turret_out:
         '        Pattern::Multi(value) => &mut value.base, Pattern::Sine(value) => &mut value.base,',
         '        Pattern::Spread(value) => &mut value.base, Pattern::Summon(value) => &mut value.base,',
         '    }','}']
+if compound_effects:
+    out+=['impl Blocks {',
+          '    /// Loads anonymous source MultiEffects after the referenced builtin Fx definitions.',
+          '    pub fn load_effects(effects: &mut crate::entities::effect::EffectSystem) {']
+    for name,children in compound_effects.items():
+        out.append('        {')
+        for index,child in enumerate(children):out.append('            let child'+str(index)+' = effects.find('+json.dumps(child)+').expect("Builtin and earlier compound effects load first").id;')
+        out.append('            effects.register_multi('+json.dumps(name)+', vec!['+', '.join('child'+str(index) for index in range(len(children)))+']);')
+        out.append('        }')
+    out+=['    }','}']
 (RUST/'content/blocks.rs').write_text('\n'.join(out)+'\n')
 (ROOT/'docs/blocks-port-open.json').write_text(json.dumps(omissions,indent=2))
 print('blocks',len(records),'translated assignments',translated,'pending initializer statements',len(omissions))

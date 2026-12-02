@@ -1,0 +1,1601 @@
+// Source: core/src/mindustry/ui/dialogs/CustomRulesDialog.java
+//! Direct Rules scalar/team editing with the source conditions and unit conversions.
+//! Weather/loadout/banned-content/color-picker/clipboard child dialogs remain separate work.
+use crate::ui::{
+    Bundle, Styles, UiInput,
+    element::{Bounds, WHITE, rgba},
+    fonts::icon_code,
+};
+use crate::{
+    TeamId,
+    game::{Rules, Team},
+    graphics::draw::{DrawList, FontKind, align},
+};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Copy)]
+enum RuleValue {
+    Boolean(bool),
+    Number(f32),
+    Integer(i32),
+}
+#[derive(Clone, Copy)]
+enum RuleKind {
+    Check,
+    Number { integer: bool, min: f32, max: f32 },
+}
+pub struct RuleField {
+    category: &'static str,
+    label: &'static str,
+    team: Option<TeamId>,
+    kind: RuleKind,
+    get: Box<dyn Fn(&Rules) -> RuleValue>,
+    set: Box<dyn Fn(&mut Rules, RuleValue)>,
+    enabled: Box<dyn Fn(&Rules, bool) -> bool>,
+}
+impl RuleField {
+    fn integer(
+        category: &'static str,
+        label: &'static str,
+        team: Option<TeamId>,
+        min: i32,
+        max: i32,
+        get: impl Fn(&Rules) -> i32 + 'static,
+        set: impl Fn(&mut Rules, i32) + 'static,
+        enabled: impl Fn(&Rules, bool) -> bool + 'static,
+    ) -> Self {
+        Self {
+            category,
+            label,
+            team,
+            kind: RuleKind::Number {
+                integer: true,
+                min: min as f32,
+                max: max as f32,
+            },
+            get: Box::new(move |rules| RuleValue::Integer(get(rules))),
+            set: Box::new(move |rules, value| {
+                let RuleValue::Integer(value) = value else {
+                    unreachable!()
+                };
+                set(rules, value);
+            }),
+            enabled: Box::new(enabled),
+        }
+    }
+
+    fn check(
+        category: &'static str,
+        label: &'static str,
+        team: Option<TeamId>,
+        get: impl Fn(&Rules) -> bool + 'static,
+        set: impl Fn(&mut Rules, bool) + 'static,
+        enabled: impl Fn(&Rules, bool) -> bool + 'static,
+    ) -> Self {
+        Self {
+            category,
+            label,
+            team,
+            kind: RuleKind::Check,
+            get: Box::new(move |rules| RuleValue::Boolean(get(rules))),
+            set: Box::new(move |rules, value| {
+                let RuleValue::Boolean(value) = value else {
+                    unreachable!()
+                };
+                set(rules, value);
+            }),
+            enabled: Box::new(enabled),
+        }
+    }
+    fn number(
+        category: &'static str,
+        label: &'static str,
+        team: Option<TeamId>,
+        integer: bool,
+        min: f32,
+        max: f32,
+        get: impl Fn(&Rules) -> f32 + 'static,
+        set: impl Fn(&mut Rules, f32) + 'static,
+        enabled: impl Fn(&Rules, bool) -> bool + 'static,
+    ) -> Self {
+        Self {
+            category,
+            label,
+            team,
+            kind: RuleKind::Number { integer, min, max },
+            get: Box::new(move |rules| RuleValue::Number(get(rules))),
+            set: Box::new(move |rules, value| {
+                let RuleValue::Number(value) = value else {
+                    unreachable!()
+                };
+                set(rules, value);
+            }),
+            enabled: Box::new(enabled),
+        }
+    }
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Hit {
+    Search,
+    Field(usize),
+    Team(TeamId),
+    DefaultTeam(TeamId),
+    WaveTeam(TeamId),
+    Back,
+    Edit,
+    Reset,
+}
+enum Row {
+    Heading(&'static str),
+    Field(usize),
+    Team(TeamId),
+    ChooseTeam(bool),
+}
+
+pub struct CustomRulesDialog {
+    pub shown: bool,
+    pub show_rule_edit_rule: bool,
+    pub rule_search: String,
+    pub in_game: bool,
+    pub changed: bool,
+    fields: Vec<RuleField>,
+    team_shown: [bool; 6],
+    buffers: BTreeMap<usize, String>,
+    focused: Option<Hit>,
+    pressed: Option<Hit>,
+    width: f32,
+    height: f32,
+    scale: f32,
+    scroll: f32,
+    pointer: [f32; 2],
+    edit_shown: bool,
+}
+impl CustomRulesDialog {
+    pub fn new(show_rule_edit_rule: bool) -> Self {
+        Self {
+            shown: false,
+            show_rule_edit_rule,
+            rule_search: String::new(),
+            in_game: false,
+            changed: false,
+            fields: Self::source_fields(show_rule_edit_rule),
+            team_shown: [false; 6],
+            buffers: BTreeMap::new(),
+            focused: None,
+            pressed: None,
+            width: 0.0,
+            height: 0.0,
+            scale: 1.0,
+            scroll: 0.0,
+            pointer: [0.0, 0.0],
+            edit_shown: false,
+        }
+    }
+    pub fn show(&mut self, rules: &Rules) {
+        self.shown = true;
+        self.scroll = 0.0;
+        self.focused = Some(Hit::Search);
+        self.edit_shown = false;
+        self.buffers.clear();
+        for (index, field) in self.fields.iter().enumerate() {
+            match (field.get)(rules) {
+                RuleValue::Number(value) => {
+                    self.buffers.insert(index, value.to_string());
+                }
+                RuleValue::Integer(value) => {
+                    self.buffers.insert(index, value.to_string());
+                }
+                RuleValue::Boolean(_) => {}
+            }
+        }
+    }
+
+    pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
+        self.width = width;
+        self.height = height;
+        self.scale = scale;
+    }
+    fn pane(&self) -> Bounds {
+        Bounds::new(
+            self.width / 2.0 - 350.0 * self.scale,
+            82.0 * self.scale,
+            700.0 * self.scale,
+            self.height - 202.0 * self.scale,
+        )
+    }
+    fn search_bounds(&self) -> Bounds {
+        Bounds::new(
+            60.0 * self.scale,
+            self.height - 112.0 * self.scale,
+            self.width - 120.0 * self.scale,
+            40.0 * self.scale,
+        )
+    }
+    fn rows(&self, bundle: &Bundle) -> Vec<Row> {
+        let mut result = Vec::new();
+        let mut last_category = "";
+        let mut last_team = None;
+        for (index, field) in self.fields.iter().enumerate() {
+            if !bundle
+                .resolve(field.label)
+                .to_lowercase()
+                .contains(&self.rule_search)
+            {
+                continue;
+            }
+            if field.category != last_category {
+                result.push(Row::Heading(field.category));
+                last_category = field.category;
+                last_team = None;
+            }
+            if let Some(team) = field.team {
+                if last_team != Some(team) {
+                    result.push(Row::Team(team));
+                    last_team = Some(team);
+                }
+                if !self.team_shown[team as usize] {
+                    continue;
+                }
+            }
+            result.push(Row::Field(index));
+        }
+        if self.rule_search.is_empty()
+            || bundle
+                .resolve("@rules.playerteam")
+                .to_lowercase()
+                .contains(&self.rule_search)
+        {
+            result.push(Row::ChooseTeam(false));
+        }
+        if self.rule_search.is_empty()
+            || bundle
+                .resolve("@rules.enemyteam")
+                .to_lowercase()
+                .contains(&self.rule_search)
+        {
+            result.push(Row::ChooseTeam(true));
+        }
+        result
+    }
+    fn row_height(&self, row: &Row) -> f32 {
+        match row {
+            Row::Heading(_) => 70.0,
+            Row::Field(index) => {
+                if matches!(self.fields[*index].kind, RuleKind::Check) {
+                    42.0
+                } else {
+                    50.0
+                }
+            }
+            Row::Team(_) => 57.0,
+            Row::ChooseTeam(_) => 65.0,
+        }
+        *self.scale
+    }
+    fn row_bounds(&self, bundle: &Bundle) -> Vec<(Row, Bounds)> {
+        let pane = self.pane();
+        let mut top = pane.y + pane.height + self.scroll;
+        self.rows(bundle)
+            .into_iter()
+            .map(|row| {
+                let height = self.row_height(&row);
+                top -= height;
+                (row, Bounds::new(pane.x, top, pane.width, height))
+            })
+            .collect()
+    }
+    fn field_bounds(&self, row: Bounds) -> Bounds {
+        Bounds::new(
+            row.x + 450.0 * self.scale,
+            row.y + 5.0 * self.scale,
+            120.0 * self.scale,
+            40.0 * self.scale,
+        )
+    }
+    fn back(&self) -> Bounds {
+        Bounds::new(
+            self.width / 2.0 - 215.0 * self.scale,
+            8.0 * self.scale,
+            210.0 * self.scale,
+            64.0 * self.scale,
+        )
+    }
+    fn edit(&self) -> Bounds {
+        Bounds::new(
+            self.width / 2.0 + 5.0 * self.scale,
+            8.0 * self.scale,
+            210.0 * self.scale,
+            64.0 * self.scale,
+        )
+    }
+    fn reset(&self) -> Bounds {
+        Bounds::new(
+            self.width / 2.0 - 140.0 * self.scale,
+            self.height / 2.0 - 32.0 * self.scale,
+            280.0 * self.scale,
+            64.0 * self.scale,
+        )
+    }
+    fn hit(&self, rules: &Rules, bundle: &Bundle) -> Option<Hit> {
+        if self.back().contains(self.pointer[0], self.pointer[1]) {
+            return Some(Hit::Back);
+        }
+        if self.edit_shown {
+            return self
+                .reset()
+                .contains(self.pointer[0], self.pointer[1])
+                .then_some(Hit::Reset);
+        }
+        if self.edit().contains(self.pointer[0], self.pointer[1]) {
+            return Some(Hit::Edit);
+        }
+        if self
+            .search_bounds()
+            .contains(self.pointer[0], self.pointer[1])
+        {
+            return Some(Hit::Search);
+        }
+        if !self.pane().contains(self.pointer[0], self.pointer[1]) {
+            return None;
+        }
+        for (row, bounds) in self.row_bounds(bundle) {
+            match row {
+                Row::Field(index) if (self.fields[index].enabled)(rules, self.in_game) => {
+                    let target = if matches!(self.fields[index].kind, RuleKind::Check) {
+                        bounds
+                    } else {
+                        self.field_bounds(bounds)
+                    };
+                    if target.contains(self.pointer[0], self.pointer[1]) {
+                        return Some(Hit::Field(index));
+                    }
+                }
+                Row::Team(team)
+                    if Bounds::new(bounds.x, bounds.y, 260.0 * self.scale, 55.0 * self.scale)
+                        .contains(self.pointer[0], self.pointer[1]) =>
+                {
+                    return Some(Hit::Team(team));
+                }
+                Row::ChooseTeam(wave) => {
+                    for team in Team::base_teams() {
+                        if Bounds::new(
+                            bounds.x + 250.0 * self.scale + team.id as f32 * 62.0 * self.scale,
+                            bounds.y,
+                            60.0 * self.scale,
+                            60.0 * self.scale,
+                        )
+                        .contains(self.pointer[0], self.pointer[1])
+                        {
+                            return Some(if wave {
+                                Hit::WaveTeam(team.id)
+                            } else {
+                                Hit::DefaultTeam(team.id)
+                            });
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+    fn edit_field(&mut self, index: usize, rules: &mut Rules) {
+        let field = &self.fields[index];
+        let text = &self.buffers[&index];
+        let RuleKind::Number { integer, .. } = field.kind else {
+            unreachable!()
+        };
+        // Strings.parseInt/parseFloat sentinel values are part of source field callbacks.
+        let value = if integer {
+            RuleValue::Integer(text.parse::<i32>().unwrap_or(i32::MIN))
+        } else {
+            RuleValue::Number(text.parse::<f32>().unwrap_or(f32::NEG_INFINITY))
+        };
+        (field.set)(rules, value);
+        self.changed = true;
+    }
+    pub fn input(
+        &mut self,
+        event: UiInput,
+        rules: &mut Rules,
+        reset_rules: &Rules,
+        bundle: &Bundle,
+    ) {
+        match event {
+            UiInput::PointerMoved { x, y } => self.pointer = [x, y],
+            UiInput::KeyEscape => {
+                if self.edit_shown {
+                    self.edit_shown = false;
+                } else {
+                    self.shown = false;
+                }
+            }
+            UiInput::PointerDown => {
+                self.pressed = self.hit(rules, bundle);
+                self.focused = self
+                    .pressed
+                    .filter(|hit| matches!(hit, Hit::Search | Hit::Field(_)));
+            }
+            UiInput::PointerUp => {
+                let pressed = self.pressed.take();
+                if pressed == self.hit(rules, bundle) {
+                    match pressed {
+                        Some(Hit::Back) => {
+                            if self.edit_shown {
+                                self.edit_shown = false;
+                            } else {
+                                self.shown = false;
+                            }
+                        }
+                        Some(Hit::Edit) => self.edit_shown = true,
+                        Some(Hit::Reset) => {
+                            *rules = reset_rules.clone();
+                            self.changed = true;
+                            self.show(rules);
+                        }
+                        Some(Hit::Team(team)) => {
+                            self.team_shown[team as usize] = !self.team_shown[team as usize]
+                        }
+                        Some(Hit::DefaultTeam(team)) => {
+                            rules.default_team = team;
+                            self.changed = true;
+                        }
+                        Some(Hit::WaveTeam(team)) => {
+                            rules.wave_team = team;
+                            self.changed = true;
+                        }
+                        Some(Hit::Field(index))
+                            if matches!(self.fields[index].kind, RuleKind::Check) =>
+                        {
+                            let RuleValue::Boolean(value) = (self.fields[index].get)(rules) else {
+                                unreachable!()
+                            };
+                            (self.fields[index].set)(rules, RuleValue::Boolean(!value));
+                            self.changed = true;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            UiInput::Scroll { amount } => {
+                let height = self
+                    .rows(bundle)
+                    .iter()
+                    .map(|row| self.row_height(row))
+                    .sum::<f32>();
+                self.scroll = (self.scroll + amount * 40.0 * self.scale)
+                    .clamp(0.0, (height - self.pane().height).max(0.0));
+            }
+            UiInput::Text(text) => match self.focused {
+                Some(Hit::Search) => {
+                    self.rule_search.push_str(&text);
+                    self.rule_search = self
+                        .rule_search
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                        .to_lowercase();
+                    self.scroll = 0.0;
+                }
+                Some(Hit::Field(index))
+                    if matches!(self.fields[index].kind, RuleKind::Number { .. }) =>
+                {
+                    self.buffers
+                        .get_mut(&index)
+                        .unwrap()
+                        .extend(text.chars().filter(|character| !character.is_control()));
+                    self.edit_field(index, rules);
+                }
+                _ => {}
+            },
+            UiInput::KeyBackspace => match self.focused {
+                Some(Hit::Search) => {
+                    self.rule_search.pop();
+                    self.scroll = 0.0;
+                }
+                Some(Hit::Field(index))
+                    if matches!(self.fields[index].kind, RuleKind::Number { .. }) =>
+                {
+                    self.buffers.get_mut(&index).unwrap().pop();
+                    self.edit_field(index, rules);
+                }
+                _ => {}
+            },
+        }
+    }
+    pub fn draw(&self, list: &mut DrawList, rules: &Rules, bundle: &Bundle, styles: &Styles) {
+        styles
+            .get("defaultDialog")
+            .drawable("stageBackground")
+            .unwrap()
+            .draw(
+                list,
+                Bounds::new(0.0, 0.0, self.width, self.height),
+                self.scale,
+                1.0,
+            );
+        list.color = crate::graphics::Pal::ACCENT;
+        list.text(
+            bundle.resolve("@mode.custom"),
+            [self.width / 2.0, self.height - 30.0 * self.scale],
+            self.scale,
+            0.0,
+            align::CENTER,
+            FontKind::Default,
+        );
+        list.rect(
+            20.0 * self.scale,
+            self.height - 54.0 * self.scale,
+            self.width - 40.0 * self.scale,
+            3.0 * self.scale,
+        );
+        let search = self.search_bounds();
+        styles
+            .get("defaultField")
+            .drawable("background")
+            .unwrap()
+            .draw(list, search, self.scale, 1.0);
+        list.color = WHITE;
+        list.text(
+            icon_code("zoom").unwrap().to_string(),
+            [search.x - 25.0 * self.scale, search.y + 20.0 * self.scale],
+            self.scale,
+            0.0,
+            align::CENTER,
+            FontKind::Icon,
+        );
+        list.color = if self.rule_search.is_empty() {
+            crate::arc::graphics::Color::GRAY
+        } else {
+            WHITE
+        };
+        list.text(
+            if self.rule_search.is_empty() {
+                bundle.resolve("@players.search")
+            } else {
+                &self.rule_search
+            },
+            [search.x, search.y + 20.0 * self.scale],
+            self.scale,
+            0.0,
+            align::LEFT,
+            FontKind::Default,
+        );
+        list.push_clip(self.pane().rect());
+        for (row, bounds) in self.row_bounds(bundle) {
+            match row {
+                Row::Heading(category) => {
+                    list.color = crate::graphics::Pal::ACCENT;
+                    list.text(
+                        bundle.get(&format!("rules.title.{category}")).unwrap(),
+                        [bounds.x + 5.0 * self.scale, bounds.y + 45.0 * self.scale],
+                        self.scale,
+                        0.0,
+                        align::LEFT,
+                        FontKind::Default,
+                    );
+                    list.rect(
+                        bounds.x + 5.0 * self.scale,
+                        bounds.y + 20.0 * self.scale,
+                        bounds.width - 100.0 * self.scale,
+                        3.0 * self.scale,
+                    );
+                }
+                Row::Field(index) => {
+                    let field = &self.fields[index];
+                    let enabled = (field.enabled)(rules, self.in_game);
+                    list.color = if enabled {
+                        WHITE
+                    } else {
+                        crate::arc::graphics::Color::GRAY
+                    };
+                    match (field.kind, (field.get)(rules)) {
+                        (RuleKind::Check, RuleValue::Boolean(value)) => {
+                            let state = if !enabled {
+                                if value {
+                                    "checkboxOnDisabled"
+                                } else {
+                                    "checkboxOffDisabled"
+                                }
+                            } else if bounds.contains(self.pointer[0], self.pointer[1]) {
+                                if value {
+                                    "checkboxOnOver"
+                                } else {
+                                    "checkboxOver"
+                                }
+                            } else if value {
+                                "checkboxOn"
+                            } else {
+                                "checkboxOff"
+                            };
+                            styles.get("defaultCheck").drawable(state).unwrap().draw(
+                                list,
+                                Bounds::new(
+                                    bounds.x + 5.0 * self.scale,
+                                    bounds.y + 5.0 * self.scale,
+                                    32.0 * self.scale,
+                                    32.0 * self.scale,
+                                ),
+                                self.scale,
+                                1.0,
+                            );
+                            list.color = if enabled {
+                                WHITE
+                            } else {
+                                crate::arc::graphics::Color::GRAY
+                            };
+                            list.text(
+                                bundle.resolve(field.label),
+                                [bounds.x + 45.0 * self.scale, bounds.y + bounds.height / 2.0],
+                                self.scale,
+                                0.0,
+                                align::LEFT,
+                                FontKind::Default,
+                            );
+                        }
+                        (RuleKind::Number { integer, min, max }, _) => {
+                            list.text(
+                                bundle.resolve(field.label),
+                                [bounds.x + 5.0 * self.scale, bounds.y + bounds.height / 2.0],
+                                self.scale,
+                                0.0,
+                                align::LEFT,
+                                FontKind::Default,
+                            );
+                            let text = &self.buffers[&index];
+                            let parsed = if integer {
+                                text.parse::<i32>().ok().map(|value| value as f32)
+                            } else {
+                                text.parse::<f32>().ok()
+                            };
+                            let valid = parsed.is_some_and(|number| {
+                                number >= min && number <= max && (integer || number >= 0.0)
+                            });
+                            let field_bounds = self.field_bounds(bounds);
+                            styles
+                                .get("defaultField")
+                                .drawable(if !enabled {
+                                    "disabledBackground"
+                                } else if valid {
+                                    "background"
+                                } else {
+                                    "invalidBackground"
+                                })
+                                .unwrap()
+                                .draw(list, field_bounds, self.scale, 1.0);
+                            list.color = if enabled {
+                                WHITE
+                            } else {
+                                crate::arc::graphics::Color::GRAY
+                            };
+                            list.text(
+                                text,
+                                [
+                                    field_bounds.x + 4.0 * self.scale,
+                                    field_bounds.y + 20.0 * self.scale,
+                                ],
+                                self.scale,
+                                0.0,
+                                align::LEFT,
+                                FontKind::Default,
+                            );
+                        }
+                        _ => unreachable!(),
+                    }
+                }
+                Row::Team(team) => {
+                    let button =
+                        Bounds::new(bounds.x, bounds.y, 260.0 * self.scale, 55.0 * self.scale);
+                    let open = self.team_shown[team as usize];
+                    styles
+                        .get("togglet")
+                        .drawable(if open { "checked" } else { "up" })
+                        .unwrap()
+                        .draw(list, button, self.scale, 1.0);
+                    let team = Team::get(team as i32);
+                    list.color = WHITE;
+                    list.text(
+                        team.colored_name(team.localized(bundle)),
+                        [button.x + 14.0 * self.scale, button.y + 27.5 * self.scale],
+                        self.scale,
+                        0.0,
+                        align::LEFT,
+                        FontKind::Default,
+                    );
+                    list.text(
+                        icon_code(if open { "upOpen" } else { "downOpen" })
+                            .unwrap()
+                            .to_string(),
+                        [button.x + 235.0 * self.scale, button.y + 27.5 * self.scale],
+                        self.scale,
+                        0.0,
+                        align::CENTER,
+                        FontKind::Icon,
+                    );
+                }
+                Row::ChooseTeam(wave) => {
+                    list.color = WHITE;
+                    list.text(
+                        bundle.resolve(if wave {
+                            "@rules.enemyteam"
+                        } else {
+                            "@rules.playerteam"
+                        }),
+                        [bounds.x, bounds.y + 30.0 * self.scale],
+                        self.scale,
+                        0.0,
+                        align::LEFT,
+                        FontKind::Default,
+                    );
+                    for team in Team::base_teams() {
+                        let button = Bounds::new(
+                            bounds.x + 250.0 * self.scale + team.id as f32 * 62.0 * self.scale,
+                            bounds.y,
+                            60.0 * self.scale,
+                            60.0 * self.scale,
+                        );
+                        styles
+                            .get("squareTogglei")
+                            .drawable(
+                                if (if wave {
+                                    rules.wave_team
+                                } else {
+                                    rules.default_team
+                                }) == team.id
+                                {
+                                    "checked"
+                                } else {
+                                    "up"
+                                },
+                            )
+                            .unwrap()
+                            .draw(list, button, self.scale, 1.0);
+                        list.color = team.color;
+                        list.rect(
+                            button.x + 11.0 * self.scale,
+                            button.y + 11.0 * self.scale,
+                            38.0 * self.scale,
+                            38.0 * self.scale,
+                        );
+                    }
+                }
+            }
+        }
+        list.pop_clip();
+        for (bounds, label) in [(self.back(), "@back"), (self.edit(), "@edit")] {
+            styles
+                .get("defaultt")
+                .drawable("up")
+                .unwrap()
+                .draw(list, bounds, self.scale, 1.0);
+            list.color = WHITE;
+            list.text(
+                bundle.resolve(label),
+                [
+                    bounds.x + bounds.width / 2.0,
+                    bounds.y + bounds.height / 2.0,
+                ],
+                self.scale,
+                0.0,
+                align::CENTER,
+                FontKind::Default,
+            );
+        }
+        if self.edit_shown {
+            list.color = rgba(0x000000e6);
+            list.rect(0.0, 0.0, self.width, self.height);
+            let bounds = self.reset();
+            styles
+                .get("cleart")
+                .drawable("up")
+                .unwrap()
+                .draw(list, bounds, self.scale, 1.0);
+            list.color = WHITE;
+            list.text(
+                bundle.resolve("@settings.reset"),
+                [self.width / 2.0, self.height / 2.0],
+                self.scale,
+                0.0,
+                align::CENTER,
+                FontKind::Default,
+            );
+        }
+        list.reset();
+    }
+}
+
+impl CustomRulesDialog {
+    fn source_fields(show_rule_edit_rule: bool) -> Vec<RuleField> {
+        let mut fields = Vec::new();
+        fields.push(RuleField::check(
+            "waves",
+            "@rules.waves",
+            None,
+            |rules| rules.waves,
+            |rules, value| rules.waves = value,
+            |rules, in_game| true,
+        ));
+        fields.push(RuleField::check(
+            "waves",
+            "@rules.wavesending",
+            None,
+            |rules| rules.wave_sending,
+            |rules, value| rules.wave_sending = value,
+            |rules, in_game| rules.waves,
+        ));
+        fields.push(RuleField::check(
+            "waves",
+            "@rules.wavetimer",
+            None,
+            |rules| rules.wave_timer,
+            |rules, value| rules.wave_timer = value,
+            |rules, in_game| rules.waves,
+        ));
+        fields.push(RuleField::check(
+            "waves",
+            "@rules.waitForWaveToEnd",
+            None,
+            |rules| rules.wait_enemies,
+            |rules, value| rules.wait_enemies = value,
+            |rules, in_game| rules.waves && rules.wave_timer,
+        ));
+        fields.push(RuleField::check(
+            "waves",
+            "@rules.randomwaveai",
+            None,
+            |rules| rules.random_wave_ai,
+            |rules, value| rules.random_wave_ai = value,
+            |rules, in_game| rules.waves,
+        ));
+        fields.push(RuleField::check(
+            "waves",
+            "@rules.wavespawnatcores",
+            None,
+            |rules| rules.waves_spawn_at_cores,
+            |rules, value| rules.waves_spawn_at_cores = value,
+            |rules, in_game| rules.waves,
+        ));
+        fields.push(RuleField::check(
+            "waves",
+            "@rules.airUseSpawns",
+            None,
+            |rules| rules.air_use_spawns,
+            |rules, value| rules.air_use_spawns = value,
+            |rules, in_game| rules.waves,
+        ));
+        fields.push(RuleField::integer(
+            "waves",
+            "@rules.wavelimit",
+            None,
+            0,
+            2147483647,
+            |rules| (rules.win_wave),
+            |rules, value| rules.win_wave = value,
+            |rules, in_game| rules.waves,
+        ));
+        fields.push(RuleField::number(
+            "waves",
+            "@rules.wavespacing",
+            None,
+            false,
+            1.0,
+            f32::MAX,
+            |rules| (rules.wave_spacing / 60.0) as f32,
+            |rules, value| rules.wave_spacing = value * 60.0,
+            |rules, in_game| rules.waves && rules.wave_timer,
+        ));
+        fields.push(RuleField::number(
+            "waves",
+            "@rules.initialwavespacing",
+            None,
+            false,
+            0.0,
+            f32::MAX,
+            |rules| (rules.initial_wave_spacing / 60.0) as f32,
+            |rules, value| rules.initial_wave_spacing = value * 60.0,
+            |rules, in_game| rules.waves && rules.wave_timer,
+        ));
+        fields.push(RuleField::number(
+            "waves",
+            "@rules.dropzoneradius",
+            None,
+            false,
+            0.0,
+            f32::MAX,
+            |rules| (rules.drop_zone_radius / 8.0) as f32,
+            |rules, value| rules.drop_zone_radius = value * 8.0,
+            |rules, in_game| rules.waves,
+        ));
+        fields.push(RuleField::check(
+            "resourcesbuilding",
+            "@rules.alloweditworldprocessors",
+            None,
+            |rules| rules.allow_edit_world_processors,
+            |rules, value| rules.allow_edit_world_processors = value,
+            |rules, in_game| true,
+        ));
+        fields.push(RuleField::check(
+            "resourcesbuilding",
+            "@rules.infiniteresources",
+            None,
+            |rules| rules.infinite_resources,
+            |rules, value| rules.infinite_resources = value,
+            |rules, in_game| true,
+        ));
+        fields.push(RuleField::check(
+            "resourcesbuilding",
+            "@rules.corebuildandconfig",
+            None,
+            |rules| rules.core_build_and_config,
+            |rules, value| rules.core_build_and_config = value,
+            |rules, in_game| true,
+        ));
+        fields.push(RuleField::check(
+            "resourcesbuilding",
+            "@rules.onlydepositcore",
+            None,
+            |rules| rules.only_deposit_core,
+            |rules, value| rules.only_deposit_core = value,
+            |rules, in_game| true,
+        ));
+        fields.push(RuleField::check(
+            "resourcesbuilding",
+            "@rules.coreunloaders",
+            None,
+            |rules| rules.allow_core_unloaders,
+            |rules, value| rules.allow_core_unloaders = value,
+            |rules, in_game| true,
+        ));
+        fields.push(RuleField::check(
+            "resourcesbuilding",
+            "@rules.derelictrepair",
+            None,
+            |rules| rules.derelict_repair,
+            |rules, value| rules.derelict_repair = value,
+            |rules, in_game| true,
+        ));
+        fields.push(RuleField::check(
+            "resourcesbuilding",
+            "@rules.reactorexplosions",
+            None,
+            |rules| rules.reactor_explosions,
+            |rules, value| rules.reactor_explosions = value,
+            |rules, in_game| true,
+        ));
+        fields.push(RuleField::check(
+            "resourcesbuilding",
+            "@rules.schematic",
+            None,
+            |rules| rules.schematics_allowed,
+            |rules, value| rules.schematics_allowed = value,
+            |rules, in_game| true,
+        ));
+        fields.push(RuleField::check(
+            "resourcesbuilding",
+            "@rules.coreincinerates",
+            None,
+            |rules| rules.core_incinerates,
+            |rules, value| rules.core_incinerates = value,
+            |rules, in_game| true,
+        ));
+        fields.push(RuleField::check(
+            "resourcesbuilding",
+            "@rules.cleanupdeadteams",
+            None,
+            |rules| rules.cleanup_dead_teams,
+            |rules, value| rules.cleanup_dead_teams = value,
+            |rules, in_game| rules.pvp,
+        ));
+        fields.push(RuleField::check(
+            "resourcesbuilding",
+            "@rules.disableworldprocessors",
+            None,
+            |rules| rules.disable_world_processors,
+            |rules, value| rules.disable_world_processors = value,
+            |rules, in_game| true,
+        ));
+        fields.push(RuleField::number(
+            "resourcesbuilding",
+            "@rules.buildcostmultiplier",
+            None,
+            false,
+            0.0,
+            f32::MAX,
+            |rules| (rules.build_cost_multiplier) as f32,
+            |rules, value| rules.build_cost_multiplier = value,
+            |rules, in_game| !rules.infinite_resources,
+        ));
+        fields.push(RuleField::number(
+            "resourcesbuilding",
+            "@rules.buildspeedmultiplier",
+            None,
+            false,
+            0.001,
+            50.0,
+            |rules| (rules.build_speed_multiplier) as f32,
+            |rules, value| rules.build_speed_multiplier = value,
+            |rules, in_game| true,
+        ));
+        fields.push(RuleField::number(
+            "resourcesbuilding",
+            "@rules.deconstructrefundmultiplier",
+            None,
+            false,
+            0.0,
+            1.0,
+            |rules| (rules.deconstruct_refund_multiplier) as f32,
+            |rules, value| rules.deconstruct_refund_multiplier = value,
+            |rules, in_game| !rules.infinite_resources,
+        ));
+        fields.push(RuleField::number(
+            "resourcesbuilding",
+            "@rules.blockhealthmultiplier",
+            None,
+            false,
+            0.0,
+            f32::MAX,
+            |rules| (rules.block_health_multiplier) as f32,
+            |rules, value| rules.block_health_multiplier = value,
+            |rules, in_game| true,
+        ));
+        fields.push(RuleField::number(
+            "resourcesbuilding",
+            "@rules.blockdamagemultiplier",
+            None,
+            false,
+            0.0,
+            f32::MAX,
+            |rules| (rules.block_damage_multiplier) as f32,
+            |rules, value| rules.block_damage_multiplier = value,
+            |rules, in_game| true,
+        ));
+        fields.push(RuleField::check(
+            "resourcesbuilding",
+            "@rules.hidebannedblocks",
+            None,
+            |rules| rules.hide_banned_blocks,
+            |rules, value| rules.hide_banned_blocks = value,
+            |rules, in_game| true,
+        ));
+        fields.push(RuleField::check(
+            "resourcesbuilding",
+            "@bannedblocks.whitelist",
+            None,
+            |rules| rules.block_whitelist,
+            |rules, value| rules.block_whitelist = value,
+            |rules, in_game| true,
+        ));
+        fields.push(RuleField::check(
+            "unit",
+            "@rules.unitcapvariable",
+            None,
+            |rules| rules.unit_cap_variable,
+            |rules, value| rules.unit_cap_variable = value,
+            |rules, in_game| true,
+        ));
+        fields.push(RuleField::check(
+            "unit",
+            "@rules.unitpayloadsexplode",
+            None,
+            |rules| rules.unit_payloads_explode,
+            |rules, value| rules.unit_payloads_explode = value,
+            |rules, in_game| true,
+        ));
+        fields.push(RuleField::integer(
+            "unit",
+            "@rules.unitcap",
+            None,
+            -999,
+            999,
+            |rules| (rules.unit_cap),
+            |rules, value| rules.unit_cap = value,
+            |rules, in_game| true,
+        ));
+        fields.push(RuleField::number(
+            "unit",
+            "@rules.unitfactoryactivation",
+            None,
+            false,
+            0.0,
+            f32::MAX,
+            |rules| (rules.unit_factory_activation_delay / 60.0) as f32,
+            |rules, value| rules.unit_factory_activation_delay = value * 60.0,
+            |rules, in_game| true,
+        ));
+        fields.push(RuleField::number(
+            "unit",
+            "@rules.unitdamagemultiplier",
+            None,
+            false,
+            0.0,
+            f32::MAX,
+            |rules| (rules.unit_damage_multiplier) as f32,
+            |rules, value| rules.unit_damage_multiplier = value,
+            |rules, in_game| true,
+        ));
+        fields.push(RuleField::number(
+            "unit",
+            "@rules.unitcrashdamagemultiplier",
+            None,
+            false,
+            0.0,
+            f32::MAX,
+            |rules| (rules.unit_crash_damage_multiplier) as f32,
+            |rules, value| rules.unit_crash_damage_multiplier = value,
+            |rules, in_game| true,
+        ));
+        fields.push(RuleField::number(
+            "unit",
+            "@rules.unitminespeedmultiplier",
+            None,
+            false,
+            0.0,
+            f32::MAX,
+            |rules| (rules.unit_mine_speed_multiplier) as f32,
+            |rules, value| rules.unit_mine_speed_multiplier = value,
+            |rules, in_game| true,
+        ));
+        fields.push(RuleField::number(
+            "unit",
+            "@rules.unitbuildspeedmultiplier",
+            None,
+            false,
+            0.0,
+            50.0,
+            |rules| (rules.unit_build_speed_multiplier) as f32,
+            |rules, value| rules.unit_build_speed_multiplier = value,
+            |rules, in_game| true,
+        ));
+        fields.push(RuleField::number(
+            "unit",
+            "@rules.unitcostmultiplier",
+            None,
+            false,
+            0.0,
+            f32::MAX,
+            |rules| (rules.unit_cost_multiplier) as f32,
+            |rules, value| rules.unit_cost_multiplier = value,
+            |rules, in_game| true,
+        ));
+        fields.push(RuleField::check(
+            "unit",
+            "@rules.logicunitcontrol",
+            None,
+            |rules| rules.logic_unit_control,
+            |rules, value| rules.logic_unit_control = value,
+            |rules, in_game| true,
+        ));
+        fields.push(RuleField::check(
+            "unit",
+            "@rules.logicunitbuild",
+            None,
+            |rules| rules.logic_unit_build,
+            |rules, value| rules.logic_unit_build = value,
+            |rules, in_game| rules.logic_unit_control,
+        ));
+        fields.push(RuleField::check(
+            "unit",
+            "@rules.logicunitdeconstruct",
+            None,
+            |rules| rules.logic_unit_deconstruct,
+            |rules, value| rules.logic_unit_deconstruct = value,
+            |rules, in_game| rules.logic_unit_control,
+        ));
+        fields.push(RuleField::check(
+            "unit",
+            "@bannedunits.whitelist",
+            None,
+            |rules| rules.unit_whitelist,
+            |rules, value| rules.unit_whitelist = value,
+            |rules, in_game| true,
+        ));
+        fields.push(RuleField::check(
+            "enemy",
+            "@rules.attack",
+            None,
+            |rules| rules.attack_mode,
+            |rules, value| rules.attack_mode = value,
+            |rules, in_game| true,
+        ));
+        fields.push(RuleField::check(
+            "enemy",
+            "@rules.corecapture",
+            None,
+            |rules| rules.core_capture,
+            |rules, value| rules.core_capture = value,
+            |rules, in_game| true,
+        ));
+        fields.push(RuleField::check(
+            "enemy",
+            "@rules.placerangecheck",
+            None,
+            |rules| rules.place_range_check,
+            |rules, value| rules.place_range_check = value,
+            |rules, in_game| true,
+        ));
+        fields.push(RuleField::check(
+            "enemy",
+            "@rules.polygoncoreprotection",
+            None,
+            |rules| rules.polygon_core_protection,
+            |rules, value| rules.polygon_core_protection = value,
+            |rules, in_game| true,
+        ));
+        fields.push(RuleField::number(
+            "enemy",
+            "@rules.enemycorebuildradius",
+            None,
+            false,
+            0.0,
+            f32::MAX,
+            |rules| ((rules.enemy_core_build_radius / 8.0).min(200.0)) as f32,
+            |rules, value| rules.enemy_core_build_radius = value * 8.0,
+            |rules, in_game| !rules.polygon_core_protection,
+        ));
+        fields.push(RuleField::check(
+            "environment",
+            "@rules.pauseDisabled",
+            None,
+            |rules| rules.pause_disabled,
+            |rules, value| rules.pause_disabled = value,
+            |rules, in_game| true,
+        ));
+        fields.push(RuleField::check(
+            "environment",
+            "@rules.explosions",
+            None,
+            |rules| rules.damage_explosions,
+            |rules, value| rules.damage_explosions = value,
+            |rules, in_game| true,
+        ));
+        fields.push(RuleField::check(
+            "environment",
+            "@rules.fire",
+            None,
+            |rules| rules.fire,
+            |rules, value| rules.fire = value,
+            |rules, in_game| true,
+        ));
+        fields.push(RuleField::check(
+            "environment",
+            "@rules.fog",
+            None,
+            |rules| rules.fog,
+            |rules, value| rules.fog = value,
+            |rules, in_game| true,
+        ));
+        fields.push(RuleField::check(
+            "environment",
+            "@rules.lighting",
+            None,
+            |rules| rules.lighting,
+            |rules, value| rules.lighting = value,
+            |rules, in_game| true,
+        ));
+        fields.push(RuleField::check(
+            "environment",
+            "@rules.limitarea",
+            None,
+            |rules| rules.limit_map_area,
+            |rules, value| rules.limit_map_area = value,
+            |rules, in_game| !in_game,
+        ));
+        fields.push(RuleField::integer(
+            "environment",
+            "x",
+            None,
+            0,
+            10000,
+            |rules| (rules.limit_x),
+            |rules, value| rules.limit_x = value,
+            |rules, in_game| rules.limit_map_area && !in_game,
+        ));
+        fields.push(RuleField::integer(
+            "environment",
+            "y",
+            None,
+            0,
+            10000,
+            |rules| (rules.limit_y),
+            |rules, value| rules.limit_y = value,
+            |rules, in_game| rules.limit_map_area && !in_game,
+        ));
+        fields.push(RuleField::integer(
+            "environment",
+            "w",
+            None,
+            0,
+            10000,
+            |rules| (rules.limit_width),
+            |rules, value| rules.limit_width = value,
+            |rules, in_game| rules.limit_map_area && !in_game,
+        ));
+        fields.push(RuleField::integer(
+            "environment",
+            "h",
+            None,
+            0,
+            10000,
+            |rules| (rules.limit_height),
+            |rules, value| rules.limit_height = value,
+            |rules, in_game| rules.limit_map_area && !in_game,
+        ));
+        fields.push(RuleField::number(
+            "environment",
+            "@rules.solarmultiplier",
+            None,
+            false,
+            0.0,
+            f32::MAX,
+            |rules| (rules.solar_multiplier) as f32,
+            |rules, value| rules.solar_multiplier = value,
+            |rules, in_game| true,
+        ));
+        fields.push(RuleField::check(
+            "light",
+            "@rules.lighting.unitlight",
+            None,
+            |rules| rules.unit_light,
+            |rules, value| rules.unit_light = value,
+            |rules, in_game| true,
+        ));
+        fields.push(RuleField::check(
+            "music",
+            "@rules.alwaysplaymusic",
+            None,
+            |rules| rules.always_play_music,
+            |rules, value| rules.always_play_music = value,
+            |rules, in_game| !rules.disable_music,
+        ));
+        fields.push(RuleField::check(
+            "music",
+            "@rules.nomusic",
+            None,
+            |rules| rules.disable_music,
+            |rules, value| rules.disable_music = value,
+            |rules, in_game| true,
+        ));
+        if show_rule_edit_rule {
+            fields.push(RuleField::check(
+                "teams",
+                "@rules.allowedit",
+                None,
+                |rules| rules.allow_edit_rules,
+                |rules, value| rules.allow_edit_rules = value,
+                |rules, in_game| true,
+            ));
+        }
+        for team in 0..6u8 {
+            fields.push(RuleField::number(
+                "teams",
+                "@rules.blockhealthmultiplier",
+                Some(team),
+                false,
+                0.0,
+                f32::MAX,
+                move |rules| (rules.teams.get(team).block_health_multiplier) as f32,
+                move |rules, value| rules.teams.get_mut(team).block_health_multiplier = value,
+                move |rules, in_game| true,
+            ));
+            fields.push(RuleField::number(
+                "teams",
+                "@rules.blockdamagemultiplier",
+                Some(team),
+                false,
+                0.0,
+                f32::MAX,
+                move |rules| (rules.teams.get(team).block_damage_multiplier) as f32,
+                move |rules, value| rules.teams.get_mut(team).block_damage_multiplier = value,
+                move |rules, in_game| true,
+            ));
+            fields.push(RuleField::check(
+                "teams",
+                "@rules.rtsai",
+                Some(team),
+                move |rules| rules.teams.get(team).rts_ai,
+                move |rules, value| rules.teams.get_mut(team).rts_ai = value,
+                move |rules, in_game| team != rules.default_team,
+            ));
+            fields.push(RuleField::integer(
+                "teams",
+                "@rules.rtsminsquadsize",
+                Some(team),
+                0,
+                100,
+                move |rules| (rules.teams.get(team).rts_min_squad),
+                move |rules, value| rules.teams.get_mut(team).rts_min_squad = value,
+                move |rules, in_game| rules.teams.get(team).rts_ai,
+            ));
+            fields.push(RuleField::integer(
+                "teams",
+                "@rules.rtsmaxsquadsize",
+                Some(team),
+                1,
+                1000,
+                move |rules| (rules.teams.get(team).rts_max_squad),
+                move |rules, value| rules.teams.get_mut(team).rts_max_squad = value,
+                move |rules, in_game| rules.teams.get(team).rts_ai,
+            ));
+            fields.push(RuleField::number(
+                "teams",
+                "@rules.rtsminattackweight",
+                Some(team),
+                false,
+                0.0,
+                f32::MAX,
+                move |rules| (rules.teams.get(team).rts_min_weight) as f32,
+                move |rules, value| rules.teams.get_mut(team).rts_min_weight = value,
+                move |rules, in_game| rules.teams.get(team).rts_ai,
+            ));
+            fields.push(RuleField::check(
+                "teams",
+                "@rules.buildai",
+                Some(team),
+                move |rules| rules.teams.get(team).build_ai,
+                move |rules, value| rules.teams.get_mut(team).build_ai = value,
+                move |rules, in_game| {
+                    team != rules.default_team
+                        && rules.env
+                            != (crate::world::meta::env::SCORCHING
+                                | crate::world::meta::env::TERRESTRIAL)
+                        && !rules.pvp
+                },
+            ));
+            fields.push(RuleField::number(
+                "teams",
+                "@rules.buildaitier",
+                Some(team),
+                false,
+                0.0,
+                1.0,
+                move |rules| (rules.teams.get(team).build_ai_tier) as f32,
+                move |rules, value| rules.teams.get_mut(team).build_ai_tier = value,
+                move |rules, in_game| {
+                    rules.teams.get(team).build_ai
+                        && rules.env
+                            != (crate::world::meta::env::SCORCHING
+                                | crate::world::meta::env::TERRESTRIAL)
+                        && !rules.pvp
+                },
+            ));
+            fields.push(RuleField::check(
+                "teams",
+                "@rules.protectcores",
+                Some(team),
+                move |rules| rules.teams.get(team).protect_cores,
+                move |rules, value| rules.teams.get_mut(team).protect_cores = value,
+                move |rules, in_game| true,
+            ));
+            fields.push(RuleField::number(
+                "teams",
+                "@rules.extracorebuildradius",
+                Some(team),
+                false,
+                0.0,
+                f32::MAX,
+                move |rules| {
+                    ((rules.teams.get(team).extra_core_build_radius / 8.0).min(200.0)) as f32
+                },
+                move |rules, value| rules.teams.get_mut(team).extra_core_build_radius = value * 8.0,
+                move |rules, in_game| {
+                    !rules.polygon_core_protection && rules.teams.get(team).protect_cores
+                },
+            ));
+            fields.push(RuleField::check(
+                "teams",
+                "@rules.checkplacement",
+                Some(team),
+                move |rules| rules.teams.get(team).check_placement,
+                move |rules, value| rules.teams.get_mut(team).check_placement = value,
+                move |rules, in_game| true,
+            ));
+            fields.push(RuleField::check(
+                "teams",
+                "@rules.infiniteresources",
+                Some(team),
+                move |rules| rules.teams.get(team).infinite_resources,
+                move |rules, value| rules.teams.get_mut(team).infinite_resources = value,
+                move |rules, in_game| true,
+            ));
+            fields.push(RuleField::check(
+                "teams",
+                "@rules.fillitems",
+                Some(team),
+                move |rules| rules.teams.get(team).fill_items,
+                move |rules, value| rules.teams.get_mut(team).fill_items = value,
+                move |rules, in_game| true,
+            ));
+            fields.push(RuleField::number(
+                "teams",
+                "@rules.buildspeedmultiplier",
+                Some(team),
+                false,
+                0.001,
+                50.0,
+                move |rules| (rules.teams.get(team).build_speed_multiplier) as f32,
+                move |rules, value| rules.teams.get_mut(team).build_speed_multiplier = value,
+                move |rules, in_game| true,
+            ));
+            fields.push(RuleField::number(
+                "teams",
+                "@rules.unitfactoryactivation",
+                Some(team),
+                false,
+                0.0,
+                f32::MAX,
+                move |rules| (rules.teams.get(team).unit_factory_activation_delay / 60.0) as f32,
+                move |rules, value| {
+                    rules.teams.get_mut(team).unit_factory_activation_delay = value * 60.0
+                },
+                move |rules, in_game| true,
+            ));
+            fields.push(RuleField::number(
+                "teams",
+                "@rules.unitdamagemultiplier",
+                Some(team),
+                false,
+                0.0,
+                f32::MAX,
+                move |rules| (rules.teams.get(team).unit_damage_multiplier) as f32,
+                move |rules, value| rules.teams.get_mut(team).unit_damage_multiplier = value,
+                move |rules, in_game| true,
+            ));
+            fields.push(RuleField::number(
+                "teams",
+                "@rules.unitcrashdamagemultiplier",
+                Some(team),
+                false,
+                0.0,
+                f32::MAX,
+                move |rules| (rules.teams.get(team).unit_crash_damage_multiplier) as f32,
+                move |rules, value| rules.teams.get_mut(team).unit_crash_damage_multiplier = value,
+                move |rules, in_game| true,
+            ));
+            fields.push(RuleField::number(
+                "teams",
+                "@rules.unitminespeedmultiplier",
+                Some(team),
+                false,
+                0.0,
+                f32::MAX,
+                move |rules| (rules.teams.get(team).unit_mine_speed_multiplier) as f32,
+                move |rules, value| rules.teams.get_mut(team).unit_mine_speed_multiplier = value,
+                move |rules, in_game| true,
+            ));
+            fields.push(RuleField::number(
+                "teams",
+                "@rules.unitbuildspeedmultiplier",
+                Some(team),
+                false,
+                0.001,
+                50.0,
+                move |rules| (rules.teams.get(team).unit_build_speed_multiplier) as f32,
+                move |rules, value| rules.teams.get_mut(team).unit_build_speed_multiplier = value,
+                move |rules, in_game| true,
+            ));
+            fields.push(RuleField::number(
+                "teams",
+                "@rules.unitcostmultiplier",
+                Some(team),
+                false,
+                0.0,
+                f32::MAX,
+                move |rules| (rules.teams.get(team).unit_cost_multiplier) as f32,
+                move |rules, value| rules.teams.get_mut(team).unit_cost_multiplier = value,
+                move |rules, in_game| true,
+            ));
+            fields.push(RuleField::number(
+                "teams",
+                "@rules.unithealthmultiplier",
+                Some(team),
+                false,
+                0.0,
+                f32::MAX,
+                move |rules| (rules.teams.get(team).unit_health_multiplier) as f32,
+                move |rules, value| rules.teams.get_mut(team).unit_health_multiplier = value,
+                move |rules, in_game| true,
+            ));
+        }
+        fields
+    }
+}

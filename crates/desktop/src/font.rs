@@ -23,6 +23,72 @@ pub struct RasterGlyph {
     pub advance: f32,
 }
 
+impl mindustry::ui::element::TextMetrics for Fonts {
+    fn width(&self, text: &str, font: FontKind, scale: f32) -> f32 {
+        let size = font_size(font) * scale;
+        let chars = crate::renderer::markup(text, mindustry::arc::graphics::Color::WHITE);
+        let mut width = 0.0_f32;
+        let mut max = 0.0_f32;
+        let mut previous = None;
+        for (ch, _) in chars {
+            if ch == '\n' {
+                max = max.max(width);
+                width = 0.0;
+                previous = None;
+                continue;
+            }
+            if let Some(prev) = previous {
+                width += self.kern(font, prev, ch, size);
+            }
+            width += self.advance(font, ch, size);
+            previous = Some(ch);
+        }
+        max.max(width)
+    }
+    fn line_height(&self, font: FontKind, scale: f32) -> f32 {
+        Fonts::line_height(self, font, font_size(font) * scale)
+    }
+    fn wrapped_height(&self, text: &str, font: FontKind, scale: f32, width: f32) -> f32 {
+        let size = font_size(font) * scale;
+        let chars = crate::renderer::markup(text, mindustry::arc::graphics::Color::WHITE);
+        let mut lines = 1;
+        let mut line = 0.0_f32;
+        let mut word = 0.0_f32;
+        let mut previous = None;
+        for (ch, _) in chars {
+            if ch == '\n' {
+                lines += 1;
+                line = 0.0;
+                word = 0.0;
+                previous = None;
+                continue;
+            }
+            let advance = self.advance(font, ch, size)
+                + previous.map_or(0.0, |prev| self.kern(font, prev, ch, size));
+            if ch.is_whitespace() {
+                word = 0.0;
+            } else {
+                word += advance;
+            }
+            if line + advance > width && line > 0.0 {
+                lines += 1;
+                line = if word < width { word } else { advance };
+            } else {
+                line += advance;
+            }
+            previous = Some(ch);
+        }
+        lines as f32 * Fonts::line_height(self, font, size)
+    }
+}
+fn font_size(kind: FontKind) -> f32 {
+    match kind {
+        FontKind::Icon => 30.0,
+        FontKind::Logic | FontKind::Monospace => 16.0,
+        _ => 18.0,
+    }
+}
+
 impl Fonts {
     pub fn load(assets: &Path) -> Result<Self, Box<dyn std::error::Error>> {
         Ok(Self {

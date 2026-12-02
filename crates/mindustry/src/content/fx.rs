@@ -18,7 +18,7 @@ pub struct Fx;
 impl Fx {
     pub const BUILTIN_COUNT: i32 = 267;
     pub fn load(system: &mut EffectSystem) {
-        let definitions: [(i32, &str, f32, EffectRenderer); 26] = [
+        let definitions: [(i32, &str, f32, EffectRenderer); 29] = [
             (0, "none", 0.0, none),
             (2, "trailFade", 400.0, trail_fade),
             (13, "lightning", 10.0, lightning),
@@ -30,6 +30,7 @@ impl Fx {
             (83, "hitFlameSmall", 14.0, hit_flame_small),
             (88, "hitLancer", 12.0, hit_lancer),
             (100, "despawn", 12.0, despawn),
+            (120, "fireHit", 35.0, fire_hit),
             (125, "drillSteam", 220.0, drill_steam),
             (128, "vapor", 110.0, vapor),
             (129, "vaporSmall", 50.0, vapor_small),
@@ -39,6 +40,13 @@ impl Fx {
             (159, "shootSmallSmoke", 20.0, shoot_small_smoke),
             (160, "shootBig", 9.0, shoot_big),
             (187, "shootSmallFlame", 32.0, shoot_small_flame),
+            (201, "lancerLaserCharge", 38.0, lancer_laser_charge),
+            (
+                202,
+                "lancerLaserChargeBegin",
+                60.0,
+                lancer_laser_charge_begin,
+            ),
             (204, "sparkShoot", 12.0, spark_shoot),
             (216, "pulverize", 40.0, pulverize),
             (217, "pulverizeRed", 40.0, pulverize_red),
@@ -76,6 +84,50 @@ impl Fx {
 }
 
 fn none(_: &mut EffectContainer, _: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {}
+fn fire_hit(e: &mut EffectContainer, draw: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {
+    draw.color = lerp(Pal::LIGHT_FLAME, Pal::DARK_FLAME, e.fin());
+    Angles::rand_len_vectors(e.id as i64, 3, 2.0 + e.fin() * 10.0, |x, y| {
+        circle(draw, e.x + x, e.y + y, 0.2 + e.fout() * 1.6)
+    });
+    draw.color = Color::WHITE;
+}
+fn lancer_laser_charge(
+    e: &mut EffectContainer,
+    draw: &mut DrawList,
+    _: &mut LightRenderer,
+    _: &Lighting,
+) {
+    draw.color = Pal::LANCER_LASER;
+    Angles::rand_len_vectors_angle(
+        e.id as i64,
+        14,
+        1.0 + 20.0 * e.fout(),
+        e.rotation,
+        120.0,
+        |x, y| {
+            line_angle(
+                draw,
+                e.x + x,
+                e.y + y,
+                Mathf::angle(x, y),
+                e.fslope() * 3.0 + 1.0,
+            )
+        },
+    );
+}
+fn lancer_laser_charge_begin(
+    e: &mut EffectContainer,
+    draw: &mut DrawList,
+    _: &mut LightRenderer,
+    _: &Lighting,
+) {
+    let margin = 1.0 - ((e.fin() - 0.9) / (1.0 - 0.9)).clamp(0.0, 1.0);
+    let fin = margin.min(e.fin());
+    draw.color = Pal::LANCER_LASER;
+    circle(draw, e.x, e.y, fin * 3.0);
+    draw.color = Color::WHITE;
+    circle(draw, e.x, e.y, fin * 2.0);
+}
 fn lightning(e: &mut EffectContainer, draw: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {
     let Some(lines) = e.data::<Vec<Vec2>>() else {
         return;

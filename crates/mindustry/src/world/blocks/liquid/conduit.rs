@@ -11,12 +11,14 @@ pub const ROTATE_OFFSETS: [[f32; 2]; 4] =
 pub struct Conduit {
     pub pad_corners: bool,
     pub leaks: bool,
+    pub bottom_color: crate::arc::graphics::Color,
 }
 impl Default for Conduit {
     fn default() -> Self {
         Self {
             pad_corners: true,
             leaks: true,
+            bottom_color: crate::arc::graphics::Color::rgba8888(0x565656ff),
         }
     }
 }

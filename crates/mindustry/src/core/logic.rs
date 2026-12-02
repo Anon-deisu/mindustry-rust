@@ -47,6 +47,7 @@ pub struct CampaignSimulation {
     pub allow_launch_loadout: bool,
     pub preset_add_starting_items: bool,
     pub attack_after_waves: bool,
+    pub legacy_launch_pads: bool,
 }
 
 pub struct Logic {
@@ -214,6 +215,7 @@ impl Logic {
         self.weather.clear(&mut self.world);
         self.combat.clear();
         self.units.units.clear();
+        self.units.unit_group.clear();
         self.events.push(LogicEvent::Reset);
         self.world.resize(0, 0);
         self.world.time = 0.0;
@@ -352,6 +354,10 @@ impl Logic {
                 ));
             }
             self.world.time += delta;
+            self.combat
+                .set_environment_state(&self.state, delta, self.network_client);
+            self.combat
+                .run_timers(&mut self.world, &mut self.units, &self.state.rules);
             self.spawner.update(delta);
             self.sync_runtime_rules();
             if !self.network_client && !self.state.is_editor() {
@@ -372,13 +378,13 @@ impl Logic {
             self.state.env_attrs.add(&self.state.rules.attributes);
             self.weather
                 .add_environment_attributes(&mut self.state.env_attrs);
+            self.combat
+                .set_environment_state(&self.state, delta, self.network_client);
             self.units.network_client = self.network_client;
             self.units.environment_heat = self
                 .state
                 .env_attrs
                 .get(crate::world::meta::Attribute::HEAT);
-            self.combat
-                .set_environment(&self.state.rules, self.network_client);
 
             self.weather.update_pooling();
             if !self.state.is_editor() {
@@ -386,19 +392,7 @@ impl Logic {
             }
 
             self.refresh_pathfinder();
-            if !self.network_client {
-                crate::ai::types::update_unit_ai(
-                    &mut self.world,
-                    &mut self.units,
-                    &self.state,
-                    &mut self.pathfinder,
-                    &self.combat,
-                    &self.fog,
-                    delta,
-                );
-            }
-            self.units
-                .update(&mut self.world, &mut self.combat, &self.state.rules, delta);
+            self.update_units(delta);
             if !self.state.is_editor() {
                 self.update_buildings(delta);
                 self.combat.update_with_units(
@@ -420,10 +414,94 @@ impl Logic {
     fn sync_runtime_rules(&mut self) {
         self.world.default_team = self.state.rules.default_team;
         self.world.logistics.core_incinerates = self.state.rules.core_incinerates;
+        self.world.logistics.editor = self.state.rules.editor;
         self.world.logistics.core_build_config = self.state.rules.core_build_and_config;
         self.world.logistics.cheating_teams = (0..=255u8)
             .filter(|&team| self.state.rules.teams.get(team).cheat)
             .collect();
+    }
+
+    pub fn build_visibility(&self) -> crate::world::meta::VisibilityContext {
+        let rules = &self.state.rules;
+        crate::world::meta::VisibilityContext {
+            editor: self.state.is_editor(),
+            game: self.state.is_game(),
+            campaign: self.state.is_campaign(),
+            core_zone_present: self
+                .world
+                .tiles
+                .iter()
+                .any(|tile| self.world.block(tile.floor).name == "core-zone"),
+            allow_edit_world_processors: rules.allow_edit_world_processors,
+            infinite_resources: rules.infinite_resources,
+            legacy_launch_pads: self
+                .campaign
+                .as_ref()
+                .is_some_and(|campaign| campaign.legacy_launch_pads),
+            lighting: rules.lighting,
+            fog: rules.fog,
+        }
+    }
+
+    pub fn advanced_launch_pad_unlocked(&self) -> bool {
+        self.world
+            .blocks
+            .iter()
+            .find(|block| block.name == "advanced-launch-pad")
+            .is_some_and(|block| block.unlocked_rules(self.network_client, &self.state.rules.researched))
+    }
+
+    fn update_units(&mut self, delta: f32) {
+        let visibility = self.build_visibility();
+        let environment = crate::world::build::BuildEnvironment {
+            state: &self.state,
+            fog: &self.fog,
+            visibility: &visibility,
+            advanced_launch_pad_unlocked: self.advanced_launch_pad_unlocked(),
+            sun_id: crate::content::Planets::SUN,
+        };
+        let headless = self.units.headless;
+        let client = self.network_client;
+        let mut runtime = std::mem::take(&mut self.units.ai);
+        if !client {
+            runtime.prepare_frame(
+                &mut self.world,
+                &self.units,
+                &self.state,
+                &mut self.pathfinder,
+                delta,
+            );
+        }
+        let state = &self.state;
+        let paths = &self.pathfinder;
+        let fog = &self.fog;
+        self.units.update_with_hooks(
+            &mut self.world,
+            &mut self.combat,
+            &state.rules,
+            delta,
+            |unit, units, world, _combat, delta| {
+                let definition = units.unit_type(unit.type_id);
+                unit.update_build_logic(
+                    definition,
+                    world,
+                    units,
+                    &environment,
+                    delta,
+                    headless,
+                    client,
+                );
+            },
+            |unit, units, world, combat, delta| {
+                if !client {
+                    runtime.update_one(unit, units, world, combat, state, paths, fog, delta);
+                }
+            },
+        );
+        if !client {
+            runtime.finish_frame(&self.units, &self.state);
+        }
+        self.units.ai = runtime;
     }
 
     fn update_weather(&mut self, delta: f32) {
@@ -662,6 +740,7 @@ impl Logic {
                         processors.update_one(
                             &mut self.world,
                             &mut self.units,
+                            &self.combat,
                             &self.state,
                             id,
                             delta,
@@ -676,6 +755,35 @@ impl Logic {
             // reactions can destroy them or append new Groups.all entities.
             self.world
                 .process_logistics_liquid_events(&mut self.combat, liquid_context);
+            let mut changed = Vec::new();
+            self.world.defense.turrets.events.retain(|event| {
+                if let crate::world::blocks::defense::turrets::turret::TurretEvent::FogChanged(id) =
+                    event
+                {
+                    changed.push(*id);
+                    false
+                } else {
+                    true
+                }
+            });
+            for changed in changed {
+                if let Some(building) = self.world.buildings.get(&changed) {
+                    let event = FogEvent::new(
+                        building.tile_x(),
+                        building.tile_y(),
+                        crate::arc::math::Mathf::round(self.world.fog_radius(changed)),
+                        building.team,
+                    );
+                    let render_events = &mut self.fog_render_events;
+                    self.fog.force_update(
+                        building.team,
+                        event,
+                        &self.state.rules,
+                        (!self.units.headless).then_some(self.player_team),
+                        |event| render_events.push(event),
+                    );
+                }
+            }
             self.dispatch_environment_triggers();
         }
     }

@@ -8,6 +8,7 @@ pub fn defaults() -> super::Conduit {
     super::Conduit {
         pad_corners: true,
         leaks: false,
+        ..super::Conduit::default()
     }
 }
 

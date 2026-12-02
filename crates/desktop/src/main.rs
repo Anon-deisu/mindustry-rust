@@ -2,9 +2,11 @@
 // Source: core/src/mindustry/ClientLauncher.java
 mod audio_backend;
 mod camera;
+mod construct_gpu;
 mod desktop_launcher;
 mod fog_gpu;
 mod font;
+mod inspection;
 mod light_gpu;
 mod renderer;
 
@@ -84,6 +86,11 @@ struct Application {
     menu_renderer: MenuRenderer,
     fog_renderer: mindustry::graphics::fog_renderer::FogRenderer,
     lights: mindustry::graphics::light_renderer::LightRenderer,
+    player: mindustry::entities::comp::player_comp::Player,
+    bindings: mindustry::input::KeyBindings,
+    desktop_input: mindustry::input::DesktopInput,
+    unlock_events: Vec<mindustry::ctype::ContentKey>,
+    inspection: inspection::Inspection,
 }
 
 impl Application {
@@ -140,6 +147,7 @@ impl Application {
         }
         ui.language.set_locales(locales);
         ui.settings.loaded();
+        ui.load_persistent_ui();
         let ui_scale = ui.settings.settings.get_int("uiscale") as f32 / 100.0;
         let fps_cap = ui.settings.settings.get_int("fpscap");
         ui.set_contributors(&fs::read_to_string(config.assets.join("contributors"))?);
@@ -179,6 +187,11 @@ impl Application {
             .into_iter()
             .map(|unit| (unit.id, std::sync::Arc::new(unit)))
             .collect();
+        let inspection = if let Some(path) = &config.input_script {
+            inspection::Inspection::read(path)?
+        } else {
+            inspection::Inspection::default()
+        };
         let application = Self {
             config,
             ui,
@@ -204,6 +217,18 @@ impl Application {
             menu_renderer,
             fog_renderer: mindustry::graphics::fog_renderer::FogRenderer::new(),
             lights: mindustry::graphics::light_renderer::LightRenderer::new(),
+            player: {
+                let mut player = mindustry::entities::comp::player_comp::Player::new(
+                    mindustry::entities::entity_group::next_id(),
+                );
+                player.local = true;
+                player.added = true;
+                player
+            },
+            bindings: mindustry::input::KeyBindings::default(),
+            desktop_input: mindustry::input::DesktopInput::default(),
+            unlock_events: Vec::new(),
+            inspection,
         };
         Ok(application)
     }
@@ -266,7 +291,17 @@ impl Application {
         let mut renderer = Renderer::new(gl, &self.config.assets)?;
         renderer.prepare_units(&mut self.logic.units.unit_types)?;
         for item in &mut self.logic.world.items {
+            item.load_services(&self.ui.bundle, Some(&self.ui.settings.settings));
             item.load_icon(&renderer);
+        }
+        for block in &mut self.logic.world.blocks {
+            block.load_services(&self.ui.bundle, Some(&self.ui.settings.settings));
+            block.load_icon(&renderer);
+        }
+        for unit in self.logic.units.unit_types.values_mut() {
+            std::sync::Arc::get_mut(unit)
+                .expect("Unit initialization owns its content")
+                .load_services(&self.ui.bundle, Some(&self.ui.settings.settings));
         }
         mindustry::world::blocks::production::runtime::ProductionRuntime::load(
             &mut self.logic.world,
@@ -309,18 +344,155 @@ impl Application {
         self.last_frame = Instant::now();
         Ok(())
     }
+    fn pointer_motion(
+        &mut self,
+        position: winit::dpi::PhysicalPosition<f64>,
+        event_loop: &ActiveEventLoop,
+    ) {
+        let height = self.native.as_ref().unwrap().window.inner_size().height;
+        let previous = self.input.pointer;
+        self.input.pointer = [position.x as f32, height as f32 - position.y as f32];
+        if self.logic.state.is_game() && self.input.pressed(Key::MouseForward) {
+            self.camera.x -= (self.input.pointer[0] - previous[0]) / self.camera.scale;
+            self.camera.y -= (self.input.pointer[1] - previous[1]) / self.camera.scale;
+        }
+        self.ui_input(
+            UiInput::PointerMoved {
+                x: self.input.pointer[0],
+                y: self.input.pointer[1],
+            },
+            event_loop,
+        );
+    }
+    fn pointer_button(
+        &mut self,
+        state: ElementState,
+        button: MouseButton,
+        event_loop: &ActiveEventLoop,
+    ) {
+        if let Some(key) = mouse_key(button) {
+            if state == ElementState::Pressed {
+                self.input.key_down(key);
+            } else {
+                self.input.key_up(key);
+            }
+        }
+        if button == MouseButton::Left {
+            self.ui_input(
+                if state == ElementState::Pressed {
+                    UiInput::PointerDown
+                } else {
+                    UiInput::PointerUp
+                },
+                event_loop,
+            );
+        }
+    }
+    fn physical_key(
+        &mut self,
+        code: KeyCode,
+        state: ElementState,
+        repeat: bool,
+        text: Option<&str>,
+        event_loop: &ActiveEventLoop,
+    ) {
+        if state == ElementState::Pressed {
+            if code == KeyCode::Backspace {
+                self.ui_input(UiInput::KeyBackspace, event_loop);
+            }
+            if !self.input.pressed(Key::ControlLeft) && !self.input.pressed(Key::AltLeft) {
+                if let Some(text) = text {
+                    let text: String = text.chars().filter(|ch| !ch.is_control()).collect();
+                    if !text.is_empty() {
+                        self.ui_input(UiInput::Text(text), event_loop);
+                    }
+                }
+            }
+        }
+        if let Some(key) = key_code(code) {
+            if state == ElementState::Pressed {
+                self.input.key_down(key);
+            } else {
+                self.input.key_up(key);
+            }
+        }
+        if state == ElementState::Pressed && !repeat {
+            match code {
+                KeyCode::Escape => self.ui_input(UiInput::KeyEscape, event_loop),
+                KeyCode::F11 => {
+                    let window = &self.native.as_ref().unwrap().window;
+                    window.set_fullscreen(if window.fullscreen().is_some() {
+                        None
+                    } else {
+                        Some(Fullscreen::Borderless(None))
+                    });
+                }
+                _ => {}
+            }
+        }
+    }
     fn fail(&mut self, event_loop: &ActiveEventLoop, error: impl std::fmt::Display) {
         self.error = Some(error.to_string());
         event_loop.exit();
     }
     fn ui_input(&mut self, event: UiInput, event_loop: &ActiveEventLoop) {
-        for action in self.ui.input_game(event, &self.logic) {
+        let mut actions = Vec::new();
+        if self.logic.state.is_game() && !self.ui.has_dialog() {
+            let visibility = visibility(&self.logic);
+            let unlock = mindustry::ctype::RuntimeUnlockContext {
+                state: &self.logic.state,
+                network_client: self.logic.network_client,
+                settings: &mut self.ui.settings.settings,
+                unlocked_event: |key| self.unlock_events.push(key),
+            };
+            let core = self
+                .player
+                .core(&self.logic.state, &self.logic.world)
+                .and_then(|build| build.items.as_ref());
+            let context = mindustry::ui::fragments::placement_fragment::PlacementContext {
+                logic: &self.logic,
+                unlock: &unlock,
+                visibility: &visibility,
+                core,
+                player_is_builder: self.player.is_builder(&self.logic.units),
+                advanced_launch_pad_unlocked: advanced_launch_unlocked(&self.logic),
+                sun_id: mindustry::content::Planets::SUN,
+            };
+            actions.extend(self.ui.placement.input(
+                event.clone(),
+                &self.input,
+                &mut self.desktop_input.handler.block,
+                &context,
+                |id| {
+                    self.logic
+                        .world
+                        .processors
+                        .emoji_codes
+                        .get(&(1, id))
+                        .and_then(|code| char::from_u32(*code as u32))
+                },
+            ));
+        }
+        actions.extend(self.ui.input_game(event, &self.logic));
+        for action in actions {
             if let Some(audio) = &mut self.audio {
                 audio.play_ui("uiButton");
             }
             match action {
                 UiAction::Quit => event_loop.exit(),
                 UiAction::SkipWave => self.logic.skip_wave(),
+                UiAction::ShowBlockInfo(id) => self.ui.show_block_info(
+                    &self.logic.world,
+                    id,
+                    !self.logic.state.is_campaign()
+                        || self.logic.state.rules.researched.contains(
+                            &mindustry::ctype::ContentKey {
+                                content_type: mindustry::ctype::ContentType::Block,
+                                id,
+                            },
+                        ),
+                    false,
+                ),
                 UiAction::OpenUri(ref uri) => {
                     if open_url(uri).is_err() {
                         self.ui.show_error_message("@linkfail");
@@ -427,7 +599,8 @@ impl Application {
         let rules = info.apply_rules(mode, &self.content, &mut self.waves)?;
         self.logic.reset();
         let registry = &self.content;
-        let units = &self.logic.units;
+        let units = &mut self.logic.units;
+        let combat = &self.logic.combat;
         let mut filter_map = |map: &mindustry::maps::Map,
                               world: &mut mindustry::core::World|
          -> std::io::Result<()> {
@@ -446,6 +619,7 @@ impl Application {
                         let mut host = mindustry::world::blocks::logic::runtime::WorldLogicHost {
                             world,
                             units,
+                            combat,
                             runtime: &mut runtime,
                             globals: &globals,
                             current: None,
@@ -473,6 +647,24 @@ impl Application {
         self.logic.on_world_load();
         self.fog_renderer.world_loaded();
         self.logic.play();
+        self.player
+            .reset(&mut self.logic.units, &self.logic.state.rules);
+        self.player
+            .set_team(self.logic.state.rules.default_team, &mut self.logic.units);
+        if let Some(position) = self
+            .player
+            .closest_core(&self.logic.state, &self.logic.world)
+            .map(|core| core.tile)
+        {
+            mindustry::world::blocks::storage::CoreBlock::request_spawn(
+                &mut self.logic.world,
+                position,
+                &mut self.logic.units,
+                &mut self.player,
+                &self.logic.state.rules,
+                self.logic.state.is_campaign(),
+            );
+        }
         self.camera.x = self.logic.world.unit_width() * 0.5;
         self.camera.y = self.logic.world.unit_height() * 0.5;
         if let Some(core) = self.logic.world.buildings.values().find(|build| {
@@ -488,6 +680,113 @@ impl Application {
             self.camera.y = core.y;
         }
         self.map_render_dirty = true;
+        self.ui
+            .placement
+            .world_loaded(&mut self.desktop_input.handler.block);
+        self.ui.placement.reset();
+        self.ui.hud.core_items.reset_used();
+        Ok(())
+    }
+    fn update_input(&mut self, delta: f32) -> Result<(), Box<dyn Error>> {
+        if !self.logic.state.is_game() {
+            return Ok(());
+        }
+        if !self.logic.state.is_paused() {
+            self.player.update(
+                &mut self.logic.world,
+                &mut self.logic.units,
+                &self.logic.state,
+                delta * 60.0,
+            );
+        }
+        let size = self.native.as_ref().unwrap().window.inner_size();
+        let cursor = self
+            .camera
+            .world_point(self.input.pointer, size.width, size.height);
+        let visibility = visibility(&self.logic);
+        let advanced = advanced_launch_unlocked(&self.logic);
+        let keyboard_captured = self.ui.has_dialog();
+        let mouse_captured = {
+            let unlock = mindustry::ctype::RuntimeUnlockContext {
+                state: &self.logic.state,
+                network_client: self.logic.network_client,
+                settings: &mut self.ui.settings.settings,
+                unlocked_event: |key| self.unlock_events.push(key),
+            };
+            let core = self
+                .player
+                .core(&self.logic.state, &self.logic.world)
+                .and_then(|build| build.items.as_ref());
+            let context = mindustry::ui::fragments::placement_fragment::PlacementContext {
+                logic: &self.logic,
+                unlock: &unlock,
+                visibility: &visibility,
+                core,
+                player_is_builder: self.player.is_builder(&self.logic.units),
+                advanced_launch_pad_unlocked: advanced,
+                sun_id: mindustry::content::Planets::SUN,
+            };
+            self.ui.placement.rebuild(&context);
+            self.ui.placement.grid_update(
+                &self.input,
+                &self.bindings,
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)?
+                    .as_millis() as i64,
+                keyboard_captured,
+                &mut self.desktop_input.handler.block,
+                &context,
+            );
+            keyboard_captured
+                || self.ui.placement.has_mouse(
+                    self.input.pointer,
+                    self.desktop_input.handler.block,
+                    &context,
+                )
+                || self.ui.config.has_config_mouse(self.input.pointer)
+        };
+        let environment = mindustry::world::build::BuildEnvironment {
+            state: &self.logic.state,
+            fog: &self.logic.fog,
+            visibility: &visibility,
+            advanced_launch_pad_unlocked: advanced,
+            sun_id: mindustry::content::Planets::SUN,
+        };
+        let events = self.desktop_input.update(
+            &self.input,
+            &self.bindings,
+            mindustry::arc::math::Vec2::new(cursor[0], cursor[1]),
+            mouse_captured,
+            keyboard_captured,
+            delta * 60.0,
+            &mut self.player,
+            &self.logic.world,
+            &mut self.logic.units,
+            &environment,
+        );
+        for event in events {
+            match event {
+                mindustry::input::DesktopInputEvent::ConfigureBuilding(id) => {
+                    let unlock = mindustry::ctype::RuntimeUnlockContext {
+                        state: &self.logic.state,
+                        network_client: self.logic.network_client,
+                        settings: &mut self.ui.settings.settings,
+                        unlocked_event: |key| self.unlock_events.push(key),
+                    };
+                    self.ui.config.show_config(
+                        &self.logic.world,
+                        id,
+                        &unlock,
+                        self.logic.state.get_planet(),
+                        mindustry::content::Planets::SUN,
+                    );
+                }
+                mindustry::input::DesktopInputEvent::HideConfiguration => {
+                    self.ui.config.hide_config()
+                }
+                _ => {}
+            }
+        }
         Ok(())
     }
     fn update_audio(&mut self, delta: f32) {
@@ -568,6 +867,23 @@ impl Application {
         audio.update(delta);
     }
     fn redraw(&mut self, event_loop: &ActiveEventLoop) -> Result<(), Box<dyn Error>> {
+        let mut captures = Vec::new();
+        let mut traces = Vec::new();
+        for event in self.inspection.take(self.frames) {
+            match event {
+                inspection::InspectionEvent::Move(x, y) => {
+                    self.pointer_motion(winit::dpi::PhysicalPosition::new(x, y), event_loop)
+                }
+                inspection::InspectionEvent::Button(button, state) => {
+                    self.pointer_button(state, button, event_loop)
+                }
+                inspection::InspectionEvent::Key(code, state) => {
+                    self.physical_key(code, state, false, None, event_loop)
+                }
+                inspection::InspectionEvent::Capture(path) => captures.push(path),
+                inspection::InspectionEvent::Trace(label) => traces.push(label),
+            }
+        }
         let now = Instant::now();
         let delta = (now - self.last_frame).as_secs_f32();
         self.last_frame = now;
@@ -576,7 +892,11 @@ impl Application {
         } else {
             now + std::time::Duration::from_secs_f64(1.0 / self.fps_cap as f64)
         };
+        self.update_input(delta)?;
         self.logic.update(delta);
+        for label in traces {
+            self.trace_input(&label);
+        }
         for event in self.logic.fog_render_events.drain(..) {
             self.fog_renderer.handle_event(event);
         }
@@ -768,7 +1088,52 @@ impl Application {
         )?;
         self.ui
             .draw_hud(&mut self.draw_list, &self.logic, &[], None);
+        if self.logic.state.is_game() {
+            let visibility = visibility(&self.logic);
+            let advanced = advanced_launch_unlocked(&self.logic);
+            let unlock = mindustry::ctype::RuntimeUnlockContext {
+                state: &self.logic.state,
+                network_client: self.logic.network_client,
+                settings: &mut self.ui.settings.settings,
+                unlocked_event: |key| self.unlock_events.push(key),
+            };
+            let core = self
+                .player
+                .core(&self.logic.state, &self.logic.world)
+                .and_then(|build| build.items.as_ref());
+            let context = mindustry::ui::fragments::placement_fragment::PlacementContext {
+                logic: &self.logic,
+                unlock: &unlock,
+                visibility: &visibility,
+                core,
+                player_is_builder: self.player.is_builder(&self.logic.units),
+                advanced_launch_pad_unlocked: advanced,
+                sun_id: mindustry::content::Planets::SUN,
+            };
+            self.ui.placement.draw(
+                &mut self.draw_list,
+                self.desktop_input.handler.block,
+                &context,
+                &self.ui.bundle,
+                &self.ui.styles,
+            );
+            self.ui.config.draw(
+                &mut self.draw_list,
+                &self.logic.world,
+                &unlock,
+                self.logic.state.get_planet(),
+                mindustry::content::Planets::SUN,
+                &self.ui.bundle,
+                &self.ui.styles,
+            );
+        }
         self.ui.draw(&mut self.draw_list);
+        self.ui.draw_content_dialog(
+            &mut self.draw_list,
+            &self.logic.world,
+            self.logic.state.is_game(),
+            native.renderer.font_metrics(),
+        );
         let fog = if self.logic.state.is_game() && self.logic.state.rules.fog {
             self.fog_renderer.prepare(
                 &self.logic.world,
@@ -788,6 +1153,11 @@ impl Application {
                 .map(|frame| (frame, self.camera.view(size.width, size.height))),
         )?;
         self.frames += 1;
+        for path in captures {
+            native
+                .renderer
+                .capture(Path::new(&path), size.width, size.height)?;
+        }
         if self.frames == 1 {
             eprintln!(
                 "[Desktop] First native frame rendered: {}x{}",
@@ -804,6 +1174,68 @@ impl Application {
         self.input.end_frame();
         self.ui.settings.settings.autosave()?;
         Ok(())
+    }
+    fn trace_input(&self, label: &str) {
+        let inventory: Vec<_> = self
+            .player
+            .core(&self.logic.state, &self.logic.world)
+            .and_then(|core| core.items.as_ref())
+            .map(|items| {
+                self.logic
+                    .world
+                    .items
+                    .iter()
+                    .map(|item| (&item.name, items.get(item.id)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let builds: Vec<_> = self
+            .logic
+            .world
+            .construction
+            .states
+            .iter()
+            .map(|(id, state)| {
+                let building = &self.logic.world.buildings[id];
+                (
+                    building.tile_x(),
+                    building.tile_y(),
+                    state.current,
+                    state.previous,
+                    state.progress,
+                    state.active_deconstruct,
+                )
+            })
+            .collect();
+        let blocks: Vec<_> = self
+            .logic
+            .world
+            .buildings
+            .values()
+            .map(|building| {
+                (
+                    building.tile_x(),
+                    building.tile_y(),
+                    self.logic.world.block(building.block).name.as_str(),
+                    building.team,
+                )
+            })
+            .collect();
+        let plans: Vec<_> = self
+            .player
+            .unit
+            .and_then(|id| self.logic.units.units.get(&id))
+            .map(|unit| {
+                unit.plans
+                    .iter()
+                    .map(|plan| (plan.x, plan.y, plan.block, plan.breaking))
+                    .collect()
+            })
+            .unwrap_or_default();
+        eprintln!(
+            "[InputTrace] label={label:?} frame={} tick={} player={:?} selected={:?} inventory={inventory:?} construction={builds:?} plans={plans:?} buildings={blocks:?}",
+            self.frames, self.logic.state.tick, self.player.unit, self.desktop_input.handler.block
+        );
     }
 }
 
@@ -852,40 +1284,9 @@ impl ApplicationHandler for Application {
                     scale_factor as f32 * self.ui_scale,
                 );
             }
-            WindowEvent::CursorMoved { position, .. } => {
-                let height = self.native.as_ref().unwrap().window.inner_size().height;
-                let previous = self.input.pointer;
-                self.input.pointer = [position.x as f32, height as f32 - position.y as f32];
-                if self.logic.state.is_game() && self.input.pressed(Key::MouseForward) {
-                    self.camera.x -= (self.input.pointer[0] - previous[0]) / self.camera.scale;
-                    self.camera.y -= (self.input.pointer[1] - previous[1]) / self.camera.scale;
-                }
-                self.ui_input(
-                    UiInput::PointerMoved {
-                        x: self.input.pointer[0],
-                        y: self.input.pointer[1],
-                    },
-                    event_loop,
-                );
-            }
+            WindowEvent::CursorMoved { position, .. } => self.pointer_motion(position, event_loop),
             WindowEvent::MouseInput { state, button, .. } => {
-                if let Some(key) = mouse_key(button) {
-                    if state == ElementState::Pressed {
-                        self.input.key_down(key);
-                    } else {
-                        self.input.key_up(key);
-                    }
-                }
-                if button == MouseButton::Left {
-                    self.ui_input(
-                        if state == ElementState::Pressed {
-                            UiInput::PointerDown
-                        } else {
-                            UiInput::PointerUp
-                        },
-                        event_loop,
-                    );
-                }
+                self.pointer_button(state, button, event_loop)
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 let amount = match delta {
@@ -899,41 +1300,14 @@ impl ApplicationHandler for Application {
                 self.ui_input(UiInput::Scroll { amount }, event_loop);
             }
             WindowEvent::KeyboardInput { event, .. } => {
-                if event.state == ElementState::Pressed {
-                    if event.physical_key == PhysicalKey::Code(KeyCode::Backspace) {
-                        self.ui_input(UiInput::KeyBackspace, event_loop);
-                    }
-                    if !self.input.pressed(Key::ControlLeft) && !self.input.pressed(Key::AltLeft) {
-                        if let Some(text) = &event.text {
-                            let text: String = text.chars().filter(|ch| !ch.is_control()).collect();
-                            if !text.is_empty() {
-                                self.ui_input(UiInput::Text(text), event_loop);
-                            }
-                        }
-                    }
-                }
                 if let PhysicalKey::Code(code) = event.physical_key {
-                    if let Some(key) = key_code(code) {
-                        if event.state == ElementState::Pressed {
-                            self.input.key_down(key);
-                        } else {
-                            self.input.key_up(key);
-                        }
-                    }
-                    if event.state == ElementState::Pressed && !event.repeat {
-                        match code {
-                            KeyCode::Escape => self.ui_input(UiInput::KeyEscape, event_loop),
-                            KeyCode::F11 => {
-                                let window = &self.native.as_ref().unwrap().window;
-                                window.set_fullscreen(if window.fullscreen().is_some() {
-                                    None
-                                } else {
-                                    Some(Fullscreen::Borderless(None))
-                                });
-                            }
-                            _ => {}
-                        }
-                    }
+                    self.physical_key(
+                        code,
+                        event.state,
+                        event.repeat,
+                        event.text.as_deref(),
+                        event_loop,
+                    );
                 }
             }
             WindowEvent::Focused(false) => self.input.release_all(),
@@ -1097,6 +1471,9 @@ fn system_locale() -> String {
             .replace('-', "_")
     }
 }
+
+fn visibility(logic:&Logic)->mindustry::world::meta::VisibilityContext{logic.build_visibility()}
+fn advanced_launch_unlocked(logic:&Logic)->bool{logic.advanced_launch_pad_unlocked()}
 
 fn main() -> Result<(), Box<dyn Error>> {
     if std::env::args().any(|arg| arg == "--help") {

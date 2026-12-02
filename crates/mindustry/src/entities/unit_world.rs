@@ -27,6 +27,8 @@ use std::collections::BTreeMap;
 
 pub struct UnitWorld {
     pub units: BTreeMap<EntityId, Unit>,
+    pub unit_group: super::entity_group::EntityIdGroup,
+    pub builder_events: Vec<super::comp::builder_comp::BuilderEvent>,
     pub unit_types: BTreeMap<ContentId, std::sync::Arc<UnitType>>,
     pub status_effects: Vec<StatusEffect>,
     pub boss_status: ContentId,
@@ -45,6 +47,8 @@ impl Default for UnitWorld {
     fn default() -> Self {
         Self {
             units: BTreeMap::new(),
+            unit_group: super::entity_group::EntityIdGroup::new(),
+            builder_events: Vec::new(),
             unit_types: BTreeMap::new(),
             status_effects: Vec::new(),
             boss_status: crate::content::StatusEffects::BOSS,
@@ -112,6 +116,7 @@ impl UnitWorld {
             );
         }
         self.units.insert(id, unit);
+        self.unit_group.add(id);
         self.events.push(UnitEvent::Created(id));
         id
     }
@@ -190,6 +195,7 @@ impl UnitWorld {
             legs.reset(unit.x, unit.y, unit.rotation, def, def.leg_length, random);
         }
         self.units.insert(id, unit);
+        self.unit_group.add(id);
         self.events.push(UnitEvent::Created(id));
         id
     }
@@ -324,6 +330,7 @@ impl UnitWorld {
     }
     pub fn remove(&mut self, id: EntityId) -> Option<Unit> {
         let mut unit = self.units.remove(&id)?;
+        self.unit_group.remove(id);
         unit.added = false;
         if let Some(parent) = unit.parent_segment {
             if let Some(other) = self.units.get_mut(&parent) {
@@ -370,18 +377,137 @@ impl UnitWorld {
         }
         targets
     }
-    pub fn update(
+    fn apply_leg_step(
+        &mut self,
+        unit: &Unit,
+        definition: &UnitType,
+        world: &mut World,
+        rules: &Rules,
+        step: super::comp::legs_comp::LegStep,
+    ) {
+        let tile = world.tile_world(step.x, step.y);
+        let floor = tile.map_or(&world.floors[&0], |tile| &world.floors[&tile.floor]);
+        let liquid = floor.is_liquid && tile.is_some_and(|tile| tile.block == 0);
+        if !self.headless && !unit.hidden_in_fog {
+            let color = tile.map_or(Color::CLEAR, |tile| world.block(tile.floor).map_color);
+            self.events.push(UnitEvent::Effect {
+                unit: unit.id,
+                name: if liquid {
+                    floor.walk_effect.clone()
+                } else {
+                    "unitLandSmall".into()
+                },
+                x: step.x,
+                y: step.y,
+                rotation: definition.ripple_scale,
+                color,
+                parentize: false,
+            });
+            self.weapon_events.push(WeaponEvent::Sound {
+                name: if liquid {
+                    floor.walk_sound.clone()
+                } else {
+                    definition.step_sound.clone()
+                },
+                x: if liquid { unit.x } else { step.x },
+                y: if liquid { unit.y } else { step.y },
+                pitch: if liquid {
+                    1.0
+                } else {
+                    definition.step_sound_pitch + world.rng.range(definition.step_sound_pitch_range)
+                },
+                volume: if liquid {
+                    floor.walk_sound_volume
+                } else {
+                    definition.step_sound_volume
+                },
+            });
+            if definition.step_shake > 0.0 {
+                self.weapon_events.push(WeaponEvent::Shake {
+                    intensity: definition.step_shake,
+                    duration: definition.step_shake,
+                    x: step.x,
+                    y: step.y,
+                });
+            }
+        }
+        if definition.leg_splash_damage > 0.0 && !unit.disarmed {
+            let radius = definition.leg_splash_range;
+            let damage = definition.leg_splash_damage * rules.unit_damage(unit.team);
+            let targets: Vec<_> = self
+                .units
+                .values()
+                .filter(|other| {
+                    other.team != unit.team
+                        && other.check_target(false, true)
+                        && other.hittable(self.unit_type(other.type_id))
+                        && other.within(step.x, step.y, radius)
+                })
+                .map(|other| other.id)
+                .collect();
+            for id in targets {
+                let other = &self.units[&id];
+                let distance = Mathf::dst(other.x, other.y, step.x, step.y);
+                let _ = self.damage_unit(
+                    id,
+                    super::damage::calculate_damage(distance, radius, damage),
+                    rules,
+                );
+                let other = self.units.get_mut(&id).unwrap();
+                let mut push = Vec2::new(other.x - step.x, other.y - step.y);
+                push.set_length(
+                    (if radius > 0.0 {
+                        1.0 - distance / radius
+                    } else {
+                        1.0
+                    }) * 2.0
+                        / other.mass(),
+                );
+                other.vel.x += push.x;
+                other.vel.y += push.y;
+            }
+            super::damage::tile_damage(
+                &mut UnitDamageWorld(world),
+                Some(unit.team),
+                World::to_tile(step.x),
+                World::to_tile(step.y),
+                radius / 8.0,
+                damage,
+                None,
+            );
+            if let Some(tile) = world.tile_world(step.x, step.y) {
+                if world.block(tile.block).unit_move_breakable {
+                    crate::world::blocks::construct_block::ConstructRuntime::finish_deconstruct_at(
+                        world,
+                        tile.pos(),
+                        tile.block,
+                        Some(unit.id),
+                    );
+                }
+            }
+        }
+    }
+    pub fn update_with_hooks(
         &mut self,
         world: &mut World,
         combat: &mut CombatWorld,
         rules: &Rules,
         delta: f32,
+        mut builder_hook: impl FnMut(&mut Unit, &mut Self, &mut World, &mut CombatWorld, f32),
+        mut ai_hook: impl FnMut(&mut Unit, &mut Self, &mut World, &mut CombatWorld, f32),
     ) {
         self.rules = rules.clone();
         self.last_delta = delta;
-        let targets = self.weapon_targets(world);
-        let ids: Vec<_> = self.units.keys().copied().collect();
-        for id in ids {
+        // Hitbox.updateLastPosition runs for the entire source group before any unit update.
+        for id in self.unit_group.copy() {
+            let unit = self.units.get_mut(&id).unwrap();
+            unit.hitbox.update_last_position(unit.x, unit.y);
+            unit.delta_x = unit.hitbox.delta_x;
+            unit.delta_y = unit.hitbox.delta_y;
+        }
+        let group = self.unit_group.clone();
+        group.begin_update();
+        while let Some(id) = group.next_update() {
             let mut unit = self.units.remove(&id).unwrap();
             if rules.editor && !unit.is_player() && !unit.spawned_by_core {
                 self.units.insert(id, unit);
@@ -390,11 +516,30 @@ impl UnitWorld {
             let def_ref = self.unit_type_ref(unit.type_id);
             let def = &*def_ref;
             unit.rule_health_multiplier = rules.unit_health(unit.team);
-            unit.hitbox.update_last_position(unit.x, unit.y);
-            unit.delta_x = unit.hitbox.delta_x;
-            unit.delta_y = unit.hitbox.delta_y;
-            unit.update_velocity(def, world, delta);
+            if !self.network_client || unit.local {
+                unit.update_velocity(def, world, delta);
+            }
+            builder_hook(&mut unit, self, world, combat, delta);
+            self.builder_events.append(&mut unit.builder_events);
             unit.health_comp.update(delta);
+            unit.stack.amount = unit.stack.amount.clamp(0, def.item_capacity);
+            unit.item_time = Mathf::lerp_delta(
+                unit.item_time,
+                if unit.has_item() { 1.0 } else { 0.0 },
+                0.05,
+                delta,
+            );
+            if let Some(mut legs) = unit.legs.take() {
+                let steps = legs.update(&unit, def, world, delta);
+                unit.legs = Some(legs);
+                for step in steps {
+                    self.apply_leg_step(&unit, def, world, rules, step);
+                }
+            }
+            for payload in &mut unit.payloads {
+                payload.set(unit.x, unit.y, unit.rotation);
+            }
+            unit.payloads.retain(|payload| !payload.is_dead());
             unit.shield_comp.update(delta);
             let floor = world
                 .tile_world(unit.x, unit.y)
@@ -425,6 +570,7 @@ impl UnitWorld {
             }
             if unit.x.is_nan() || unit.y.is_nan() {
                 unit.added = false;
+                self.unit_group.remove(unit.id);
                 self.events.push(UnitEvent::Removed(unit.id));
                 self.events.append(&mut unit.events);
                 continue;
@@ -448,7 +594,12 @@ impl UnitWorld {
                 }
                 * unit.drag_multiplier
                 * rules.drag_multiplier;
-            if let Some(floor) = floor {
+            let drown_floor = if let Some(legs) = &unit.legs {
+                legs.last_deep_floor.and_then(|id| world.floors.get(&id))
+            } else {
+                floor
+            };
+            if let Some(floor) = drown_floor {
                 if floor.is_liquid && floor.drown_time > 0.0 && unit.is_grounded() && def.can_drown
                 {
                     unit.last_drown_floor = Some(floor.block.id);
@@ -461,13 +612,17 @@ impl UnitWorld {
                 } else {
                     unit.drown_time -= delta / 50.0;
                 }
-                if unit.is_grounded() && !def.hovering && floor.damage_taken > 0.0 {
-                    let _ = unit.damage(floor.damage_taken * delta, def, rules);
-                }
             } else {
                 unit.drown_time -= delta / 50.0;
             }
             unit.drown_time = unit.drown_time.clamp(0.0, 1.0);
+            if unit.is_grounded() && !def.hovering {
+                if let Some(floor) = floor {
+                    if floor.damage_taken > 0.0 {
+                        let _ = unit.damage(floor.damage_taken * delta, def, rules);
+                    }
+                }
+            }
             if unit.was_healed && unit.heal_time <= -1.0 {
                 unit.heal_time = 1.0;
             }
@@ -491,13 +646,10 @@ impl UnitWorld {
                     unit.kill(def);
                 }
             }
-            unit.stack.amount = unit.stack.amount.clamp(0, def.item_capacity);
-            unit.item_time = Mathf::lerp_delta(
-                unit.item_time,
-                if unit.has_item() { 1.0 } else { 0.0 },
-                0.05,
-                delta,
-            );
+            if !self.network_client && !unit.dead && unit.parent_segment.is_none() {
+                ai_hook(&mut unit, self, world, combat, delta);
+            }
+            let targets = self.weapon_targets(world);
             for index in 0..def.weapons.len() {
                 def.weapons[index].update(
                     &mut unit,
@@ -526,12 +678,9 @@ impl UnitWorld {
                     unit.kill(def);
                 }
             }
-            for payload in &mut unit.payloads {
-                payload.set(unit.x, unit.y, unit.rotation);
-            }
-            unit.payloads.retain(|payload| !payload.is_dead());
             self.events.append(&mut unit.events);
             self.units.insert(id, unit);
+            self.flush_deaths(world, combat, rules);
         }
         self.flush_deaths(world, combat, rules);
     }
@@ -656,6 +805,7 @@ impl UnitWorld {
             super::unit_abilities::death_abilities(&mut unit, self, world, combat, rules);
             self.events.push(UnitEvent::Destroyed(id));
             unit.added = false;
+            self.unit_group.remove(id);
             for mount in &mut unit.mounts {
                 self.weapon_events.append(&mut mount.events);
                 if def.weapons[mount.weapon_index].continuous {

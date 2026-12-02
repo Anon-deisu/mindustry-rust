@@ -144,6 +144,22 @@ impl LogisticsRuntime {
             return;
         };
         match definition {
+            LogisticsBlock::Duct(config) => stats.add_number(
+                Stat::ITEMS_MOVED,
+                60.0 / config.speed,
+                StatUnit::ITEMS_SECOND,
+            ),
+            LogisticsBlock::DuctRouter(config) => stats.add_number(
+                Stat::ITEMS_MOVED,
+                60.0 / config.speed * block.item_capacity as f32,
+                StatUnit::ITEMS_SECOND,
+            ),
+            LogisticsBlock::OverflowDuct(config) => stats.add_number(
+                Stat::ITEMS_MOVED,
+                60.0 / config.speed,
+                StatUnit::ITEMS_SECOND,
+            ),
+            LogisticsBlock::DuctJunction(_) => stats.remove(&Stat::ITEM_CAPACITY),
             LogisticsBlock::Conveyor(config) | LogisticsBlock::ArmoredConveyor(config) => stats
                 .add_number(
                     Stat::ITEMS_MOVED,

@@ -50,6 +50,7 @@ impl Default for MapViewSettings {
 }
 
 pub struct MapListDialog {
+    pub filters: super::map_filters_dialog::MapFiltersDialog,
     pub shown: bool,
     pub title: String,
     pub display_type: bool,
@@ -74,6 +75,7 @@ pub struct MapListDialog {
 impl MapListDialog {
     pub fn new(title: impl Into<String>, display_type: bool) -> Self {
         Self {
+            filters: super::map_filters_dialog::MapFiltersDialog::default(),
             shown: false,
             title: title.into(),
             display_type,
@@ -120,6 +122,7 @@ impl MapListDialog {
         self.search_focused = true;
     }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
+        self.filters.resize(width, height, scale);
         self.width = width;
         self.height = height;
         self.scale = scale;
@@ -205,7 +208,15 @@ impl MapListDialog {
         Bounds::new(
             60.0 * self.scale,
             self.height - 112.0 * self.scale,
-            self.width - 120.0 * self.scale,
+            self.width - 160.0 * self.scale,
+            40.0 * self.scale,
+        )
+    }
+    fn filter_bounds(&self) -> Bounds {
+        Bounds::new(
+            self.width - 95.0 * self.scale,
+            self.height - 112.0 * self.scale,
+            40.0 * self.scale,
             40.0 * self.scale,
         )
     }
@@ -235,6 +246,12 @@ impl MapListDialog {
     }
     fn hit(&self) -> Option<usize> {
         if self
+            .filter_bounds()
+            .contains(self.pointer[0], self.pointer[1])
+        {
+            return Some(usize::MAX - 1);
+        }
+        if self
             .back_bounds()
             .contains(self.pointer[0], self.pointer[1])
         {
@@ -253,6 +270,15 @@ impl MapListDialog {
             .map(|(_, index)| *index)
     }
     pub fn input(&mut self, input: UiInput) -> Option<usize> {
+        if self.filters.shown {
+            self.filters.input(
+                input,
+                &mut self.settings,
+                &mut self.modes,
+                &self.available_planets,
+            );
+            return None;
+        }
         match input {
             UiInput::PointerMoved { x, y } => self.pointer = [x, y],
             UiInput::PointerDown => {
@@ -266,6 +292,8 @@ impl MapListDialog {
                 if pressed == self.hit() {
                     if pressed == Some(usize::MAX) {
                         self.shown = false;
+                    } else if pressed == Some(usize::MAX - 1) {
+                        self.filters.show();
                     } else {
                         return pressed;
                     }
@@ -322,6 +350,28 @@ impl MapListDialog {
             3.0 * self.scale,
         );
         let search = self.search_bounds();
+        let filter = self.filter_bounds();
+        let filter_style = styles.get("emptyi");
+        list.color = filter_style
+            .color(if self.pressed == Some(usize::MAX - 1) {
+                "imageDownColor"
+            } else if filter.contains(self.pointer[0], self.pointer[1]) {
+                "imageOverColor"
+            } else {
+                "imageUpColor"
+            })
+            .unwrap();
+        list.text(
+            icon_code("filter").unwrap().to_string(),
+            [
+                filter.x + filter.width / 2.0,
+                filter.y + filter.height / 2.0,
+            ],
+            self.scale,
+            0.0,
+            align::CENTER,
+            FontKind::Icon,
+        );
         list.color = WHITE;
         list.text(
             icon_code("zoom").unwrap().to_string(),
@@ -491,5 +541,15 @@ impl MapListDialog {
             FontKind::Default,
         );
         list.reset();
+        if self.filters.shown {
+            self.filters.draw(
+                list,
+                &self.settings,
+                &self.modes,
+                &self.available_planets,
+                bundle,
+                styles,
+            );
+        }
     }
 }

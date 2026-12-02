@@ -198,8 +198,7 @@ impl Puddle {
         }
         world.puddles.by_id.get_mut(&id).unwrap().update_time -= context.delta;
         if let Some(cell) = &liquid.cell {
-            let before = world.puddles.by_id[&id].amount;
-            let mut amount = before;
+            let amount = world.puddles.by_id[&id].amount;
             cell.update(
                 &mut CellPuddleWorld {
                     world,
@@ -208,15 +207,12 @@ impl Puddle {
                 },
                 position,
                 liquid_id,
-                &mut amount,
+                amount,
                 Puddles::MAX_LIQUID,
                 context.delta,
                 context.fire_enabled,
                 Liquids::NEOPLASM,
             );
-            // Reentrant cell deposits mutate this live puddle's accepting value;
-            // preserve that state while applying the consumed-neighbor amount.
-            world.puddles.by_id.get_mut(&id).unwrap().amount += amount - before;
         }
     }
 

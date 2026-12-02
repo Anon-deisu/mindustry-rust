@@ -25,6 +25,10 @@ cargo check --workspace
 
 首批进度已同步到 `16051693ac722bc13ddb347aee82d1edf42668e7`（check10 / build02）。第二阶段已通过 check14 / build06，原生隐藏窗口的英文菜单、`fork.msav` 和 `maze.msav` 均完成 3 帧运行并生成截图；此前 build03 的英文、中文菜单也已运行并经主线程查看画面。完整游戏与全部原版 UI 仍在实现和验收中。
 
+第三阶段固定源码目录已隔离 check / build 成功。实际输入在原版地图上建造并拆除4个传送带，铜资源200→196→200；尚未捕获慢施工中间进度，方块选择 UI 存在缺失图标，Duo 战斗和波次未验收。这些局部结果不代表完整游戏已可玩。
+
+同一快照的后续 Duo 运行捕获到一次施工中间进度，但因尚未调用原部件加载流程而退出101；该失败未被计作战斗功能通过，修复属于之后的工作。
+
 仅 `Layer`、`Lod`、`Category`、`PlaceMode`、`BlockGroup`、`SectorDifficulty` 六个文件获逐文件验收；其他来源关联保持部分移植，且包含尚未接入编译模块树的文件。具体构建/运行结果见 `docs/FEATURE_MATRIX.md`，远端同步状态以 `docs/REPOSITORY.md` 和实际分支为准。
 
 新工作目录获取固定官方源码和资源的步骤见 `docs/BOOTSTRAP.md`。

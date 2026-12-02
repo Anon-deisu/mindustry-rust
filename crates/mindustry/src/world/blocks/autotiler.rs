@@ -1,0 +1,219 @@
+// Source: core/src/mindustry/world/blocks/Autotiler.java
+use crate::{
+    TilePosition,
+    core::World,
+    world::blocks::distribution::runtime::LogisticsBlock,
+    world::{Block, Building, edges},
+};
+
+pub fn direction(rotation: i32) -> [i32; 2] {
+    match rotation.rem_euclid(4) {
+        0 => [1, 0],
+        1 => [0, 1],
+        2 => [-1, 0],
+        _ => [0, -1],
+    }
+}
+pub fn facing(x: i32, y: i32, rotation: i32, other_x: i32, other_y: i32) -> bool {
+    let [dx, dy] = direction(rotation);
+    x + dx == other_x && y + dy == other_y
+}
+pub fn transform_case(number: i32, bits: &mut [i32; 5]) {
+    match number {
+        0 => bits[0] = 3,
+        1 => bits[0] = 4,
+        2 => bits[0] = 2,
+        3 => {
+            bits[0] = 2;
+            bits[2] = -1;
+        }
+        4 => {
+            bits[0] = 1;
+            bits[2] = -1;
+        }
+        5 => bits[0] = 1,
+        _ => {}
+    }
+}
+pub fn build_blending(world: &World, position: TilePosition, rotation: i32) -> [i32; 5] {
+    let build = world.build_at(position).unwrap();
+    let mut connects = [false; 4];
+    let mut nonsquare = 0;
+    for relative in 0..4 {
+        let [dx, dy] = direction(rotation - relative as i32);
+        if let Some(other) = world.build(build.tile_x() + dx, build.tile_y() + dy) {
+            connects[relative] = other.team == build.team && blends(world, build, rotation, other);
+            if connects[relative] && !world.block(other.block).square_sprite {
+                nonsquare |= 1 << relative;
+            }
+        }
+    }
+    let number = if connects[2] && connects[1] && connects[3] {
+        0
+    } else if connects[1] && connects[3] {
+        1
+    } else if connects[1] && connects[2] {
+        2
+    } else if connects[3] && connects[2] {
+        3
+    } else if connects[1] {
+        4
+    } else if connects[3] {
+        5
+    } else {
+        -1
+    };
+    let mut bits = [0, 1, 1, 0, nonsquare];
+    transform_case(number, &mut bits);
+    for (i, &connect) in connects.iter().enumerate() {
+        if connect {
+            bits[3] |= 1 << i;
+        }
+    }
+    bits
+}
+pub fn rotated_output(world: &World, block: &Block) -> bool {
+    match world.logistics.definitions.get(&block.id) {
+        Some(LogisticsBlock::DuctRouter(_) | LogisticsBlock::OverflowDuct(_)) => false,
+        _ => block.rotate,
+    }
+}
+pub fn outputs_items(world: &World, block: &Block) -> bool {
+    match world.logistics.definitions.get(&block.id) {
+        Some(
+            LogisticsBlock::Storage(_)
+            | LogisticsBlock::Core(_)
+            | LogisticsBlock::SolarGenerator(_)
+            | LogisticsBlock::ThermalGenerator(_)
+            | LogisticsBlock::ConsumeGenerator(_),
+        ) => false,
+        Some(
+            LogisticsBlock::Sorter(_)
+            | LogisticsBlock::OverflowGate(_)
+            | LogisticsBlock::Junction(_)
+            | LogisticsBlock::DuctJunction(_),
+        ) => true,
+        _ => block.has_items,
+    }
+}
+pub fn looking_at(world: &World, source: &Building, rotation: i32, other: &Building) -> bool {
+    edges::get_facing_edge(
+        &world.tiles,
+        world.block(other.block).size,
+        other.tile_x(),
+        other.tile_y(),
+        source.tile_x(),
+        source.tile_y(),
+    )
+    .is_some_and(|edge| {
+        facing(
+            source.tile_x(),
+            source.tile_y(),
+            rotation,
+            edge.x as i32,
+            edge.y as i32,
+        )
+    })
+}
+pub fn looking_at_either(
+    world: &World,
+    source: &Building,
+    rotation: i32,
+    other: &Building,
+) -> bool {
+    facing(
+        source.tile_x(),
+        source.tile_y(),
+        rotation,
+        other.tile_x(),
+        other.tile_y(),
+    ) || !rotated_output(world, world.block(other.block))
+        || facing(
+            other.tile_x(),
+            other.tile_y(),
+            other.rotation,
+            source.tile_x(),
+            source.tile_y(),
+        )
+}
+pub fn blends_armored(
+    world: &World,
+    source: &Building,
+    rotation: i32,
+    other: &Building,
+    rotated_kind: bool,
+) -> bool {
+    let rotated = rotated_output(world, world.block(other.block));
+    facing(
+        source.tile_x(),
+        source.tile_y(),
+        rotation,
+        other.tile_x(),
+        other.tile_y(),
+    ) || (!rotated
+        && edges::get_facing_edge(
+            &world.tiles,
+            world.block(other.block).size,
+            other.tile_x(),
+            other.tile_y(),
+            source.tile_x(),
+            source.tile_y(),
+        )
+        .is_some_and(|edge| edge.relative_to(source.tile_x(), source.tile_y()) as i32 == rotation))
+        || (rotated_kind
+            && rotated
+            && facing(
+                other.tile_x(),
+                other.tile_y(),
+                other.rotation,
+                source.tile_x(),
+                source.tile_y(),
+            ))
+}
+pub fn blends(world: &World, source: &Building, rotation: i32, other: &Building) -> bool {
+    let block = world.block(other.block);
+    let other_definition = world.logistics.definitions.get(&other.block);
+    match world.logistics.definitions.get(&source.block) {
+        Some(LogisticsBlock::Conveyor(_)) => {
+            (outputs_items(world, block)
+                || (looking_at(world, source, rotation, other) && block.has_items))
+                && looking_at_either(world, source, rotation, other)
+        }
+        Some(LogisticsBlock::ArmoredConveyor(_)) => {
+            (outputs_items(world, block)
+                && blends_armored(
+                    world,
+                    source,
+                    rotation,
+                    other,
+                    matches!(
+                        other_definition,
+                        Some(LogisticsBlock::Conveyor(_) | LogisticsBlock::ArmoredConveyor(_))
+                    ),
+                ))
+                || (looking_at(world, source, rotation, other) && block.has_items)
+        }
+        Some(LogisticsBlock::Duct(config)) => {
+            if config.armored {
+                (outputs_items(world, block)
+                    && blends_armored(world, source, rotation, other, block.is_duct))
+                    || (looking_at(world, source, rotation, other) && block.has_items)
+            } else {
+                (outputs_items(world, block)
+                    || (looking_at(world, source, rotation, other) && block.has_items))
+                    && looking_at_either(world, source, rotation, other)
+            }
+        }
+        Some(LogisticsBlock::Conduit(_)) => {
+            block.has_liquids
+                && (block.outputs_liquid || looking_at(world, source, rotation, other))
+                && looking_at_either(world, source, rotation, other)
+        }
+        Some(LogisticsBlock::ArmoredConduit(_)) => {
+            (block.outputs_liquid && blends_armored(world, source, rotation, other, true))
+                || (looking_at(world, source, rotation, other) && block.has_liquids)
+                || matches!(other_definition, Some(LogisticsBlock::LiquidJunction))
+        }
+        _ => false,
+    }
+}

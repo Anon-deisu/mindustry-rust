@@ -109,7 +109,7 @@ pub fn control(
             .logic_mut_optional(unit, access.processor, world.time, &mut world.rng);
     }
     let values = params.each_ref().map(|p| p.borrow().clone());
-    let [p1, p2, p3, p4, _p5] = &values;
+    let [p1, p2, p3, p4, p5] = &values;
     let (x, y, radius) = (p1.numf_world(), p2.numf_world(), p3.numf_world());
     match kind {
         LUnitControl::Unbind => {
@@ -160,6 +160,106 @@ pub fn control(
         }
         LUnitControl::Boost => logic_ai(units, id).boost = p1.bool(),
         LUnitControl::Flag => units.units.get_mut(&id).unwrap().flag = p1.num(),
+        LUnitControl::Build => {
+            let Some(LogicObject::Content {
+                kind: 1,
+                id: block_id,
+            }) = p3.obj()
+            else {
+                return;
+            };
+            let block = world.block(*block_id);
+            let unit = &units.units[&id];
+            let definition = units.unit_types[&unit.type_id].clone();
+            if !(runtime.rules.logic_unit_build || access.privileged)
+                || !unit.can_build(&definition)
+                || !block.can_be_built()
+            {
+                return;
+            }
+            let campaign = runtime.rules.sector.is_some();
+            if !block.unlocked_now_rules(campaign, runtime.net_client, &runtime.rules.researched)
+                && !crate::game::Team::all()[unit.team as usize].is_ai(&runtime.rules, campaign)
+            {
+                return;
+            }
+            let (tx, ty, rotation) = (
+                World::to_tile(x - block.offset / 8.0),
+                World::to_tile(y - block.offset / 8.0),
+                p4.numi().rem_euclid(4),
+            );
+            let empty = unit.plans.is_empty();
+            let ai = logic_ai(units, id);
+            if ai.plan.x != tx || ai.plan.y != ty || ai.plan.block != Some(block.id) || empty {
+                ai.plan.progress = 0.0;
+                ai.plan.initialized = false;
+                ai.plan.stuck = false;
+            }
+            ai.plan.set(tx, ty, rotation, block);
+            ai.plan.config = match p5.obj() {
+                Some(LogicObject::Content { kind, id }) => {
+                    Some(std::rc::Rc::new(crate::io::type_io::Object::Content(
+                        crate::ctype::ContentType::ALL[*kind as usize],
+                        *id,
+                    )))
+                }
+                Some(LogicObject::Building(id)) => world
+                    .buildings
+                    .get(id)
+                    .map(|b| std::rc::Rc::new(crate::io::type_io::Object::Building(b.tile))),
+                _ => None,
+            };
+            let plan = ai.plan.clone();
+            let unit = units.units.get_mut(&id).unwrap();
+            unit.clear_building();
+            if world.tile(tx, ty).is_some_and(|tile| {
+                !(tile.block == block.id
+                    && tile
+                        .build
+                        .and_then(|id| world.buildings.get(&id))
+                        .is_some_and(|b| b.rotation == rotation))
+            }) {
+                unit.update_building = true;
+                unit.add_build(plan, true, &definition, world);
+            }
+        }
+        LUnitControl::Deconstruct => {
+            let unit = &units.units[&id];
+            let definition = units.unit_types[&unit.type_id].clone();
+            if !(runtime.rules.logic_unit_deconstruct || access.privileged)
+                || !unit.can_build(&definition)
+            {
+                return;
+            }
+            let (tx, ty, empty, team) = (
+                World::to_tile(x),
+                World::to_tile(y),
+                unit.plans.is_empty(),
+                unit.team,
+            );
+            let ai = logic_ai(units, id);
+            if ai.plan.x != tx || ai.plan.y != ty || !ai.plan.breaking || empty {
+                ai.plan.progress = 0.0;
+                ai.plan.initialized = false;
+                ai.plan.stuck = false;
+            }
+            ai.plan.x = tx;
+            ai.plan.y = ty;
+            ai.plan.breaking = true;
+            let plan = ai.plan.clone();
+            let unit = units.units.get_mut(&id).unwrap();
+            unit.clear_building();
+            if crate::world::build::Build::valid_break_with_rules(
+                world,
+                &runtime.rules,
+                team,
+                tx,
+                ty,
+            ) {
+                unit.update_building = true;
+                unit.add_build(plan, true, &definition, world);
+            }
+        }
         LUnitControl::GetBlock => {
             let unit = &units.units[&id];
             let def = units.unit_type(unit.type_id);

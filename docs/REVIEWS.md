@@ -19,8 +19,10 @@
 
 提交前最终快照追加通过同一 check 命令（`workspace-check-10.log`，SHA256 `80e467fe91f538338c2d66725176cb19f9562c4f43cfb479eb00e6410d5549c5`）和 `cargo build --workspace --offline --locked`（`workspace-build-02.log`，SHA256 `9a237b62181baf5e503a1380f931974d31e924c526c7909ce4d793fc44bb8e46`），两者均 `exit_code=0`。这次只更改桌面图标路径，已审批的 Layer / Lod 及模块链内容未变。
 
-第二阶段最终编译快照采用 check14（SHA256 `9ca08c1792eaad01eac52835ab8ca7992431aa3755040452372d077730a3cd3b`）和 build06（SHA256 `49542f3bf910d28328ea9565d30ff435fe2b541fc02fccba37b8336e5482abc8`），均 `exit_code=0`。579 个编译输入的快照记录 `target/verification/snapshot-02.sha256` 哈希为 `8e2c563e37a004ffb0665b8a232a6c45e5afe809916d6f65d14257cc14de2cb0`；最终编译输入以 build06 对应快照为准。
+第二阶段快照采用 check14（SHA256 `9ca08c1792eaad01eac52835ab8ca7992431aa3755040452372d077730a3cd3b`）和 build06（SHA256 `49542f3bf910d28328ea9565d30ff435fe2b541fc02fccba37b8336e5482abc8`），均 `exit_code=0`。579 个源码与 Cargo 文件的快照记录 `target/verification/snapshot-02.sha256` 哈希为 `8e2c563e37a004ffb0665b8a232a6c45e5afe809916d6f65d14257cc14de2cb0`；它包含未接入模块树的文件，不声称 579 个路径全被编译，实际编译范围以 build06 的 Cargo 模块树为准。
 
 精确的官方源码、Rust 实现、模块链文件 SHA256 和审批证据保存在 `port-reviews.json`。扫描器核对当前内容与记录一致后才将对应条目标为 `ported`。
+
+第三阶段沿用同六项审批，没有新增 `ported`。已在不可变 `snapshot03-src` 核对六个实现文件 SHA256 全部与原审批一致；按主线程授权检查新增子模块后的原公开路径仍存在，仅更新模块链哈希。633 个源码与 Cargo 文件快照元数据 SHA256 为 `431fd276b0df3dc07dbc0e845fb0f44a92fb96b57458b53efc7f2119d71a4edb`；它不代表所有路径均被编译。隔离 `snapshot03-check.log` SHA256 为 `810faf51b82b9dd8112b273bb7467538abf3d3b7e0214ac43a73c1dc01bee395`，`snapshot03-build.log` 为 `882a10e4f02f684cc61394b5ea012fff2ae621d59602566f7f3eb68eb570d545`，两者均 exit0；命令使用 `--manifest-path target/verification/snapshot03-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot03`。
 
 这六项只证明上述常量、纯 LOD 变换与枚举的逐文件移植，不证明整个图形模块、输入、建造、战役、前端 UI 或游戏功能已经完成，也不证明尚未接入模块树的其他 Rust 文件通过编译。

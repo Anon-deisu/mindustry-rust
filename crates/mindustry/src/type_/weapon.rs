@@ -15,12 +15,24 @@ use crate::{
         units::weapon_mount::{QueuedShot, WeaponEvent, WeaponMount, WeaponTarget, WeaponTargetId},
     },
     game::Rules,
-    type_::{StatusEffect, UnitType},
+    type_::{
+        StatusEffect, UnitType,
+        weapons::{MineWeapon, PointDefenseWeapon, RepairBeamWeapon},
+    },
 };
 
+#[derive(Clone, Debug, Default)]
+pub enum WeaponBehavior {
+    #[default]
+    Base,
+    RepairBeam(RepairBeamWeapon),
+    PointDefense(PointDefenseWeapon),
+    Mine(MineWeapon),
+}
 #[derive(Clone)]
 pub struct Weapon {
-    pub parts:Vec<crate::entities::part::DrawPart>,
+    pub behavior: WeaponBehavior,
+    pub parts: Vec<crate::entities::part::DrawPart>,
     pub name: String,
     pub bullet: ContentId,
     pub eject_effect: String,
@@ -99,7 +111,8 @@ impl Default for Weapon {
 impl Weapon {
     pub fn new(name: impl Into<String>) -> Self {
         Self {
-            parts:Vec::new(),
+            behavior: WeaponBehavior::Base,
+            parts: Vec::new(),
             name: name.into(),
             bullet: 0,
             eject_effect: "none".into(),
@@ -174,6 +187,29 @@ impl Weapon {
     pub fn has_stats(&self) -> bool {
         self.display
     }
+    pub fn repair_beam(name: impl Into<String>, config: RepairBeamWeapon) -> Self {
+        let mut weapon = Self::new(name);
+        config.configure_base(&mut weapon);
+        weapon.behavior = WeaponBehavior::RepairBeam(config);
+        weapon
+    }
+    pub fn point_defense(name: impl Into<String>, config: PointDefenseWeapon) -> Self {
+        let mut weapon = Self::new(name);
+        config.configure_base(&mut weapon);
+        weapon.behavior = WeaponBehavior::PointDefense(config);
+        weapon
+    }
+    pub fn mine(name: impl Into<String>, config: MineWeapon) -> Self {
+        let mut weapon = Self::new(name);
+        config.configure_base(&mut weapon);
+        weapon.behavior = WeaponBehavior::Mine(config);
+        weapon
+    }
+    pub fn init_behavior(&self, combat: &mut CombatWorld) {
+        if let WeaponBehavior::RepairBeam(config) = &self.behavior {
+            config.init(self, combat);
+        }
+    }
     pub fn shots_per_sec(&self) -> f32 {
         self.shoot.base().shots as f32 * 60.0 / self.reload
     }
@@ -188,7 +224,12 @@ impl Weapon {
             self.continuous = true;
         }
     }
-    pub fn load_parts(&mut self){for part in &mut self.parts{part.turret_shading=false;part.load(&self.name);}}
+    pub fn load_parts(&mut self) {
+        for part in &mut self.parts {
+            part.turret_shading = false;
+            part.load(&self.name);
+        }
+    }
     pub fn flip(&mut self) {
         self.x = -self.x;
         self.shoot_x = -self.shoot_x;
@@ -308,6 +349,37 @@ impl Weapon {
                 range + self.shoot_y.abs() + target.hit_size / 2.0,
             )
     }
+    fn resolve_target(
+        &self,
+        id: WeaponTargetId,
+        targets: &[WeaponTarget],
+        world: &World,
+        combat: &CombatWorld,
+        units: &UnitCombatAccess<'_>,
+    ) -> Option<WeaponTarget> {
+        match &self.behavior {
+            WeaponBehavior::RepairBeam(config) => config.resolve_target(id, world, units),
+            WeaponBehavior::PointDefense(config) => config.resolve_target(id, combat),
+            _ => match id {
+                WeaponTargetId::Position {
+                    team,
+                    x_bits,
+                    y_bits,
+                } => Some(WeaponTarget {
+                    id,
+                    team,
+                    position: Vec2::new(f32::from_bits(x_bits), f32::from_bits(y_bits)),
+                    delta: Vec2::ZERO,
+                    hit_size: 0.0,
+                    priority: 0.0,
+                    flying: false,
+                    under_bullets: false,
+                    valid: true,
+                }),
+                _ => targets.iter().find(|target| target.id == id).cloned(),
+            },
+        }
+    }
     pub fn update(
         &self,
         unit: &mut Unit,
@@ -338,10 +410,16 @@ impl Weapon {
         } else {
             None
         };
+        if let WeaponBehavior::Mine(config) = &self.behavior {
+            config.before_update(self, unit, mount, world, unit_type, rules, rules.editor);
+        }
         self.update_mount(
             unit, mount, other, count, unit_type, world, combat, targets, rules, statuses, delta,
             units,
         );
+        if let WeaponBehavior::RepairBeam(config) = &self.behavior {
+            config.after_update(self, unit, mount, world, combat, units, delta);
+        }
         unit.mounts = mounts;
     }
 
@@ -437,17 +515,25 @@ impl Weapon {
         if !self.controllable && self.auto_target {
             mount.retarget -= delta;
             if mount.retarget <= 0.0 {
-                mount.target = self
-                    .find_target(
-                        unit.team,
-                        mount_x,
-                        mount_y,
-                        bullet,
-                        unit_type.target_under_blocks,
-                        rules.core_capture,
-                        targets,
-                    )
-                    .map(|target| target.id);
+                mount.target = match &self.behavior {
+                    WeaponBehavior::RepairBeam(config) => config
+                        .find_target(unit, mount_x, mount_y, bullet.range, world, units)
+                        .map(|target| target.id),
+                    WeaponBehavior::PointDefense(config) => config
+                        .find_target(unit, mount_x, mount_y, bullet.range, combat)
+                        .map(|target| target.id),
+                    _ => self
+                        .find_target(
+                            unit.team,
+                            mount_x,
+                            mount_y,
+                            bullet,
+                            unit_type.target_under_blocks,
+                            rules.core_capture,
+                            targets,
+                        )
+                        .map(|target| target.id),
+                };
                 mount.retarget = if mount.target.is_none() {
                     self.target_interval
                 } else {
@@ -456,9 +542,15 @@ impl Weapon {
             }
             let target = mount
                 .target
-                .and_then(|id| targets.iter().find(|target| target.id == id));
-            if target.is_some_and(|target| {
-                self.check_target(unit.team, target, mount_x, mount_y, bullet.range)
+                .and_then(|id| self.resolve_target(id, targets, world, combat, units));
+            if target.as_ref().is_some_and(|target| match &self.behavior {
+                WeaponBehavior::RepairBeam(config) => {
+                    config.check_target(unit, target, bullet.range, world, units)
+                }
+                WeaponBehavior::PointDefense(config) => {
+                    config.check_target(unit, target, bullet.range, combat)
+                }
+                _ => self.check_target(unit.team, target, mount_x, mount_y, bullet.range),
             }) || target.is_none()
             {
                 mount.target = None;
@@ -466,7 +558,7 @@ impl Weapon {
             let mut shoot = false;
             if let Some(target) = mount
                 .target
-                .and_then(|id| targets.iter().find(|target| target.id == id))
+                .and_then(|id| self.resolve_target(id, targets, world, combat, units))
             {
                 shoot = Mathf::within(
                     mount_x,
@@ -674,6 +766,16 @@ impl Weapon {
         rotation: f32,
         units: &mut UnitCombatAccess<'_>,
     ) {
+        match &self.behavior {
+            WeaponBehavior::RepairBeam(_) => return,
+            WeaponBehavior::PointDefense(config) => {
+                config.shoot(
+                    self, unit, mount, world, combat, rules, shoot_x, shoot_y, rotation, units,
+                );
+                return;
+            }
+            _ => {}
+        }
         unit.apply_status(
             self.shoot_status,
             self.shoot_status_duration,

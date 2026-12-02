@@ -30,6 +30,21 @@ use crate::{
 };
 
 impl ProductionRuntime {
+    pub fn generated_icons(&self,id:ContentId,regions:&impl RegionSource)->Option<Vec<crate::graphics::draw::TextureRegion>>{
+        let definition=self.blocks.get(&id)?;let block=definition.block();
+        if let Some(crafter)=definition.crafter(){return Some(crafter.drawer.final_icons(block,regions));}
+        let suffixes:&[&str]=match definition{
+            ProductionBlock::Pump(pump)=>return Some(pump.drawer.final_icons(block,regions)),
+            ProductionBlock::Separator(separator)=>return Some(separator.drawer.final_icons(block,regions)),
+            ProductionBlock::HeatConductor(conductor)=>return Some(conductor.drawer.final_icons(block,regions)),
+            ProductionBlock::Drill(_)|ProductionBlock::SolidPump(_)|ProductionBlock::Fracker(_)=>&["","-rotator","-top"],
+            ProductionBlock::BurstDrill(_)|ProductionBlock::BeamDrill(_)|ProductionBlock::WallCrafter(_)|ProductionBlock::ItemIncinerator(_)=>&["","-top"],
+            ProductionBlock::Incinerator(_)=>&[""],
+            _=>unreachable!("crafter family handled above"),
+        };
+        Some(suffixes.iter().map(|suffix|regions.region(&format!("{}{suffix}",block.name))).collect())
+    }
+
     /// Runs DrawBlock.load only after the atlas exists, and preserves its
     /// mutations in both the concrete definition and the canonical block table.
     pub fn load(world: &mut World, regions: &impl RegionSource) {

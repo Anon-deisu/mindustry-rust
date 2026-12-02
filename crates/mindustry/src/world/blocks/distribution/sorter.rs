@@ -5,12 +5,11 @@ use super::ItemWorld;
 impl crate::core::World {
     /// Canonical configure entry shared by scene UI and logic control.
     pub fn configure_sorter(&mut self, position: TilePosition, item: Option<ContentId>) -> bool {
-        let Some(super::runtime::LogisticsState::Sorter(state)) =
-            self.logistics.states.get_mut(&position)
-        else {
-            return false;
-        };
-        state.configure(item);
+        match self.logistics.states.get_mut(&position) {
+            Some(super::runtime::LogisticsState::Sorter(state)) => state.configure(item),
+            Some(super::runtime::LogisticsState::DuctRouter(state)) => state.configure(item),
+            _ => return false,
+        }
         self.tile_changes = self.tile_changes.wrapping_add(1);
         self.events
             .push(crate::core::WorldEvent::TileChanged(position));

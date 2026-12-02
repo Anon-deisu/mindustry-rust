@@ -135,6 +135,16 @@ impl BlockRenderer {
             }
             draw.z = Layer::BLOCK;
             let handled = tile.build.is_some_and(|id| {
+                if let Some(state) = world.construction.states.get(&id) {
+                    let icons = Self::generated_icons(world, state.current, regions);
+                    return world.construction.draw(
+                        world,
+                        &world.buildings[&id],
+                        regions,
+                        &icons,
+                        draw,
+                    );
+                }
                 crate::world::blocks::defense::turrets::runtime::TurretRuntime::draw_building(
                     world,
                     &world.buildings[&id],
@@ -185,6 +195,43 @@ impl BlockRenderer {
             draw.reset();
             draw.z = Layer::BLOCK;
         }
+    }
+    /// Source Block.getGeneratedIcons dispatch, preserving subclass layer order.
+    pub fn generated_icons(
+        world: &World,
+        id: crate::ContentId,
+        regions: &impl RegionSource,
+    ) -> Vec<super::draw::TextureRegion> {
+        let block = world.block(id);
+        if let Some(config) = world.defense.turrets.blocks.get(&id) {
+            return config.drawer.final_icons(block, regions);
+        }
+        if let Some(icons) = world.production.generated_icons(id, regions) {
+            return icons;
+        }
+        if let Some(icons) =
+            crate::world::blocks::distribution::runtime::LogisticsRuntime::generated_icons(
+                world, id, regions,
+            )
+        {
+            return icons;
+        }
+        let name = if block.variants > 0 {
+            format!("{}1", block.name)
+        } else {
+            block.name.clone()
+        };
+        let mut result = vec![regions.region(&name)];
+        let team = format!("{}-team", block.name);
+        if regions.has_region(&team) {
+            let sharded = format!("{}-team-sharded", block.name);
+            result.push(regions.region(if regions.has_region(&sharded) {
+                &sharded
+            } else {
+                &team
+            }));
+        }
+        result
     }
     pub fn draw_default_tile(
         world: &World,

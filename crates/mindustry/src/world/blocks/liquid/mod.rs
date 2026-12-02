@@ -4,11 +4,12 @@ pub mod liquid_block;
 pub mod liquid_junction;
 pub mod liquid_router;
 pub mod runtime;
+pub mod render;
 
 pub use conduit::{Conduit, ConduitBuild};
 pub use liquid_block::{LiquidTileDraw, tiled_frames};
 pub use liquid_junction::LiquidJunctionBuild;
-pub use liquid_router::LiquidRouterBuild;
+pub use liquid_router::{LiquidRouter,LiquidRouterBuild};
 
 use crate::world::{Block, Building};
 use crate::{ContentId, TilePosition};

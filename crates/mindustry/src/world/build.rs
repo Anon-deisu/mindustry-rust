@@ -326,22 +326,29 @@ impl Build {
         })
     }
     pub fn valid_break(context: &BuildContext<'_>, team: TeamId, x: i32, y: i32) -> bool {
-        let Some(tile) = context.world.tile(x, y) else {
+        Self::valid_break_with_rules(context.world, &context.state.rules, team, x, y)
+    }
+    pub fn valid_break_with_rules(
+        world: &World,
+        rules: &crate::game::Rules,
+        team: TeamId,
+        x: i32,
+        y: i32,
+    ) -> bool {
+        let Some(tile) = world.tile(x, y) else {
             return false;
         };
-        let block = context.world.block(tile.block);
-        let allowed = context
-            .world
+        let block = world.block(tile.block);
+        let allowed = world
             .logistics
-            .can_break(context.world, block.id, x, y, &context.state.rules)
+            .can_break(world, block.id, x, y, rules)
             .unwrap_or(true);
         tile.block != 0
             && allowed
-            && (tile.breakable(block) || context.state.rules.allow_environment_deconstruct)
+            && (tile.breakable(block) || rules.allow_environment_deconstruct)
             && Teams::can_interact(
                 team,
-                tile.build
-                    .map_or(DERELICT, |id| context.world.buildings[&id].team),
+                tile.build.map_or(DERELICT, |id| world.buildings[&id].team),
             )
     }
 

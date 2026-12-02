@@ -99,18 +99,27 @@ impl MapFiltersDialog {
         }
         let x = self.width / 2.0 - 325.0 * s;
         let y = self.height / 2.0 + 90.0 * s;
-        for (index, mode) in Gamemode::ALL.iter().copied().enumerate() {
-            buttons.push(Button {
-                hit: Hit::Mode(mode),
-                bounds: Bounds::new(x + index as f32 * 60.0 * s, y, 60.0 * s, 60.0 * s),
-                text: String::new(),
-                icon: Some(match mode {
+        for (index, (mode, icon)) in Gamemode::ALL
+            .iter()
+            .copied()
+            .filter_map(|mode| {
+                let icon = match mode {
                     Gamemode::Survival => "modeSurvival",
                     Gamemode::Sandbox => "modeSandbox",
                     Gamemode::Attack => "modeAttack",
                     Gamemode::Pvp => "modePvp",
                     Gamemode::Editor => "modeEditor",
-                }),
+                };
+                // Original build shows only gamemodes with an actual registered Icon region.
+                icon_code(icon).map(|_| (mode, icon))
+            })
+            .enumerate()
+        {
+            buttons.push(Button {
+                hit: Hit::Mode(mode),
+                bounds: Bounds::new(x + index as f32 * 60.0 * s, y, 60.0 * s, 60.0 * s),
+                text: String::new(),
+                icon: Some(icon),
                 checked: modes.contains(&mode),
             });
         }

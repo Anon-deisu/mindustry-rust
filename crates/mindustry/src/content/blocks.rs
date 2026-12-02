@@ -3,7 +3,8 @@
 use super::{ContentRegistry, DuplicateContentName, Items, Liquids, StatusEffects, UnitTypes};
 use crate::graphics::building_cache_layer::BuildingCacheLayer;
 use crate::world::blocks::environment::{
-    AirBlock, EmptyFloor, OverlayFloor, SpawnBlock, StaticWall,
+    AirBlock, CharacterOverlay, Cliff, EmptyFloor, EnvironmentBlock, EnvironmentRuntime,
+    OverlayFloor, RemoveOre, RemoveWall, RuneOverlay, SpawnBlock, StaticWall,
 };
 use crate::world::blocks::power::{
     Battery, ConsumeGenerator, PowerNode, SolarGenerator, ThermalGenerator,
@@ -28,11 +29,12 @@ use crate::{
                 runtime::{DefenseBlock, DefenseRuntime},
             },
             distribution::{
-                Conveyor, Junction, OverflowGate, Router, Sorter,
+                Conveyor, Duct, DuctJunction, DuctRouter, Junction, OverflowDuct, OverflowGate,
+                Router, Sorter,
                 runtime::{LogisticsBlock, LogisticsRuntime},
             },
             environment::Floor,
-            liquid::Conduit,
+            liquid::{Conduit, LiquidRouter},
             production::{
                 Drill, GenericCrafter, Pump, Separator,
                 runtime::{ProductionBlock, ProductionRuntime},
@@ -60,6 +62,7 @@ pub struct Blocks {
     pub all: Vec<Block>,
     pub floors: BTreeMap<ContentId, Floor>,
     pub static_walls: BTreeMap<ContentId, StaticWall>,
+    pub environment: EnvironmentRuntime,
     pub logistics: LogisticsRuntime,
     pub production: ProductionRuntime,
     pub defense: DefenseRuntime,
@@ -521,6 +524,7 @@ impl Blocks {
         let mut all = Vec::with_capacity(Self::COUNT);
         let mut floors: BTreeMap<ContentId, Floor> = BTreeMap::new();
         let mut static_walls: BTreeMap<ContentId, StaticWall> = BTreeMap::new();
+        let mut environment = EnvironmentRuntime::default();
         let mut logistics = LogisticsRuntime::default();
         let mut production = ProductionRuntime::default();
         let mut defense = DefenseRuntime::default();
@@ -561,50 +565,58 @@ impl Blocks {
         // Blocks.java:195 — RemoveWall
         {
             let id = registry.register(ContentType::Block, "remove-wall")?;
-            let mut b = Block::new(id, "remove-wall");
-            b.allow_rectangle_placement = true;
-            b.instant_build = true;
-            b.ignore_build_darkness = true;
-            b.placeable_liquid = true;
-            b.in_editor = false;
-            b.subclass = Some("RemoveWall".into());
-            initialize(&mut b, items, liquids);
-            all.push(b.clone());
-        }
-
-        // Blocks.java:197 — RemoveOre
-        {
-            let id = registry.register(ContentType::Block, "remove-ore")?;
-            let mut config = Floor::with_variants(id, "remove-ore", 3);
-            config.block.kind = BlockKind::OverlayFloor;
-            config.block.use_color = false;
+            let mut config = RemoveWall::new(id, "remove-wall");
             config.block.allow_rectangle_placement = true;
             config.block.instant_build = true;
             config.block.ignore_build_darkness = true;
             config.block.placeable_liquid = true;
             config.block.in_editor = false;
-            config.block.variants = 0;
-            config.block.subclass = Some("RemoveOre".into());
+            config.block.subclass = Some("RemoveWall".into());
             initialize(&mut config.block, items, liquids);
             all.push(config.block.clone());
-            floors.insert(id, config);
+            environment
+                .definitions
+                .insert(id, EnvironmentBlock::RemoveWall(config));
+        }
+
+        // Blocks.java:197 — RemoveOre
+        {
+            let id = registry.register(ContentType::Block, "remove-ore")?;
+            let mut config = RemoveOre::new(id, "remove-ore");
+            config.overlay.floor.block.use_color = false;
+            config.overlay.floor.block.allow_rectangle_placement = true;
+            config.overlay.floor.block.instant_build = true;
+            config.overlay.floor.block.ignore_build_darkness = true;
+            config.overlay.floor.block.placeable_liquid = true;
+            config.overlay.floor.block.in_editor = false;
+            config.overlay.floor.block.variants = 0;
+            config.overlay.floor.block.subclass = Some("RemoveOre".into());
+            initialize(&mut config.overlay.floor.block, items, liquids);
+            all.push(config.overlay.floor.block.clone());
+            floors.insert(id, config.overlay.floor.clone());
+            environment
+                .definitions
+                .insert(id, EnvironmentBlock::RemoveOre(config));
         }
 
         // Blocks.java:199 — Cliff
         {
             let id = registry.register(ContentType::Block, "cliff")?;
-            let mut b = Block::new(id, "cliff");
-            b.breakable = false;
-            b.always_replace = false;
-            b.solid = true;
-            b.cache_layer = 8;
-            b.fills_tile = false;
-            b.has_shadow = false;
-            b.in_editor = false;
-            b.save_data = true;
-            b.subclass = Some("Cliff".into());
-            initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let mut config = Cliff::new(id, "cliff");
+            config.block.breakable = false;
+            config.block.always_replace = false;
+            config.block.solid = true;
+            config.block.cache_layer = 8;
+            config.block.fills_tile = false;
+            config.block.has_shadow = false;
+            config.block.in_editor = false;
+            config.block.save_data = true;
+            config.block.subclass = Some("Cliff".into());
+            initialize(&mut config.block, items, liquids);
+            all.push(config.block.clone());
+            environment
+                .definitions
+                .insert(id, EnvironmentBlock::Cliff(config));
         }
 
         // Blocks.java:207 — ConstructBlock
@@ -1031,6 +1043,11 @@ impl Blocks {
             config.block.cache_layer = 5;
             config.block.emit_light = true;
             config.block.light_radius = 25.0;
+            config.block.light_color = {
+                let mut color = Color::CYAN;
+                color.a(0.19);
+                color
+            };
             config.block.obstructs_light = true;
             config.block.subclass = Some("Floor".into());
             config.supports_overlay = true;
@@ -1056,6 +1073,11 @@ impl Blocks {
             config.block.cache_layer = 3;
             config.block.emit_light = true;
             config.block.light_radius = 40.0;
+            config.block.light_color = {
+                let mut color = Color::ORANGE;
+                color.a(0.38);
+                color
+            };
             config.block.obstructs_light = true;
             config.block.subclass = Some("Floor".into());
             config.drown_time = 230.0;
@@ -1155,6 +1177,11 @@ impl Blocks {
             let mut config = Floor::with_variants(id, "hotrock", 3);
             config.block.emit_light = true;
             config.block.light_radius = 30.0;
+            config.block.light_color = {
+                let mut color = Color::ORANGE;
+                color.a(0.15);
+                color
+            };
             config.block.subclass = Some("Floor".into());
             config.blend_group = Self::BASALT;
             config.block.attributes.set(Attribute::HEAT, 0.5);
@@ -1170,6 +1197,11 @@ impl Blocks {
             let mut config = Floor::with_variants(id, "magmarock", 3);
             config.block.emit_light = true;
             config.block.light_radius = 50.0;
+            config.block.light_color = {
+                let mut color = Color::ORANGE;
+                color.a(0.3);
+                color
+            };
             config.block.subclass = Some("Floor".into());
             config.blend_group = Self::BASALT;
             config.block.attributes.set(Attribute::HEAT, 0.75);
@@ -1700,6 +1732,7 @@ impl Blocks {
             config.prop.block.always_replace = true;
             config.prop.block.instant_deconstruct = true;
             config.prop.block.unit_move_breakable = true;
+            config.prop.block.break_sound = "rockBreak".into();
             config.prop.block.breakable = false;
             config.prop.block.always_replace = false;
             config.prop.block.unit_move_breakable = false;
@@ -1725,6 +1758,7 @@ impl Blocks {
             config.prop.block.always_replace = true;
             config.prop.block.instant_deconstruct = true;
             config.prop.block.unit_move_breakable = true;
+            config.prop.block.break_sound = "rockBreak".into();
             config.prop.block.breakable = false;
             config.prop.block.always_replace = false;
             config.prop.block.unit_move_breakable = false;
@@ -1752,6 +1786,7 @@ impl Blocks {
             config.prop.block.always_replace = true;
             config.prop.block.instant_deconstruct = true;
             config.prop.block.unit_move_breakable = true;
+            config.prop.block.break_sound = "rockBreak".into();
             config.prop.block.breakable = false;
             config.prop.block.always_replace = false;
             config.prop.block.unit_move_breakable = false;
@@ -1776,6 +1811,7 @@ impl Blocks {
             config.prop.block.always_replace = true;
             config.prop.block.instant_deconstruct = true;
             config.prop.block.unit_move_breakable = true;
+            config.prop.block.break_sound = "rockBreak".into();
             config.prop.block.breakable = false;
             config.prop.block.always_replace = false;
             config.prop.block.unit_move_breakable = false;
@@ -1800,6 +1836,7 @@ impl Blocks {
             config.prop.block.always_replace = true;
             config.prop.block.instant_deconstruct = true;
             config.prop.block.unit_move_breakable = true;
+            config.prop.block.break_sound = "rockBreak".into();
             config.prop.block.breakable = false;
             config.prop.block.always_replace = false;
             config.prop.block.unit_move_breakable = false;
@@ -1826,6 +1863,7 @@ impl Blocks {
             config.prop.block.always_replace = true;
             config.prop.block.instant_deconstruct = true;
             config.prop.block.unit_move_breakable = true;
+            config.prop.block.break_sound = "rockBreak".into();
             config.prop.block.breakable = false;
             config.prop.block.always_replace = false;
             config.prop.block.unit_move_breakable = false;
@@ -1850,6 +1888,7 @@ impl Blocks {
             config.prop.block.always_replace = true;
             config.prop.block.instant_deconstruct = true;
             config.prop.block.unit_move_breakable = true;
+            config.prop.block.break_sound = "rockBreak".into();
             config.prop.block.breakable = false;
             config.prop.block.always_replace = false;
             config.prop.block.unit_move_breakable = false;
@@ -1880,6 +1919,7 @@ impl Blocks {
             config.prop.block.always_replace = true;
             config.prop.block.instant_deconstruct = true;
             config.prop.block.unit_move_breakable = true;
+            config.prop.block.break_sound = "rockBreak".into();
             config.prop.block.breakable = false;
             config.prop.block.always_replace = false;
             config.prop.block.unit_move_breakable = false;
@@ -1906,6 +1946,7 @@ impl Blocks {
             config.prop.block.always_replace = true;
             config.prop.block.instant_deconstruct = true;
             config.prop.block.unit_move_breakable = true;
+            config.prop.block.break_sound = "rockBreak".into();
             config.prop.block.breakable = false;
             config.prop.block.always_replace = false;
             config.prop.block.unit_move_breakable = false;
@@ -1934,6 +1975,7 @@ impl Blocks {
             config.prop.block.always_replace = true;
             config.prop.block.instant_deconstruct = true;
             config.prop.block.unit_move_breakable = true;
+            config.prop.block.break_sound = "rockBreak".into();
             config.prop.block.breakable = false;
             config.prop.block.always_replace = false;
             config.prop.block.unit_move_breakable = false;
@@ -1962,6 +2004,7 @@ impl Blocks {
             config.prop.block.always_replace = true;
             config.prop.block.instant_deconstruct = true;
             config.prop.block.unit_move_breakable = true;
+            config.prop.block.break_sound = "rockBreak".into();
             config.prop.block.breakable = false;
             config.prop.block.always_replace = false;
             config.prop.block.unit_move_breakable = false;
@@ -1988,6 +2031,7 @@ impl Blocks {
             config.prop.block.always_replace = true;
             config.prop.block.instant_deconstruct = true;
             config.prop.block.unit_move_breakable = true;
+            config.prop.block.break_sound = "rockBreak".into();
             config.prop.block.breakable = false;
             config.prop.block.always_replace = false;
             config.prop.block.unit_move_breakable = false;
@@ -2014,6 +2058,7 @@ impl Blocks {
             config.prop.block.always_replace = true;
             config.prop.block.instant_deconstruct = true;
             config.prop.block.unit_move_breakable = true;
+            config.prop.block.break_sound = "rockBreak".into();
             config.prop.block.breakable = false;
             config.prop.block.always_replace = false;
             config.prop.block.unit_move_breakable = false;
@@ -2040,6 +2085,7 @@ impl Blocks {
             config.prop.block.always_replace = true;
             config.prop.block.instant_deconstruct = true;
             config.prop.block.unit_move_breakable = true;
+            config.prop.block.break_sound = "rockBreak".into();
             config.prop.block.breakable = false;
             config.prop.block.always_replace = false;
             config.prop.block.unit_move_breakable = false;
@@ -2067,6 +2113,7 @@ impl Blocks {
             config.prop.block.always_replace = true;
             config.prop.block.instant_deconstruct = true;
             config.prop.block.unit_move_breakable = true;
+            config.prop.block.break_sound = "rockBreak".into();
             config.prop.block.breakable = false;
             config.prop.block.always_replace = false;
             config.prop.block.unit_move_breakable = false;
@@ -2094,6 +2141,7 @@ impl Blocks {
             config.prop.block.always_replace = true;
             config.prop.block.instant_deconstruct = true;
             config.prop.block.unit_move_breakable = true;
+            config.prop.block.break_sound = "rockBreak".into();
             config.prop.block.breakable = false;
             config.prop.block.always_replace = false;
             config.prop.block.unit_move_breakable = false;
@@ -2119,6 +2167,7 @@ impl Blocks {
             config.prop.block.always_replace = true;
             config.prop.block.instant_deconstruct = true;
             config.prop.block.unit_move_breakable = true;
+            config.prop.block.break_sound = "rockBreak".into();
             config.prop.block.breakable = false;
             config.prop.block.always_replace = false;
             config.prop.block.unit_move_breakable = false;
@@ -2146,6 +2195,7 @@ impl Blocks {
             b.always_replace = true;
             b.instant_deconstruct = true;
             b.unit_move_breakable = true;
+            b.break_sound = "rockBreak".into();
             b.breakable = false;
             b.always_replace = false;
             b.unit_move_breakable = false;
@@ -2171,6 +2221,7 @@ impl Blocks {
             config.prop.block.always_replace = true;
             config.prop.block.instant_deconstruct = true;
             config.prop.block.unit_move_breakable = true;
+            config.prop.block.break_sound = "rockBreak".into();
             config.prop.block.breakable = false;
             config.prop.block.always_replace = false;
             config.prop.block.unit_move_breakable = false;
@@ -2200,6 +2251,7 @@ impl Blocks {
             config.prop.block.always_replace = true;
             config.prop.block.instant_deconstruct = true;
             config.prop.block.unit_move_breakable = true;
+            config.prop.block.break_sound = "rockBreak".into();
             config.prop.block.breakable = false;
             config.prop.block.always_replace = false;
             config.prop.block.unit_move_breakable = false;
@@ -2224,6 +2276,7 @@ impl Blocks {
             config.prop.block.always_replace = true;
             config.prop.block.instant_deconstruct = true;
             config.prop.block.unit_move_breakable = true;
+            config.prop.block.break_sound = "rockBreak".into();
             config.prop.block.breakable = false;
             config.prop.block.always_replace = false;
             config.prop.block.unit_move_breakable = false;
@@ -2248,6 +2301,7 @@ impl Blocks {
             config.prop.block.always_replace = true;
             config.prop.block.instant_deconstruct = true;
             config.prop.block.unit_move_breakable = true;
+            config.prop.block.break_sound = "rockBreak".into();
             config.prop.block.breakable = false;
             config.prop.block.always_replace = false;
             config.prop.block.unit_move_breakable = false;
@@ -2272,6 +2326,7 @@ impl Blocks {
             b.always_replace = true;
             b.instant_deconstruct = true;
             b.unit_move_breakable = true;
+            b.break_sound = "rockBreak".into();
             b.breakable = false;
             b.always_replace = false;
             b.unit_move_breakable = false;
@@ -2297,6 +2352,7 @@ impl Blocks {
             b.always_replace = true;
             b.instant_deconstruct = true;
             b.unit_move_breakable = true;
+            b.break_sound = "rockBreak".into();
             b.breakable = false;
             b.always_replace = false;
             b.unit_move_breakable = false;
@@ -2321,6 +2377,7 @@ impl Blocks {
             b.always_replace = true;
             b.instant_deconstruct = true;
             b.unit_move_breakable = true;
+            b.break_sound = "rockBreak".into();
             b.breakable = false;
             b.always_replace = false;
             b.unit_move_breakable = false;
@@ -2369,7 +2426,9 @@ impl Blocks {
             b.always_replace = true;
             b.instant_deconstruct = true;
             b.unit_move_breakable = true;
+            b.break_sound = "rockBreak".into();
             b.variants = 3;
+            b.break_sound = "plantBreak".into();
             b.obstructs_light = false;
             b.subclass = Some("Prop".into());
             initialize(&mut b, items, liquids);
@@ -2384,6 +2443,7 @@ impl Blocks {
             b.always_replace = true;
             b.instant_deconstruct = true;
             b.unit_move_breakable = true;
+            b.break_sound = "rockBreak".into();
             b.obstructs_light = false;
             b.variants = 3;
             b.subclass = Some("Seaweed".into());
@@ -2399,6 +2459,7 @@ impl Blocks {
             b.always_replace = true;
             b.instant_deconstruct = true;
             b.unit_move_breakable = true;
+            b.break_sound = "rockBreak".into();
             b.variants = 0;
             b.obstructs_light = false;
             b.subclass = Some("SeaBush".into());
@@ -2414,6 +2475,7 @@ impl Blocks {
             b.always_replace = true;
             b.instant_deconstruct = true;
             b.unit_move_breakable = true;
+            b.break_sound = "rockBreak".into();
             b.variants = 0;
             b.obstructs_light = false;
             b.subclass = Some("SeaBush".into());
@@ -2429,6 +2491,7 @@ impl Blocks {
             b.always_replace = true;
             b.instant_deconstruct = true;
             b.unit_move_breakable = true;
+            b.break_sound = "rockBreak".into();
             b.draw_dynamic = false;
             b.draw_cached = true;
             b.variants = 2;
@@ -2445,6 +2508,7 @@ impl Blocks {
             b.always_replace = true;
             b.instant_deconstruct = true;
             b.unit_move_breakable = true;
+            b.break_sound = "rockBreak".into();
             b.draw_dynamic = false;
             b.draw_cached = true;
             b.variants = 2;
@@ -2461,6 +2525,7 @@ impl Blocks {
             b.always_replace = true;
             b.instant_deconstruct = true;
             b.unit_move_breakable = true;
+            b.break_sound = "rockBreak".into();
             b.draw_dynamic = false;
             b.draw_cached = true;
             b.variants = 2;
@@ -2477,6 +2542,7 @@ impl Blocks {
             b.always_replace = true;
             b.instant_deconstruct = true;
             b.unit_move_breakable = true;
+            b.break_sound = "rockBreak".into();
             b.draw_dynamic = false;
             b.draw_cached = true;
             b.variants = 2;
@@ -2493,6 +2559,7 @@ impl Blocks {
             b.always_replace = true;
             b.instant_deconstruct = true;
             b.unit_move_breakable = true;
+            b.break_sound = "rockBreak".into();
             b.draw_dynamic = false;
             b.draw_cached = true;
             b.variants = 2;
@@ -2509,6 +2576,7 @@ impl Blocks {
             b.always_replace = true;
             b.instant_deconstruct = true;
             b.unit_move_breakable = true;
+            b.break_sound = "rockBreak".into();
             b.draw_dynamic = false;
             b.draw_cached = true;
             b.variants = 2;
@@ -2525,6 +2593,7 @@ impl Blocks {
             b.always_replace = true;
             b.instant_deconstruct = true;
             b.unit_move_breakable = true;
+            b.break_sound = "rockBreak".into();
             b.draw_dynamic = false;
             b.draw_cached = true;
             b.variants = 2;
@@ -2541,6 +2610,7 @@ impl Blocks {
             b.always_replace = true;
             b.instant_deconstruct = true;
             b.unit_move_breakable = true;
+            b.break_sound = "rockBreak".into();
             b.draw_dynamic = false;
             b.draw_cached = true;
             b.variants = 2;
@@ -2557,6 +2627,7 @@ impl Blocks {
             b.always_replace = true;
             b.instant_deconstruct = true;
             b.unit_move_breakable = true;
+            b.break_sound = "rockBreak".into();
             b.draw_dynamic = false;
             b.draw_cached = true;
             b.variants = 2;
@@ -2573,6 +2644,7 @@ impl Blocks {
             b.always_replace = true;
             b.instant_deconstruct = true;
             b.unit_move_breakable = true;
+            b.break_sound = "rockBreak".into();
             b.draw_dynamic = false;
             b.draw_cached = true;
             b.variants = 2;
@@ -2589,6 +2661,7 @@ impl Blocks {
             b.always_replace = true;
             b.instant_deconstruct = true;
             b.unit_move_breakable = true;
+            b.break_sound = "rockBreak".into();
             b.variants = 3;
             b.custom_shadow = true;
             b.obstructs_light = false;
@@ -2661,6 +2734,7 @@ impl Blocks {
             b.always_replace = true;
             b.instant_deconstruct = true;
             b.unit_move_breakable = true;
+            b.break_sound = "rockBreak".into();
             b.draw_dynamic = false;
             b.draw_cached = true;
             b.variants = 2;
@@ -2677,6 +2751,7 @@ impl Blocks {
             b.always_replace = true;
             b.instant_deconstruct = true;
             b.unit_move_breakable = true;
+            b.break_sound = "rockBreak".into();
             b.draw_dynamic = false;
             b.draw_cached = true;
             b.variants = 3;
@@ -2693,6 +2768,7 @@ impl Blocks {
             b.always_replace = true;
             b.instant_deconstruct = true;
             b.unit_move_breakable = true;
+            b.break_sound = "rockBreak".into();
             b.draw_dynamic = false;
             b.draw_cached = true;
             b.variants = 3;
@@ -2709,6 +2785,7 @@ impl Blocks {
             b.always_replace = true;
             b.instant_deconstruct = true;
             b.unit_move_breakable = true;
+            b.break_sound = "rockBreak".into();
             b.draw_dynamic = false;
             b.draw_cached = true;
             b.variants = 4;
@@ -2845,6 +2922,7 @@ impl Blocks {
             config.prop.block.always_replace = true;
             config.prop.block.instant_deconstruct = true;
             config.prop.block.unit_move_breakable = true;
+            config.prop.block.break_sound = "rockBreak".into();
             config.prop.block.breakable = false;
             config.prop.block.always_replace = false;
             config.prop.block.unit_move_breakable = false;
@@ -2932,6 +3010,11 @@ impl Blocks {
             let mut config = Floor::with_variants(id, "metal-tiles-6", 3);
             config.block.emit_light = true;
             config.block.light_radius = 30.0;
+            config.block.light_color = {
+                let mut color = crate::game::Team::get(2).color;
+                color.a(0.3);
+                color
+            };
             config.block.subclass = Some("Floor".into());
             config.autotile = true;
             config.draw_edge_out = false;
@@ -3015,6 +3098,11 @@ impl Blocks {
             let mut config = Floor::with_variants(id, "metal-tiles-12", 3);
             config.block.emit_light = true;
             config.block.light_radius = 30.0;
+            config.block.light_color = {
+                let mut color = crate::game::Team::get(2).color;
+                color.a(0.3);
+                color
+            };
             config.block.subclass = Some("Floor".into());
             config.autotile = true;
             config.draw_edge_out = false;
@@ -3047,6 +3135,7 @@ impl Blocks {
             config.prop.block.always_replace = true;
             config.prop.block.instant_deconstruct = true;
             config.prop.block.unit_move_breakable = true;
+            config.prop.block.break_sound = "rockBreak".into();
             config.prop.block.breakable = false;
             config.prop.block.always_replace = false;
             config.prop.block.unit_move_breakable = false;
@@ -3072,6 +3161,7 @@ impl Blocks {
             config.prop.block.always_replace = true;
             config.prop.block.instant_deconstruct = true;
             config.prop.block.unit_move_breakable = true;
+            config.prop.block.break_sound = "rockBreak".into();
             config.prop.block.breakable = false;
             config.prop.block.always_replace = false;
             config.prop.block.unit_move_breakable = false;
@@ -3098,6 +3188,7 @@ impl Blocks {
             config.prop.block.always_replace = true;
             config.prop.block.instant_deconstruct = true;
             config.prop.block.unit_move_breakable = true;
+            config.prop.block.break_sound = "rockBreak".into();
             config.prop.block.breakable = false;
             config.prop.block.always_replace = false;
             config.prop.block.unit_move_breakable = false;
@@ -3139,6 +3230,7 @@ impl Blocks {
             b.always_replace = true;
             b.instant_deconstruct = true;
             b.unit_move_breakable = true;
+            b.break_sound = "rockBreak".into();
             b.breakable = false;
             b.always_replace = false;
             b.unit_move_breakable = false;
@@ -3160,69 +3252,80 @@ impl Blocks {
         // Blocks.java:955 — CharacterOverlay
         {
             let id = registry.register(ContentType::Block, "character-overlay")?;
-            let mut config = Floor::with_variants(id, "character-overlay", 3);
-            config.block.kind = BlockKind::OverlayFloor;
-            config.block.use_color = false;
-            config.block.save_data = true;
-            config.block.variants = 0;
-            config.block.rotate = true;
-            config.block.draw_arrow = false;
-            config.block.save_config = true;
-            config.block.editor_configurable = true;
-            config.block.subclass = Some("CharacterOverlay".into());
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut config = CharacterOverlay::new(id, "character-overlay");
+            config.overlay.floor.block.use_color = false;
+            config.overlay.floor.block.save_data = true;
+            config.overlay.floor.block.variants = 0;
+            config.overlay.floor.block.rotate = true;
+            config.overlay.floor.block.draw_arrow = false;
+            config.overlay.floor.block.save_config = true;
+            config.overlay.floor.block.editor_configurable = true;
+            config.overlay.floor.block.subclass = Some("CharacterOverlay".into());
+            config.color = Pal::METAL_GRAY_DARK;
+            initialize(&mut config.overlay.floor.block, items, liquids);
+            all.push(config.overlay.floor.block.clone());
+            floors.insert(id, config.overlay.floor.clone());
+            environment
+                .definitions
+                .insert(id, EnvironmentBlock::CharacterOverlay(config));
         }
 
         // Blocks.java:959 — CharacterOverlay
         {
             let id = registry.register(ContentType::Block, "character-overlay-white")?;
-            let mut config = Floor::with_variants(id, "character-overlay-white", 3);
-            config.block.kind = BlockKind::OverlayFloor;
-            config.block.use_color = false;
-            config.block.save_data = true;
-            config.block.variants = 0;
-            config.block.rotate = true;
-            config.block.draw_arrow = false;
-            config.block.save_config = true;
-            config.block.editor_configurable = true;
-            config.block.subclass = Some("CharacterOverlay".into());
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut config = CharacterOverlay::new(id, "character-overlay-white");
+            config.overlay.floor.block.use_color = false;
+            config.overlay.floor.block.save_data = true;
+            config.overlay.floor.block.variants = 0;
+            config.overlay.floor.block.rotate = true;
+            config.overlay.floor.block.draw_arrow = false;
+            config.overlay.floor.block.save_config = true;
+            config.overlay.floor.block.editor_configurable = true;
+            config.overlay.floor.block.subclass = Some("CharacterOverlay".into());
+            config.color = Color::WHITE;
+            initialize(&mut config.overlay.floor.block, items, liquids);
+            all.push(config.overlay.floor.block.clone());
+            floors.insert(id, config.overlay.floor.clone());
+            environment
+                .definitions
+                .insert(id, EnvironmentBlock::CharacterOverlay(config));
         }
 
         // Blocks.java:963 — RuneOverlay
         {
             let id = registry.register(ContentType::Block, "rune-overlay")?;
-            let mut config = Floor::with_variants(id, "rune-overlay", 3);
-            config.block.kind = BlockKind::OverlayFloor;
-            config.block.use_color = false;
-            config.block.save_data = true;
-            config.block.variants = 0;
-            config.block.save_config = true;
-            config.block.editor_configurable = true;
-            config.block.subclass = Some("RuneOverlay".into());
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut config = RuneOverlay::new(id, "rune-overlay");
+            config.overlay.floor.block.use_color = false;
+            config.overlay.floor.block.save_data = true;
+            config.overlay.floor.block.variants = 0;
+            config.overlay.floor.block.save_config = true;
+            config.overlay.floor.block.editor_configurable = true;
+            config.overlay.floor.block.subclass = Some("RuneOverlay".into());
+            config.color = Color::rgba8888(0x3f4049ff);
+            initialize(&mut config.overlay.floor.block, items, liquids);
+            all.push(config.overlay.floor.block.clone());
+            floors.insert(id, config.overlay.floor.clone());
+            environment
+                .definitions
+                .insert(id, EnvironmentBlock::RuneOverlay(config));
         }
 
         // Blocks.java:967 — RuneOverlay
         {
             let id = registry.register(ContentType::Block, "rune-overlay-crux")?;
-            let mut config = Floor::with_variants(id, "rune-overlay-crux", 3);
-            config.block.kind = BlockKind::OverlayFloor;
-            config.block.use_color = false;
-            config.block.save_data = true;
-            config.block.variants = 0;
-            config.block.save_config = true;
-            config.block.editor_configurable = true;
-            config.block.subclass = Some("RuneOverlay".into());
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut config = RuneOverlay::new(id, "rune-overlay-crux");
+            config.overlay.floor.block.use_color = false;
+            config.overlay.floor.block.save_data = true;
+            config.overlay.floor.block.variants = 0;
+            config.overlay.floor.block.save_config = true;
+            config.overlay.floor.block.editor_configurable = true;
+            config.overlay.floor.block.subclass = Some("RuneOverlay".into());
+            initialize(&mut config.overlay.floor.block, items, liquids);
+            all.push(config.overlay.floor.block.clone());
+            floors.insert(id, config.overlay.floor.clone());
+            environment
+                .definitions
+                .insert(id, EnvironmentBlock::RuneOverlay(config));
         }
 
         // Blocks.java:972 — OverlayFloor
@@ -3450,6 +3553,7 @@ impl Blocks {
             config.prop.block.always_replace = true;
             config.prop.block.instant_deconstruct = true;
             config.prop.block.unit_move_breakable = true;
+            config.prop.block.break_sound = "rockBreak".into();
             config.prop.block.breakable = false;
             config.prop.block.always_replace = false;
             config.prop.block.unit_move_breakable = false;
@@ -5055,7 +5159,11 @@ impl Blocks {
                 DrawRegion::new("-bottom").into(),
                 {
                     let mut draw = DrawCircles::default();
-                    draw.color = *(Color::rgba8888(0xffc073ff)).a(0.24);
+                    draw.color = {
+                        let mut color = Color::rgba8888(0xffc073ff);
+                        color.a(0.24);
+                        color
+                    };
                     draw.stroke_max = 2.5;
                     draw.radius = 10.0;
                     draw.amount = 3;
@@ -6335,6 +6443,7 @@ impl Blocks {
             b.flags = vec![BlockFlag::HasFogRadius];
             b.outline_icon = true;
             b.fog_radius = 10;
+            b.outline_color = Color::rgba8888(0x4a4b53ff);
             b.fog_radius = 34;
             b.research_cost = Some(vec![
                 ItemStack::new(Items::SILICON, 70),
@@ -6366,6 +6475,7 @@ impl Blocks {
             b.group = BlockGroup::Turrets;
             b.sync = false;
             b.suppressable = true;
+            b.outline_color = Pal::DARK_OUTLINE;
             b.size = 3;
             b.subclass = Some("BuildTurret".into());
             b.category = Category::Effect;
@@ -6948,6 +7058,8 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "duct")?;
             let mut b = Block::new(id, "duct");
+            let mut config = Duct::default();
+            config.apply(&mut b);
             b.group = BlockGroup::Transportation;
             b.update = true;
             b.solid = false;
@@ -6966,17 +7078,23 @@ impl Blocks {
             b.health = 90;
             b.research_cost = Some(vec![ItemStack::new(Items::BERYLLIUM, 5)]);
             b.subclass = Some("Duct".into());
+            config.speed = 4.0;
             b.category = Category::Distribution;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![ItemStack::new(Items::BERYLLIUM, 1)];
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logistics
+                .definitions
+                .insert(id, LogisticsBlock::Duct(config));
         }
 
         // Blocks.java:2186 — Duct
         {
             let id = registry.register(ContentType::Block, "armored-duct")?;
             let mut b = Block::new(id, "armored-duct");
+            let mut config = Duct::default();
+            config.apply(&mut b);
             b.group = BlockGroup::Transportation;
             b.update = true;
             b.solid = false;
@@ -6998,6 +7116,8 @@ impl Blocks {
                 ItemStack::new(Items::TUNGSTEN, 100),
             ]);
             b.subclass = Some("Duct".into());
+            config.speed = 4.0;
+            config.armored = true;
             b.category = Category::Distribution;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![
@@ -7006,12 +7126,17 @@ impl Blocks {
             ];
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logistics
+                .definitions
+                .insert(id, LogisticsBlock::Duct(config));
         }
 
         // Blocks.java:2194 — DuctRouter
         {
             let id = registry.register(ContentType::Block, "duct-router")?;
             let mut b = Block::new(id, "duct-router");
+            let mut config = DuctRouter::default();
+            config.apply(&mut b);
             b.group = BlockGroup::Transportation;
             b.update = true;
             b.solid = false;
@@ -7032,17 +7157,23 @@ impl Blocks {
             b.solid = false;
             b.research_cost = Some(vec![ItemStack::new(Items::BERYLLIUM, 30)]);
             b.subclass = Some("DuctRouter".into());
+            config.speed = 4.0;
             b.category = Category::Distribution;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![ItemStack::new(Items::BERYLLIUM, 10)];
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logistics
+                .definitions
+                .insert(id, LogisticsBlock::DuctRouter(config));
         }
 
         // Blocks.java:2203 — OverflowDuct
         {
             let id = registry.register(ContentType::Block, "overflow-duct")?;
             let mut b = Block::new(id, "overflow-duct");
+            let mut config = OverflowDuct::default();
+            config.apply(&mut b);
             b.group = BlockGroup::Transportation;
             b.update = true;
             b.solid = false;
@@ -7061,6 +7192,7 @@ impl Blocks {
             b.solid = false;
             b.research_cost_multiplier = 1.5;
             b.subclass = Some("OverflowDuct".into());
+            config.speed = 4.0;
             b.category = Category::Distribution;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![
@@ -7069,12 +7201,17 @@ impl Blocks {
             ];
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logistics
+                .definitions
+                .insert(id, LogisticsBlock::OverflowDuct(config));
         }
 
         // Blocks.java:2211 — OverflowDuct
         {
             let id = registry.register(ContentType::Block, "underflow-duct")?;
             let mut b = Block::new(id, "underflow-duct");
+            let mut config = OverflowDuct::default();
+            config.apply(&mut b);
             b.group = BlockGroup::Transportation;
             b.update = true;
             b.solid = false;
@@ -7093,6 +7230,8 @@ impl Blocks {
             b.solid = false;
             b.research_cost_multiplier = 1.5;
             b.subclass = Some("OverflowDuct".into());
+            config.speed = 4.0;
+            config.invert = true;
             b.category = Category::Distribution;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![
@@ -7101,6 +7240,9 @@ impl Blocks {
             ];
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logistics
+                .definitions
+                .insert(id, LogisticsBlock::OverflowDuct(config));
         }
 
         // Blocks.java:2220 — DuctBridge
@@ -7512,6 +7654,7 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "liquid-router")?;
             let mut b = Block::new(id, "liquid-router");
+            let mut config = LiquidRouter::default();
             b.update = true;
             b.solid = true;
             b.has_liquids = true;
@@ -7536,13 +7679,14 @@ impl Blocks {
             all.push(b.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::LiquidRouter);
+                .insert(id, LogisticsBlock::LiquidRouter(config));
         }
 
         // Blocks.java:2355 — LiquidRouter
         {
             let id = registry.register(ContentType::Block, "liquid-container")?;
             let mut b = Block::new(id, "liquid-container");
+            let mut config = LiquidRouter::default();
             b.update = true;
             b.solid = true;
             b.has_liquids = true;
@@ -7567,13 +7711,14 @@ impl Blocks {
             all.push(b.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::LiquidRouter);
+                .insert(id, LogisticsBlock::LiquidRouter(config));
         }
 
         // Blocks.java:2362 — LiquidRouter
         {
             let id = registry.register(ContentType::Block, "liquid-tank")?;
             let mut b = Block::new(id, "liquid-tank");
+            let mut config = LiquidRouter::default();
             b.update = true;
             b.solid = true;
             b.has_liquids = true;
@@ -7599,7 +7744,7 @@ impl Blocks {
             all.push(b.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::LiquidRouter);
+                .insert(id, LogisticsBlock::LiquidRouter(config));
         }
 
         // Blocks.java:2370 — LiquidJunction
@@ -7776,6 +7921,7 @@ impl Blocks {
             b.under_bullets = true;
             b.subclass = Some("ArmoredConduit".into());
             config.leaks = false;
+            config.bottom_color = Pal::DARKEST_METAL;
             config.leaks = true;
             b.category = Category::Liquid;
             b.build_visibility = BuildVisibility::Shown;
@@ -7862,6 +8008,7 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "reinforced-liquid-router")?;
             let mut b = Block::new(id, "reinforced-liquid-router");
+            let mut config = LiquidRouter::default();
             b.update = true;
             b.solid = true;
             b.has_liquids = true;
@@ -7878,6 +8025,7 @@ impl Blocks {
             b.solid = false;
             b.health = 250;
             b.subclass = Some("LiquidRouter".into());
+            config.liquid_padding = 3.0 / 4.0;
             b.category = Category::Liquid;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![
@@ -7888,13 +8036,14 @@ impl Blocks {
             all.push(b.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::LiquidRouter);
+                .insert(id, LogisticsBlock::LiquidRouter(config));
         }
 
         // Blocks.java:2461 — LiquidRouter
         {
             let id = registry.register(ContentType::Block, "reinforced-liquid-container")?;
             let mut b = Block::new(id, "reinforced-liquid-container");
+            let mut config = LiquidRouter::default();
             b.update = true;
             b.solid = true;
             b.has_liquids = true;
@@ -7911,6 +8060,7 @@ impl Blocks {
             b.solid = true;
             b.health = 400;
             b.subclass = Some("LiquidRouter".into());
+            config.liquid_padding = 6.0 / 4.0;
             b.category = Category::Liquid;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![
@@ -7921,13 +8071,14 @@ impl Blocks {
             all.push(b.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::LiquidRouter);
+                .insert(id, LogisticsBlock::LiquidRouter(config));
         }
 
         // Blocks.java:2471 — LiquidRouter
         {
             let id = registry.register(ContentType::Block, "reinforced-liquid-tank")?;
             let mut b = Block::new(id, "reinforced-liquid-tank");
+            let mut config = LiquidRouter::default();
             b.update = true;
             b.solid = true;
             b.has_liquids = true;
@@ -7943,6 +8094,7 @@ impl Blocks {
             b.liquid_capacity = 2700.0;
             b.health = 900;
             b.subclass = Some("LiquidRouter".into());
+            config.liquid_padding = 2.0;
             b.category = Category::Liquid;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![
@@ -7953,7 +8105,7 @@ impl Blocks {
             all.push(b.clone());
             logistics
                 .definitions
-                .insert(id, LogisticsBlock::LiquidRouter);
+                .insert(id, LogisticsBlock::LiquidRouter(config));
         }
 
         // Blocks.java:2483 — PowerNode
@@ -10294,7 +10446,6 @@ impl Blocks {
                 ItemStack::new(Items::LEAD, 75),
                 ItemStack::new(Items::COPPER, 25),
             ];
-            initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
 
@@ -10333,7 +10484,6 @@ impl Blocks {
                 ItemStack::new(Items::TITANIUM, 30),
             ];
             b.add_consumer(Consumer::Power(ConsumePower::new(6.0, 0.0, false)));
-            initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
 
@@ -10371,7 +10521,6 @@ impl Blocks {
                 ItemStack::new(Items::LEAD, 50),
             ];
             b.add_consumer(Consumer::Power(ConsumePower::new(3.3, 0.0, false)));
-            initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
 
@@ -10475,7 +10624,6 @@ impl Blocks {
                 ItemStack::new(Items::GRAPHITE, 80),
                 ItemStack::new(Items::TITANIUM, 50),
             ];
-            initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
 
@@ -10543,7 +10691,6 @@ impl Blocks {
                 ItemStack::new(Items::TITANIUM, 250),
                 ItemStack::new(Items::THORIUM, 100),
             ];
-            initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
 
@@ -10742,7 +10889,6 @@ impl Blocks {
                 ItemStack::new(Items::PLASTANIUM, 175),
                 ItemStack::new(Items::THORIUM, 250),
             ];
-            initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
 
@@ -10811,6 +10957,7 @@ impl Blocks {
             b.region_rotated1 = 1;
             b.region_rotated2 = 2;
             b.has_items = true;
+            b.outline_color = Pal::DARK_OUTLINE;
             b.size = 3;
             b.env_enabled |= env::SPACE;
             b.scaled_health = 180.0;
@@ -10851,6 +10998,7 @@ impl Blocks {
             b.region_rotated1 = 1;
             b.region_rotated2 = 2;
             b.has_items = true;
+            b.outline_color = Pal::DARK_OUTLINE;
             b.size = 3;
             b.env_enabled |= env::SPACE;
             b.scaled_health = 210.0;
@@ -10890,6 +11038,7 @@ impl Blocks {
             b.region_rotated2 = 2;
             b.env_enabled |= env::SPACE;
             b.has_liquids = true;
+            b.outline_color = Pal::DARK_OUTLINE;
             b.liquid_capacity = 50.0;
             b.scaled_health = 210.0;
             b.size = 3;
@@ -10935,6 +11084,7 @@ impl Blocks {
             b.region_rotated1 = 1;
             b.region_rotated2 = 2;
             b.has_items = true;
+            b.outline_color = Pal::DARK_OUTLINE;
             b.scaled_health = 250.0;
             b.size = 4;
             b.subclass = Some("ItemTurret".into());
@@ -10976,6 +11126,7 @@ impl Blocks {
             b.region_rotated1 = 1;
             b.region_rotated2 = 2;
             b.has_items = true;
+            b.outline_color = Pal::DARK_OUTLINE;
             b.scaled_health = 280.0;
             b.size = 4;
             b.subclass = Some("ItemTurret".into());
@@ -11014,6 +11165,7 @@ impl Blocks {
             b.region_rotated2 = 2;
             b.has_power = true;
             b.build_cost_multiplier = 1.0;
+            b.outline_color = Pal::DARK_OUTLINE;
             b.size = 4;
             b.env_enabled |= env::SPACE;
             b.scaled_health = 220.0;
@@ -11056,6 +11208,7 @@ impl Blocks {
             b.region_rotated1 = 1;
             b.region_rotated2 = 2;
             b.env_enabled |= env::SPACE;
+            b.outline_color = Pal::DARK_OUTLINE;
             b.size = 4;
             b.env_enabled |= env::SPACE;
             b.scaled_health = 210.0;
@@ -11100,6 +11253,7 @@ impl Blocks {
             b.region_rotated1 = 1;
             b.region_rotated2 = 2;
             b.has_items = true;
+            b.outline_color = Pal::DARK_OUTLINE;
             b.size = 4;
             b.env_enabled |= env::SPACE;
             b.scaled_health = 220.0;
@@ -11140,6 +11294,7 @@ impl Blocks {
             b.region_rotated1 = 1;
             b.region_rotated2 = 2;
             b.has_items = true;
+            b.outline_color = Pal::DARK_OUTLINE;
             b.size = 5;
             b.env_enabled |= env::SPACE;
             b.scaled_health = 350.0;
@@ -11181,6 +11336,7 @@ impl Blocks {
             b.region_rotated2 = 2;
             b.has_power = true;
             b.size = 5;
+            b.outline_color = Pal::DARK_OUTLINE;
             b.env_enabled |= env::SPACE;
             b.scaled_health = 370.0;
             b.subclass = Some("PowerTurret".into());
@@ -12864,6 +13020,7 @@ impl Blocks {
             b.configurable = true;
             b.emit_light = true;
             b.light_radius = 70.0;
+            b.light_color = Pal::ACCENT;
             b.research_cost_multiplier = 0.1;
             b.size = 7;
             b.has_power = true;
@@ -13315,6 +13472,18 @@ impl Blocks {
             target.shallow = true;
             all[Self::DARKSAND_WATER as usize] = target.block.clone();
         }
+        floors.get_mut(&Self::METAL_FLOOR).unwrap().wall = Self::DARK_METAL;
+        floors.get_mut(&Self::METAL_FLOOR_DAMAGED).unwrap().wall = Self::DARK_METAL;
+        floors.get_mut(&Self::METAL_FLOOR2).unwrap().wall = Self::DARK_METAL;
+        floors.get_mut(&Self::METAL_FLOOR3).unwrap().wall = Self::DARK_METAL;
+        floors.get_mut(&Self::METAL_FLOOR4).unwrap().wall = Self::DARK_METAL;
+        floors.get_mut(&Self::METAL_FLOOR5).unwrap().wall = Self::DARK_METAL;
+        floors.get_mut(&Self::DARK_PANEL1).unwrap().wall = Self::DARK_METAL;
+        floors.get_mut(&Self::DARK_PANEL2).unwrap().wall = Self::DARK_METAL;
+        floors.get_mut(&Self::DARK_PANEL3).unwrap().wall = Self::DARK_METAL;
+        floors.get_mut(&Self::DARK_PANEL4).unwrap().wall = Self::DARK_METAL;
+        floors.get_mut(&Self::DARK_PANEL5).unwrap().wall = Self::DARK_METAL;
+        floors.get_mut(&Self::DARK_PANEL6).unwrap().wall = Self::DARK_METAL;
         for floor in floors.values_mut() {
             if floor.block.id != Self::AIR {
                 floor.init(|name| registry.id(ContentType::Block, name));
@@ -13324,6 +13493,7 @@ impl Blocks {
             all,
             floors,
             static_walls,
+            environment,
             logistics,
             production,
             defense,
@@ -13342,6 +13512,7 @@ impl Blocks {
         world.liquids = liquids;
         world.floors = self.floors;
         world.static_walls = self.static_walls;
+        world.environment = self.environment;
         world.logistics = self.logistics;
         world.production = self.production;
         world.defense = self.defense;
@@ -13370,7 +13541,10 @@ impl Blocks {
         {
             let id = Self::DUO;
             let mut config = ItemTurret::new(id, "duo");
+            let constructor_timers = config.block.timers;
             config.block = world.blocks[id as usize].clone();
+            config.block.timers = constructor_timers;
+            let bullet_start = combat.bullet_types.len();
             config.ammo_types = vec![
                 (Items::COPPER, {
                     let mut bullet = BasicBulletType::new(2.5, 9.0);
@@ -13467,6 +13641,9 @@ impl Blocks {
             }
             config.coolant_multiplier = 10.0;
             config.limit_range(&mut combat.bullet_types, 5.0);
+            for bullet in &mut combat.bullet_types[bullet_start..] {
+                bullet.initialize();
+            }
             config.init(&combat.bullet_types);
             initialize(&mut config.block, &world.items, &world.liquids);
             world.blocks[id as usize] = config.block.clone();
@@ -13478,7 +13655,10 @@ impl Blocks {
         {
             let id = Self::SCORCH;
             let mut config = ItemTurret::new(id, "scorch");
+            let constructor_timers = config.block.timers;
             config.block = world.blocks[id as usize].clone();
+            config.block.timers = constructor_timers;
+            let bullet_start = combat.bullet_types.len();
             config.ammo_types = vec![
                 (Items::COAL, {
                     let mut bullet = BulletType::new(3.35, 17.0);
@@ -13528,6 +13708,9 @@ impl Blocks {
                 config.coolant = Some(TurretCoolant::Coolant(coolant.clone()));
                 config.block.add_consumer(Consumer::Coolant(coolant));
             }
+            for bullet in &mut combat.bullet_types[bullet_start..] {
+                bullet.initialize();
+            }
             config.init(&combat.bullet_types);
             initialize(&mut config.block, &world.items, &world.liquids);
             world.blocks[id as usize] = config.block.clone();
@@ -13539,7 +13722,10 @@ impl Blocks {
         {
             let id = Self::HAIL;
             let mut config = ItemTurret::new(id, "hail");
+            let constructor_timers = config.block.timers;
             config.block = world.blocks[id as usize].clone();
+            config.block.timers = constructor_timers;
+            let bullet_start = combat.bullet_types.len();
             config.ammo_types = vec![
                 (Items::GRAPHITE, {
                     let mut bullet = ArtilleryBulletType::new(3.0, 20.0);
@@ -13619,6 +13805,9 @@ impl Blocks {
             }
             config.coolant_multiplier = 10.0;
             config.limit_range(&mut combat.bullet_types, 0.0);
+            for bullet in &mut combat.bullet_types[bullet_start..] {
+                bullet.initialize();
+            }
             config.init(&combat.bullet_types);
             initialize(&mut config.block, &world.items, &world.liquids);
             world.blocks[id as usize] = config.block.clone();
@@ -13628,9 +13817,188 @@ impl Blocks {
                 .register(TurretDefinition::Item(config));
         }
         {
+            let id = Self::WAVE;
+            let mut config = LiquidTurret::new(id, "wave");
+            let constructor_timers = config.block.timers;
+            config.block = world.blocks[id as usize].clone();
+            config.block.timers = constructor_timers;
+            let bullet_start = combat.bullet_types.len();
+            config.ammo_types = vec![
+                (Liquids::WATER, {
+                    let mut bullet =
+                        LiquidBulletType::new(Some(&world.liquids[Liquids::WATER as usize]));
+                    bullet.knockback = 0.7;
+                    bullet.drag = 0.01;
+                    bullet.layer = Layer::BULLET - 2.0;
+                    combat.register_definition(bullet.into())
+                }),
+                (Liquids::SLAG, {
+                    let mut bullet =
+                        LiquidBulletType::new(Some(&world.liquids[Liquids::SLAG as usize]));
+                    bullet.damage = 4.0;
+                    bullet.drag = 0.01;
+                    combat.register_definition(bullet.into())
+                }),
+                (Liquids::CRYOFLUID, {
+                    let mut bullet =
+                        LiquidBulletType::new(Some(&world.liquids[Liquids::CRYOFLUID as usize]));
+                    bullet.drag = 0.01;
+                    combat.register_definition(bullet.into())
+                }),
+                (Liquids::OIL, {
+                    let mut bullet =
+                        LiquidBulletType::new(Some(&world.liquids[Liquids::OIL as usize]));
+                    bullet.drag = 0.01;
+                    bullet.layer = Layer::BULLET - 2.0;
+                    combat.register_definition(bullet.into())
+                }),
+            ];
+            config.recoil = 0.0;
+            config.reload = 3.0;
+            config.inaccuracy = 5.0;
+            config.shoot_cone = 50.0;
+            config.shoot_effect = Some("shootLiquid".into());
+            config.range = 110.0;
+            for bullet in &mut combat.bullet_types[bullet_start..] {
+                bullet.initialize();
+            }
+            config.init(&combat.bullet_types);
+            initialize(&mut config.block, &world.items, &world.liquids);
+            world.blocks[id as usize] = config.block.clone();
+            world
+                .defense
+                .turrets
+                .register(TurretDefinition::Liquid(config));
+        }
+        {
+            let id = Self::LANCER;
+            let mut config = PowerTurret::new(id, "lancer");
+            let constructor_timers = config.block.timers;
+            config.block = world.blocks[id as usize].clone();
+            config.block.timers = constructor_timers;
+            let bullet_start = combat.bullet_types.len();
+            config.shoot_type = {
+                let mut bullet = LaserBulletType::new(140.0);
+                bullet.colors = vec![
+                    {
+                        let mut color = Pal::LANCER_LASER;
+                        color.a(0.4);
+                        color
+                    },
+                    Pal::LANCER_LASER,
+                    Color::WHITE,
+                ];
+                bullet.charge_effect = "block-effect-b33e5081dabd201a".into();
+                bullet.building_damage_multiplier = 0.25;
+                bullet.armor_multiplier = 4.0;
+                bullet.hit_effect = "hitLancer".into();
+                bullet.hit_size = 4.0;
+                bullet.lifetime = 16.0;
+                bullet.draw_size = 400.0;
+                bullet.collides_air = false;
+                bullet.length = 173.0;
+                bullet.ammo_multiplier = 1.0;
+                bullet.pierce_cap = 4;
+                combat.register_definition(bullet.into())
+            };
+            config.range = 165.0;
+            pattern_base_mut(&mut config.shoot).first_shot_delay = 40.0;
+            config.recoil = 2.0;
+            config.reload = 80.0;
+            config.shake = 2.0;
+            config.shoot_effect = Some("lancerLaserShoot".into());
+            config.smoke_effect = Some("none".into());
+            config.heat_color = Color::RED;
+            config.target_air = false;
+            config.move_while_charging = false;
+            config.accurate_delay = false;
+            config.shoot_sound = "shootLancer".into();
+            {
+                let mut coolant = ConsumeCoolant::new(0.2);
+                coolant.base.optional = true;
+                coolant.base.booster = true;
+                coolant.base.update = false;
+                config.coolant = Some(TurretCoolant::Coolant(coolant.clone()));
+                config.block.add_consumer(Consumer::Coolant(coolant));
+            }
+            config.charge_sound = "chargeLancer".into();
+            for bullet in &mut combat.bullet_types[bullet_start..] {
+                bullet.initialize();
+            }
+            config.init(&combat.bullet_types);
+            initialize(&mut config.block, &world.items, &world.liquids);
+            world.blocks[id as usize] = config.block.clone();
+            world
+                .defense
+                .turrets
+                .register(TurretDefinition::Power(config));
+        }
+        {
+            let id = Self::ARC;
+            let mut config = PowerTurret::new(id, "arc");
+            let constructor_timers = config.block.timers;
+            config.block = world.blocks[id as usize].clone();
+            config.block.timers = constructor_timers;
+            let bullet_start = combat.bullet_types.len();
+            config.shoot_type = {
+                let mut bullet = LightningBulletType::default();
+                bullet.damage = 12.0;
+                bullet.lightning_length = 25;
+                bullet.collides_air = false;
+                bullet.ammo_multiplier = 1.0;
+                bullet.building_damage_multiplier = 0.4;
+                bullet.pierce_cap = 5;
+                bullet.lightning_type = Some({
+                    let mut bullet = BulletType::new(0.0001, 0.0);
+                    bullet.lifetime = 10.0;
+                    bullet.hit_effect = "hitLancer".into();
+                    bullet.despawn_effect = "none".into();
+                    bullet.status = StatusEffects::SHOCKED;
+                    bullet.hittable = false;
+                    bullet.light_color = Color::WHITE;
+                    bullet.collides_air = false;
+                    bullet.building_damage_multiplier = 0.4;
+                    bullet.shield_damage_multiplier = 0.2;
+                    combat.register_definition(bullet.into())
+                });
+                combat.register_definition(bullet.into())
+            };
+            config.reload = 35.0;
+            config.shoot_cone = 40.0;
+            config.rotate_speed = 8.0;
+            config.target_air = false;
+            config.range = 90.0;
+            config.shoot_effect = Some("lightningShoot".into());
+            config.heat_color = Color::RED;
+            config.recoil = 1.0;
+            config.shoot_sound = "shootArc".into();
+            {
+                let mut coolant = ConsumeCoolant::new(0.1);
+                coolant.base.optional = true;
+                coolant.base.booster = true;
+                coolant.base.update = false;
+                config.coolant = Some(TurretCoolant::Coolant(coolant.clone()));
+                config.block.add_consumer(Consumer::Coolant(coolant));
+            }
+            config.coolant_multiplier = 30.0;
+            for bullet in &mut combat.bullet_types[bullet_start..] {
+                bullet.initialize();
+            }
+            config.init(&combat.bullet_types);
+            initialize(&mut config.block, &world.items, &world.liquids);
+            world.blocks[id as usize] = config.block.clone();
+            world
+                .defense
+                .turrets
+                .register(TurretDefinition::Power(config));
+        }
+        {
             let id = Self::SWARMER;
             let mut config = ItemTurret::new(id, "swarmer");
+            let constructor_timers = config.block.timers;
             config.block = world.blocks[id as usize].clone();
+            config.block.timers = constructor_timers;
+            let bullet_start = combat.bullet_types.len();
             config.ammo_types = vec![
                 (Items::BLAST_COMPOUND, {
                     let mut bullet = MissileBulletType::new(3.7, 10.0);
@@ -13708,6 +14076,338 @@ impl Blocks {
                 config.block.add_consumer(Consumer::Coolant(coolant));
             }
             config.limit_range(&mut combat.bullet_types, 5.0);
+            for bullet in &mut combat.bullet_types[bullet_start..] {
+                bullet.initialize();
+            }
+            config.init(&combat.bullet_types);
+            initialize(&mut config.block, &world.items, &world.liquids);
+            world.blocks[id as usize] = config.block.clone();
+            world
+                .defense
+                .turrets
+                .register(TurretDefinition::Item(config));
+        }
+        {
+            let id = Self::SALVO;
+            let mut config = ItemTurret::new(id, "salvo");
+            let constructor_timers = config.block.timers;
+            config.block = world.blocks[id as usize].clone();
+            config.block.timers = constructor_timers;
+            let bullet_start = combat.bullet_types.len();
+            config.ammo_types = vec![
+                (Items::COPPER, {
+                    let mut bullet = BasicBulletType::new(2.5, 15.0);
+                    bullet.width = 7.0;
+                    bullet.height = 9.0;
+                    bullet.lifetime = 60.0;
+                    bullet.ammo_multiplier = 5.0;
+                    bullet.armor_multiplier = 1.5;
+                    bullet.hit_effect = "hitBulletColor".into();
+                    bullet.despawn_effect = "hitBulletColor".into();
+                    bullet.hit_color = Pal::COPPER_AMMO_BACK;
+                    bullet.back_color = Pal::COPPER_AMMO_BACK;
+                    bullet.trail_color = Pal::COPPER_AMMO_BACK;
+                    bullet.front_color = Pal::COPPER_AMMO_FRONT;
+                    combat.register_definition(bullet.into())
+                }),
+                (Items::GRAPHITE, {
+                    let mut bullet = BasicBulletType::new(3.5, 31.0);
+                    bullet.width = 9.0;
+                    bullet.height = 12.0;
+                    bullet.ammo_multiplier = 4.0;
+                    bullet.lifetime = 60.0;
+                    bullet.reload_multiplier = 0.8;
+                    bullet.range_change = 4.0 * 8.0;
+                    bullet.hit_effect = "hitBulletColor".into();
+                    bullet.despawn_effect = "hitBulletColor".into();
+                    bullet.hit_color = Pal::GRAPHITE_AMMO_BACK;
+                    bullet.back_color = Pal::GRAPHITE_AMMO_BACK;
+                    bullet.trail_color = Pal::GRAPHITE_AMMO_BACK;
+                    bullet.front_color = Pal::GRAPHITE_AMMO_FRONT;
+                    combat.register_definition(bullet.into())
+                }),
+                (Items::PYRATITE, {
+                    let mut bullet = BasicBulletType::new(3.2, 25.0);
+                    bullet.width = 10.0;
+                    bullet.height = 12.0;
+                    bullet.front_color = Pal::LIGHTISH_ORANGE;
+                    bullet.hit_color = Pal::LIGHTISH_ORANGE;
+                    bullet.back_color = Pal::LIGHT_ORANGE;
+                    bullet.status = StatusEffects::BURNING;
+                    bullet.hit_effect = "block-effect-1b3b9c9b6fc3c39b".into();
+                    bullet.ammo_multiplier = 5.0;
+                    bullet.splash_damage = 15.0;
+                    bullet.splash_damage_radius = 22.0;
+                    bullet.make_fire = true;
+                    bullet.lifetime = 60.0;
+                    combat.register_definition(bullet.into())
+                }),
+                (Items::SILICON, {
+                    let mut bullet = BasicBulletType::with_sprite(3.0, 23.0, "bullet");
+                    bullet.width = 8.0;
+                    bullet.height = 10.0;
+                    bullet.homing_power = 0.2;
+                    bullet.reload_multiplier = 1.5;
+                    bullet.ammo_multiplier = 5.0;
+                    bullet.lifetime = 60.0;
+                    bullet.trail_length = 5;
+                    bullet.trail_width = 1.5;
+                    bullet.hit_effect = "hitBulletColor".into();
+                    bullet.despawn_effect = "hitBulletColor".into();
+                    bullet.hit_color = Pal::SILICON_AMMO_BACK;
+                    bullet.back_color = Pal::SILICON_AMMO_BACK;
+                    bullet.trail_color = Pal::SILICON_AMMO_BACK;
+                    bullet.front_color = Pal::SILICON_AMMO_FRONT;
+                    combat.register_definition(bullet.into())
+                }),
+                (Items::THORIUM, {
+                    let mut bullet = BasicBulletType::with_sprite(4.0, 28.0, "bullet");
+                    bullet.width = 8.0;
+                    bullet.height = 13.0;
+                    bullet.shoot_effect = "shootBig".into();
+                    bullet.smoke_effect = "shootBigSmoke".into();
+                    bullet.ammo_multiplier = 4.0;
+                    bullet.lifetime = 60.0;
+                    bullet.armor_multiplier = 0.8;
+                    bullet.hit_effect = "hitBulletColor".into();
+                    bullet.despawn_effect = "hitBulletColor".into();
+                    bullet.back_color = Pal::THORIUM_AMMO_BACK;
+                    bullet.hit_color = Pal::THORIUM_AMMO_BACK;
+                    bullet.trail_color = Pal::THORIUM_AMMO_BACK;
+                    bullet.front_color = Pal::THORIUM_AMMO_FRONT;
+                    combat.register_definition(bullet.into())
+                }),
+            ];
+            config.drawer = {
+                let mut draw = DrawTurret::default();
+                draw.parts.push({
+                    let mut part = RegionPart::new("-side");
+                    part.progress = PartProgress::Warmup;
+                    part.move_x = 0.6;
+                    part.move_rot = -15.0;
+                    part.mirror = true;
+                    part.layer_offset = 0.001;
+                    part.moves
+                        .push(PartMove::new(PartProgress::Recoil, 0.5, -0.5, -8.0));
+                    let mut part: DrawPart = part.into();
+                    part
+                });
+                draw.parts.push({
+                    let mut part = RegionPart::new("-barrel");
+                    part.progress = PartProgress::Recoil;
+                    part.move_y = -2.5;
+                    let mut part: DrawPart = part.into();
+                    part
+                });
+                draw.into()
+            };
+            config.range = 190.0;
+            config.reload = 29.0;
+            config.consume_ammo_once = false;
+            config.ammo_eject_back = 3.0;
+            config.recoil = 0.0;
+            config.shake = 1.0;
+            pattern_base_mut(&mut config.shoot).shots = 4;
+            pattern_base_mut(&mut config.shoot).shot_delay = 3.0;
+            config.ammo_use_effect = "casing2".into();
+            config.shoot_sound = "shootSalvo".into();
+            {
+                let mut coolant = ConsumeCoolant::new(0.2);
+                coolant.base.optional = true;
+                coolant.base.booster = true;
+                coolant.base.update = false;
+                config.coolant = Some(TurretCoolant::Coolant(coolant.clone()));
+                config.block.add_consumer(Consumer::Coolant(coolant));
+            }
+            config.limit_range(&mut combat.bullet_types, 9.0);
+            for bullet in &mut combat.bullet_types[bullet_start..] {
+                bullet.initialize();
+            }
+            config.init(&combat.bullet_types);
+            initialize(&mut config.block, &world.items, &world.liquids);
+            world.blocks[id as usize] = config.block.clone();
+            world
+                .defense
+                .turrets
+                .register(TurretDefinition::Item(config));
+        }
+        {
+            let id = Self::TSUNAMI;
+            let mut config = LiquidTurret::new(id, "tsunami");
+            let constructor_timers = config.block.timers;
+            config.block = world.blocks[id as usize].clone();
+            config.block.timers = constructor_timers;
+            let bullet_start = combat.bullet_types.len();
+            config.ammo_types = vec![
+                (Liquids::WATER, {
+                    let mut bullet =
+                        LiquidBulletType::new(Some(&world.liquids[Liquids::WATER as usize]));
+                    bullet.lifetime = 49.0;
+                    bullet.speed = 4.0;
+                    bullet.knockback = 1.7;
+                    bullet.puddle_size = 8.0;
+                    bullet.orb_size = 4.0;
+                    bullet.drag = 0.001;
+                    bullet.ammo_multiplier = 0.4;
+                    bullet.status_duration = 60.0 * 4.0;
+                    bullet.damage = 0.2;
+                    bullet.layer = Layer::BULLET - 2.0;
+                    combat.register_definition(bullet.into())
+                }),
+                (Liquids::SLAG, {
+                    let mut bullet =
+                        LiquidBulletType::new(Some(&world.liquids[Liquids::SLAG as usize]));
+                    bullet.lifetime = 49.0;
+                    bullet.speed = 4.0;
+                    bullet.knockback = 1.3;
+                    bullet.puddle_size = 8.0;
+                    bullet.orb_size = 4.0;
+                    bullet.damage = 4.75;
+                    bullet.drag = 0.001;
+                    bullet.ammo_multiplier = 0.4;
+                    bullet.status_duration = 60.0 * 4.0;
+                    combat.register_definition(bullet.into())
+                }),
+                (Liquids::CRYOFLUID, {
+                    let mut bullet =
+                        LiquidBulletType::new(Some(&world.liquids[Liquids::CRYOFLUID as usize]));
+                    bullet.lifetime = 49.0;
+                    bullet.speed = 4.0;
+                    bullet.knockback = 1.3;
+                    bullet.puddle_size = 8.0;
+                    bullet.orb_size = 4.0;
+                    bullet.drag = 0.001;
+                    bullet.ammo_multiplier = 0.4;
+                    bullet.status_duration = 60.0 * 4.0;
+                    bullet.damage = 0.2;
+                    combat.register_definition(bullet.into())
+                }),
+                (Liquids::OIL, {
+                    let mut bullet =
+                        LiquidBulletType::new(Some(&world.liquids[Liquids::OIL as usize]));
+                    bullet.lifetime = 49.0;
+                    bullet.speed = 4.0;
+                    bullet.knockback = 1.3;
+                    bullet.puddle_size = 8.0;
+                    bullet.orb_size = 4.0;
+                    bullet.drag = 0.001;
+                    bullet.ammo_multiplier = 0.4;
+                    bullet.status_duration = 60.0 * 4.0;
+                    bullet.damage = 0.2;
+                    bullet.layer = Layer::BULLET - 2.0;
+                    combat.register_definition(bullet.into())
+                }),
+            ];
+            config.reload = 3.0;
+            config.shoot = {
+                let mut shoot = ShootAlternate::new(4.0);
+                Pattern::Alternate(shoot)
+            };
+            pattern_base_mut(&mut config.shoot).shots = 2;
+            config.velocity_rnd = 0.1;
+            config.inaccuracy = 3.0;
+            config.recoil = 1.0;
+            config.shoot_cone = 45.0;
+            config.shoot_effect = Some("shootLiquid".into());
+            config.range = 190.0;
+            for bullet in &mut combat.bullet_types[bullet_start..] {
+                bullet.initialize();
+            }
+            config.init(&combat.bullet_types);
+            initialize(&mut config.block, &world.items, &world.liquids);
+            world.blocks[id as usize] = config.block.clone();
+            world
+                .defense
+                .turrets
+                .register(TurretDefinition::Liquid(config));
+        }
+        {
+            let id = Self::SPECTRE;
+            let mut config = ItemTurret::new(id, "spectre");
+            let constructor_timers = config.block.timers;
+            config.block = world.blocks[id as usize].clone();
+            config.block.timers = constructor_timers;
+            let bullet_start = combat.bullet_types.len();
+            config.ammo_types = vec![
+                (Items::GRAPHITE, {
+                    let mut bullet = BasicBulletType::new(7.5, 50.0);
+                    bullet.hit_size = 4.8;
+                    bullet.width = 15.0;
+                    bullet.height = 21.0;
+                    bullet.shoot_effect = "shootBig".into();
+                    bullet.ammo_multiplier = 4.0;
+                    bullet.reload_multiplier = 1.7;
+                    bullet.knockback = 0.3;
+                    bullet.hit_effect = "hitBulletColor".into();
+                    bullet.despawn_effect = "hitBulletColor".into();
+                    bullet.hit_color = Pal::GRAPHITE_AMMO_BACK;
+                    bullet.back_color = Pal::GRAPHITE_AMMO_BACK;
+                    bullet.trail_color = Pal::GRAPHITE_AMMO_BACK;
+                    bullet.front_color = Pal::GRAPHITE_AMMO_FRONT;
+                    combat.register_definition(bullet.into())
+                }),
+                (Items::THORIUM, {
+                    let mut bullet = BasicBulletType::new(8.0, 80.0);
+                    bullet.hit_size = 5.0;
+                    bullet.width = 16.0;
+                    bullet.height = 23.0;
+                    bullet.shoot_effect = "shootBig".into();
+                    bullet.pierce_cap = 2;
+                    bullet.pierce_building = true;
+                    bullet.knockback = 0.7;
+                    bullet.back_color = Pal::THORIUM_AMMO_BACK;
+                    bullet.hit_color = Pal::THORIUM_AMMO_BACK;
+                    bullet.trail_color = Pal::THORIUM_AMMO_BACK;
+                    bullet.front_color = Pal::THORIUM_AMMO_FRONT;
+                    combat.register_definition(bullet.into())
+                }),
+                (Items::PYRATITE, {
+                    let mut bullet = BasicBulletType::new(7.0, 70.0);
+                    bullet.hit_size = 5.0;
+                    bullet.width = 16.0;
+                    bullet.height = 21.0;
+                    bullet.front_color = Pal::LIGHTISH_ORANGE;
+                    bullet.back_color = Pal::LIGHT_ORANGE;
+                    bullet.status = StatusEffects::BURNING;
+                    bullet.hit_effect = "block-effect-59b4bee5b26d169d".into();
+                    bullet.shoot_effect = "shootBig".into();
+                    bullet.make_fire = true;
+                    bullet.pierce_cap = 2;
+                    bullet.pierce_building = true;
+                    bullet.knockback = 0.6;
+                    bullet.ammo_multiplier = 3.0;
+                    bullet.splash_damage = 20.0;
+                    bullet.splash_damage_radius = 25.0;
+                    combat.register_definition(bullet.into())
+                }),
+            ];
+            config.reload = 7.0;
+            config.recoil_time = config.reload * 2.0;
+            config.coolant_multiplier = 0.5;
+            config.ammo_use_effect = "casing3".into();
+            config.range = 260.0;
+            config.inaccuracy = 3.0;
+            config.recoil = 3.0;
+            config.shoot = {
+                let mut shoot = ShootAlternate::new(8.0);
+                Pattern::Alternate(shoot)
+            };
+            config.shake = 2.0;
+            config.shoot_cone = 24.0;
+            config.shoot_sound = "shootSpectre".into();
+            {
+                let mut coolant = ConsumeCoolant::new(1.0);
+                coolant.base.optional = true;
+                coolant.base.booster = true;
+                coolant.base.update = false;
+                config.coolant = Some(TurretCoolant::Coolant(coolant.clone()));
+                config.block.add_consumer(Consumer::Coolant(coolant));
+            }
+            config.rotate_speed = 4.0;
+            config.limit_range(&mut combat.bullet_types, 9.0);
+            for bullet in &mut combat.bullet_types[bullet_start..] {
+                bullet.initialize();
+            }
             config.init(&combat.bullet_types);
             initialize(&mut config.block, &world.items, &world.liquids);
             world.blocks[id as usize] = config.block.clone();
@@ -13719,7 +14419,10 @@ impl Blocks {
         {
             let id = Self::DIFFUSE;
             let mut config = ItemTurret::new(id, "diffuse");
+            let constructor_timers = config.block.timers;
             config.block = world.blocks[id as usize].clone();
+            config.block.timers = constructor_timers;
+            let bullet_start = combat.bullet_types.len();
             config.ammo_types = vec![
                 (Items::GRAPHITE, {
                     let mut bullet = BasicBulletType::new(8.0, 41.0);
@@ -13796,13 +14499,39 @@ impl Blocks {
             config.consume_ammo_once = true;
             config.target_under_blocks = false;
             config.shoot_sound = "shootDiffuse".into();
+            config.drawer = {
+                let mut draw = DrawTurret::new("reinforced-");
+                draw.parts.push({
+                    let mut part = RegionPart::new("-front");
+                    part.progress = PartProgress::Warmup;
+                    part.move_rot = -10.0;
+                    part.mirror = true;
+                    part.moves
+                        .push(PartMove::new(PartProgress::Recoil, 0.0, -3.0, -5.0));
+                    part.heat_color = Color::RED;
+                    let mut part: DrawPart = part.into();
+                    part
+                });
+                draw.into()
+            };
             config.shoot_y = 5.0;
             config.reload = 30.0;
             config.recoil = 2.0;
             config.range = 125.0;
             config.shoot_cone = 40.0;
             config.rotate_speed = 3.0;
+            {
+                let mut coolant = ConsumeLiquid::new(Liquids::WATER, 15.0 / 60.0);
+                coolant.base.optional = true;
+                coolant.base.booster = true;
+                coolant.base.update = false;
+                config.coolant = Some(TurretCoolant::Liquid(coolant.clone()));
+                config.block.add_consumer(Consumer::Liquid(coolant));
+            }
             config.limit_range(&mut combat.bullet_types, 25.0);
+            for bullet in &mut combat.bullet_types[bullet_start..] {
+                bullet.initialize();
+            }
             config.init(&combat.bullet_types);
             initialize(&mut config.block, &world.items, &world.liquids);
             world.blocks[id as usize] = config.block.clone();
@@ -13814,7 +14543,10 @@ impl Blocks {
         {
             let id = Self::DISPERSE;
             let mut config = ItemTurret::new(id, "disperse");
+            let constructor_timers = config.block.timers;
             config.block = world.blocks[id as usize].clone();
+            config.block.timers = constructor_timers;
+            let bullet_start = combat.bullet_types.len();
             config.ammo_types = vec![
                 (Items::TUNGSTEN, {
                     let mut bullet = BasicBulletType::default();
@@ -13962,6 +14694,49 @@ impl Blocks {
             config.shoot_cone = 30.0;
             config.consume_ammo_once = true;
             config.shoot_sound = "shootDisperse".into();
+            config.drawer = {
+                let mut draw = DrawTurret::new("reinforced-");
+                draw.parts.push({
+                    let mut part = RegionPart::new("-side");
+                    part.mirror = true;
+                    part.move_x = 1.75;
+                    part.move_y = -0.5;
+                    let mut part: DrawPart = part.into();
+                    part.under = true;
+                    part
+                });
+                draw.parts.push({
+                    let mut part = RegionPart::new("-mid");
+                    part.move_y = -1.5;
+                    part.progress = PartProgress::Recoil;
+                    part.heat_progress = PartProgress::Recoil.add(0.25).min(PartProgress::Warmup);
+                    part.heat_color = {
+                        let mut color = Color::SKY;
+                        color.a(0.9);
+                        color
+                    };
+                    let mut part: DrawPart = part.into();
+                    part.under = true;
+                    part
+                });
+                draw.parts.push({
+                    let mut part = RegionPart::new("-blade");
+                    part.heat_progress = PartProgress::Warmup;
+                    part.heat_color = {
+                        let mut color = Color::SKY;
+                        color.a(0.9);
+                        color
+                    };
+                    part.mirror = true;
+                    part.move_y = 1.0;
+                    part.move_x = 1.5;
+                    part.move_rot = 8.0;
+                    let mut part: DrawPart = part.into();
+                    part.under = true;
+                    part
+                });
+                draw.into()
+            };
             config.shoot = {
                 let mut shoot = ShootAlternate::default();
                 shoot.spread = 4.7;
@@ -13973,8 +14748,19 @@ impl Blocks {
             config.inaccuracy = 8.0;
             config.shoot_warmup_speed = 0.08;
             config.range = 310.0;
+            {
+                let mut coolant = ConsumeLiquid::new(Liquids::WATER, 20.0 / 60.0);
+                coolant.base.optional = true;
+                coolant.base.booster = true;
+                coolant.base.update = false;
+                config.coolant = Some(TurretCoolant::Liquid(coolant.clone()));
+                config.block.add_consumer(Consumer::Liquid(coolant));
+            }
             config.coolant_multiplier = 6.25;
             config.limit_range(&mut combat.bullet_types, 16.0);
+            for bullet in &mut combat.bullet_types[bullet_start..] {
+                bullet.initialize();
+            }
             config.init(&combat.bullet_types);
             initialize(&mut config.block, &world.items, &world.liquids);
             world.blocks[id as usize] = config.block.clone();
@@ -13995,5 +14781,43 @@ fn pattern_base_mut(pattern: &mut Pattern) -> &mut ShootPattern {
         Pattern::Sine(value) => &mut value.base,
         Pattern::Spread(value) => &mut value.base,
         Pattern::Summon(value) => &mut value.base,
+    }
+}
+impl Blocks {
+    /// Loads anonymous source MultiEffects after the referenced builtin Fx definitions.
+    pub fn load_effects(effects: &mut crate::entities::effect::EffectSystem) {
+        {
+            let child0 = effects
+                .find("lancerLaserCharge")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            let child1 = effects
+                .find("lancerLaserChargeBegin")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            effects.register_multi("block-effect-b33e5081dabd201a", vec![child0, child1]);
+        }
+        {
+            let child0 = effects
+                .find("hitBulletColor")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            let child1 = effects
+                .find("fireHit")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            effects.register_multi("block-effect-1b3b9c9b6fc3c39b", vec![child0, child1]);
+        }
+        {
+            let child0 = effects
+                .find("hitBulletSmall")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            let child1 = effects
+                .find("fireHit")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            effects.register_multi("block-effect-59b4bee5b26d169d", vec![child0, child1]);
+        }
     }
 }

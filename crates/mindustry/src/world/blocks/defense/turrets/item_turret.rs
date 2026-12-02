@@ -121,6 +121,15 @@ impl ItemTurret {
         input: &mut impl Read,
         revision: i8,
     ) -> std::io::Result<()> {
+        self.read_state_mapped(state, input, revision, Some)
+    }
+    pub fn read_state_mapped(
+        &self,
+        state: &mut TurretBuild,
+        input: &mut impl Read,
+        revision: i8,
+        mut item_map: impl FnMut(ContentId) -> Option<ContentId>,
+    ) -> std::io::Result<()> {
         state.read_base(input, revision)?;
         state.ammo.clear();
         state.total_ammo = 0;
@@ -135,7 +144,7 @@ impl ItemTurret {
                 read_short(input)?
             };
             let amount = (read_short(input)? as i32).min(self.max_ammo);
-            if self.bullet(item).is_some() {
+            if let Some(item) = item_map(item).filter(|&item| self.bullet(item).is_some()) {
                 state.total_ammo += amount;
                 state.ammo.push(ItemEntry { item, amount });
             }

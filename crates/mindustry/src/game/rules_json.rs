@@ -267,8 +267,14 @@ impl Rules {
     ) -> Result<Self, String> {
         let object = value.as_object().ok_or("Rules must be an object")?;
         scalar_fields!(read_scalars, rules, object);
-        if let Some(value) = object.get("defaultTeam") { rules.default_team = serde_json::from_value::<i32>(value.clone()).map_err(|e| e.to_string())? as u8; }
-        if let Some(value) = object.get("waveTeam") { rules.wave_team = serde_json::from_value::<i32>(value.clone()).map_err(|e| e.to_string())? as u8; }
+        if let Some(value) = object.get("defaultTeam") {
+            rules.default_team =
+                serde_json::from_value::<i32>(value.clone()).map_err(|e| e.to_string())? as u8;
+        }
+        if let Some(value) = object.get("waveTeam") {
+            rules.wave_team =
+                serde_json::from_value::<i32>(value.clone()).map_err(|e| e.to_string())? as u8;
+        }
         if let Some(value) = object.get("planet") {
             if value.is_null() {
                 rules.planet = crate::content::Planets::SERPULO;
@@ -404,18 +410,30 @@ fn read_content_set(
             let name = value
                 .as_str()
                 .ok_or_else(|| format!("Rules.{field} entries must be content names"))?;
-            Ok(if kind == ContentType::Block { read_block_id(registry, name) }
-                else { registry.id(kind, name).unwrap_or(0) })
+            Ok(if kind == ContentType::Block {
+                read_block_id(registry, name)
+            } else {
+                registry.id(kind, name).unwrap_or(0)
+            })
         })
         .collect()
 }
 fn read_block_id(registry: &ContentRegistry, name: &str) -> ContentId {
-    registry.id(ContentType::Block, name)
-        .or_else(|| registry.id(ContentType::Block, crate::io::save_file_reader::map_fallback(name)))
+    registry
+        .id(ContentType::Block, name)
+        .or_else(|| {
+            registry.id(
+                ContentType::Block,
+                crate::io::save_file_reader::map_fallback(name),
+            )
+        })
         .unwrap_or(0)
 }
 fn weather_to_json(weather: &WeatherEntry, registry: &ContentRegistry) -> Result<Value, String> {
-    let weather_name = weather.weather.map(|id| name(registry, ContentType::Weather, id)).transpose()?;
+    let weather_name = weather
+        .weather
+        .map(|id| name(registry, ContentType::Weather, id))
+        .transpose()?;
     Ok(serde_json::json!({
         "weather": weather_name,
         "minFrequency": weather.min_frequency, "maxFrequency": weather.max_frequency,

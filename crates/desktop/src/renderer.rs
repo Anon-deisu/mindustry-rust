@@ -63,14 +63,19 @@ pub struct Renderer {
     displays: HashMap<mindustry::EntityId, (glow::Framebuffer, Texture)>,
     light: crate::light_gpu::LightGpu,
     light_ambient: Option<Color>,
+    construction: crate::construct_gpu::ConstructGpu,
 }
 
 impl Renderer {
+    pub fn font_metrics(&self) -> &Fonts {
+        &self.fonts
+    }
     pub fn new(gl: glow::Context, assets: &Path) -> Result<Self, Box<dyn Error>> {
         let fonts = Fonts::load(assets)?;
         let regions = load_regions(assets)?;
         let fog = crate::fog_gpu::FogGpu::new(&gl)?;
         let light = crate::light_gpu::LightGpu::new(&gl)?;
+        let construction = crate::construct_gpu::ConstructGpu::new(&gl)?;
         let (program, vao, buffer, viewport, mix_uniform, transform_uniform, white) = unsafe {
             let program = gl.create_program()?;
             let vertex = shader(
@@ -161,6 +166,7 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             displays: HashMap::new(),
             light,
             light_ambient: None,
+            construction,
         })
     }
 
@@ -751,6 +757,50 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             }
         }
         match &command.primitive {
+            Primitive::BlockBuild {
+                region,
+                center,
+                size,
+                rotation,
+                progress,
+                time,
+                alpha,
+            } => {
+                let (metadata, texture) = self.region(region)?;
+                let sx = size[0] / metadata.original[0];
+                let sy = size[1] / metadata.original[1];
+                let mut points = rect(
+                    center[0] - size[0] * 0.5 + metadata.offset[0] * sx,
+                    center[1] - size[1] * 0.5 + metadata.offset[1] * sy,
+                    metadata.width * sx,
+                    metadata.height * sy,
+                );
+                rotate(&mut points, *center, *rotation);
+                let mut viewport = [0i32; 4];
+                unsafe {
+                    self.gl
+                        .get_parameter_i32_slice(glow::VIEWPORT, &mut viewport);
+                }
+                self.construction.draw(
+                    &self.gl,
+                    &crate::construct_gpu::BlockBuildDraw {
+                        texture: texture.id,
+                        texture_size: [texture.width, texture.height],
+                        uv: metadata.uv,
+                        points,
+                        color: command.color,
+                        progress: *progress,
+                        time: *time,
+                        alpha: *alpha,
+                    },
+                    [viewport[2] as f32, viewport[3] as f32],
+                    &mindustry::arc::math::Mat::new(),
+                );
+                unsafe {
+                    self.gl.use_program(Some(self.program));
+                    self.gl.bind_vertex_array(Some(self.vao));
+                }
+            }
             Primitive::TexturedQuad {
                 region,
                 points,
@@ -1265,6 +1315,7 @@ impl Drop for Renderer {
     fn drop(&mut self) {
         self.fog.dispose(&self.gl);
         self.light.dispose(&self.gl);
+        self.construction.dispose(&self.gl);
         for (framebuffer, _) in self.displays.values() {
             unsafe {
                 self.gl.delete_framebuffer(*framebuffer);
@@ -1420,7 +1471,7 @@ fn load_regions(assets: &Path) -> Result<HashMap<String, Region>, Box<dyn Error>
     Ok(result)
 }
 
-fn markup(text: &str, base: Color) -> Vec<(char, Color)> {
+pub(crate) fn markup(text: &str, base: Color) -> Vec<(char, Color)> {
     let mut output = Vec::new();
     let mut colors = vec![base];
     let chars: Vec<_> = text.chars().collect();

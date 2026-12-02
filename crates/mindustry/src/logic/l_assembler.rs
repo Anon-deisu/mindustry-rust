@@ -186,9 +186,37 @@ impl LAssembler {
     fn build(&mut self, s: &LStatement) -> Result<LInstruction, AssembleError> {
         let f = &s.fields;
         Ok(match s.opcode.as_str() {
+            "ubind" => LInstruction::UnitBind {
+                kind: self.var(&f[0]),
+            },
+            "ucontrol" => {
+                let kind = super::LUnitControl::from_name(&f[0]).unwrap();
+                if matches!(
+                    kind,
+                    super::LUnitControl::Mine
+                        | super::LUnitControl::PayDrop
+                        | super::LUnitControl::PayTake
+                        | super::LUnitControl::PayEnter
+                ) {
+                    return Err(AssembleError::UnimplementedInstruction(format!(
+                        "ucontrol {}",
+                        f[0]
+                    )));
+                }
+                LInstruction::UnitControl {
+                    kind,
+                    params: [
+                        self.var(&f[1]),
+                        self.var(&f[2]),
+                        self.var(&f[3]),
+                        self.var(&f[4]),
+                        self.var(&f[5]),
+                    ],
+                }
+            }
             "control" => {
                 let access = super::LAccess::from_name(&f[0]).unwrap();
-                if matches!(access, super::LAccess::Shootp | super::LAccess::Color) {
+                if matches!(access, super::LAccess::Color) {
                     return Err(AssembleError::UnimplementedInstruction(format!(
                         "control {}",
                         f[0]

@@ -1,29 +1,5 @@
 [
   {
-    "block": "pooled-cryofluid",
-    "class": "Floor",
-    "line": 298,
-    "statement": "lightColor = Color.cyan.cpy().a(0.19f)"
-  },
-  {
-    "block": "molten-slag",
-    "class": "Floor",
-    "line": 318,
-    "statement": "lightColor = Color.orange.cpy().a(0.38f)"
-  },
-  {
-    "block": "hotrock",
-    "class": "Floor",
-    "line": 364,
-    "statement": "lightColor = Color.orange.cpy().a(0.15f)"
-  },
-  {
-    "block": "magmarock",
-    "class": "Floor",
-    "line": 374,
-    "statement": "lightColor = Color.orange.cpy().a(0.3f)"
-  },
-  {
     "block": "rhyolite-vent",
     "class": "SteamVent",
     "line": 504,
@@ -70,12 +46,6 @@
     "class": "SteamVent",
     "line": 539,
     "statement": "parent = basalt"
-  },
-  {
-    "block": "spore-cluster",
-    "class": "Prop",
-    "line": 697,
-    "statement": "breakSound = Sounds.plantBreak"
   },
   {
     "block": "redweed",
@@ -252,118 +222,10 @@
     "statement": "denseRedStone.asFloor().decoration = redStone.asFloor().decoration = this"
   },
   {
-    "block": "metal-tiles-6",
-    "class": "Floor",
-    "line": 872,
-    "statement": "lightColor = Team.crux.color.cpy().a(0.3f)"
-  },
-  {
-    "block": "metal-tiles-12",
-    "class": "Floor",
-    "line": 915,
-    "statement": "lightColor = Team.crux.color.cpy().a(0.3f)"
-  },
-  {
     "block": "colored-wall",
     "class": "ColoredWall",
     "line": 951,
     "statement": "autotile = true"
-  },
-  {
-    "block": "character-overlay",
-    "class": "CharacterOverlay",
-    "line": 955,
-    "statement": "color = Pal.metalGrayDark"
-  },
-  {
-    "block": "character-overlay-white",
-    "class": "CharacterOverlay",
-    "line": 959,
-    "statement": "color = Color.white"
-  },
-  {
-    "block": "rune-overlay",
-    "class": "RuneOverlay",
-    "line": 963,
-    "statement": "color = Color.valueOf(\"3f4049\")"
-  },
-  {
-    "block": "graphite-press",
-    "class": "GenericCrafter",
-    "line": 1041,
-    "statement": "craftEffect = Fx.pulverizeMedium"
-  },
-  {
-    "block": "multi-press",
-    "class": "GenericCrafter",
-    "line": 1053,
-    "statement": "craftEffect = Fx.pulverizeMedium"
-  },
-  {
-    "block": "silicon-smelter",
-    "class": "GenericCrafter",
-    "line": 1070,
-    "statement": "craftEffect = Fx.smeltsmoke"
-  },
-  {
-    "block": "silicon-smelter",
-    "class": "GenericCrafter",
-    "line": 1070,
-    "statement": "ambientSound = Sounds.loopSmelter"
-  },
-  {
-    "block": "silicon-crucible",
-    "class": "AttributeCrafter",
-    "line": 1086,
-    "statement": "craftEffect = Fx.smeltsmoke"
-  },
-  {
-    "block": "silicon-crucible",
-    "class": "AttributeCrafter",
-    "line": 1086,
-    "statement": "ambientSound = Sounds.loopSmelter"
-  },
-  {
-    "block": "kiln",
-    "class": "GenericCrafter",
-    "line": 1105,
-    "statement": "craftEffect = Fx.smeltsmoke"
-  },
-  {
-    "block": "kiln",
-    "class": "GenericCrafter",
-    "line": 1105,
-    "statement": "ambientSound = Sounds.loopSmelter"
-  },
-  {
-    "block": "plastanium-compressor",
-    "class": "GenericCrafter",
-    "line": 1120,
-    "statement": "craftEffect = Fx.formsmoke"
-  },
-  {
-    "block": "plastanium-compressor",
-    "class": "GenericCrafter",
-    "line": 1120,
-    "statement": "updateEffect = Fx.plasticburn"
-  },
-  {
-    "block": "phase-weaver",
-    "class": "GenericCrafter",
-    "line": 1138,
-    "statement": "craftEffect = Fx.smeltsmoke"
-  },
-  {
-    "block": "phase-weaver",
-    "class": "GenericCrafter",
-    "line": 1138,
-    "statement": "ambientSound = Sounds.loopTech"
-  },
-  {
-    "block": "surge-smelter",
-    "class": "GenericCrafter",
-    "line": 1156,
-    "statement": "craftEffect = Fx.smeltsmoke"
   },
   {
     "block": "cryofluid-mixer",
@@ -372,142 +234,10 @@
     "statement": "lightLiquid = Liquids.cryofluid"
   },
   {
-    "block": "pyratite-mixer",
-    "class": "GenericCrafter",
-    "line": 1191,
-    "statement": "ambientSound = Sounds.loopMachineSpin"
-  },
-  {
-    "block": "blast-mixer",
-    "class": "GenericCrafter",
-    "line": 1206,
-    "statement": "ambientSound = Sounds.loopMachineSpin"
-  },
-  {
-    "block": "spore-press",
-    "class": "GenericCrafter",
-    "line": 1271,
-    "statement": "craftEffect = Fx.none"
-  },
-  {
-    "block": "pulverizer",
-    "class": "GenericCrafter",
-    "line": 1295,
-    "statement": "craftEffect = Fx.pulverize"
-  },
-  {
-    "block": "pulverizer",
-    "class": "GenericCrafter",
-    "line": 1295,
-    "statement": "updateEffect = Fx.pulverizeSmall"
-  },
-  {
-    "block": "pulverizer",
-    "class": "GenericCrafter",
-    "line": 1295,
-    "statement": "ambientSound = Sounds.loopGrind"
-  },
-  {
-    "block": "coal-centrifuge",
-    "class": "GenericCrafter",
-    "line": 1313,
-    "statement": "craftEffect = Fx.coalSmeltsmoke"
-  },
-  {
-    "block": "silicon-arc-furnace",
-    "class": "GenericCrafter",
-    "line": 1335,
-    "statement": "craftEffect = Fx.none"
-  },
-  {
-    "block": "silicon-arc-furnace",
-    "class": "GenericCrafter",
-    "line": 1335,
-    "statement": "ambientSound = Sounds.loopSmelter"
-  },
-  {
-    "block": "electrolyzer",
-    "class": "GenericCrafter",
-    "line": 1356,
-    "statement": "ambientSound = Sounds.loopElectricHum"
-  },
-  {
-    "block": "atmospheric-concentrator",
-    "class": "HeatCrafter",
-    "line": 1400,
-    "statement": "ambientSound = Sounds.loopExtract"
-  },
-  {
-    "block": "oxidation-chamber",
-    "class": "HeatProducer",
-    "line": 1429,
-    "statement": "ambientSound = Sounds.loopExtract"
-  },
-  {
-    "block": "electric-heater",
-    "class": "HeatProducer",
-    "line": 1452,
-    "statement": "ambientSound = Sounds.loopHum"
-  },
-  {
-    "block": "slag-heater",
-    "class": "HeatProducer",
-    "line": 1467,
-    "statement": "ambientSound = Sounds.loopHum"
-  },
-  {
-    "block": "phase-heater",
-    "class": "HeatProducer",
-    "line": 1485,
-    "statement": "ambientSound = Sounds.loopHum"
-  },
-  {
-    "block": "carbide-crucible",
-    "class": "HeatCrafter",
-    "line": 1537,
-    "statement": "craftEffect = Fx.none"
-  },
-  {
-    "block": "carbide-crucible",
-    "class": "HeatCrafter",
-    "line": 1537,
-    "statement": "ambientSound = Sounds.loopSmelter"
-  },
-  {
-    "block": "slag-centrifuge",
-    "class": "GenericCrafter",
-    "line": 1556,
-    "statement": "var drawers = Seq.with(new DrawRegion(\"-bottom\"), new DrawLiquidRegion(Liquids.slag){{ alpha = 0.7f; }})"
-  },
-  {
-    "block": "slag-centrifuge",
-    "class": "GenericCrafter",
-    "line": 1556,
-    "statement": "for(int i = 0; i < 5; i++){\n                int fi = i;\n                drawers.add(new DrawGlowRegion(-1f){{\n                    glowIntensity = 0.3f;\n                    rotateSpeed = 3f / (1f + fi/1.4f);\n                    alpha = 0.4f;\n                    color = new Color(1f, 0.5f, 0.5f, 1f);\n                }});\n            }\n\n            drawer = new DrawMulti(drawers.add(new DrawDefault()))"
-  },
-  {
-    "block": "surge-crucible",
-    "class": "HeatCrafter",
-    "line": 1587,
-    "statement": "ambientSound = Sounds.loopSmelter"
-  },
-  {
     "block": "surge-crucible",
     "class": "HeatCrafter",
     "line": 1587,
     "statement": "craftEffect = new RadialEffect(Fx.surgeCruciSmoke, 4, 90f, 5f)"
-  },
-  {
-    "block": "cyanogen-synthesizer",
-    "class": "HeatCrafter",
-    "line": 1623,
-    "statement": "ambientSound = Sounds.loopExtract"
-  },
-  {
-    "block": "phase-synthesizer",
-    "class": "HeatCrafter",
-    "line": 1655,
-    "statement": "ambientSound = Sounds.loopTech"
   },
   {
     "block": "heat-reactor",
@@ -526,12 +256,6 @@
     "class": "Door",
     "line": 1792,
     "statement": "closefx = Fx.doorcloselarge"
-  },
-  {
-    "block": "shielded-wall",
-    "class": "ShieldWall",
-    "line": 1905,
-    "statement": "chanceDeflect = 8f"
   },
   {
     "block": "shock-mine",
@@ -556,18 +280,6 @@
     "class": "ShockMine",
     "line": 1980,
     "statement": "tendrils = 4"
-  },
-  {
-    "block": "radar",
-    "class": "Radar",
-    "line": 1990,
-    "statement": "outlineColor = Color.valueOf(\"4a4b53\")"
-  },
-  {
-    "block": "build-tower",
-    "class": "BuildTurret",
-    "line": 1999,
-    "statement": "outlineColor = Pal.darkOutline"
   },
   {
     "block": "build-tower",
@@ -702,12 +414,6 @@
     "statement": "pulse = true"
   },
   {
-    "block": "unloader",
-    "class": "Unloader",
-    "line": 2162,
-    "statement": "speed = 60f / 11f"
-  },
-  {
     "block": "mass-driver",
     "class": "MassDriver",
     "line": 2168,
@@ -720,57 +426,9 @@
     "statement": "range = 440f"
   },
   {
-    "block": "duct",
-    "class": "Duct",
-    "line": 2179,
-    "statement": "speed = 4f"
-  },
-  {
-    "block": "armored-duct",
-    "class": "Duct",
-    "line": 2186,
-    "statement": "speed = 4f"
-  },
-  {
-    "block": "armored-duct",
-    "class": "Duct",
-    "line": 2186,
-    "statement": "armored = true"
-  },
-  {
-    "block": "duct-router",
-    "class": "DuctRouter",
-    "line": 2194,
-    "statement": "speed = 4f"
-  },
-  {
-    "block": "overflow-duct",
-    "class": "OverflowDuct",
-    "line": 2203,
-    "statement": "speed = 4f"
-  },
-  {
-    "block": "underflow-duct",
-    "class": "OverflowDuct",
-    "line": 2211,
-    "statement": "speed = 4f"
-  },
-  {
-    "block": "underflow-duct",
-    "class": "OverflowDuct",
-    "line": 2211,
-    "statement": "invert = true"
-  },
-  {
     "block": "duct-bridge",
     "class": "DuctBridge",
     "line": 2220,
-    "statement": "speed = 4f"
-  },
-  {
-    "block": "duct-unloader",
-    "class": "DirectionalUnloader",
-    "line": 2229,
     "statement": "speed = 4f"
   },
   {
@@ -810,30 +468,6 @@
     "statement": "unitBuildTime = 60f * 8f"
   },
   {
-    "block": "conduit",
-    "class": "Conduit",
-    "line": 2323,
-    "statement": "explosivenessScale = flammabilityScale = 10f/20f"
-  },
-  {
-    "block": "pulse-conduit",
-    "class": "Conduit",
-    "line": 2330,
-    "statement": "explosivenessScale = flammabilityScale = 16f/40f"
-  },
-  {
-    "block": "plated-conduit",
-    "class": "ArmoredConduit",
-    "line": 2338,
-    "statement": "explosivenessScale = flammabilityScale = 16f/50f"
-  },
-  {
-    "block": "liquid-router",
-    "class": "LiquidRouter",
-    "line": 2346,
-    "statement": "explosivenessScale = flammabilityScale = 20f/120f"
-  },
-  {
     "block": "bridge-conduit",
     "class": "LiquidBridge",
     "line": 2375,
@@ -856,12 +490,6 @@
     "class": "LiquidBridge",
     "line": 2375,
     "statement": "range = 4"
-  },
-  {
-    "block": "bridge-conduit",
-    "class": "LiquidBridge",
-    "line": 2375,
-    "statement": "explosivenessScale = flammabilityScale = 20f/100f"
   },
   {
     "block": "bridge-conduit",
@@ -897,25 +525,7 @@
     "block": "phase-conduit",
     "class": "LiquidBridge",
     "line": 2387,
-    "statement": "explosivenessScale = flammabilityScale = 20f/100f"
-  },
-  {
-    "block": "phase-conduit",
-    "class": "LiquidBridge",
-    "line": 2387,
     "statement": "noAcceptDisabled = true"
-  },
-  {
-    "block": "reinforced-conduit",
-    "class": "ArmoredConduit",
-    "line": 2413,
-    "statement": "botColor = Pal.darkestMetal"
-  },
-  {
-    "block": "reinforced-conduit",
-    "class": "ArmoredConduit",
-    "line": 2413,
-    "statement": "explosivenessScale = flammabilityScale = 20f/50f"
   },
   {
     "block": "reinforced-liquid-junction",
@@ -933,79 +543,19 @@
     "block": "reinforced-bridge-conduit",
     "class": "DirectionLiquidBridge",
     "line": 2435,
-    "statement": "explosivenessScale = flammabilityScale = 20f/120f"
-  },
-  {
-    "block": "reinforced-bridge-conduit",
-    "class": "DirectionLiquidBridge",
-    "line": 2435,
     "statement": "((Conduit)reinforcedConduit).rotBridgeReplacement = this"
   },
   {
-    "block": "reinforced-liquid-router",
-    "class": "LiquidRouter",
-    "line": 2449,
-    "statement": "liquidPadding = 3f/4f"
-  },
-  {
-    "block": "reinforced-liquid-router",
-    "class": "LiquidRouter",
-    "line": 2449,
-    "statement": "explosivenessScale = flammabilityScale = 40f/150f"
-  },
-  {
-    "block": "reinforced-liquid-container",
-    "class": "LiquidRouter",
-    "line": 2461,
-    "statement": "liquidPadding = 6f/4f"
-  },
-  {
-    "block": "reinforced-liquid-tank",
-    "class": "LiquidRouter",
-    "line": 2471,
-    "statement": "liquidPadding = 2f"
-  },
-  {
-    "block": "combustion-generator",
-    "class": "ConsumeGenerator",
-    "line": 2523,
-    "statement": "ambientSound = Sounds.loopSmelter"
-  },
-  {
     "block": "combustion-generator",
     "class": "ConsumeGenerator",
     "line": 2523,
     "statement": "consume(new ConsumeItemExplode())"
   },
   {
-    "block": "thermal-generator",
-    "class": "ThermalGenerator",
-    "line": 2543,
-    "statement": "ambientSound = Sounds.loopHum"
-  },
-  {
-    "block": "steam-generator",
-    "class": "ConsumeGenerator",
-    "line": 2554,
-    "statement": "ambientSound = Sounds.loopSmelter"
-  },
-  {
     "block": "steam-generator",
     "class": "ConsumeGenerator",
     "line": 2554,
     "statement": "consume(new ConsumeItemExplode())"
-  },
-  {
-    "block": "differential-generator",
-    "class": "ConsumeGenerator",
-    "line": 2589,
-    "statement": "ambientSound = Sounds.loopDifferential"
-  },
-  {
-    "block": "thorium-reactor",
-    "class": "NuclearReactor",
-    "line": 2630,
-    "statement": "ambientSound = Sounds.loopThoriumReactor"
   },
   {
     "block": "thorium-reactor",
@@ -1074,12 +624,6 @@
     "statement": "itemDuration = 140f"
   },
   {
-    "block": "impact-reactor",
-    "class": "ImpactReactor",
-    "line": 2650,
-    "statement": "ambientSound = Sounds.loopPulse"
-  },
-  {
     "block": "beam-node",
     "class": "BeamNode",
     "line": 2667,
@@ -1140,24 +684,6 @@
     "statement": "useLod = false"
   },
   {
-    "block": "turbine-condenser",
-    "class": "ThermalGenerator",
-    "line": 2704,
-    "statement": "ambientSound = Sounds.loopHum"
-  },
-  {
-    "block": "chemical-combustion-chamber",
-    "class": "ConsumeGenerator",
-    "line": 2729,
-    "statement": "ambientSound = Sounds.loopSmelter"
-  },
-  {
-    "block": "pyrolysis-generator",
-    "class": "ConsumeGenerator",
-    "line": 2751,
-    "statement": "ambientSound = Sounds.loopSmelter"
-  },
-  {
     "block": "flux-reactor",
     "class": "VariableReactor",
     "line": 2781,
@@ -1186,12 +712,6 @@
     "class": "VariableReactor",
     "line": 2781,
     "statement": "explosionDamage = 2500"
-  },
-  {
-    "block": "flux-reactor",
-    "class": "VariableReactor",
-    "line": 2781,
-    "statement": "ambientSound = Sounds.loopFlux"
   },
   {
     "block": "flux-reactor",
@@ -1257,12 +777,6 @@
     "block": "neoplasia-reactor",
     "class": "HeaterGenerator",
     "line": 2817,
-    "statement": "ambientSound = Sounds.loopBio"
-  },
-  {
-    "block": "neoplasia-reactor",
-    "class": "HeaterGenerator",
-    "line": 2817,
     "statement": "explosionPuddles = 80"
   },
   {
@@ -1302,72 +816,6 @@
     "statement": "drawer = new DrawMulti(\n            new DrawRegion(\"-bottom\"),\n            new DrawLiquidTile(Liquids.arkycite, 3f),\n            new DrawCircles(){{\n                color = Color.valueOf(\"feb380\").a(0.8f);\n                strokeMax = 3.25f;\n                radius = 65f / 4f;\n                amount = 5;\n                timeScl = 200f;\n            }},\n\n            new DrawRegion(\"-center\"),\n\n            new DrawCells(){{\n                color = Color.valueOf(\"c33e2b\");\n                particleColorFrom = Color.valueOf(\"e8803f\");\n                particleColorTo = Color.valueOf(\"8c1225\");\n                particles = 50;\n                range = 4f;\n            }},\n            new DrawDefault(),\n            new DrawHeatOutput(),\n            new DrawGlowRegion(\"-glow\"){{\n                color = Color.valueOf(\"70170b\");\n                alpha = 0.7f;\n            }}\n            )"
   },
   {
-    "block": "laser-drill",
-    "class": "Drill",
-    "line": 2905,
-    "statement": "updateEffect = Fx.pulverizeMedium"
-  },
-  {
-    "block": "laser-drill",
-    "class": "Drill",
-    "line": 2905,
-    "statement": "drillEffect = Fx.mineBig"
-  },
-  {
-    "block": "blast-drill",
-    "class": "Drill",
-    "line": 2918,
-    "statement": "updateEffect = Fx.pulverizeRed"
-  },
-  {
-    "block": "blast-drill",
-    "class": "Drill",
-    "line": 2918,
-    "statement": "drillEffect = Fx.mineHuge"
-  },
-  {
-    "block": "cultivator",
-    "class": "AttributeCrafter",
-    "line": 2952,
-    "statement": "craftEffect = Fx.none"
-  },
-  {
-    "block": "cultivator",
-    "class": "AttributeCrafter",
-    "line": 2952,
-    "statement": "ambientSound = Sounds.loopCultivator"
-  },
-  {
-    "block": "oil-extractor",
-    "class": "Fracker",
-    "line": 2983,
-    "statement": "updateEffect = Fx.pulverize"
-  },
-  {
-    "block": "vent-condenser",
-    "class": "AttributeCrafter",
-    "line": 3000,
-    "statement": "craftEffect = Fx.turbinegenerate"
-  },
-  {
-    "block": "vent-condenser",
-    "class": "AttributeCrafter",
-    "line": 3000,
-    "statement": "ambientSound = Sounds.loopHum"
-  },
-  {
-    "block": "cliff-crusher",
-    "class": "WallCrafter",
-    "line": 3021,
-    "statement": "ambientSound = Sounds.loopDrill"
-  },
-  {
-    "block": "large-cliff-crusher",
-    "class": "WallCrafter",
-    "line": 3035,
-    "statement": "ambientSound = Sounds.loopDrill"
-  },
-  {
     "block": "impact-drill",
     "class": "BurstDrill",
     "line": 3089,
@@ -1378,294 +826,6 @@
     "class": "BurstDrill",
     "line": 3112,
     "statement": "drillEffect = new MultiEffect(\n                Fx.mineImpact,\n                Fx.drillSteam,\n                Fx.dynamicSpikes.wrap(Liquids.hydrogen.color, 30f),\n                Fx.mineImpactWave.wrap(Liquids.hydrogen.color, 45f)\n            )"
-  },
-  {
-    "block": "scatter",
-    "class": "ItemTurret",
-    "line": 3351,
-    "statement": "ammo(\n                Items.scrap, new FlakBulletType(4f, 3){{\n                    lifetime = 60f;\n                    ammoMultiplier = 5f;\n                    shootEffect = Fx.shootSmall;\n                    reloadMultiplier = 0.5f;\n                    width = 6f;\n                    height = 8f;\n                    hitEffect = Fx.flakExplosion;\n                    splashDamage = 22f * 1.5f;\n                    splashDamageRadius = 24f;\n\n                    frontColor = Pal.scrapAmmoFront;\n                    backColor = hitColor = Pal.scrapAmmoBack;\n                    despawnEffect = Fx.hitBulletColor;\n                }},\n                Items.lead, new FlakBulletType(4.2f, 3){{\n                    lifetime = 60f;\n                    ammoMultiplier = 4f;\n                    shootEffect = Fx.shootSmall;\n                    width = 6f;\n                    height = 8f;\n                    hitEffect = Fx.flakExplosion;\n                    splashDamage = 27f * 1.5f;\n                    splashDamageRadius = 15f;\n                }},\n                Items.metaglass, new FlakBulletType(4f, 3){{\n                    backColor = trailColor = Pal.glassAmmoBack;\n                    hitColor = frontColor = Pal.glassAmmoFront;\n                    despawnEffect = Fx.hitBulletColor;\n\n                    lifetime = 60f;\n                    ammoMultiplier = 5f;\n                    shootEffect = Fx.shootSmall;\n                    reloadMultiplier = 0.8f;\n                    width = 6f;\n                    height = 8f;\n                    hitEffect = Fx.flakExplosion;\n                    splashDamage = 30f * 1.5f;\n                    splashDamageRadius = 20f;\n                    fragBullets = 6;\n                    fragBullet = new BasicBulletType(3f, 5){{\n                        width = 5f;\n                        height = 12f;\n                        shrinkY = 1f;\n                        lifetime = 20f;\n                        backColor = trailColor = Pal.glassAmmoBack;\n                        hitColor = frontColor = Pal.glassAmmoFront;\n                        despawnEffect = Fx.none;\n                        collidesGround = false;\n                    }};\n                }}\n            )"
-  },
-  {
-    "block": "scatter",
-    "class": "ItemTurret",
-    "line": 3351,
-    "statement": "drawer = new DrawTurret(){{\n                parts.add(new RegionPart(\"-mid\"){{\n                    progress = PartProgress.recoil;\n                    under = false;\n                    moveY = -1.25f;\n                }});\n            }}"
-  },
-  {
-    "block": "scatter",
-    "class": "ItemTurret",
-    "line": 3351,
-    "statement": "reload = 18f"
-  },
-  {
-    "block": "scatter",
-    "class": "ItemTurret",
-    "line": 3351,
-    "statement": "range = 220f"
-  },
-  {
-    "block": "scatter",
-    "class": "ItemTurret",
-    "line": 3351,
-    "statement": "targetGround = false"
-  },
-  {
-    "block": "scatter",
-    "class": "ItemTurret",
-    "line": 3351,
-    "statement": "shoot.shotDelay = 5f"
-  },
-  {
-    "block": "scatter",
-    "class": "ItemTurret",
-    "line": 3351,
-    "statement": "shoot.shots = 2"
-  },
-  {
-    "block": "scatter",
-    "class": "ItemTurret",
-    "line": 3351,
-    "statement": "recoil = 1f"
-  },
-  {
-    "block": "scatter",
-    "class": "ItemTurret",
-    "line": 3351,
-    "statement": "rotateSpeed = 15f"
-  },
-  {
-    "block": "scatter",
-    "class": "ItemTurret",
-    "line": 3351,
-    "statement": "inaccuracy = 17f"
-  },
-  {
-    "block": "scatter",
-    "class": "ItemTurret",
-    "line": 3351,
-    "statement": "shootCone = 35f"
-  },
-  {
-    "block": "scatter",
-    "class": "ItemTurret",
-    "line": 3351,
-    "statement": "shootSound = Sounds.shootScatter"
-  },
-  {
-    "block": "scatter",
-    "class": "ItemTurret",
-    "line": 3351,
-    "statement": "coolant = consumeCoolant(0.2f)"
-  },
-  {
-    "block": "scatter",
-    "class": "ItemTurret",
-    "line": 3351,
-    "statement": "limitRange(2)"
-  },
-  {
-    "block": "wave",
-    "class": "LiquidTurret",
-    "line": 3547,
-    "statement": "ammo(\n                Liquids.water,new LiquidBulletType(Liquids.water){{\n                    knockback = 0.7f;\n                    drag = 0.01f;\n                    layer = Layer.bullet - 2f;\n                }},\n                Liquids.slag, new LiquidBulletType(Liquids.slag){{\n                    damage = 4;\n                    drag = 0.01f;\n                }},\n                Liquids.cryofluid, new LiquidBulletType(Liquids.cryofluid){{\n                    drag = 0.01f;\n                }},\n                Liquids.oil, new LiquidBulletType(Liquids.oil){{\n                    drag = 0.01f;\n                    layer = Layer.bullet - 2f;\n                }}\n            )"
-  },
-  {
-    "block": "wave",
-    "class": "LiquidTurret",
-    "line": 3547,
-    "statement": "recoil = 0f"
-  },
-  {
-    "block": "wave",
-    "class": "LiquidTurret",
-    "line": 3547,
-    "statement": "reload = 3f"
-  },
-  {
-    "block": "wave",
-    "class": "LiquidTurret",
-    "line": 3547,
-    "statement": "inaccuracy = 5f"
-  },
-  {
-    "block": "wave",
-    "class": "LiquidTurret",
-    "line": 3547,
-    "statement": "shootCone = 50f"
-  },
-  {
-    "block": "wave",
-    "class": "LiquidTurret",
-    "line": 3547,
-    "statement": "shootEffect = Fx.shootLiquid"
-  },
-  {
-    "block": "wave",
-    "class": "LiquidTurret",
-    "line": 3547,
-    "statement": "range = 110f"
-  },
-  {
-    "block": "lancer",
-    "class": "PowerTurret",
-    "line": 3579,
-    "statement": "range = 165f"
-  },
-  {
-    "block": "lancer",
-    "class": "PowerTurret",
-    "line": 3579,
-    "statement": "shoot.firstShotDelay = 40f"
-  },
-  {
-    "block": "lancer",
-    "class": "PowerTurret",
-    "line": 3579,
-    "statement": "recoil = 2f"
-  },
-  {
-    "block": "lancer",
-    "class": "PowerTurret",
-    "line": 3579,
-    "statement": "reload = 80f"
-  },
-  {
-    "block": "lancer",
-    "class": "PowerTurret",
-    "line": 3579,
-    "statement": "shake = 2f"
-  },
-  {
-    "block": "lancer",
-    "class": "PowerTurret",
-    "line": 3579,
-    "statement": "shootEffect = Fx.lancerLaserShoot"
-  },
-  {
-    "block": "lancer",
-    "class": "PowerTurret",
-    "line": 3579,
-    "statement": "smokeEffect = Fx.none"
-  },
-  {
-    "block": "lancer",
-    "class": "PowerTurret",
-    "line": 3579,
-    "statement": "heatColor = Color.red"
-  },
-  {
-    "block": "lancer",
-    "class": "PowerTurret",
-    "line": 3579,
-    "statement": "targetAir = false"
-  },
-  {
-    "block": "lancer",
-    "class": "PowerTurret",
-    "line": 3579,
-    "statement": "moveWhileCharging = false"
-  },
-  {
-    "block": "lancer",
-    "class": "PowerTurret",
-    "line": 3579,
-    "statement": "accurateDelay = false"
-  },
-  {
-    "block": "lancer",
-    "class": "PowerTurret",
-    "line": 3579,
-    "statement": "shootSound = Sounds.shootLancer"
-  },
-  {
-    "block": "lancer",
-    "class": "PowerTurret",
-    "line": 3579,
-    "statement": "coolant = consumeCoolant(0.2f)"
-  },
-  {
-    "block": "lancer",
-    "class": "PowerTurret",
-    "line": 3579,
-    "statement": "chargeSound = Sounds.chargeLancer"
-  },
-  {
-    "block": "lancer",
-    "class": "PowerTurret",
-    "line": 3579,
-    "statement": "shootType = new LaserBulletType(140){{\n                colors = new Color[]{Pal.lancerLaser.cpy().a(0.4f), Pal.lancerLaser, Color.white};\n                            \n                chargeEffect = new MultiEffect(Fx.lancerLaserCharge, Fx.lancerLaserChargeBegin);\n\n                buildingDamageMultiplier = 0.25f;\n                armorMultiplier = 4f;\n                hitEffect = Fx.hitLancer;\n                hitSize = 4;\n                lifetime = 16f;\n                drawSize = 400f;\n                collidesAir = false;\n                length = 173f;\n                ammoMultiplier = 1f;\n                pierceCap = 4;\n            }}"
-  },
-  {
-    "block": "arc",
-    "class": "PowerTurret",
-    "line": 3620,
-    "statement": "shootType = new LightningBulletType(){{\n                damage = 12;\n                lightningLength = 25;\n                collidesAir = false;\n                ammoMultiplier = 1f;\n\n                                        \n                buildingDamageMultiplier = 0.4f;\n                pierceCap = 5;\n\n                lightningType = new BulletType(0.0001f, 0f){{\n                    lifetime = Fx.lightning.lifetime;\n                    hitEffect = Fx.hitLancer;\n                    despawnEffect = Fx.none;\n                    status = StatusEffects.shocked;\n                    hittable = false;\n                    lightColor = Color.white;\n                    collidesAir = false;\n                    buildingDamageMultiplier = 0.4f;\n                    shieldDamageMultiplier = 0.2f;\n                }};\n            }}"
-  },
-  {
-    "block": "arc",
-    "class": "PowerTurret",
-    "line": 3620,
-    "statement": "reload = 35f"
-  },
-  {
-    "block": "arc",
-    "class": "PowerTurret",
-    "line": 3620,
-    "statement": "shootCone = 40f"
-  },
-  {
-    "block": "arc",
-    "class": "PowerTurret",
-    "line": 3620,
-    "statement": "rotateSpeed = 8f"
-  },
-  {
-    "block": "arc",
-    "class": "PowerTurret",
-    "line": 3620,
-    "statement": "targetAir = false"
-  },
-  {
-    "block": "arc",
-    "class": "PowerTurret",
-    "line": 3620,
-    "statement": "range = 90f"
-  },
-  {
-    "block": "arc",
-    "class": "PowerTurret",
-    "line": 3620,
-    "statement": "shootEffect = Fx.lightningShoot"
-  },
-  {
-    "block": "arc",
-    "class": "PowerTurret",
-    "line": 3620,
-    "statement": "heatColor = Color.red"
-  },
-  {
-    "block": "arc",
-    "class": "PowerTurret",
-    "line": 3620,
-    "statement": "recoil = 1f"
-  },
-  {
-    "block": "arc",
-    "class": "PowerTurret",
-    "line": 3620,
-    "statement": "shootSound = Sounds.shootArc"
-  },
-  {
-    "block": "arc",
-    "class": "PowerTurret",
-    "line": 3620,
-    "statement": "coolant = consumeCoolant(0.1f)"
-  },
-  {
-    "block": "arc",
-    "class": "PowerTurret",
-    "line": 3620,
-    "statement": "coolantMultiplier = 30f"
   },
   {
     "block": "parallax",
@@ -1698,90 +858,6 @@
     "statement": "rotateSpeed = 12"
   },
   {
-    "block": "salvo",
-    "class": "ItemTurret",
-    "line": 3753,
-    "statement": "ammo(\n                Items.copper,  new BasicBulletType(2.5f, 15){{\n                    width = 7f;\n                    height = 9f;\n                    lifetime = 60f;\n                    ammoMultiplier = 5;\n                    armorMultiplier = 1.5f;\n\n                    hitEffect = despawnEffect = Fx.hitBulletColor;\n                    hitColor = backColor = trailColor = Pal.copperAmmoBack;\n                    frontColor = Pal.copperAmmoFront;\n                }},\n                Items.graphite, new BasicBulletType(3.5f, 31){{\n                    width = 9f;\n                    height = 12f;\n                    ammoMultiplier = 4;\n                    lifetime = 60f;\n                    reloadMultiplier = 0.8f;\n\n                    rangeChange = 4f * 8f;\n\n                    hitEffect = despawnEffect = Fx.hitBulletColor;\n                    hitColor = backColor = trailColor = Pal.graphiteAmmoBack;\n                    frontColor = Pal.graphiteAmmoFront;\n                }},\n                Items.pyratite, new BasicBulletType(3.2f, 25){{\n                    width = 10f;\n                    height = 12f;\n                    frontColor = hitColor = Pal.lightishOrange;\n                    backColor = Pal.lightOrange;\n                    status = StatusEffects.burning;\n                    hitEffect = new MultiEffect(Fx.hitBulletColor, Fx.fireHit);\n\n                    ammoMultiplier = 5;\n\n                    splashDamage = 15f;\n                    splashDamageRadius = 22f;\n\n                    makeFire = true;\n                    lifetime = 60f;\n                }},\n                Items.silicon, new BasicBulletType(3f, 23, \"bullet\"){{\n                    width = 8f;\n                    height = 10f;\n                    homingPower = 0.2f;\n                    reloadMultiplier = 1.5f;\n                    ammoMultiplier = 5;\n                    lifetime = 60f;\n\n                    trailLength = 5;\n                    trailWidth = 1.5f;\n                    hitEffect = despawnEffect = Fx.hitBulletColor;\n                    hitColor = backColor = trailColor = Pal.siliconAmmoBack;\n                    frontColor = Pal.siliconAmmoFront;\n                }},\n                Items.thorium, new BasicBulletType(4f, 28, \"bullet\"){{\n                    width = 8f;\n                    height = 13f;\n                    shootEffect = Fx.shootBig;\n                    smokeEffect = Fx.shootBigSmoke;\n                    ammoMultiplier = 4;\n                    lifetime = 60f;\n                    armorMultiplier = 0.8f;\n\n                    hitEffect = despawnEffect = Fx.hitBulletColor;\n                    backColor = hitColor = trailColor = Pal.thoriumAmmoBack;\n                    frontColor = Pal.thoriumAmmoFront;\n                }}\n            )"
-  },
-  {
-    "block": "salvo",
-    "class": "ItemTurret",
-    "line": 3753,
-    "statement": "drawer = new DrawTurret(){{\n                parts.add(new RegionPart(\"-side\"){{\n                    progress = PartProgress.warmup;\n                    moveX = 0.6f;\n                    moveRot = -15f;\n                    mirror = true;\n                    layerOffset = 0.001f;\n                    moves.add(new PartMove(PartProgress.recoil, 0.5f, -0.5f, -8f));\n                }}, new RegionPart(\"-barrel\"){{\n                    progress = PartProgress.recoil;\n                    moveY = -2.5f;\n                }});\n            }}"
-  },
-  {
-    "block": "salvo",
-    "class": "ItemTurret",
-    "line": 3753,
-    "statement": "range = 190f"
-  },
-  {
-    "block": "salvo",
-    "class": "ItemTurret",
-    "line": 3753,
-    "statement": "reload = 29f"
-  },
-  {
-    "block": "salvo",
-    "class": "ItemTurret",
-    "line": 3753,
-    "statement": "consumeAmmoOnce = false"
-  },
-  {
-    "block": "salvo",
-    "class": "ItemTurret",
-    "line": 3753,
-    "statement": "ammoEjectBack = 3f"
-  },
-  {
-    "block": "salvo",
-    "class": "ItemTurret",
-    "line": 3753,
-    "statement": "recoil = 0f"
-  },
-  {
-    "block": "salvo",
-    "class": "ItemTurret",
-    "line": 3753,
-    "statement": "shake = 1f"
-  },
-  {
-    "block": "salvo",
-    "class": "ItemTurret",
-    "line": 3753,
-    "statement": "shoot.shots = 4"
-  },
-  {
-    "block": "salvo",
-    "class": "ItemTurret",
-    "line": 3753,
-    "statement": "shoot.shotDelay = 3f"
-  },
-  {
-    "block": "salvo",
-    "class": "ItemTurret",
-    "line": 3753,
-    "statement": "ammoUseEffect = Fx.casing2"
-  },
-  {
-    "block": "salvo",
-    "class": "ItemTurret",
-    "line": 3753,
-    "statement": "shootSound = Sounds.shootSalvo"
-  },
-  {
-    "block": "salvo",
-    "class": "ItemTurret",
-    "line": 3753,
-    "statement": "limitRange()"
-  },
-  {
-    "block": "salvo",
-    "class": "ItemTurret",
-    "line": 3753,
-    "statement": "coolant = consumeCoolant(0.2f)"
-  },
-  {
     "block": "segment",
     "class": "PointDefenseTurret",
     "line": 3858,
@@ -1804,66 +880,6 @@
     "class": "PointDefenseTurret",
     "line": 3858,
     "statement": "reload = 8f"
-  },
-  {
-    "block": "tsunami",
-    "class": "LiquidTurret",
-    "line": 3872,
-    "statement": "ammo(\n                Liquids.water, new LiquidBulletType(Liquids.water){{\n                    lifetime = 49f;\n                    speed = 4f;\n                    knockback = 1.7f;\n                    puddleSize = 8f;\n                    orbSize = 4f;\n                    drag = 0.001f;\n                    ammoMultiplier = 0.4f;\n                    statusDuration = 60f * 4f;\n                    damage = 0.2f;\n                    layer = Layer.bullet - 2f;\n                }},\n                Liquids.slag, new LiquidBulletType(Liquids.slag){{\n                    lifetime = 49f;\n                    speed = 4f;\n                    knockback = 1.3f;\n                    puddleSize = 8f;\n                    orbSize = 4f;\n                    damage = 4.75f;\n                    drag = 0.001f;\n                    ammoMultiplier = 0.4f;\n                    statusDuration = 60f * 4f;\n                }},\n                Liquids.cryofluid, new LiquidBulletType(Liquids.cryofluid){{\n                    lifetime = 49f;\n                    speed = 4f;\n                    knockback = 1.3f;\n                    puddleSize = 8f;\n                    orbSize = 4f;\n                    drag = 0.001f;\n                    ammoMultiplier = 0.4f;\n                    statusDuration = 60f * 4f;\n                    damage = 0.2f;\n                }},\n                Liquids.oil, new LiquidBulletType(Liquids.oil){{\n                    lifetime = 49f;\n                    speed = 4f;\n                    knockback = 1.3f;\n                    puddleSize = 8f;\n                    orbSize = 4f;\n                    drag = 0.001f;\n                    ammoMultiplier = 0.4f;\n                    statusDuration = 60f * 4f;\n                    damage = 0.2f;\n                    layer = Layer.bullet - 2f;\n                }}\n            )"
-  },
-  {
-    "block": "tsunami",
-    "class": "LiquidTurret",
-    "line": 3872,
-    "statement": "reload = 3f"
-  },
-  {
-    "block": "tsunami",
-    "class": "LiquidTurret",
-    "line": 3872,
-    "statement": "shoot = new ShootAlternate(4f)"
-  },
-  {
-    "block": "tsunami",
-    "class": "LiquidTurret",
-    "line": 3872,
-    "statement": "shoot.shots = 2"
-  },
-  {
-    "block": "tsunami",
-    "class": "LiquidTurret",
-    "line": 3872,
-    "statement": "velocityRnd = 0.1f"
-  },
-  {
-    "block": "tsunami",
-    "class": "LiquidTurret",
-    "line": 3872,
-    "statement": "inaccuracy = 3f"
-  },
-  {
-    "block": "tsunami",
-    "class": "LiquidTurret",
-    "line": 3872,
-    "statement": "recoil = 1f"
-  },
-  {
-    "block": "tsunami",
-    "class": "LiquidTurret",
-    "line": 3872,
-    "statement": "shootCone = 45f"
-  },
-  {
-    "block": "tsunami",
-    "class": "LiquidTurret",
-    "line": 3872,
-    "statement": "shootEffect = Fx.shootLiquid"
-  },
-  {
-    "block": "tsunami",
-    "class": "LiquidTurret",
-    "line": 3872,
-    "statement": "range = 190f"
   },
   {
     "block": "fuse",
@@ -2037,91 +1053,7 @@
     "block": "cyclone",
     "class": "ItemTurret",
     "line": 4110,
-    "statement": "ammo(\n                Items.metaglass, new FlakBulletType(4f, 6){{\n                    ammoMultiplier = 2f;\n                    shootEffect = Fx.shootSmall;\n                    reloadMultiplier = 0.8f;\n                    width = 6f;\n                    height = 11f;\n                    hitEffect = Fx.flakExplosion;\n                    splashDamage = 45f;\n                    splashDamageRadius = 25f;\n                    fragBullet = new BasicBulletType(3f, 12, \"bullet\"){{\n                        width = 5f;\n                        height = 12f;\n                        shrinkY = 1f;\n                        lifetime = 20f;\n                        backColor = Pal.gray;\n                        frontColor = Color.white;\n                        despawnEffect = Fx.none;\n                    }};\n                    fragBullets = 4;\n                    explodeRange = 20f;\n                    collidesGround = true;\n\n                    backColor = hitColor = trailColor = Pal.glassAmmoBack;\n                    frontColor = Pal.glassAmmoFront;\n                    despawnEffect = Fx.hitBulletColor;\n                }},\n                Items.blastCompound, new FlakBulletType(4f, 8){{\n                    shootEffect = Fx.shootBig;\n                    ammoMultiplier = 5f;\n                    splashDamage = 45f;\n                    splashDamageRadius = 60f;\n                    collidesGround = true;\n\n                    status = StatusEffects.blasted;\n\n                    backColor = hitColor = trailColor = Pal.blastAmmoBack;\n                    frontColor = Pal.blastAmmoFront;\n                    despawnEffect = Fx.hitBulletColor;\n                }},\n                Items.plastanium, new FlakBulletType(4f, 8){{\n                    ammoMultiplier = 4f;\n                    splashDamageRadius = 40f;\n                    splashDamage = 37.5f;\n                    fragBullet = new BasicBulletType(2.5f, 12, \"bullet\"){{\n                        width = 10f;\n                        height = 12f;\n                        shrinkY = 1f;\n                        lifetime = 15f;\n                        backColor = Pal.plastaniumBack;\n                        frontColor = Pal.plastaniumFront;\n                        despawnEffect = Fx.none;\n                    }};\n                    fragBullets = 6;\n                    hitEffect = Fx.plasticExplosion;\n                    frontColor = Pal.plastaniumFront;\n                    backColor = Pal.plastaniumBack;\n                    shootEffect = Fx.shootBig;\n                    collidesGround = true;\n                    explodeRange = 20f;\n                    despawnEffect = Fx.hitBulletColor;\n                }},\n                Items.surgeAlloy, new FlakBulletType(4.5f, 13){{\n                    ammoMultiplier = 5f;\n                    splashDamage = 50f * 1.5f;\n                    splashDamageRadius = 38f;\n                    lightning = 2;\n                    lightningLength = 7;\n                    shootEffect = Fx.shootBig;\n                    collidesGround = true;\n                    explodeRange = 20f;\n\n                    backColor = hitColor = trailColor = Pal.surgeAmmoBack;\n                    frontColor = Pal.surgeAmmoFront;\n                    despawnEffect = Fx.hitBulletColor;\n                }}\n            )"
-  },
-  {
-    "block": "cyclone",
-    "class": "ItemTurret",
-    "line": 4110,
-    "statement": "shootY = 10f"
-  },
-  {
-    "block": "cyclone",
-    "class": "ItemTurret",
-    "line": 4110,
-    "statement": "shoot = new ShootBarrel(){{\n                barrels = new float[]{\n                0f, 1f, 0f,\n                3f, 0f, 0f,\n                -3f, 0f, 0f,\n                };\n            }}"
-  },
-  {
-    "block": "cyclone",
-    "class": "ItemTurret",
-    "line": 4110,
-    "statement": "recoils = 3"
-  },
-  {
-    "block": "cyclone",
-    "class": "ItemTurret",
-    "line": 4110,
     "statement": "drawer = new DrawTurret(){{\n                for(int i = 3; i > 0; i--){\n                    int f = i;\n                    parts.add(new RegionPart(\"-barrel-\" + i){{\n                        progress = PartProgress.recoil;\n                        recoilIndex = f - 1;\n                        under = true;\n                        moveY = -2f;\n                    }});\n                }\n            }}"
-  },
-  {
-    "block": "cyclone",
-    "class": "ItemTurret",
-    "line": 4110,
-    "statement": "reload = 10f"
-  },
-  {
-    "block": "cyclone",
-    "class": "ItemTurret",
-    "line": 4110,
-    "statement": "range = 200f"
-  },
-  {
-    "block": "cyclone",
-    "class": "ItemTurret",
-    "line": 4110,
-    "statement": "recoil = 1.5f"
-  },
-  {
-    "block": "cyclone",
-    "class": "ItemTurret",
-    "line": 4110,
-    "statement": "recoilTime = 10"
-  },
-  {
-    "block": "cyclone",
-    "class": "ItemTurret",
-    "line": 4110,
-    "statement": "rotateSpeed = 7f"
-  },
-  {
-    "block": "cyclone",
-    "class": "ItemTurret",
-    "line": 4110,
-    "statement": "inaccuracy = 10f"
-  },
-  {
-    "block": "cyclone",
-    "class": "ItemTurret",
-    "line": 4110,
-    "statement": "shootCone = 30f"
-  },
-  {
-    "block": "cyclone",
-    "class": "ItemTurret",
-    "line": 4110,
-    "statement": "shootSound = Sounds.shootCyclone"
-  },
-  {
-    "block": "cyclone",
-    "class": "ItemTurret",
-    "line": 4110,
-    "statement": "coolant = consumeCoolant(0.3f)"
-  },
-  {
-    "block": "cyclone",
-    "class": "ItemTurret",
-    "line": 4110,
-    "statement": "limitRange()"
   },
   {
     "block": "foreshadow",
@@ -2212,96 +1144,6 @@
     "class": "ItemTurret",
     "line": 4228,
     "statement": "coolant = consumeCoolant(1f)"
-  },
-  {
-    "block": "spectre",
-    "class": "ItemTurret",
-    "line": 4273,
-    "statement": "ammo(\n                Items.graphite, new BasicBulletType(7.5f, 50){{\n                    hitSize = 4.8f;\n                    width = 15f;\n                    height = 21f;\n                    shootEffect = Fx.shootBig;\n                    ammoMultiplier = 4;\n                    reloadMultiplier = 1.7f;\n                    knockback = 0.3f;\n\n                    hitEffect = despawnEffect = Fx.hitBulletColor;\n                    hitColor = backColor = trailColor = Pal.graphiteAmmoBack;\n                    frontColor = Pal.graphiteAmmoFront;\n                }},\n                Items.thorium, new BasicBulletType(8f, 80){{\n                    hitSize = 5;\n                    width = 16f;\n                    height = 23f;\n                    shootEffect = Fx.shootBig;\n                    pierceCap = 2;\n                    pierceBuilding = true;\n                    knockback = 0.7f;\n\n                    backColor = hitColor = trailColor = Pal.thoriumAmmoBack;\n                    frontColor = Pal.thoriumAmmoFront;\n                }},\n                Items.pyratite, new BasicBulletType(7f, 70){{\n                    hitSize = 5;\n                    width = 16f;\n                    height = 21f;\n                    frontColor = Pal.lightishOrange;\n                    backColor = Pal.lightOrange;\n                    status = StatusEffects.burning;\n                    hitEffect = new MultiEffect(Fx.hitBulletSmall, Fx.fireHit);\n                    shootEffect = Fx.shootBig;\n                    makeFire = true;\n                    pierceCap = 2;\n                    pierceBuilding = true;\n                    knockback = 0.6f;\n                    ammoMultiplier = 3;\n                    splashDamage = 20f;\n                    splashDamageRadius = 25f;\n                }}\n            )"
-  },
-  {
-    "block": "spectre",
-    "class": "ItemTurret",
-    "line": 4273,
-    "statement": "reload = 7f"
-  },
-  {
-    "block": "spectre",
-    "class": "ItemTurret",
-    "line": 4273,
-    "statement": "recoilTime = reload * 2f"
-  },
-  {
-    "block": "spectre",
-    "class": "ItemTurret",
-    "line": 4273,
-    "statement": "coolantMultiplier = 0.5f"
-  },
-  {
-    "block": "spectre",
-    "class": "ItemTurret",
-    "line": 4273,
-    "statement": "ammoUseEffect = Fx.casing3"
-  },
-  {
-    "block": "spectre",
-    "class": "ItemTurret",
-    "line": 4273,
-    "statement": "range = 260f"
-  },
-  {
-    "block": "spectre",
-    "class": "ItemTurret",
-    "line": 4273,
-    "statement": "inaccuracy = 3f"
-  },
-  {
-    "block": "spectre",
-    "class": "ItemTurret",
-    "line": 4273,
-    "statement": "recoil = 3f"
-  },
-  {
-    "block": "spectre",
-    "class": "ItemTurret",
-    "line": 4273,
-    "statement": "shoot = new ShootAlternate(8f)"
-  },
-  {
-    "block": "spectre",
-    "class": "ItemTurret",
-    "line": 4273,
-    "statement": "shake = 2f"
-  },
-  {
-    "block": "spectre",
-    "class": "ItemTurret",
-    "line": 4273,
-    "statement": "shootCone = 24f"
-  },
-  {
-    "block": "spectre",
-    "class": "ItemTurret",
-    "line": 4273,
-    "statement": "shootSound = Sounds.shootSpectre"
-  },
-  {
-    "block": "spectre",
-    "class": "ItemTurret",
-    "line": 4273,
-    "statement": "coolant = consumeCoolant(1f)"
-  },
-  {
-    "block": "spectre",
-    "class": "ItemTurret",
-    "line": 4273,
-    "statement": "rotateSpeed = 4f"
-  },
-  {
-    "block": "spectre",
-    "class": "ItemTurret",
-    "line": 4273,
-    "statement": "limitRange()"
   },
   {
     "block": "meltdown",
@@ -2445,12 +1287,6 @@
     "block": "breach",
     "class": "ItemTurret",
     "line": 4378,
-    "statement": "outlineColor = Pal.darkOutline"
-  },
-  {
-    "block": "breach",
-    "class": "ItemTurret",
-    "line": 4378,
     "statement": "reload = 40f"
   },
   {
@@ -2490,24 +1326,6 @@
     "statement": "limitRange(12f)"
   },
   {
-    "block": "diffuse",
-    "class": "ItemTurret",
-    "line": 4490,
-    "statement": "drawer = new DrawTurret(\"reinforced-\"){{\n                parts.add(new RegionPart(\"-front\"){{\n                    progress = PartProgress.warmup;\n                    moveRot = -10f;\n                    mirror = true;\n                    moves.add(new PartMove(PartProgress.recoil, 0f, -3f, -5f));\n                    heatColor = Color.red;\n                }});\n            }}"
-  },
-  {
-    "block": "diffuse",
-    "class": "ItemTurret",
-    "line": 4490,
-    "statement": "outlineColor = Pal.darkOutline"
-  },
-  {
-    "block": "diffuse",
-    "class": "ItemTurret",
-    "line": 4490,
-    "statement": "coolant = consume(new ConsumeLiquid(Liquids.water, 15f / 60f))"
-  },
-  {
     "block": "sublimate",
     "class": "ContinuousLiquidTurret",
     "line": 4580,
@@ -2518,12 +1336,6 @@
     "class": "ContinuousLiquidTurret",
     "line": 4580,
     "statement": "drawer = new DrawTurret(\"reinforced-\"){{\n\n                Color heatc = Color.valueOf(\"fa2859\");\n                heatColor = heatc;\n\n                parts.addAll(\n                new RegionPart(\"-back\"){{\n                    progress = PartProgress.warmup;\n                    mirror = true;\n                    moveRot = 40f;\n                    x = 22 / 4f;\n                    y = -1f / 4f;\n                    moveY = 6f / 4f;\n                    under = true;\n                    heatColor = heatc;\n                }},\n                new RegionPart(\"-front\"){{\n                    progress = PartProgress.warmup;\n                    mirror = true;\n                    moveRot = 40f;\n                    x = 20 / 4f;\n                    y = 17f / 4f;\n                    moveX = 1f;\n                    moveY = 1f;\n                    under = true;\n                    heatColor = heatc;\n                }},\n                new RegionPart(\"-nozzle\"){{\n                    progress = PartProgress.warmup;\n                    mirror = true;\n                    moveX = 8f / 4f;\n                    heatColor = Color.valueOf(\"f03b0e\");\n                }});\n            }}"
-  },
-  {
-    "block": "sublimate",
-    "class": "ContinuousLiquidTurret",
-    "line": 4580,
-    "statement": "outlineColor = Pal.darkOutline"
   },
   {
     "block": "sublimate",
@@ -2697,31 +1509,7 @@
     "block": "titan",
     "class": "ItemTurret",
     "line": 4666,
-    "statement": "outlineColor = Pal.darkOutline"
-  },
-  {
-    "block": "titan",
-    "class": "ItemTurret",
-    "line": 4666,
     "statement": "range = 390f"
-  },
-  {
-    "block": "disperse",
-    "class": "ItemTurret",
-    "line": 4873,
-    "statement": "drawer = new DrawTurret(\"reinforced-\"){{\n                parts.add(new RegionPart(\"-side\"){{\n                    mirror = true;\n                    under = true;\n                    moveX = 1.75f;\n                    moveY = -0.5f;\n                }},\n                new RegionPart(\"-mid\"){{\n                    under = true;\n                    moveY = -1.5f;\n                    progress = PartProgress.recoil;\n                    heatProgress = PartProgress.recoil.add(0.25f).min(PartProgress.warmup);\n                    heatColor = Color.sky.cpy().a(0.9f);\n                }},\n                new RegionPart(\"-blade\"){{\n                    heatProgress = PartProgress.warmup;\n                    heatColor = Color.sky.cpy().a(0.9f);\n                    mirror = true;\n                    under = true;\n                    moveY = 1f;\n                    moveX = 1.5f;\n                    moveRot = 8;\n                }});\n            }}"
-  },
-  {
-    "block": "disperse",
-    "class": "ItemTurret",
-    "line": 4873,
-    "statement": "outlineColor = Pal.darkOutline"
-  },
-  {
-    "block": "disperse",
-    "class": "ItemTurret",
-    "line": 4873,
-    "statement": "coolant = consume(new ConsumeLiquid(Liquids.water, 20f / 60f))"
   },
   {
     "block": "afflict",
@@ -2770,12 +1558,6 @@
     "class": "PowerTurret",
     "line": 5057,
     "statement": "shootY = 4"
-  },
-  {
-    "block": "afflict",
-    "class": "PowerTurret",
-    "line": 5057,
-    "statement": "outlineColor = Pal.darkOutline"
   },
   {
     "block": "afflict",
@@ -2884,12 +1666,6 @@
     "class": "ContinuousTurret",
     "line": 5180,
     "statement": "shootY = 0.5f"
-  },
-  {
-    "block": "lustre",
-    "class": "ContinuousTurret",
-    "line": 5180,
-    "statement": "outlineColor = Pal.darkOutline"
   },
   {
     "block": "lustre",
@@ -3009,12 +1785,6 @@
     "block": "scathe",
     "class": "ItemTurret",
     "line": 5245,
-    "statement": "outlineColor = Pal.darkOutline"
-  },
-  {
-    "block": "scathe",
-    "class": "ItemTurret",
-    "line": 5245,
     "statement": "reload = 600f"
   },
   {
@@ -3118,12 +1888,6 @@
     "class": "ItemTurret",
     "line": 5689,
     "statement": "shootY = 15f"
-  },
-  {
-    "block": "smite",
-    "class": "ItemTurret",
-    "line": 5689,
-    "statement": "outlineColor = Pal.darkOutline"
   },
   {
     "block": "smite",
@@ -3310,12 +2074,6 @@
     "class": "PowerTurret",
     "line": 5959,
     "statement": "shootY = circleY - 5f"
-  },
-  {
-    "block": "malign",
-    "class": "PowerTurret",
-    "line": 5959,
-    "statement": "outlineColor = Pal.darkOutline"
   },
   {
     "block": "malign",
@@ -3732,18 +2490,6 @@
     "statement": "healAmount = 1.5f"
   },
   {
-    "block": "reinforced-payload-conveyor",
-    "class": "PayloadConveyor",
-    "line": 6636,
-    "statement": "moveTime = 35f"
-  },
-  {
-    "block": "reinforced-payload-router",
-    "class": "PayloadRouter",
-    "line": 6645,
-    "statement": "moveTime = 35f"
-  },
-  {
     "block": "payload-mass-driver",
     "class": "PayloadMassDriver",
     "line": 6654,
@@ -3906,12 +2652,6 @@
     "statement": "powerProduction = 1000000f / 60f"
   },
   {
-    "block": "heat-source",
-    "class": "HeatProducer",
-    "line": 6792,
-    "statement": "ambientSound = Sounds.none"
-  },
-  {
     "block": "illuminator",
     "class": "LightBlock",
     "line": 6813,
@@ -3978,60 +2718,6 @@
     "statement": "powerBufferRequirement = 1_000_000f"
   },
   {
-    "block": "micro-processor",
-    "class": "LogicBlock",
-    "line": 6895,
-    "statement": "instructionsPerTick = 2"
-  },
-  {
-    "block": "logic-processor",
-    "class": "LogicBlock",
-    "line": 6902,
-    "statement": "instructionsPerTick = 8"
-  },
-  {
-    "block": "logic-processor",
-    "class": "LogicBlock",
-    "line": 6902,
-    "statement": "range = 8 * 22"
-  },
-  {
-    "block": "hyper-processor",
-    "class": "LogicBlock",
-    "line": 6910,
-    "statement": "instructionsPerTick = 25"
-  },
-  {
-    "block": "hyper-processor",
-    "class": "LogicBlock",
-    "line": 6910,
-    "statement": "range = 8 * 42"
-  },
-  {
-    "block": "memory-cell",
-    "class": "MemoryBlock",
-    "line": 6921,
-    "statement": "memoryCapacity = 64"
-  },
-  {
-    "block": "memory-bank",
-    "class": "MemoryBlock",
-    "line": 6927,
-    "statement": "memoryCapacity = 512"
-  },
-  {
-    "block": "logic-display",
-    "class": "LogicDisplay",
-    "line": 6934,
-    "statement": "displaySize = 80"
-  },
-  {
-    "block": "large-logic-display",
-    "class": "LogicDisplay",
-    "line": 6942,
-    "statement": "displaySize = 176"
-  },
-  {
     "block": "canvas",
     "class": "CanvasBlock",
     "line": 6954,
@@ -4060,29 +2746,5 @@
     "class": "CanvasBlock",
     "line": 6963,
     "statement": "setPaletteFromString(\"\"\"\n            452b3f\n            8a5865\n            e08d51\n            fabf61\n            f5eeb0\n            2c5e3b\n            609c4f\n            c6cc54\n            78c2d6\n            5479b0\n            56546e\n            839fa6\n            e0d3c8\n            f05b5b\n            8f325f\n            eb6c98\n            \"\"\")"
-  },
-  {
-    "block": "world-processor",
-    "class": "LogicBlock",
-    "line": 6998,
-    "statement": "instructionsPerTick = 8"
-  },
-  {
-    "block": "world-processor",
-    "class": "LogicBlock",
-    "line": 6998,
-    "statement": "maxInstructionsPerTick = 1000"
-  },
-  {
-    "block": "world-processor",
-    "class": "LogicBlock",
-    "line": 6998,
-    "statement": "range = Float.MAX_VALUE"
-  },
-  {
-    "block": "world-cell",
-    "class": "MemoryBlock",
-    "line": 7011,
-    "statement": "memoryCapacity = 512"
   }
 ]

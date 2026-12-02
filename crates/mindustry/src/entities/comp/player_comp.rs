@@ -122,6 +122,89 @@ impl Player {
     pub fn closest_core<'a>(&self, state: &GameState, world: &'a World) -> Option<&'a Building> {
         state.teams.closest_core(self.x, self.y, self.team, world)
     }
+    pub fn best_core(
+        &self,
+        state: &GameState,
+        world: &World,
+        units: &UnitWorld,
+    ) -> Option<crate::TilePosition> {
+        use crate::world::blocks::distribution::runtime::LogisticsBlock;
+        let cores = state.teams.cores(self.team);
+        cores
+            .iter()
+            .filter_map(|position| {
+                let building = world.build_at(*position)?;
+                let Some(LogisticsBlock::Core(core)) =
+                    world.logistics.definitions.get(&building.block)
+                else {
+                    return None;
+                };
+                if cores.len() != 1
+                    && !units
+                        .unit_type(core.unit_type)
+                        .supports_env(state.rules.env)
+                {
+                    return None;
+                }
+                Some((
+                    *position,
+                    world.block(building.block).size,
+                    (building.x - self.x).powi(2) + (building.y - self.y).powi(2),
+                ))
+            })
+            .min_by(|a, b| b.1.cmp(&a.1).then_with(|| a.2.total_cmp(&b.2)))
+            .map(|entry| entry.0)
+    }
+    pub fn update(
+        &mut self,
+        world: &mut World,
+        units: &mut UnitWorld,
+        state: &GameState,
+        delta: f32,
+    ) {
+        if self.unit.is_some() && self.dead(units) {
+            self.set_unit(None, units, &state.rules);
+        }
+        if let Some(id) = self.unit {
+            let unit = &units.units[&id];
+            let definition = units.unit_type_ref(unit.type_id);
+            let should_boost = definition.can_boost
+                && (unit.on_solid(&definition, world)
+                    || self.boosting
+                    || unit.is_flying() && !unit.can_land(&definition, world, units));
+            let unit = units.units.get_mut(&id).unwrap();
+            self.x = unit.x;
+            self.y = unit.y;
+            unit.team = self.team;
+            self.death_timer = 0.0;
+            if definition.can_boost {
+                unit.elevation = crate::arc::math::Mathf::approach_delta(
+                    unit.elevation,
+                    if should_boost { 1.0 } else { 0.0 },
+                    if should_boost {
+                        definition.rise_speed
+                    } else {
+                        definition.descent_speed
+                    },
+                    delta,
+                );
+            }
+        } else if let Some(core) = self.best_core(state, world, units) {
+            self.death_timer += delta;
+            if self.death_timer >= Self::DEATH_DELAY {
+                crate::world::blocks::storage::CoreBlock::request_spawn(
+                    world,
+                    core,
+                    units,
+                    self,
+                    &state.rules,
+                    state.rules.sector.is_some(),
+                );
+                self.death_timer = 0.0;
+            }
+        }
+        self.text_fade_time -= delta / (60.0 * 5.0);
+    }
     pub fn set_team(&mut self, team: TeamId, units: &mut UnitWorld) {
         self.team = team;
         if let Some(unit) = self.unit.and_then(|id| units.units.get_mut(&id)) {

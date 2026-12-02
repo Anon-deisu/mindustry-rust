@@ -62,7 +62,8 @@ impl World {
                         if b_id != a_id {
                             self.damage_building(b_id, context.delta);
                         }
-                        if self.rng.chance((0.1 * context.delta) as f64) {
+                        if crate::arc::math::Mathf::chance_delta(&mut self.rng, 0.1, context.delta)
+                        {
                             self.puddles.events.push(PuddleEvent::Effect {
                                 name: "fire".into(),
                                 x,
@@ -75,7 +76,11 @@ impl World {
                         let inventory =
                             self.build_at_mut(source).unwrap().liquids.as_mut().unwrap();
                         inventory.remove(liquid, inventory.get(liquid).min(0.7 * context.delta));
-                        if self.rng.chance((0.2 * context.delta) as f64) {
+                        if crate::arc::math::Mathf::chance_delta(
+                            &mut self.rng,
+                            0.2f32 as f64,
+                            context.delta,
+                        ) {
                             self.puddles.events.push(PuddleEvent::Effect {
                                 name: "steam".into(),
                                 x,

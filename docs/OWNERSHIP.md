@@ -24,18 +24,18 @@
 | `upstream/command_ai` | `ai/types/command_ai.rs`；`ai/control_pathfinder.rs`；`ai/unit_group.rs`；`world/blocks/payloads/{payload,unit_payload,build_payload}.rs`；`entities/comp/payload_comp.rs` | payload carrier pickup/drop 与运行状态保存刚由 world 正式移交并接受。Arc Intersector 的 `intersect_segment_rectangle_fast` 追加授权已完成并归还 foundation。 |
 | `io_net` | `io/**`；`net/**`；`content/unit_types.rs` | `content/mod.rs` 交 types_content。Item/Liquid/Building 映射读取及 Fx 临时授权均已归还；Rules JSON 的天气字段修改须与 game 对齐。 |
 | `inventory` | `tools/port_inventory.py`；`docs/{PORTING,PORT_STATUS,ASSETS,BOOTSTRAP,FEATURE_MATRIX,REVIEWS}.md`；`docs/{port-manifest,arc-manifest,upstream-lock,port-reviews}.json`；README、NOTICE、LICENSE、`docs/licenses/**`；`entities/puddles.rs`；`entities/comp/puddle_comp.rs`；`ai/{unit_command,unit_stance,item_unit_stance}.rs` | 官方源按需获取、资源 staging 与固定 blob 核对归 inventory。`docs/{REPOSITORY,OWNERSHIP}.md` 归 repository；`docs/architecture.md` 归 architecture；Blocks 缺口 JSON 归 ai。实体/AI 模块声明交各入口 owner。 |
-| `world` | world 根 Block/Building/Tile/Tiles/Edges 及 `world/meta/**`；`entities/comp/{unit,status,vel,legs,builder}_comp.rs`；`entities/{unit_world,unit_abilities,unit_combat_access}.rs`；`world/blocks/payloads/mod.rs`；world 模块入口 | Payload 三模型刚交 upstream/command_ai。`world/build.rs` 归 architecture；`world/draw/**` 已交 production/drawers；消费者和 ItemModule 归物流；Building/Block 限域消费方法见下。`core/world.rs` 从来属于 desktop，不属于此 owner。 |
-| `blocks_production` | `world/blocks/{production,environment,heat}/**`；`world/blocks/construct_block.rs` | `world/draw/**` 唯一委派其 drawers 子代理；`payloads/{block_producer,payload_block}.rs` 已预留，Construct 优先后实施。`world/blocks/mod.rs` 声明交 defense。 |
+| `world` | world 根 Block/Building/Tile/Tiles/Edges 及 `world/meta/**`；`entities/comp/{unit,status,vel,legs,builder}_comp.rs`；`entities/{unit_world,unit_abilities,unit_combat_access}.rs`；world 模块入口 | Payload 三模型已交 upstream/command_ai，其余 payload block 族与 mod 已交 production。`world/build.rs` 归 architecture；`world/world_params.rs` 新唯一授权 types_content。`world/draw/**` 已交 production/drawers；消费者和 ItemModule 归物流；Building/Block 限域消费方法见下。`core/world.rs` 从来属于 desktop，不属于此 owner。 |
+| `blocks_production` | `world/blocks/{production,environment,heat}/**`；`world/blocks/construct_block.rs`；`world/blocks/payloads/` 的全部 block 子类/runtime/mod | `world/draw/**` 唯一委派其 drawers 子代理；payload 的三模型 `payload/unit_payload/build_payload.rs` 和 PayloadComp 属 upstream/command_ai，不在此授权内。`world/blocks/mod.rs` 声明交 defense。 |
 | `blocks_production/drawers` | `world/draw/**`；`entities/part/**` | 获 production、world、entities 明确授权。DrawPart 数据接入仍由相应类型 owner 承接，不写 UnitType/Weapon 或 renderer。 |
 | `blocks_logistics` | `world/blocks/{distribution,liquid,power,storage}/**`；`world/{directional_item_buffer,item_buffer}.rs`；`world/consumers/**`；`world/modules/item_module.rs` | Building 与 Block 只拥有下面列出的消费/更新组方法。ItemModule 的 `read_mapped` 临时 IO 修改已经归还。其他 modules（包括 LiquidModule）仍 world。 |
 | `blocks_defense` | `world/blocks/defense/**`；`world/blocks/{attributes,tile_bitmask,mod}.rs`；`type_/weapon.rs`；`entities/units/weapon_mount.rs` | `world/blocks/logic/**` 已交 logic，payload 模型已交 world；Construct 归 production。 |
 | `entities` | `entities/**` 的其余基础实体、Bullet、Damage、碰撞、射击 pattern/bullet 子类与注册；`content/bullets.rs`；实体根/comp/units 模块导出 | 具体例外列于下一节。目录内专属子模块由该子模块 owner 管理。 |
-| `types_content` | `ctype/**`；`type_/**`；`content/**`；`entities/abilities/**` | 例外：Weapon→defense，UnitTypes→io_net，Blocks→ai，Fx→graphics，Bullets→entities。对应 type_/content 根导出仍由 types_content 添加。 |
-| `graphics` | `graphics/**`；`entities/effect.rs`、`entities/effect/**`；`content/fx.rs`；`crates/desktop/src/{fog_gpu,light_gpu}.rs` | `graphics/unit_icons.rs` 归 repository；新未导出纯拓扑 `graphics/g3d/planet_grid.rs` 已唯一授权 types_content，g3d/mod 仍 graphics。GPU main/renderer 集成由 desktop。Fx 的 IO 临时修改已归还。 |
+| `types_content` | `ctype/**`；`type_/**`；`content/**`；`entities/abilities/**`；新 `graphics/g3d/planet_grid.rs`、`maps/generators/file_map_generator.rs`、`world/world_params.rs` | 例外：Weapon→defense，三 Weapon 子类→repository，UnitTypes→io_net，Blocks→ai，Fx→graphics，Bullets→entities。对应 type_/content 根导出仍由 types_content 添加。FileMapGenerator 获主线程授权可创建 generators/mod 并只在 maps/mod 添加该声明；g3d/mod 仍 graphics。 |
+| `graphics` | `graphics/**`；`entities/effect.rs`、`entities/effect/**`；`content/fx.rs`；`crates/desktop/src/{fog_gpu,light_gpu,construct_gpu,effects}.rs` | `graphics/{unit_icons,block_icons}.rs` 归 repository；后者为第三快照之后新增缺图修复，不能计入该快照。纯拓扑 `graphics/g3d/planet_grid.rs` 已唯一授权 types_content，g3d/mod 仍 graphics。effects 桥先作为 provider 交付，是否导出/消费看当前 desktop 接线，不用文件存在推断运行完成。GPU main/renderer 集成由 desktop。Fx 的 IO 临时修改已归还。 |
 | `logic` | `logic/**`；`world/blocks/logic/**`；`ai/types/logic_ai.rs` | 不写 AI 父入口或 Controller 文件；LogicAI 导出交 upstream。处理器更新与 UnitWorld 的签名变更需要 foundation/desktop/architecture 同批接入。 |
 | `ui` | `ui/**`，包括 `ui/mod.rs`、`ui/dialogs/mod.rs`、PlacementFragment、ContentInfoDialog | `ui/dialogs/settings_menu_dialog.rs` 归 repository；desktop 实现 TextMetrics，graphics 拥有 DrawList schema。UiAction/UiInput 联动先协调，不加空 stub。 |
 | `platform_services` | `asyncs/**`、`audio/**`、`modding/**`、`service/**`；`crates/desktop/src/audio_backend.rs`；`entities/fires.rs`；`entities/comp/fire_comp.rs`；`entities/bullet/{fire_bullet_type,space_liquid_bullet_type}.rs` | 不写 desktop main/renderer；实体模块/战斗注册归 entities；World.fires 与 Logic 调度分别归 desktop、foundation。 |
-| `repository` | 根仓库 Git/远端同步；`.gitignore`；`tools/sync_repository.py`；`docs/{REPOSITORY,OWNERSHIP}.md`；`arc/settings.rs`；`ui/dialogs/settings_menu_dialog.rs`；`graphics/unit_icons.rs`；预留 `type_/weapons/{repair_beam_weapon,point_defense_weapon,mine_weapon,mod}.rs` | types_content/defense 已确认专用 Weapon 子类交接；尚未在第二快照接入。`weapon.rs` 的基类/behavior enum 仍 defense。Arc/UI/graphics/type_ 顶层导出仍由入口 owner 添加；不写 desktop 的持久化调用、窗口参数处理和 GPU 注册。 |
+| `repository` | 根仓库 Git/远端同步；`.gitignore`；`tools/sync_repository.py`；`docs/{REPOSITORY,OWNERSHIP}.md`；`arc/settings.rs`；`ui/dialogs/settings_menu_dialog.rs`；`graphics/{unit_icons,block_icons}.rs`；`type_/weapons/{repair_beam_weapon,point_defense_weapon,mine_weapon,build_weapon,mod}.rs` | types_content/defense 已确认专用 Weapon 子类交接；第四 BuildWeapon 已接 world 公共 BuilderComp 绘制 provider，基类由 defense 接，不复制其语义。`weapon.rs` 的基类/behavior enum 仍 defense。Arc/UI/graphics/type_ 顶层导出仍由入口 owner 添加。block_icons 当前为后续 batch 专属任务。 |
 
 `game` 保留 `game/**` 唯一所有权，GameState 的实际文件为 `game/game_state.rs`，由 core re-export；`maps_editor` 保留 `maps/**`、`editor/**`。不因代理暂时完成回合而重分配目录。game 已再次确认：主线程局部授权 io_net 修改 `game/rules_json.rs` 天气条目的两个函数已完成并归还；下一批战役 provider 尚未导出，不是当前完成项。
 
@@ -49,8 +49,8 @@
 - `arc/math/geom/intersector.rs`：command_ai 的局部追加已完成，回归 foundation。
 - `arc/util/strings.rs`、`arc/graphics/colors.rs`：maps_editor 原实施记录保留；当前 foundation 确认维护 Arc 接口。涉及改动时由 foundation 协调，不激活两个并行写入者。
 - `content/blocks.rs`：types_content 的旧记录还指向 upstream；本轮 upstream 与 ai 双方已确认正式交给 ai，按最新交接执行。
-- `world/blocks/payloads/{block_producer,payload_block}.rs`：world 与 production 双方确认已预留给 production，目前尚未开写；其余 Payload 三模型最新已由 world 移交 upstream/command_ai。
-- `entities/units/weapon_mount.rs`：常规 owner 为 defense；repository 获准在解冻后仅追加 `WeaponTargetId::Bullet` 和 `WeaponMount.heal` 字段/初始化，完成后归还。PointDefense 的真实弹体删除 provider 由 entities 实现，不能直接删 map 替代 `Bullet.remove`。
+- `world/blocks/payloads/`：主线程扩展为 production 独占全部 block 子类/runtime/mod，world 已确认交出所有该目录实现；三 Payload 模型仍 upstream/command_ai。
+- `entities/units/weapon_mount.rs`：常规 owner 为 defense；repository 的 `WeaponTargetId::Bullet`、`WeaponMount.heal` 和 BeamEffect/BlockEffect 数据事件限域追加已完成归还。PointDefense 的真实弹体删除 provider 已由 entities 实现，调用 `Bullet.remove` 保留 despawn/removed/frag，不直接删 map 代替生命周期。
 
 ## 重要公开 API 与待接边界
 
@@ -71,3 +71,5 @@
 ## 阶段快照
 
 首次 Rust 进度已固定并非强制同步：`16051693ac722bc13ddb347aee82d1edf42668e7`，树 `c06f2176016dd20ab3e037bf87c31cb2ed1004a6`，526 个文件；构建对应 check10/build02，仍是 partial。后续 hidden redraw 修复、单位图标及本表属于下一批，必须在下一次收口后单独提交，不能倒写为首次快照已经包含。
+
+第二阶段已同步 `c269082a8fd5cb15322fdd9f8044cda92ace8833`，树 `5d3068d103f35670f0946ac059c288e152ff40ce`，602 文件；build06 对应 579 个源码与 Cargo 文件快照。快照包含未导出 Rust 文件，不意味着所有 579 文件均被 Cargo 编译；后续工作树内容通过显式 source snapshot 排除，未回滚或删除。专用 Weapon 子类属于其后新批。

@@ -25,6 +25,7 @@ pub mod query_shape;
 pub mod query_type;
 pub mod tile_layer;
 pub mod unit_sense;
+pub mod unit_control;
 pub mod value_io;
 pub use condition_op::ConditionOp;
 pub use cutscene_action::CutsceneAction;

@@ -166,7 +166,7 @@ impl Puddles {
         );
         let liquid = &world.liquids[liquid_id as usize];
         if liquid.will_boil(context.environment_heat) {
-            if chance_delta(&mut world.rng, 0.16, context.delta) {
+            if chance_delta(&mut world.rng, 0.16_f32 as f64, context.delta) {
                 world.puddles.events.push(PuddleEvent::Effect {
                     name: liquid.vapor_effect.clone(),
                     x,
@@ -179,7 +179,7 @@ impl Puddles {
         }
         if context.env & env::SPACE != 0 {
             // The source evaluates chanceDelta before comparing the two tiles.
-            if chance_delta(&mut world.rng, 0.11, context.delta) && target != source {
+            if chance_delta(&mut world.rng, 0.11_f32 as f64, context.delta) && target != source {
                 let team = world.build_at(source).map_or(0, |building| building.team);
                 let rotation = Mathf::angle(tile.worldx() - source_x, tile.worldy() - source_y)
                     + world.rng.range(50.0);
@@ -439,6 +439,9 @@ impl CellLiquidWorld for CellPuddleWorld<'_> {
     }
     fn subtract_puddle(&mut self, tile: TilePosition, amount: f32) {
         Puddles::remove_amount(self.world, tile, amount);
+    }
+    fn add_puddle_liquid(&mut self, tile: TilePosition, amount: f32) {
+        Puddles::get_mut(self.world, tile).unwrap().amount += amount;
     }
     fn remove_puddle(&mut self, tile: TilePosition) {
         Puddles::remove_at(self.world, tile);

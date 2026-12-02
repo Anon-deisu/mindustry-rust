@@ -109,6 +109,7 @@ struct UnitAbilityContext<'a> {
     rules: &'a Rules,
     owner: AbilityTarget,
     owner_team: TeamId,
+    owner_hit_size: f32,
     delta: f32,
     headless: bool,
     network_client: bool,
@@ -154,10 +155,12 @@ impl AbilityWorld for UnitAbilityContext<'_> {
             .units
             .units
             .values()
-            .filter(|u| u.team == team && u.added && u.within(x, y, range))
+            .filter(|u| u.team == team && u.added && u.within(x, y, range + u.hit_size / 2.0))
             .map(target)
             .collect();
-        if self.owner_team == team && Mathf::dst2(self.owner.x, self.owner.y, x, y) < range * range
+        if self.owner_team == team
+            && Mathf::dst2(self.owner.x, self.owner.y, x, y)
+                < (range + self.owner_hit_size / 2.0).powi(2)
         {
             targets.push(self.owner);
         }
@@ -202,7 +205,11 @@ impl AbilityWorld for UnitAbilityContext<'_> {
             .collect()
     }
     fn absorb_bullet(&mut self, id: EntityId) {
-        self.combat.absorb(id, self.world);
+        self.combat.absorb_with_units(
+            id,
+            self.world,
+            &mut crate::entities::UnitCombatAccess::new(self.units, self.rules),
+        );
     }
     fn colored_effect(
         &mut self,
@@ -249,6 +256,7 @@ pub(crate) fn update_abilities(
     for ability in &mut abilities {
         let owner = target(unit);
         let owner_team = unit.team;
+        let owner_hit_size = unit.hit_size;
         let (headless, network_client, environment_heat) =
             (units.headless, units.network_client, units.environment_heat);
         ability.update(
@@ -260,6 +268,7 @@ pub(crate) fn update_abilities(
                 rules,
                 owner,
                 owner_team,
+                owner_hit_size,
                 delta,
                 headless,
                 network_client,
@@ -281,6 +290,7 @@ pub(crate) fn death_abilities(
     for ability in &mut abilities {
         let owner = target(unit);
         let owner_team = unit.team;
+        let owner_hit_size = unit.hit_size;
         let (headless, network_client, environment_heat, delta) = (
             units.headless,
             units.network_client,
@@ -296,6 +306,7 @@ pub(crate) fn death_abilities(
                 rules,
                 owner,
                 owner_team,
+                owner_hit_size,
                 delta,
                 headless,
                 network_client,
@@ -349,4 +360,3 @@ impl crate::entities::abilities::spawn_death_ability::SpawnDeathWorld for UnitAb
         self.units.units.get_mut(&id).unwrap().rotation = rotation;
     }
 }
-

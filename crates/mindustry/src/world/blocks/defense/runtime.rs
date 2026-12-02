@@ -148,44 +148,169 @@ pub struct DefenseRuntime {
     pub events: Vec<DefenseEvent>,
     pub turrets: TurretRuntime,
 }
+pub struct DefensePayloadState {
+    pub defense: Option<DefenseState>,
+    pub turret: Option<super::turrets::TurretBuild>,
+}
 impl DefenseRuntime {
-    pub fn append_stats(&self,stats:&mut crate::world::meta::Stats,block:ContentId,_bullets:&[crate::entities::bullet::BulletDefinition])->bool {
-        use crate::world::meta::{Stat,StatUnit,StatValue};
-        let wall_stats=|stats:&mut crate::world::meta::Stats,wall:&Wall|{
-            if wall.chance_deflect>0.0{stats.add_value(Stat::BASE_DEFLECT_CHANCE,wall.chance_deflect);}
-            if wall.lightning_chance>0.0{stats.add_number(Stat::LIGHTNING_CHANCE,wall.lightning_chance*100.0,StatUnit::PERCENT);stats.add_value(Stat::LIGHTNING_DAMAGE,wall.lightning_damage);}
+    pub fn refresh_block_base(&mut self,id:ContentId,block:&Block){
+        if let Some(definition)=self.blocks.get_mut(&id){match definition{
+            DefenseBlock::Wall(value)=>value.block=block.clone(),
+            DefenseBlock::ShieldWall(value)=>value.wall.block=block.clone(),
+            DefenseBlock::Mend(value)=>value.block=block.clone(),
+            DefenseBlock::Overdrive(value)=>value.block=block.clone(),
+            DefenseBlock::Force(value)=>value.block=block.clone(),
+        }}
+        if let Some(definition)=self.turrets.blocks.get_mut(&id){definition.block=block.clone();}
+    }
+    pub fn take_payload_state(&mut self, id: EntityId) -> DefensePayloadState {
+        let mut defense = self.states.remove(&id);
+        match defense.as_mut() {
+            Some(DefenseState::ShieldWall { radius, .. }) => *radius = 0.0,
+            Some(DefenseState::Force { radscl, warmup, .. }) => {
+                *radscl = 0.0;
+                *warmup = 0.0;
+            }
+            _ => {}
+        }
+        DefensePayloadState {
+            defense,
+            turret: self.turrets.states.remove(&id),
+        }
+    }
+    pub fn restore_payload_state(&mut self, id: EntityId, state: DefensePayloadState) {
+        if let Some(defense) = state.defense {
+            self.states.insert(id, defense);
+        }
+        if let Some(turret) = state.turret {
+            self.turrets.states.insert(id, turret);
+        }
+    }
+    pub fn append_stats(
+        &self,
+        stats: &mut crate::world::meta::Stats,
+        block: ContentId,
+        _bullets: &[crate::entities::bullet::BulletDefinition],
+    ) -> bool {
+        use crate::world::meta::{Stat, StatUnit, StatValue};
+        let wall_stats = |stats: &mut crate::world::meta::Stats, wall: &Wall| {
+            if wall.chance_deflect > 0.0 {
+                stats.add_value(Stat::BASE_DEFLECT_CHANCE, wall.chance_deflect);
+            }
+            if wall.lightning_chance > 0.0 {
+                stats.add_number(
+                    Stat::LIGHTNING_CHANCE,
+                    wall.lightning_chance * 100.0,
+                    StatUnit::PERCENT,
+                );
+                stats.add_value(Stat::LIGHTNING_DAMAGE, wall.lightning_damage);
+            }
         };
-        if let Some(config)=self.blocks.get(&block){
-            match config{
-                DefenseBlock::Wall(wall)=>wall_stats(stats,wall),
-                DefenseBlock::ShieldWall(wall)=>{wall_stats(stats,&wall.wall);stats.add_value(Stat::SHIELD_HEALTH,wall.shield_health);},
-                DefenseBlock::Mend(mend)=>{stats.time_period=mend.use_time;stats.add_number(Stat::REPAIR_TIME,mend.repair_time_seconds() as f32,StatUnit::SECONDS);stats.add_number(Stat::RANGE,mend.range/8.0,StatUnit::BLOCKS);},
-                DefenseBlock::Overdrive(overdrive)=>{
-                    stats.time_period=overdrive.use_time;stats.add(Stat::SPEED_INCREASE,StatValue::Text(format!("+{}%",(overdrive.speed_boost*100.0-100.0) as i32)));
-                    stats.add_number(Stat::RANGE,overdrive.range/8.0,StatUnit::BLOCKS);stats.add_number(Stat::PRODUCTION_TIME,overdrive.use_time/60.0,StatUnit::SECONDS);
-                },
-                DefenseBlock::Force(force)=>{
-                    if force.item_consumer.is_some(){stats.time_period=force.phase_use_time;}
-                    stats.add_value(Stat::SHIELD_HEALTH,force.shield_health);stats.add_number(Stat::RANGE,force.radius/8.0,StatUnit::BLOCKS);
-                    stats.add_number(Stat::REGENERATION_RATE,force.cooldown_normal*60.0,StatUnit::PER_SECOND);
-                    stats.add_number(Stat::COOLDOWN_TIME,(force.shield_health/force.cooldown_broken_base/60.0) as i32 as f32,StatUnit::SECONDS);
-                },
+        if let Some(config) = self.blocks.get(&block) {
+            match config {
+                DefenseBlock::Wall(wall) => wall_stats(stats, wall),
+                DefenseBlock::ShieldWall(wall) => {
+                    wall_stats(stats, &wall.wall);
+                    stats.add_value(Stat::SHIELD_HEALTH, wall.shield_health);
+                }
+                DefenseBlock::Mend(mend) => {
+                    stats.time_period = mend.use_time;
+                    stats.add_number(
+                        Stat::REPAIR_TIME,
+                        mend.repair_time_seconds() as f32,
+                        StatUnit::SECONDS,
+                    );
+                    stats.add_number(Stat::RANGE, mend.range / 8.0, StatUnit::BLOCKS);
+                }
+                DefenseBlock::Overdrive(overdrive) => {
+                    stats.time_period = overdrive.use_time;
+                    stats.add(
+                        Stat::SPEED_INCREASE,
+                        StatValue::Text(format!(
+                            "+{}%",
+                            (overdrive.speed_boost * 100.0 - 100.0) as i32
+                        )),
+                    );
+                    stats.add_number(Stat::RANGE, overdrive.range / 8.0, StatUnit::BLOCKS);
+                    stats.add_number(
+                        Stat::PRODUCTION_TIME,
+                        overdrive.use_time / 60.0,
+                        StatUnit::SECONDS,
+                    );
+                }
+                DefenseBlock::Force(force) => {
+                    if force.item_consumer.is_some() {
+                        stats.time_period = force.phase_use_time;
+                    }
+                    stats.add_value(Stat::SHIELD_HEALTH, force.shield_health);
+                    stats.add_number(Stat::RANGE, force.radius / 8.0, StatUnit::BLOCKS);
+                    stats.add_number(
+                        Stat::REGENERATION_RATE,
+                        force.cooldown_normal * 60.0,
+                        StatUnit::PER_SECOND,
+                    );
+                    stats.add_number(
+                        Stat::COOLDOWN_TIME,
+                        (force.shield_health / force.cooldown_broken_base / 60.0) as i32 as f32,
+                        StatUnit::SECONDS,
+                    );
+                }
             }
             return true;
         }
-        let Some(config)=self.turrets.blocks.get(&block)else{return false;};
-        stats.add_number(Stat::SHOOT_RANGE,config.range/8.0,StatUnit::BLOCKS);
-        if config.activation_time>0.0{stats.add_number(Stat::ACTIVATION_TIME,config.activation_time/60.0,StatUnit::SECONDS);}
-        stats.add_number(Stat::INACCURACY,config.inaccuracy as i32 as f32,StatUnit::DEGREES);
-        stats.add_number(Stat::RELOAD,60.0/(config.reload+if config.reload_while_charging{0.0}else{config.shoot.base().first_shot_delay})*config.shoot.base().shots as f32,StatUnit::PER_SECOND);
-        stats.add_bool(Stat::TARGETS_AIR,config.target_air);stats.add_bool(Stat::TARGETS_GROUND,config.target_ground);
-        if config.ammo_per_shot!=1{stats.add_number(Stat::AMMO_USE,config.ammo_per_shot as f32,StatUnit::PER_SHOT);}
-        if config.heat_requirement>0.0{
-            stats.add_number(Stat::INPUT,config.heat_requirement,StatUnit::HEAT_UNITS);
-            if config.max_heat_efficiency>0.0{stats.add_number(Stat::MAX_EFFICIENCY,(config.max_heat_efficiency*100.0) as i32 as f32,StatUnit::PERCENT);}
+        let Some(config) = self.turrets.blocks.get(&block) else {
+            return false;
+        };
+        stats.add_number(Stat::SHOOT_RANGE, config.range / 8.0, StatUnit::BLOCKS);
+        if config.activation_time > 0.0 {
+            stats.add_number(
+                Stat::ACTIVATION_TIME,
+                config.activation_time / 60.0,
+                StatUnit::SECONDS,
+            );
         }
-        if matches!(config,super::turrets::TurretDefinition::Item(_)){
-            stats.remove(&Stat::ITEM_CAPACITY);stats.add_number(Stat::AMMO_CAPACITY,(config.max_ammo/config.ammo_per_shot.max(1)) as f32,StatUnit::SHOTS);
+        stats.add_number(
+            Stat::INACCURACY,
+            config.inaccuracy as i32 as f32,
+            StatUnit::DEGREES,
+        );
+        stats.add_number(
+            Stat::RELOAD,
+            60.0 / (config.reload
+                + if config.reload_while_charging {
+                    0.0
+                } else {
+                    config.shoot.base().first_shot_delay
+                })
+                * config.shoot.base().shots as f32,
+            StatUnit::PER_SECOND,
+        );
+        stats.add_bool(Stat::TARGETS_AIR, config.target_air);
+        stats.add_bool(Stat::TARGETS_GROUND, config.target_ground);
+        if config.ammo_per_shot != 1 {
+            stats.add_number(
+                Stat::AMMO_USE,
+                config.ammo_per_shot as f32,
+                StatUnit::PER_SHOT,
+            );
+        }
+        if config.heat_requirement > 0.0 {
+            stats.add_number(Stat::INPUT, config.heat_requirement, StatUnit::HEAT_UNITS);
+            if config.max_heat_efficiency > 0.0 {
+                stats.add_number(
+                    Stat::MAX_EFFICIENCY,
+                    (config.max_heat_efficiency * 100.0) as i32 as f32,
+                    StatUnit::PERCENT,
+                );
+            }
+        }
+        if matches!(config, super::turrets::TurretDefinition::Item(_)) {
+            stats.remove(&Stat::ITEM_CAPACITY);
+            stats.add_number(
+                Stat::AMMO_CAPACITY,
+                (config.max_ammo / config.ammo_per_shot.max(1)) as f32,
+                StatUnit::SHOTS,
+            );
         }
         true
     }
@@ -225,7 +350,7 @@ impl DefenseRuntime {
                 world, combat, units, rules, teams, fog, campaign, id, delta,
             );
         } else {
-            Self::update_defense_one(world, combat, id, delta);
+            Self::update_defense_one(world, combat, units, rules, id, delta);
         }
     }
     pub fn created(&mut self, building: &Building) {
@@ -383,7 +508,22 @@ impl DefenseRuntime {
         revision: i8,
         random: &mut crate::arc::math::Rand,
     ) -> std::io::Result<bool> {
-        if self.turrets.handles(block){return self.turrets.read_state(id,block,input,revision);}
+        self.read_state_mapped(id, block, input, revision, random, Some)
+    }
+    pub fn read_state_mapped<R: Read>(
+        &mut self,
+        id: EntityId,
+        block: ContentId,
+        input: &mut R,
+        revision: i8,
+        random: &mut crate::arc::math::Rand,
+        item_map: impl FnMut(ContentId) -> Option<ContentId>,
+    ) -> std::io::Result<bool> {
+        if self.turrets.handles(block) {
+            return self
+                .turrets
+                .read_state_mapped(id, block, input, revision, item_map);
+        }
         let Some(config) = self.blocks.get(&block) else {
             return Ok(false);
         };
@@ -429,7 +569,9 @@ impl DefenseRuntime {
         Ok(true)
     }
     pub fn write_state<W: Write>(&self, id: EntityId, output: &mut W) -> std::io::Result<bool> {
-        if let Some(state)=self.turrets.states.get(&id){return self.turrets.write_state(id,state.block,output);}
+        if let Some(state) = self.turrets.states.get(&id) {
+            return self.turrets.write_state(id, state.block, output);
+        }
         let Some(state) = self.states.get(&id) else {
             return Ok(false);
         };
@@ -713,25 +855,14 @@ impl DefenseRuntime {
         }
         Some(remove)
     }
-    pub fn update(&mut self, world: &mut World, combat: &mut CombatWorld, delta: f32) {
-        // Compatibility entry for the earlier batch dispatcher: install its actual
-        // runtime for the duration so nested projectile callbacks see all defenses.
-        std::mem::swap(self, &mut world.defense);
-        Self::begin_update(world);
-        let ids = world
-            .buildings
-            .iter()
-            .filter_map(|(&id, building)| {
-                (world.defense.blocks.contains_key(&building.block) && !building.sleeping)
-                    .then_some(id)
-            })
-            .collect::<Vec<_>>();
-        for id in ids {
-            Self::update_defense_one(world, combat, id, delta);
-        }
-        std::mem::swap(self, &mut world.defense);
-    }
-    fn update_defense_one(world: &mut World, combat: &mut CombatWorld, id: EntityId, delta: f32) {
+    fn update_defense_one(
+        world: &mut World,
+        combat: &mut CombatWorld,
+        units: &mut UnitWorld,
+        rules: &Rules,
+        id: EntityId,
+        delta: f32,
+    ) {
         let mut building = world.buildings.remove(&id).unwrap();
         let config = world.defense.blocks[&building.block].clone();
         let block = &world.blocks[building.block as usize];
@@ -917,6 +1048,8 @@ impl DefenseRuntime {
                 let mut force_context = ForceRuntimeContext {
                     common: &mut context,
                     combat,
+                    units,
+                    rules,
                     config,
                     delta,
                 };
@@ -940,6 +1073,8 @@ impl DefenseRuntime {
 struct ForceRuntimeContext<'a, 'b> {
     common: &'a mut RuntimeContext<'b>,
     combat: &'a mut CombatWorld,
+    units: &'a mut UnitWorld,
+    rules: &'a Rules,
     config: &'a ForceProjector,
     delta: f32,
 }
@@ -1032,7 +1167,11 @@ impl ForceContext for ForceRuntimeContext<'_, '_> {
     }
     fn absorb_bullet(&mut self, id: EntityId) -> ShieldBulletSnapshot {
         let snapshot = self.bullet(id);
-        self.combat.absorb(id, self.common.world);
+        self.combat.absorb_with_units(
+            id,
+            self.common.world,
+            &mut crate::entities::UnitCombatAccess::new(self.units, self.rules),
+        );
         snapshot
     }
     fn absorbed_bullet(&mut self, bullet: ShieldBulletSnapshot, hit_sound_volume: f32) {

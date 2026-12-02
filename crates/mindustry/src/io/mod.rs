@@ -1,4 +1,5 @@
 pub mod data;
+pub mod data_patches;
 pub mod json_io;
 pub mod json_reader;
 pub mod map_io;

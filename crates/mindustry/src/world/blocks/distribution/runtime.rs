@@ -1,13 +1,14 @@
-// Source: core/src/mindustry/entities/comp/BuildingComp.java
+﻿// Source: core/src/mindustry/entities/comp/BuildingComp.java
 // Runtime ownership and dispatch for the translated distribution subclasses.
 
 use super::{
-    Conveyor, ConveyorActivity, ConveyorBuild, ConveyorWorld, ItemWorld, Junction, JunctionBuild,
-    OverflowGate, OverflowGateBuild, Router, RouterBuild, RouterControl, Sorter, SorterBuild,
-    TransportKind,
+    Conveyor, ConveyorActivity, ConveyorBuild, ConveyorWorld, Duct, DuctBuild, DuctJunction,
+    DuctJunctionBuild, DuctRouter, DuctRouterBuild, ItemWorld, Junction, JunctionBuild,
+    OverflowDuct, OverflowDuctBuild, OverflowGate, OverflowGateBuild, Router, RouterBuild,
+    RouterControl, Sorter, SorterBuild, TransportKind,
 };
 use crate::world::blocks::{
-    liquid::{Conduit, ConduitBuild, LiquidJunctionBuild, LiquidRouterBuild, LiquidWorld},
+    liquid::{Conduit, ConduitBuild, LiquidJunctionBuild, LiquidRouter, LiquidRouterBuild, LiquidWorld},
     power::{
         Battery, ConsumeGenerator, ConsumeGeneratorBuild, GeneratorBuild, PowerEnvironment,
         PowerEvent, PowerGraph, PowerNode, PowerWorld, SolarGenerator, ThermalGenerator,
@@ -34,7 +35,7 @@ pub enum LogisticsBlock {
     Sorter(Sorter),
     Conduit(Conduit),
     ArmoredConduit(Conduit),
-    LiquidRouter,
+    LiquidRouter(LiquidRouter),
     LiquidJunction,
     Storage(StorageBlock),
     Core(CoreBlock),
@@ -43,6 +44,10 @@ pub enum LogisticsBlock {
     SolarGenerator(SolarGenerator),
     ThermalGenerator(ThermalGenerator),
     ConsumeGenerator(ConsumeGenerator),
+    Duct(Duct),
+    DuctJunction(DuctJunction),
+    DuctRouter(DuctRouter),
+    OverflowDuct(OverflowDuct),
 }
 
 #[derive(Debug, Clone)]
@@ -62,6 +67,10 @@ pub enum LogisticsState {
     SolarGenerator(GeneratorBuild),
     ThermalGenerator(ThermalGeneratorBuild),
     ConsumeGenerator(ConsumeGeneratorBuild),
+    Duct(DuctBuild),
+    DuctJunction(DuctJunctionBuild),
+    DuctRouter(DuctRouterBuild),
+    OverflowDuct(OverflowDuctBuild),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -93,6 +102,7 @@ pub struct LogisticsRuntime {
     pub clear_items_after_read: BTreeSet<TilePosition>,
     pub core_incinerates: bool,
     pub core_build_config: bool,
+    pub editor: bool,
     pub power_environment: PowerEnvironment,
     pub power_events: Vec<PowerEvent>,
     pub pending_power_autolinks: BTreeSet<TilePosition>,
@@ -117,6 +127,17 @@ impl LogisticsRuntime {
             LogisticsState::Sorter(state) => state.sort_item = state.sort_item.and_then(&mut map),
             LogisticsState::Router(state) => state.last_item = state.last_item.and_then(&mut map),
             LogisticsState::Junction(state) => state.buffer.remap_items(map),
+            LogisticsState::Duct(state) => state.current = state.current.and_then(map),
+            LogisticsState::DuctRouter(state) => {
+                state.current = state.current.and_then(&mut map);
+                state.sort_item = state.sort_item.and_then(map);
+            }
+            LogisticsState::DuctJunction(state) => {
+                for item in &mut state.item_data {
+                    *item = item.and_then(&mut map);
+                }
+            }
+            LogisticsState::OverflowDuct(state) => state.current = state.current.and_then(map),
             _ => {}
         }
     }
@@ -132,6 +153,9 @@ impl LogisticsRuntime {
         }
         match self.states.get_mut(&position).unwrap() {
             LogisticsState::Conveyor(state) => state.read(input, revision as u8)?,
+            LogisticsState::Duct(state) => state.read(input, revision as u8, None)?,
+            LogisticsState::DuctRouter(state) => state.read(input, revision as u8)?,
+            LogisticsState::DuctJunction(state) => state.read(input)?,
             LogisticsState::Junction(state) => state.read(input, revision as u8)?,
             LogisticsState::Sorter(state) => {
                 state.read_current(input)?;
@@ -164,7 +188,8 @@ impl LogisticsRuntime {
             | LogisticsState::LiquidJunction
             | LogisticsState::Storage { .. }
             | LogisticsState::PowerNode
-            | LogisticsState::Battery => {}
+            | LogisticsState::Battery
+            | LogisticsState::OverflowDuct(_) => {}
         }
         Ok(true)
     }
@@ -178,6 +203,18 @@ impl LogisticsRuntime {
             return Ok(None);
         };
         let revision = match state {
+            LogisticsState::Duct(state) => {
+                state.write(output)?;
+                DuctBuild::VERSION
+            }
+            LogisticsState::DuctRouter(state) => {
+                state.write(output)?;
+                DuctRouterBuild::VERSION
+            }
+            LogisticsState::DuctJunction(state) => {
+                state.write(output)?;
+                0
+            }
             LogisticsState::Conveyor(state) => {
                 state.write(output)?;
                 ConveyorBuild::VERSION
@@ -213,7 +250,8 @@ impl LogisticsRuntime {
             | LogisticsState::LiquidJunction
             | LogisticsState::Storage { .. }
             | LogisticsState::PowerNode
-            | LogisticsState::Battery => 0,
+            | LogisticsState::Battery
+            | LogisticsState::OverflowDuct(_) => 0,
         };
         Ok(Some(revision))
     }
@@ -288,7 +326,7 @@ impl LogisticsBlock {
             }
             Self::Conduit(_)
             | Self::ArmoredConduit(_)
-            | Self::LiquidRouter
+            | Self::LiquidRouter(_)
             | Self::LiquidJunction => {
                 block.update = true;
                 block.solid = true;
@@ -309,7 +347,7 @@ impl LogisticsBlock {
                         block.draw_cached = true;
                         block.timers += 1;
                     }
-                    Self::LiquidRouter => {
+                    Self::LiquidRouter(_) => {
                         block.no_update_disabled = true;
                         block.can_overdrive = false;
                         block.floating = true;
@@ -333,11 +371,19 @@ impl LogisticsBlock {
             Self::SolarGenerator(config) => config.apply(block),
             Self::ThermalGenerator(config) => config.apply(block),
             Self::ConsumeGenerator(config) => config.apply(block),
+            Self::Duct(config) => config.apply(block),
+            Self::DuctJunction(config) => config.apply(block),
+            Self::DuctRouter(config) => config.apply(block),
+            Self::OverflowDuct(config) => config.apply(block),
         }
     }
 
     pub fn state(&self, item_count: usize) -> LogisticsState {
         match self {
+            Self::Duct(_) => LogisticsState::Duct(DuctBuild::default()),
+            Self::DuctJunction(_) => LogisticsState::DuctJunction(DuctJunctionBuild::default()),
+            Self::DuctRouter(_) => LogisticsState::DuctRouter(DuctRouterBuild::default()),
+            Self::OverflowDuct(_) => LogisticsState::OverflowDuct(OverflowDuctBuild::default()),
             Self::Conveyor(_) | Self::ArmoredConveyor(_) => {
                 LogisticsState::Conveyor(ConveyorBuild::default())
             }
@@ -348,7 +394,7 @@ impl LogisticsBlock {
             Self::Conduit(_) | Self::ArmoredConduit(_) => {
                 LogisticsState::Conduit(ConduitBuild::default())
             }
-            Self::LiquidRouter => LogisticsState::LiquidRouter,
+            Self::LiquidRouter(_) => LogisticsState::LiquidRouter,
             Self::LiquidJunction => LogisticsState::LiquidJunction,
             Self::Storage(_) => LogisticsState::Storage { linked_core: None },
             Self::Core(_) => LogisticsState::Core(CoreBuild::new(0)),
@@ -369,6 +415,7 @@ impl LogisticsBlock {
             Self::Battery(config) => config.init(),
             Self::ThermalGenerator(config) => config.init(block),
             Self::ConsumeGenerator(config) => config.init(block),
+            Self::DuctJunction(config) => config.init(block),
             _ => {}
         }
     }
@@ -376,6 +423,22 @@ impl LogisticsBlock {
 
 impl World {
     pub fn finish_logistics_read(&mut self, position: TilePosition) {
+        if matches!(
+            self.logistics.states.get(&position),
+            Some(LogisticsState::Duct(_))
+        ) {
+            let current = self
+                .build_at(position)
+                .unwrap()
+                .items
+                .as_ref()
+                .unwrap()
+                .first();
+            let Some(LogisticsState::Duct(state)) = self.logistics.states.get_mut(&position) else {
+                unreachable!()
+            };
+            state.current = current;
+        }
         if self.logistics.clear_items_after_read.remove(&position) {
             self.build_at_mut(position)
                 .unwrap()
@@ -447,24 +510,28 @@ impl World {
     pub fn logistics_proximity_changed(&mut self, position: TilePosition) {
         if let Some(mut state) = self.logistics.states.get(&position).cloned() {
             match &mut state {
+                LogisticsState::Duct(state) => {
+                    let bits = crate::world::blocks::autotiler::build_blending(
+                        self,
+                        position,
+                        self.build_at(position).unwrap().rotation,
+                    );
+                    state.on_proximity_update(self, position, bits);
+                }
                 LogisticsState::Conveyor(state) => {
-                    let bits = [
-                        state.blend_bits,
-                        state.blend_scale_x,
-                        state.blend_scale_y,
-                        0,
-                        state.blending,
-                    ];
+                    let bits = crate::world::blocks::autotiler::build_blending(
+                        self,
+                        position,
+                        self.build_at(position).unwrap().rotation,
+                    );
                     state.on_proximity_update(self, position, bits);
                 }
                 LogisticsState::Conduit(state) => {
-                    let bits = [
-                        state.blend_bits,
-                        state.x_scale,
-                        state.y_scale,
-                        0,
-                        state.blending,
-                    ];
+                    let bits = crate::world::blocks::autotiler::build_blending(
+                        self,
+                        position,
+                        self.build_at(position).unwrap().rotation,
+                    );
                     state.on_proximity_update(self, position, bits);
                 }
                 LogisticsState::ThermalGenerator(state) => {
@@ -553,6 +620,18 @@ impl World {
         let mut state = self.logistics.states[&position].clone();
         let mut explode = false;
         match (&config, &mut state) {
+            (LogisticsBlock::Duct(config), LogisticsState::Duct(state)) => {
+                state.update(config, self, position, delta)
+            }
+            (LogisticsBlock::DuctRouter(config), LogisticsState::DuctRouter(state)) => {
+                state.update(config, self, position, delta)
+            }
+            (LogisticsBlock::DuctJunction(config), LogisticsState::DuctJunction(state)) => {
+                state.update(config, self, position, delta)
+            }
+            (LogisticsBlock::OverflowDuct(config), LogisticsState::OverflowDuct(state)) => {
+                state.update(config, self, position, delta)
+            }
             (
                 LogisticsBlock::Conveyor(config) | LogisticsBlock::ArmoredConveyor(config),
                 LogisticsState::Conveyor(state),
@@ -582,7 +661,7 @@ impl World {
                     self.build_at_mut(position).unwrap().sleep(delta);
                 }
             }
-            (LogisticsBlock::LiquidRouter, LogisticsState::LiquidRouter) => {
+            (LogisticsBlock::LiquidRouter(_), LogisticsState::LiquidRouter) => {
                 LiquidRouterBuild::update(self, position)
             }
             (LogisticsBlock::Core(_), LogisticsState::Core(state)) => {
@@ -881,6 +960,7 @@ impl ItemWorld for World {
             Some(LogisticsState::Router(_)) => TransportKind::Router,
             Some(LogisticsState::OverflowGate) => TransportKind::OverflowGate,
             Some(LogisticsState::Junction(_)) => TransportKind::Junction,
+            Some(LogisticsState::Duct(_)) => TransportKind::Duct,
             _ => TransportKind::Other,
         }
     }
@@ -929,6 +1009,19 @@ impl ItemWorld for World {
             }
             Some(LogisticsState::Router(state)) => state.accept_item(self, destination, source),
             Some(LogisticsState::Junction(state)) => state.accept_item(self, destination, source),
+            Some(LogisticsState::Duct(state)) => {
+                let LogisticsBlock::Duct(config) = &self.logistics.definitions[&b.block] else {
+                    unreachable!()
+                };
+                state.accept_item(config, self, destination, source)
+            }
+            Some(LogisticsState::DuctRouter(state)) => state.accept_item(self, destination, source),
+            Some(LogisticsState::DuctJunction(state)) => {
+                state.accept_item(self, destination, source)
+            }
+            Some(LogisticsState::OverflowDuct(state)) => {
+                state.accept_item(self, destination, source)
+            }
             Some(LogisticsState::OverflowGate) => {
                 let LogisticsBlock::OverflowGate(config) = &self.logistics.definitions[&b.block]
                 else {
@@ -969,6 +1062,30 @@ impl ItemWorld for World {
         }
         let id = self.build_at(destination).unwrap().block;
         match self.logistics.states.get(&destination).cloned() {
+            Some(LogisticsState::Duct(mut state)) => {
+                state.handle_item(self, destination, source, item);
+                self.logistics
+                    .states
+                    .insert(destination, LogisticsState::Duct(state));
+            }
+            Some(LogisticsState::DuctRouter(mut state)) => {
+                state.handle_item(self, destination, item);
+                self.logistics
+                    .states
+                    .insert(destination, LogisticsState::DuctRouter(state));
+            }
+            Some(LogisticsState::DuctJunction(mut state)) => {
+                state.handle_item(self, destination, source, item);
+                self.logistics
+                    .states
+                    .insert(destination, LogisticsState::DuctJunction(state));
+            }
+            Some(LogisticsState::OverflowDuct(mut state)) => {
+                state.handle_item(self, destination, item);
+                self.logistics
+                    .states
+                    .insert(destination, LogisticsState::OverflowDuct(state));
+            }
             Some(mut state @ LogisticsState::Conveyor(_)) => {
                 if let LogisticsState::Conveyor(value) = &mut state {
                     value.handle_item(self, destination, source, item);
@@ -1284,3 +1401,4 @@ impl PowerWorld for World {
         result
     }
 }
+

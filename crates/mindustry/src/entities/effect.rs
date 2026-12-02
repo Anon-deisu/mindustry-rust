@@ -3,7 +3,10 @@
 //! retaining renderer-modified lifetimes and delayed creation.
 use crate::{
     EntityId,
-    arc::{graphics::Color, math::Vec2},
+    arc::{
+        graphics::Color,
+        math::{Angles, Vec2},
+    },
     entities::comp::{ChildComp, ParentTransform, TimedComp},
     graphics::{
         DrawList, Layer, Viewport,
@@ -149,6 +152,7 @@ pub struct EffectSpawn {
 
 // Source: core/src/mindustry/entities/effect/MultiEffect.java
 // Source: core/src/mindustry/entities/effect/WrapEffect.java
+// Source: core/src/mindustry/entities/effect/RadialEffect.java
 #[derive(Clone)]
 enum EffectCreation {
     Multi(Vec<i32>),
@@ -156,6 +160,14 @@ enum EffectCreation {
         effect: i32,
         color: Color,
         rotation: f32,
+    },
+    Radial {
+        effect: i32,
+        amount: i32,
+        rotation_spacing: f32,
+        rotation_offset: f32,
+        length_offset: f32,
+        effect_rotation_offset: f32,
     },
 }
 
@@ -170,6 +182,10 @@ pub struct EffectSystem {
 }
 
 impl EffectSystem {
+    pub fn clear(&mut self) {
+        self.states.clear();
+        self.delayed.clear();
+    }
     pub fn new() -> Self {
         Self::default()
     }
@@ -204,6 +220,30 @@ impl EffectSystem {
                 effect,
                 color,
                 rotation,
+            },
+        );
+        id
+    }
+    pub fn register_radial(
+        &mut self,
+        name: impl Into<String>,
+        effect: i32,
+        amount: i32,
+        rotation_spacing: f32,
+        rotation_offset: f32,
+        length_offset: f32,
+        effect_rotation_offset: f32,
+    ) -> i32 {
+        let id = self.register(Effect::new(name, 50.0, 100.0, wrapper_renderer));
+        self.creation.insert(
+            id,
+            EffectCreation::Radial {
+                effect,
+                amount,
+                rotation_spacing,
+                rotation_offset,
+                length_offset,
+                effect_rotation_offset,
             },
         );
         id
@@ -247,6 +287,34 @@ impl EffectSystem {
             return false;
         }
         match self.creation.get(&spawn.effect).cloned() {
+            Some(EffectCreation::Radial {
+                effect,
+                amount,
+                rotation_spacing,
+                rotation_offset,
+                length_offset,
+                effect_rotation_offset,
+            }) => {
+                let mut rotation = spawn.rotation + rotation_offset;
+                let mut created = false;
+                for _ in 0..amount {
+                    created |= self.create_inner(
+                        EffectSpawn {
+                            effect,
+                            x: spawn.x + Angles::trnsx(rotation, length_offset),
+                            y: spawn.y + Angles::trnsy(rotation, length_offset),
+                            rotation: rotation + effect_rotation_offset,
+                            ..spawn.clone()
+                        },
+                        camera,
+                        headless,
+                        enable_effects,
+                        parent,
+                    );
+                    rotation += rotation_spacing;
+                }
+                return created;
+            }
             Some(EffectCreation::Multi(effects)) => {
                 let mut created = false;
                 for effect in effects {

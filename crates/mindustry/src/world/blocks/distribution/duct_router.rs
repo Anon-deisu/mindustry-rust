@@ -1,0 +1,161 @@
+// Source: core/src/mindustry/world/blocks/distribution/DuctRouter.java
+use super::ItemWorld;
+use crate::{
+    ContentId, TilePosition,
+    world::{Block, meta::BlockGroup},
+};
+use std::io::{self, Read, Write};
+#[derive(Clone, Debug)]
+pub struct DuctRouter {
+    pub speed: f32,
+}
+impl Default for DuctRouter {
+    fn default() -> Self {
+        Self { speed: 5.0 }
+    }
+}
+impl DuctRouter {
+    pub fn apply(&self, block: &mut Block) {
+        block.group = BlockGroup::Transportation;
+        block.update = true;
+        block.solid = false;
+        block.has_items = true;
+        block.unloadable = false;
+        block.item_capacity = 1;
+        block.no_update_disabled = true;
+        block.configurable = true;
+        block.save_config = true;
+        block.rotate = true;
+        block.clear_on_double_tap = true;
+        block.under_bullets = true;
+        block.priority = -1.0;
+        block.env_enabled = 7;
+        block.draw_cached = true;
+        block.draw_dynamic = false;
+    }
+}
+#[derive(Clone, Debug, Default)]
+pub struct DuctRouterBuild {
+    pub sort_item: Option<ContentId>,
+    pub progress: f32,
+    pub current: Option<ContentId>,
+}
+impl DuctRouterBuild {
+    pub const VERSION: u8 = 1;
+    pub fn update(
+        &mut self,
+        config: &DuctRouter,
+        world: &mut impl ItemWorld,
+        position: TilePosition,
+        delta: f32,
+    ) {
+        self.progress += world.building(position).edelta(delta) / config.speed * 2.0;
+        if let Some(item) = self.current {
+            if self.progress >= 1.0 - 1.0 / config.speed {
+                if let Some(target) = self.target(world, position) {
+                    world.handle_item(target, position, item);
+                    world
+                        .building_mut(position)
+                        .items
+                        .as_mut()
+                        .unwrap()
+                        .remove(item, 1);
+                    self.current = None;
+                    self.progress %= 1.0 - 1.0 / config.speed;
+                }
+            }
+        } else {
+            self.progress = 0.0;
+        }
+        if self.current.is_none() && world.building(position).items.as_ref().unwrap().total() > 0 {
+            self.current = world.building(position).items.as_ref().unwrap().first();
+        }
+    }
+    pub fn target(
+        &self,
+        world: &mut impl ItemWorld,
+        position: TilePosition,
+    ) -> Option<TilePosition> {
+        let item = self.current?;
+        let b = world.building(position);
+        let dump = b.cdump as usize;
+        let rotation = b.rotation;
+        let team = b.team;
+        let proximity = world.proximity(position);
+        for i in 0..proximity.len() {
+            let other = proximity[(i + dump) % proximity.len()];
+            let relative = world.facing_direction(position, other);
+            let accepted = !(self.sort_item.is_some()
+                && (Some(item) == self.sort_item) != (relative == rotation))
+                && relative != (rotation + 2) % 4
+                && world.building(other).team == team
+                && world.accept_item(other, position, item);
+            let b = world.building_mut(position);
+            b.cdump = (b.cdump + 1) % proximity.len() as i32;
+            if accepted {
+                return Some(other);
+            }
+        }
+        None
+    }
+    pub fn accept_item(
+        &self,
+        world: &impl ItemWorld,
+        position: TilePosition,
+        source: TilePosition,
+    ) -> bool {
+        self.current.is_none()
+            && world.building(position).items.as_ref().unwrap().total() == 0
+            && world.facing_direction(source, position) == world.building(position).rotation
+    }
+    pub fn handle_item(
+        &mut self,
+        world: &mut impl ItemWorld,
+        position: TilePosition,
+        item: ContentId,
+    ) {
+        self.current = Some(item);
+        self.progress = -1.0;
+        let b = world.building_mut(position);
+        b.items.as_mut().unwrap().add(item, 1);
+        b.no_sleep();
+    }
+    pub fn remove_stack(
+        &mut self,
+        world: &mut impl ItemWorld,
+        position: TilePosition,
+        item: ContentId,
+        amount: i32,
+    ) -> i32 {
+        let removed = world.building_mut(position).remove_stack(item, amount);
+        if self.current == Some(item) {
+            self.current = None;
+        }
+        removed
+    }
+    pub fn handle_stack(
+        &mut self,
+        world: &mut impl ItemWorld,
+        position: TilePosition,
+        item: ContentId,
+        amount: i32,
+    ) {
+        world.building_mut(position).handle_stack(item, amount);
+        self.current = Some(item);
+    }
+    pub fn configure(&mut self, item: Option<ContentId>) {
+        self.sort_item = item;
+    }
+    pub fn write(&self, output: &mut impl Write) -> io::Result<()> {
+        output.write_all(&self.sort_item.unwrap_or(-1).to_be_bytes())
+    }
+    pub fn read(&mut self, input: &mut impl Read, revision: u8) -> io::Result<()> {
+        if revision >= 1 {
+            let mut bytes = [0; 2];
+            input.read_exact(&mut bytes)?;
+            let id = i16::from_be_bytes(bytes);
+            self.sort_item = if id == -1 { None } else { Some(id) };
+        }
+        Ok(())
+    }
+}

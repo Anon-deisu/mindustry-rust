@@ -42,6 +42,7 @@ pub struct World {
     pub defense: DefenseRuntime,
     pub processors: LogicRuntime,
     pub construction: crate::world::blocks::construct_block::ConstructRuntime,
+    pub payloads:crate::world::blocks::payloads::PayloadRuntime,
     pub puddles: crate::entities::puddles::Puddles,
     pub fires: crate::entities::fires::Fires,
     generating: bool,
@@ -105,6 +106,7 @@ impl World {
             defense: DefenseRuntime::default(),
             processors: LogicRuntime::default(),
             construction: crate::world::blocks::construct_block::ConstructRuntime::default(),
+            payloads:crate::world::blocks::payloads::PayloadRuntime::default(),
             puddles: crate::entities::puddles::Puddles::default(),
             fires: crate::entities::fires::Fires::default(),
             generating: false,
@@ -241,6 +243,7 @@ impl World {
     pub fn is_generating(&self) -> bool {
         self.generating
     }
+    pub fn set_generating(&mut self,generating:bool){self.generating=generating;}
     pub fn is_invalid_map(&self) -> bool {
         self.invalid_map
     }
@@ -318,6 +321,17 @@ impl World {
         team: TeamId,
         rotation: i32,
     ) -> Option<EntityId> {
+        self.set_block_with(x,y,block_id,team,rotation,None)
+    }
+    pub fn set_block_with(
+        &mut self,
+        x:i32,
+        y:i32,
+        block_id:ContentId,
+        team:TeamId,
+        rotation:i32,
+        existing:Option<Building>,
+    )->Option<EntityId>{
         let old = self.tiles.getn(x, y).build;
         if let Some(id) = old {
             self.remove_building(id);
@@ -340,10 +354,19 @@ impl World {
             self.remove_building(id);
         }
         let id = if self.blocks[block_id as usize].synthetic() {
-            let id = crate::entities::entity_group::next_id();
             let block = &self.blocks[block_id as usize];
-            let mut building = Building::new(block, team, (self.item_count, self.liquid_count), id);
-            building.id = id;
+            let mut building=match existing{
+                Some(mut building)=>{
+                    if let Some(power)=&mut building.power{power.init=false;power.graph=crate::world::blocks::power::PowerGraph::new().id();}
+                    building
+                },
+                None=>{
+                    let id=crate::entities::entity_group::next_id();
+                    let mut building=Building::new(block,team,(self.item_count,self.liquid_count),id);building.id=id;building
+                }
+            };
+            let id=building.id;
+            building.team=team;
             building.set_tile(self.tiles.getn(x, y), block, rotation.rem_euclid(4));
             if block.update && self.building_updates_enabled {
                 building.update_group = Some(self.building_group.clone());
@@ -368,6 +391,7 @@ impl World {
             self.logistics_created(position);
             self.production.created(id, block_id, position);
             self.defense.created(&self.buildings[&id]);
+            self.payloads.created(id,block_id,self.buildings[&id].rotation);
             self.processors
                 .created(id, block_id, self.blocks[block_id as usize].privileged);
         }
@@ -379,6 +403,11 @@ impl World {
         id
     }
     pub fn remove_building(&mut self, id: EntityId) {
+        let _ = self.take_building(id);
+    }
+    /// Removes world membership while returning the unique building instance.
+    pub fn take_building(&mut self, id: EntityId) -> Option<Building> {
+        self.payloads.states.remove(&id);
         self.building_group.remove(id);
         if let Some(building) = self.buildings.get(&id) {
             self.logistics_removed(building.tile);
@@ -410,6 +439,9 @@ impl World {
                 }
             }
             self.events.push(WorldEvent::BuildingRemoved(id));
+            Some(building)
+        } else {
+            None
         }
     }
     /// Raw building damage; bullet armor and rule multipliers are applied by the hit caller.

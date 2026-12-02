@@ -51,6 +51,20 @@ GitHub 的创建树接口拒绝空条目列表；清空提交直接引用标准�
 
 该阶段包含隐藏窗口 redraw 修复、真实单位 RGBA 图标和所有权边界文档等新增工作；完整范围仍以提交树及逐文件状态为准。Weapon 三个专用子类尚未接入本快照，不把待实施功能计入已完成。后续仍单独提交，不重写此前历史。
 
+第二阶段远端已核实：`c269082a8fd5cb15322fdd9f8044cda92ace8833`，树 `5d3068d103f35670f0946ac059c288e152ff40ce`，602 文件，父 `16051693ac722bc13ddb347aee82d1edf42668e7`；核实时间 2026-12-02 23:34:09（Asia/Shanghai）。
+
+## 第三阶段快照（partial）
+
+- 精确来源：不可变 `target/verification/snapshot03-src/`，633 个源码与 Cargo 文件快照；不是“633 个文件全部已编译”。
+- `snapshot03-src.json` SHA256：`431fd276b0df3dc07dbc0e845fb0f44a92fb96b57458b53efc7f2119d71a4edb`。
+- 隔离 `cargo check --workspace --offline --locked` 14.21 秒，退出码 0；日志 SHA256：`810faf51b82b9dd8112b273bb7467538abf3d3b7e0214ac43a73c1dc01bee395`。
+- 隔离 `cargo build --workspace --offline --locked` 50.99 秒，退出码 0；日志 SHA256：`882a10e4f02f684cc61394b5ea012fff2ae621d59602566f7f3eb68eb570d545`。
+- 同一隔离可执行文件执行 `build-10` 的原版 `maze.msav` 真实输入事件：建成 4 个 conveyor、铜从 200 降至 196，拆除后回到 200；程序退出 0，过程截图及 InputTrace 留存在 `target/verification/`。可执行文件 SHA256 为 `4a9b0036abe7a6db9539a9794fcb96b25be3309b7063280f46dc9acb87e17a98`。
+
+验收边界：这次没有捕获慢施工中间进度；Placement 的若干图标仍显示缺失资源；Duo 与 wave 战斗尚未验收；不代表 UI 或完整游戏已完成。后续 39-unit 内容扩展、BuildPlanRef 共享队列和新的 block icon 生成不属于本次快照，不能用本次运行证据证明它们。文件清单按明确 source snapshot/source root 生成，不读取之后继续开发的工作树版本。
+
+同一隔离可执行文件的后续 `duo-11` 运行退出 101：trace 在 frame 9 记录 Duo 施工进度 `0.34285715` 与铜 188，随后 `RegionPart` 因尚未调用原加载流程而访问空 regions，触发减法溢出。该失败证据完整保留；它只补充捕获到一次施工中间状态，不证明炮塔/弹药/战斗链成功。缺失的 `load_drawers` 调用由后续实现修复，不倒记为第三快照已经修复。
+
 `reference/` 是本地官方源码参考，`target/` 是构建输出，`dist/` 是打包输出，均不提交。`Cargo.lock` 随源代码提交。Python 缓存不提交。
 
 原版资源通过 `python tools/port_inventory.py --stage-assets target/assets` 从锁定的官方资源准备，桌面启动器默认读取 `target/assets`，打包后通过 `--assets dist/assets` 指定资源目录。提交资源获取/校验工具、上游锁和授权说明，不提交这些生成目录里的大体积原版二进制。根目录没有需要提交的 `assets/`，不采用会误排除未来源码资源的全局 `assets/` 忽略规则。

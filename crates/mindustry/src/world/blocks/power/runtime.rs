@@ -324,7 +324,11 @@ impl World {
                 .attributes
                 .get(config.attribute);
         if state.generator.production_efficiency > 0.1
-            && self.rng.chance((config.effect_chance * delta) as f64)
+            && crate::arc::math::Mathf::chance_delta(
+                &mut self.rng,
+                config.effect_chance as f64,
+                delta,
+            )
         {
             self.power_effect(position, &config.generate_effect, 3.0);
         }
@@ -359,7 +363,13 @@ impl World {
             * (config.warmup_speed * delta).clamp(0.0, 1.0);
         state.generator.production_efficiency = b.efficiency * state.efficiency_multiplier;
         state.total_time += state.warmup * delta;
-        if valid && self.rng.chance((config.effect_chance * delta) as f64) {
+        if valid
+            && crate::arc::math::Mathf::chance_delta(
+                &mut self.rng,
+                config.effect_chance as f64,
+                delta,
+            )
+        {
             self.power_effect(
                 position,
                 &config.generate_effect,

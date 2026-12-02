@@ -33,7 +33,11 @@ impl World {
         }
         match self.logistics.states.get(&position) {
             Some(LogisticsState::Conveyor(state)) => state.accept_stack(amount),
-            Some(LogisticsState::Router(_) | LogisticsState::Junction(_)) => 0,
+            Some(
+                LogisticsState::Router(_)
+                | LogisticsState::Junction(_)
+                | LogisticsState::DuctJunction(_),
+            ) => 0,
             _ => {
                 if self.block(building.block).has_items
                     && source_team.is_none_or(|team| team == building.team)
@@ -69,6 +73,24 @@ impl World {
             return;
         }
         match self.logistics.states.get(&position).cloned() {
+            Some(LogisticsState::Duct(mut state)) => {
+                state.handle_stack(self, position, item, amount);
+                self.logistics
+                    .states
+                    .insert(position, LogisticsState::Duct(state));
+            }
+            Some(LogisticsState::DuctRouter(mut state)) => {
+                state.handle_stack(self, position, item, amount);
+                self.logistics
+                    .states
+                    .insert(position, LogisticsState::DuctRouter(state));
+            }
+            Some(LogisticsState::OverflowDuct(mut state)) => {
+                state.handle_stack(self, position, item, amount);
+                self.logistics
+                    .states
+                    .insert(position, LogisticsState::OverflowDuct(state));
+            }
             Some(LogisticsState::Conveyor(mut state)) => {
                 state.handle_stack(self, position, item, amount);
                 self.logistics
@@ -108,6 +130,34 @@ impl World {
             return 0;
         }
         match self.logistics.states.get(&position).cloned() {
+            Some(LogisticsState::Duct(mut state)) => {
+                let removed = state.remove_stack(self, position, item, amount);
+                self.logistics
+                    .states
+                    .insert(position, LogisticsState::Duct(state));
+                removed
+            }
+            Some(LogisticsState::DuctRouter(mut state)) => {
+                let removed = state.remove_stack(self, position, item, amount);
+                self.logistics
+                    .states
+                    .insert(position, LogisticsState::DuctRouter(state));
+                removed
+            }
+            Some(LogisticsState::DuctJunction(mut state)) => {
+                let removed = state.remove_stack(self, position, item, amount);
+                self.logistics
+                    .states
+                    .insert(position, LogisticsState::DuctJunction(state));
+                removed
+            }
+            Some(LogisticsState::OverflowDuct(mut state)) => {
+                let removed = state.remove_stack(self, position, item, amount);
+                self.logistics
+                    .states
+                    .insert(position, LogisticsState::OverflowDuct(state));
+                removed
+            }
             Some(LogisticsState::Conveyor(mut state)) => {
                 let removed = state.remove_stack(self, position, item, amount);
                 self.logistics

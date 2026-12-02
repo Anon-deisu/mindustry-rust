@@ -261,7 +261,11 @@ impl LogicBuild {
             .setconst(Some(LogicObject::Building(base.id)));
         assembler.put_number("@thisx", World::conv(base.x) as f64);
         assembler.put_number("@thisy", World::conv(base.y) as f64);
+        let binds = std::mem::take(&mut self.executor.binds);
+        let yielded = self.executor.yield_now;
         self.executor = LExecutor::load(assembler, self.ipt);
+        self.executor.binds = binds;
+        self.executor.yield_now = yielded;
         self.executor.links = connections;
         self.executor.processor = Some(base.id);
         self.executor.team = base.team;

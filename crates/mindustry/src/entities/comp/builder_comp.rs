@@ -14,6 +14,35 @@ impl Unit {
     pub fn clear_building(&mut self) {
         self.plans.clear();
     }
+    pub fn add_build(
+        &mut self,
+        mut plan: BuildPlan,
+        tail: bool,
+        definition: &UnitType,
+        world: &World,
+    ) {
+        if !self.can_build(definition) {
+            return;
+        }
+        if let Some(index) = self
+            .plans
+            .iter()
+            .position(|other| other.x == plan.x && other.y == plan.y)
+        {
+            self.plans.remove(index);
+        }
+        if let Some(state) = world
+            .build(plan.x, plan.y)
+            .and_then(|build| world.construction.states.get(&build.id))
+        {
+            plan.progress = state.progress;
+        }
+        if tail {
+            self.plans.push_back(plan);
+        } else {
+            self.plans.push_front(plan);
+        }
+    }
     pub fn remove_build(&mut self, x: i32, y: i32, breaking: bool) {
         if let Some(index) = self
             .plans
@@ -95,4 +124,354 @@ impl Unit {
                     && (stack.amount as f32 * rules.build_cost_multiplier + 0.5).floor() > 0.0
             })
     }
+}
+
+impl Unit {
+    /// Runs BuilderComp at its generated component-order position, just after velocity.
+    pub fn update_build_logic(
+        &mut self,
+        definition: &UnitType,
+        world: &mut World,
+        units: &crate::entities::UnitWorld,
+        environment: &crate::world::build::BuildEnvironment<'_>,
+        delta: f32,
+        headless: bool,
+        network_client: bool,
+    ) {
+        use crate::{
+            arc::math::Mathf,
+            world::{
+                blocks::{
+                    construct_block::{ConstructActor, ConstructRuntime},
+                    distribution::runtime::LogisticsState,
+                },
+                build::Build,
+            },
+        };
+        if definition.build_speed <= 0.0 {
+            return;
+        }
+        let rules = &environment.state.rules;
+        if !headless {
+            if self.last_active_plan.is_some() && self.build_alpha <= 0.01 {
+                self.last_active_plan = None;
+            }
+            self.build_alpha = Mathf::lerp_delta(
+                self.build_alpha,
+                if self.actively_building(definition, world, rules, environment.state.is_editor()) {
+                    1.0
+                } else {
+                    0.0
+                },
+                0.15,
+                delta,
+            );
+        }
+        self.validate_plans(world);
+        if !self.update_building || !self.can_build(definition) {
+            return;
+        }
+        let range = if rules.infinite_resources {
+            f32::MAX
+        } else {
+            definition.build_range
+        };
+        let infinite = rules.is_infinite_resources(self.team);
+        self.build_counter += delta;
+        if !self.build_counter.is_finite() {
+            self.build_counter = 0.0;
+        }
+        self.build_counter = self.build_counter.min(10.0);
+        let instant = rules.instant_build && rules.infinite_resources;
+        let max_per_frame = if instant { self.plans.len() } else { 10 };
+        let core = environment
+            .state
+            .teams
+            .get(self.team)
+            .and_then(|data| data.core())
+            .and_then(|pos| world.build_at(pos))
+            .map(|build| build.id);
+        if core.is_none() && !infinite {
+            return;
+        }
+        let actor = ConstructActor {
+            id: self.id,
+            team: self.team,
+            is_player: self.is_player(),
+        };
+        let mut count = 0;
+        while (self.build_counter >= 1.0 || instant)
+            && count < max_per_frame
+            && !self.plans.is_empty()
+        {
+            count += 1;
+            self.build_counter -= 1.0;
+            if self.plans.len() > 1 {
+                let size = self.plans.len();
+                let mut best_dst = f32::MAX;
+                let mut best_index = None;
+                let mut found = false;
+                for index in 0..size {
+                    let plan = self.plans.front().unwrap();
+                    let distance =
+                        Mathf::dst2(plan.draw_x(world), plan.draw_y(world), self.x, self.y);
+                    let within = distance <= range * range;
+                    if within && !self.should_skip_build(plan, core, world, rules) {
+                        found = true;
+                        break;
+                    } else if within && distance < best_dst {
+                        best_index = Some(index);
+                        best_dst = distance;
+                    }
+                    let first = self.plans.pop_front().unwrap();
+                    self.plans.push_back(first);
+                }
+                if !found && best_index.is_some_and(|i| i > 0) {
+                    let plan = self.plans.front().unwrap();
+                    if !self.within(plan.draw_x(world), plan.draw_y(world), range) {
+                        self.plans.rotate_left(best_index.unwrap());
+                    }
+                }
+            }
+            let current = self.plans.front().unwrap().clone();
+            let tile = world.tile(current.x, current.y).unwrap();
+            self.last_active_plan = Some(current.clone());
+            self.build_alpha = 1.0;
+            if current.breaking {
+                self.last_build_size = world.block(tile.block).size;
+            }
+            if !self.within(tile.worldx(), tile.worldy(), range) {
+                continue;
+            }
+            if !headless {
+                self.builder_events.push(BuilderEvent::BuildSound {
+                    x: tile.worldx(),
+                    y: tile.worldy(),
+                    volume: 1.3,
+                });
+            }
+            let allow = current.block.is_some_and(|id| {
+                let block = world.block(id);
+                environment.state.is_editor()
+                    || (rules.waves
+                        && self.team == rules.wave_team
+                        && block.is_visible(
+                            rules,
+                            Some(environment.visibility),
+                            environment.advanced_launch_pad_unlocked,
+                        ))
+                    || (block.unlocked_now_host_rules(
+                        environment.state.is_campaign(),
+                        network_client,
+                        &rules.researched,
+                    ) && block.environment_buildable(Some(rules.planet), environment.sun_id)
+                        && block.is_placeable(
+                            rules,
+                            Some(environment.visibility),
+                            environment.advanced_launch_pad_unlocked,
+                        ))
+            });
+            let construction = tile.build.and_then(|id| {
+                world
+                    .construction
+                    .states
+                    .get(&id)
+                    .map(|state| (id, state.current))
+            });
+            if let Some((id, target)) = construction {
+                let building = &world.buildings[&id];
+                if (building.team != self.team && building.team != 0)
+                    || (!current.breaking
+                        && (Some(target) != current.block || building.tile != tile.pos()))
+                {
+                    self.plans.pop_front();
+                    continue;
+                }
+            } else if !current.initialized
+                && !current.breaking
+                && allow
+                && Build::valid_place_ignore_units(
+                    &environment.context(world, units),
+                    current.block.unwrap(),
+                    self.team,
+                    current.x,
+                    current.y,
+                    current.rotation,
+                    true,
+                    true,
+                )
+            {
+                let block = world.block(current.block.unwrap());
+                let bounds = Build::bounds(block, current.x, current.y);
+                let self_overlap = self.is_grounded()
+                    && !definition.allow_leg_step
+                    && (block.solid || block.solidifes)
+                    && bounds.overlaps(self.hitbox.hitbox_tile(self.x, self.y));
+                if !self_overlap && Build::check_no_unit_overlap(block, current.x, current.y, units)
+                {
+                    let derelict = world.build(current.x, current.y).is_some_and(|build| {
+                        build.team == 0
+                            && build.block == block.id
+                            && block.allow_derelict_repair
+                            && rules.derelict_repair
+                    });
+                    let has_all = infinite
+                        || current.is_rotation(self.team, world)
+                        || derelict
+                        || block.requirements.iter().all(|stack| {
+                            world.buildings[&core.unwrap()]
+                                .items
+                                .as_ref()
+                                .unwrap()
+                                .has_amount(
+                                    stack.item,
+                                    Mathf::round(stack.amount as f32 * rules.build_cost_multiplier)
+                                        .min(1),
+                                )
+                        });
+                    if has_all {
+                        let instant_block = block.instant_build;
+                        Build::begin_place(
+                            world,
+                            units,
+                            environment,
+                            Some(actor),
+                            current.block.unwrap(),
+                            self.team,
+                            current.x,
+                            current.y,
+                            current.rotation,
+                            if instant_block {
+                                current.config.clone()
+                            } else {
+                                None
+                            },
+                        );
+                        if !network_client && instant_block {
+                            self.plans.pop_front();
+                            continue;
+                        }
+                    } else {
+                        self.plans.front_mut().unwrap().stuck = true;
+                    }
+                } else {
+                    let current = self.plans.pop_front().unwrap();
+                    self.plans.push_back(current);
+                    continue;
+                }
+            } else if !current.initialized
+                && current.breaking
+                && Build::valid_break(
+                    &environment.context(world, units),
+                    self.team,
+                    current.x,
+                    current.y,
+                )
+            {
+                Build::begin_break(
+                    world,
+                    units,
+                    environment,
+                    Some(actor),
+                    self.team,
+                    current.x,
+                    current.y,
+                );
+            } else {
+                self.plans.pop_front();
+                continue;
+            }
+            let Some(id) = world
+                .build(current.x, current.y)
+                .map(|build| build.id)
+                .filter(|id| world.construction.states.contains_key(id))
+            else {
+                continue;
+            };
+            if !self.plans.front().unwrap().initialized {
+                self.builder_events.push(BuilderEvent::Selected {
+                    tile: world.buildings[&id].tile,
+                    team: self.team,
+                    unit: self.id,
+                    breaking: current.breaking,
+                });
+                self.plans.front_mut().unwrap().initialized = true;
+            }
+            let build_cost = world.construction.states[&id].build_cost;
+            let bs = 1.0 / build_cost
+                * definition.build_speed
+                * self.build_speed_multiplier
+                * rules.build_speed(self.team);
+            let finished = if current.breaking {
+                let capacity = core.map_or(0, |id| {
+                    match &world.logistics.states[&world.buildings[&id].tile] {
+                        LogisticsState::Core(core) => core.storage_capacity,
+                        _ => unreachable!("Team core points at a CoreBuild"),
+                    }
+                });
+                let unlocked: Vec<_> = world
+                    .items
+                    .iter()
+                    .map(|item| {
+                        item.unlocked_now_host_rules(
+                            environment.state.is_campaign(),
+                            network_client,
+                            &rules.researched,
+                        )
+                    })
+                    .collect();
+                ConstructRuntime::deconstruct(
+                    world, id, actor, core, capacity, bs, rules, &unlocked,
+                )
+            } else if allow {
+                let block = world.block(current.block.unwrap());
+                let placed = environment
+                    .state
+                    .teams
+                    .get(self.team)
+                    .map_or(0, |data| data.get_count(block.id));
+                let over = block.is_over_placement_limit(
+                    self.team,
+                    rules,
+                    environment.state.is_campaign(),
+                    placed,
+                );
+                ConstructRuntime::construct(
+                    world,
+                    id,
+                    actor,
+                    core,
+                    bs,
+                    current.config.clone(),
+                    rules,
+                    over,
+                    network_client,
+                )
+            } else {
+                false
+            };
+            let progress = if finished && !network_client {
+                if current.breaking { 0.0 } else { 1.0 }
+            } else {
+                world.construction.states[&id].progress
+            };
+            let plan = self.plans.front_mut().unwrap();
+            plan.stuck = Mathf::equal(plan.progress, progress);
+            plan.progress = progress;
+        }
+    }
+}
+#[derive(Clone, Debug)]
+pub enum BuilderEvent {
+    Selected {
+        tile: crate::TilePosition,
+        team: crate::TeamId,
+        unit: crate::EntityId,
+        breaking: bool,
+    },
+    BuildSound {
+        x: f32,
+        y: f32,
+        volume: f32,
+    },
 }

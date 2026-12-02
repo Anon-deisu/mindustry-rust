@@ -5,12 +5,16 @@ use crate::{
     arc::graphics::Color,
     ctype::ContentType,
     entities::{
-        abilities::{Ability, ForceFieldAbility, RepairFieldAbility, ShieldRegenFieldAbility},
+        abilities::{
+            Ability, ForceFieldAbility, MoveEffectAbility, RepairFieldAbility,
+            ShieldRegenFieldAbility, SpawnDeathAbility,
+        },
         bullet::{
             ArtilleryBulletType, BasicBulletType, BombBulletType, BulletType, LaserBoltBulletType,
-            LightningBulletType, MissileBulletType,
+            LaserBulletType, LightningBulletType, MissileBulletType,
         },
         combat_world::CombatWorld,
+        part::HoverPart,
         pattern::{Pattern, ShootHelix, ShootPattern, ShootSpread},
     },
     graphics::Pal,
@@ -180,6 +184,7 @@ impl UnitTypes {
             Self::reign(combat),
             Self::nova(combat),
             Self::pulsar(registry, combat),
+            Self::quasar(combat),
             Self::crawler(combat),
             Self::flare(combat),
             Self::horizon(registry, combat),
@@ -199,8 +204,10 @@ impl UnitTypes {
             Self::precept(registry, combat),
             Self::vanquish(registry, combat),
             Self::merui(combat),
+            Self::elude(combat),
             Self::avert(combat),
             Self::renale(),
+            Self::latum(),
             Self::block(),
             Self::manifold(),
             Self::assembly_drone(),
@@ -1852,6 +1859,159 @@ impl UnitTypes {
         bullet.basic.base.hit_effect = "unit-merui-hit".into();
         bullet.basic.base.despawn_effect = "unit-merui-hit".into();
         weapon.bullet = combat.register_artillery(bullet);
+        unit.weapons.push(weapon);
+        unit
+    }
+
+    fn elude(combat: &mut CombatWorld) -> UnitType {
+        let mut unit = ErekirUnitType::new(Self::ELUDE, "elude");
+        unit.constructor = UnitEntityKind::ElevationMove;
+        unit.hovering = true;
+        unit.can_drown = false;
+        unit.shadow_elevation = 0.1;
+        unit.drag = 0.07;
+        unit.speed = 1.8;
+        unit.rotate_speed = 5.0;
+        unit.accel = 0.09;
+        unit.health = 600.0;
+        unit.armor = 1.0;
+        unit.hit_size = 11.0;
+        unit.engine_offset = 7.0;
+        unit.engine_size = 2.0;
+        unit.item_capacity = 0;
+        unit.use_engine_elevation = false;
+        unit.research_cost_multiplier = 0.0;
+        unit.move_sound = "loopExtract".into();
+        unit.move_sound_volume = 0.25;
+        unit.move_sound_pitch_min = 0.7;
+        unit.move_sound_pitch_max = 1.5;
+        let mut movement =
+            MoveEffectAbility::new(0.0, -7.0, Pal::SAP_BULLET_BACK, "missileTrailShort", 4.0);
+        movement.team_color = true;
+        unit.abilities.push(Ability::MoveEffect(movement));
+        for y in [-3.0, 3.0] {
+            let part = HoverPart {
+                x: 3.9,
+                y,
+                mirror: true,
+                radius: 6.0,
+                phase: 90.0,
+                stroke: 2.0,
+                layer_offset: -0.001,
+                color: Color::rgba8888(0xbf92f9ff),
+                ..HoverPart::default()
+            };
+            unit.parts.push(part.into());
+        }
+        let mut weapon = Weapon::new("elude-weapon");
+        weapon.shoot_sound = "shootElude".into();
+        weapon.y = -2.0;
+        weapon.x = 4.0;
+        weapon.top = true;
+        weapon.mirror = true;
+        weapon.reload = 40.0;
+        weapon.base_rotation = -35.0;
+        weapon.shoot_cone = 360.0;
+        weapon.shoot = Pattern::Spread(ShootSpread::new(2, 11.0));
+        let mut bullet = BasicBulletType::new(5.0, 16.0);
+        bullet.base.homing_power = 0.19;
+        bullet.base.homing_delay = 4.0;
+        bullet.width = 7.0;
+        bullet.height = 12.0;
+        bullet.base.lifetime = 30.0;
+        bullet.base.shoot_effect = "sparkShoot".into();
+        bullet.base.smoke_effect = "shootBigSmoke".into();
+        bullet.base.hit_color = Pal::SUPPRESS;
+        bullet.back_color = Pal::SUPPRESS;
+        bullet.base.trail_color = Pal::SUPPRESS;
+        bullet.front_color = Color::WHITE;
+        bullet.base.trail_width = 1.5;
+        bullet.base.trail_length = 5;
+        bullet.base.hit_effect = "hitBulletColor".into();
+        bullet.base.despawn_effect = "hitBulletColor".into();
+        weapon.bullet = combat.register_basic(bullet);
+        unit.weapons.push(weapon);
+        unit
+    }
+    fn latum() -> UnitType {
+        let mut unit = NeoplasmUnitType::new(Self::LATUM, "latum");
+        unit.constructor = UnitEntityKind::Crawl;
+        unit.health = 20000.0;
+        unit.armor = 12.0;
+        unit.hit_size = 48.0;
+        unit.omni_movement = false;
+        unit.rotate_speed = 1.7;
+        unit.segments = 4;
+        unit.draw_body = false;
+        unit.hidden = true;
+        unit.crush_damage = 2.0;
+        unit.ai_controller = Some(ControllerFactory::Hug);
+        unit.target_air = false;
+        unit.segment_scl = 4.0;
+        unit.segment_phase = 5.0;
+        unit.speed = 1.0;
+        unit.abilities
+            .push(Ability::SpawnDeath(SpawnDeathAbility::new(
+                Self::RENALE,
+                5,
+                11.0,
+            )));
+        unit
+    }
+
+    fn quasar(combat: &mut CombatWorld) -> UnitType {
+        let mut unit = UnitType::new(Self::QUASAR, "quasar");
+        unit.constructor = UnitEntityKind::Mech;
+        unit.mine_tier = 3;
+        unit.boost_multiplier = 2.0;
+        unit.health = 640.0;
+        unit.build_speed = 1.1;
+        unit.can_boost = true;
+        unit.armor = 9.0;
+        unit.mech_land_shake = 2.0;
+        unit.rise_speed = 0.05;
+        unit.descent_speed = 0.05;
+        unit.mech_front_sway = 0.55;
+        unit.step_sound = "mechStepSmall".into();
+        unit.step_sound_pitch = 0.9;
+        unit.step_sound_volume = 0.6;
+        unit.speed = 0.5;
+        unit.hit_size = 13.0;
+        unit.mine_speed = 4.0;
+        unit.draw_shields = false;
+        unit.abilities
+            .push(Ability::ForceField(ForceFieldAbility::new(
+                60.0,
+                0.4,
+                500.0,
+                60.0 * 6.0,
+            )));
+        let mut weapon = Weapon::new("beam-weapon");
+        weapon.top = false;
+        weapon.shake = 2.0;
+        weapon.shoot_y = 4.0;
+        weapon.x = 6.5;
+        weapon.reload = 55.0;
+        weapon.recoil = 4.0;
+        weapon.shoot_sound = "shootLancer".into();
+        let mut bullet = LaserBulletType::default();
+        bullet.base.damage = 45.0;
+        bullet.base.recoil = 0.0;
+        bullet.side_angle = 45.0;
+        bullet.side_width = 1.0;
+        bullet.side_length = 70.0;
+        bullet.base.heal_percent = 10.0;
+        bullet.base.collides_team = true;
+        bullet.length = 150.0;
+        bullet.colors = vec![
+            Color {
+                a: 0.4,
+                ..Pal::HEAL
+            },
+            Pal::HEAL,
+            Color::WHITE,
+        ];
+        weapon.bullet = combat.register_laser(bullet);
         unit.weapons.push(weapon);
         unit
     }

@@ -1,0 +1,75 @@
+//! Optional input playback for native inspection. It drives the same input
+//! handlers as WindowEvent; it never edits tiles, inventories, or build plans.
+use std::{collections::VecDeque, error::Error, fs, path::Path};
+use winit::{
+    event::{ElementState, MouseButton},
+    keyboard::KeyCode,
+};
+
+pub enum InspectionEvent {
+    Move(f64, f64),
+    Button(MouseButton, ElementState),
+    Key(KeyCode, ElementState),
+    Capture(String),
+    Trace(String),
+}
+#[derive(Default)]
+pub struct Inspection {
+    events: VecDeque<(u64, InspectionEvent)>,
+}
+impl Inspection {
+    pub fn read(path: &Path) -> Result<Self, Box<dyn Error>> {
+        let mut events = Vec::new();
+        for (index, line) in fs::read_to_string(path)?.lines().enumerate() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let words: Vec<_> = line.split_whitespace().collect();
+            let frame = words[0].parse()?;
+            let state = |word: &str| -> Result<ElementState, Box<dyn Error>> {
+                match word {
+                    "down" => Ok(ElementState::Pressed),
+                    "up" => Ok(ElementState::Released),
+                    _ => Err(format!("Invalid input state on line {}", index + 1).into()),
+                }
+            };
+            let event = match words[1] {
+                "move" => InspectionEvent::Move(words[2].parse()?, words[3].parse()?),
+                "left" => InspectionEvent::Button(MouseButton::Left, state(words[2])?),
+                "right" => InspectionEvent::Button(MouseButton::Right, state(words[2])?),
+                "key" => InspectionEvent::Key(
+                    match words[2] {
+                        "1" => KeyCode::Digit1,
+                        "2" => KeyCode::Digit2,
+                        "3" => KeyCode::Digit3,
+                        "4" => KeyCode::Digit4,
+                        "q" => KeyCode::KeyQ,
+                        "e" => KeyCode::KeyE,
+                        "r" => KeyCode::KeyR,
+                        "shift" => KeyCode::ShiftLeft,
+                        "ctrl" => KeyCode::ControlLeft,
+                        "escape" => KeyCode::Escape,
+                        _ => return Err(format!("Unknown inspection key {}", words[2]).into()),
+                    },
+                    state(words[3])?,
+                ),
+                "capture" => InspectionEvent::Capture(words[2].into()),
+                "trace" => InspectionEvent::Trace(words[2..].join(" ")),
+                _ => return Err(format!("Unknown inspection action on line {}", index + 1).into()),
+            };
+            events.push((frame, event));
+        }
+        events.sort_by_key(|event| event.0);
+        Ok(Self {
+            events: events.into(),
+        })
+    }
+    pub fn take(&mut self, frame: u64) -> Vec<InspectionEvent> {
+        let mut events = Vec::new();
+        while self.events.front().is_some_and(|event| event.0 <= frame) {
+            events.push(self.events.pop_front().unwrap().1);
+        }
+        events
+    }
+}

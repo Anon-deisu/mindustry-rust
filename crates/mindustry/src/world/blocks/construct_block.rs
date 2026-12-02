@@ -470,6 +470,33 @@ pub struct ConstructRuntime {
     pub sounds: ConstructSounds,
 }
 impl ConstructRuntime {
+    pub fn draw(&self,world:&World,building:&Building,regions:&impl crate::graphics::draw::RegionSource,generated_icons:&[crate::graphics::draw::TextureRegion],draw:&mut crate::graphics::draw::DrawList)->bool{
+        use crate::{arc::graphics::Color,graphics::{layer::Layer,pal::Pal},world::draw::sprite};
+        let Some(state)=self.states.get(&building.id) else{return false;};
+        if state.current==0{return true;}
+        let current=world.block(state.current);let previous=world.block(state.previous);
+        if state.previous!=state.current&&state.previous!=0{
+            let mut content=previous.content.clone();content.load_icon(regions);let icon=content.full_icon.as_ref().unwrap();
+            if regions.has_region(&icon.name){sprite(draw,icon,building.x,building.y,if previous.rotate{building.rotation as f32*90.0}else{0.0});}
+        }
+        draw.z=Layer::BLOCK_BUILDING;draw.color=Pal::ACCENT;draw.color.lerp(Pal::REMOVE,state.construct_color);
+        let no_overrides=current.region_rotated1==-1&&current.region_rotated2==-1;
+        for (index,region) in generated_icons.iter().enumerate(){
+            let rotation=if current.rotate&&(no_overrides||current.region_rotated2==index as i32||current.region_rotated1==index as i32){building.rotation as f32*90.0+current.visual_rotation_offset}else{0.0};
+            draw.block_build(&region.name,[building.x,building.y],[region.width*region.scale,region.height*region.scale],rotation,state.progress,world.time,1.0);
+        }
+        draw.color=Color::WHITE;true
+    }
+
+    pub fn finish_deconstruct_at(world:&mut World,tile:TilePosition,block:ContentId,builder:Option<EntityId>){
+        let Some(existing)=world.tile_at(tile) else{return;};
+        let (x,y,entity)=(existing.x as i32,existing.y as i32,existing.build);
+        let team=entity.map_or(0,|id|world.buildings[&id].team);
+        world.construction.events.push(ConstructEvent::VisualFinish{tile,block,team,breaking:true});
+        world.construction.events.push(ConstructEvent::BuildEnd{tile,builder,team,breaking:true,config:None});
+        if let Some(id)=entity{world.construction.states.remove(&id);world.remove_building(id);}else{world.set_block(x,y,0,0,0);}
+    }
+
     pub fn begin_construct(
         world: &mut World,
         x: i32,

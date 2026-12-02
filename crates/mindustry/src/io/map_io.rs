@@ -154,7 +154,150 @@ pub fn load_map_with(
     registry: &ContentRegistry,
     before_end: Option<&mut dyn FnMut(&Map, &mut World) -> io::Result<()>>,
 ) -> io::Result<Map> {
+    load_map_context(file, world, registry, before_end, true)
+}
+
+/// FileMapGenerator keeps the outer world's generation lifecycle open after filters.
+pub fn load_map_context(
+    file: &Path,
+    world: &mut World,
+    registry: &ContentRegistry,
+    before_end: Option<&mut dyn FnMut(&Map, &mut World) -> io::Result<()>>,
+    finish_load: bool,
+) -> io::Result<Map> {
     let document = save_io::read_file(file)?;
+    install_document(
+        file,
+        world,
+        registry,
+        &document,
+        before_end,
+        finish_load,
+        false,
+    )
+}
+
+/// Persistent owner: switching maps must restore definitions changed by the last map.
+#[derive(Default)]
+pub struct MapPatchState {
+    pub patcher: crate::modding::data_patcher::DataPatcher,
+    pub assets: Vec<crate::modding::data::Asset>,
+    pub warnings: Vec<String>,
+}
+
+pub struct MapPatchContext<'a> {
+    pub state: &'a mut MapPatchState,
+    pub cache: &'a mut crate::modding::data_asset_cache::DataAssetCache,
+    pub units: Option<&'a mut crate::entities::UnitWorld>,
+    pub combat: Option<&'a mut crate::entities::CombatWorld>,
+    pub headless: bool,
+    pub random_uuid: &'a mut dyn FnMut() -> String,
+}
+
+/// Decodes and applies the original asset patch region before resolving world content.
+pub fn load_map_patched(
+    file: &Path,
+    world: &mut World,
+    registry: &ContentRegistry,
+    context: MapPatchContext<'_>,
+    before_end: Option<&mut dyn FnMut(&Map, &mut World) -> io::Result<()>>,
+    finish_load: bool,
+) -> io::Result<Map> {
+    use crate::modding::{data::Asset, data_patcher::PatchContext};
+    let document = save_io::read_file(file)?;
+    let mut assets = if let Some(bytes) = document.region("patches") {
+        let mut input = Reads::new(bytes);
+        let assets = super::data_patches::read_data_patches(
+            &mut input,
+            document.version,
+            context.cache,
+            context.random_uuid,
+        )?;
+        if input.position() as usize != bytes.len() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "patch region read length mismatch",
+            ));
+        }
+        assets
+    } else {
+        Vec::new()
+    };
+    let tags = document.metadata()?;
+    let rule_value = super::json_reader::parse(tags.get("rules").map_or("{}", String::as_str))
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    let planet = rule_value
+        .get("planet")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("serpulo");
+    let mut patches = Vec::new();
+    let mut content = Vec::new();
+    let mut other = Vec::new();
+    for asset in assets.drain(..) {
+        match asset {
+            Asset::Patch(value) => patches.push(value),
+            Asset::Content(value) => content.push(value),
+            value => other.push(value),
+        }
+    }
+    if !other.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            format!(
+                "map asset installation requires renderer/audio hooks: {}",
+                other
+                    .iter()
+                    .map(Asset::full_path)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        ));
+    }
+    let mut patch_context = PatchContext {
+        world,
+        units: context.units,
+        combat: context.combat,
+        registry,
+        headless: context.headless,
+        planet: Some(planet),
+    };
+    let report = context
+        .state
+        .patcher
+        .apply(&mut patches, &mut content, &mut patch_context)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    context.state.warnings = report.warnings;
+    context.state.assets = patches
+        .into_iter()
+        .map(Asset::Patch)
+        .chain(content.into_iter().map(Asset::Content))
+        .collect();
+    if !report.unimplemented.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            report.unimplemented.join("; "),
+        ));
+    }
+    install_document(
+        file,
+        world,
+        registry,
+        &document,
+        before_end,
+        finish_load,
+        true,
+    )
+}
+
+fn install_document(
+    file: &Path,
+    world: &mut World,
+    registry: &ContentRegistry,
+    document: &save_io::SaveDocument,
+    before_end: Option<&mut dyn FnMut(&Map, &mut World) -> io::Result<()>>,
+    finish_load: bool,
+    patches_applied: bool,
+) -> io::Result<Map> {
     let (header, stored) = map_content(&document, world, registry)?;
     let map = info(file, &document, &header, &stored, world, registry)?;
     let rules = super::json_io::read::<crate::game::Rules>(
@@ -162,7 +305,7 @@ pub fn load_map_with(
         registry,
     )
     .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    if let Some(bytes) = document.region("patches") {
+    if let Some(bytes) = document.region("patches").filter(|_| !patches_applied) {
         let mut input = Reads::new(bytes);
         let amount = if document.version == 11 {
             input.read_u8()? as i32
@@ -174,6 +317,12 @@ pub fn load_map_with(
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
                 "map contains content patches; apply DataPatcher before loading this world",
+            ));
+        }
+        if document.version == 12 && input.read_i32()? != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "map contains image assets; use the asset-aware map loader",
             ));
         }
     }
@@ -237,12 +386,17 @@ pub fn load_map_with(
                     && !world
                         .production
                         .read_state(id, block, &mut input, saved.revision)?
-                    && !world.defense.read_state(
+                    && !world.defense.read_state_mapped(
                         id,
                         block,
                         &mut input,
                         saved.revision,
                         &mut world.rng,
+                        |id| {
+                            header
+                                .name(ContentType::Item, id)
+                                .and_then(|name| registry.id(ContentType::Item, name))
+                        },
                     )?
                 {
                     let handled = world.processors.read_state(
@@ -321,7 +475,9 @@ pub fn load_map_with(
         }
         Ok(())
     })();
-    world.end_map_load();
+    if finish_load {
+        world.end_map_load();
+    }
     result?;
     Ok(map)
 }

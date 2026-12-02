@@ -1,10 +1,20 @@
 pub mod conveyor;
+pub mod duct;
+pub mod duct_junction;
+pub mod duct_router;
+pub mod overflow_duct;
+pub use duct::{Duct, DuctBuild};
+pub use duct_junction::{DuctJunction, DuctJunctionBuild};
+pub use duct_router::{DuctRouter, DuctRouterBuild};
+pub use overflow_duct::{OverflowDuct, OverflowDuctBuild};
 pub mod armored_conveyor;
 pub mod junction;
-pub mod overflow_gate;
-pub mod router;
-pub mod runtime;
 pub mod metadata;
+pub mod overflow_gate;
+pub mod payload_runtime;
+pub mod router;
+pub mod render;
+pub mod runtime;
 pub mod sorter;
 pub mod stack_runtime;
 

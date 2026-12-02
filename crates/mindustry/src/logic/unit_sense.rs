@@ -74,6 +74,27 @@ pub fn sense(
             }));
             return;
         }
+        LAccess::Controller => {
+            use crate::entities::units::unit_controller::UnitControllerKind;
+            output.setobj(if !unit.is_valid() {
+                None
+            } else {
+                match unit.controller {
+                    UnitControllerKind::Logic(controller) => controller.map(LogicObject::Building),
+                    _ => Some(LogicObject::Unit(id)),
+                }
+            });
+            return;
+        }
+        LAccess::Building | LAccess::Breaking => {
+            output.setobj(
+                unit.build_plan()
+                    .filter(|plan| plan.breaking == (*access == LAccess::Breaking))
+                    .and_then(|plan| world.build(plan.x, plan.y))
+                    .map(|building| LogicObject::Building(building.id)),
+            );
+            return;
+        }
         _ => {}
     }
     let value = match access {
@@ -103,6 +124,22 @@ pub fn sense(
             }) as f64
         }
         LAccess::Flag => unit.flag,
+        LAccess::BuildX => unit.build_plan().map_or(-1.0, |plan| plan.x as f64),
+        LAccess::BuildY => unit.build_plan().map_or(-1.0, |plan| plan.y as f64),
+        LAccess::Controlled => {
+            use crate::{
+                ai::types::ControllerState, entities::units::unit_controller::UnitControllerKind,
+            };
+            if !unit.is_valid() {
+                0.0
+            } else {
+                match unit.controller{
+                UnitControllerKind::Logic(_)=>GlobalVars::CTRL_PROCESSOR as f64,
+                UnitControllerKind::Player(_)=>GlobalVars::CTRL_PLAYER as f64,
+                UnitControllerKind::Command=>if units.ai.controllers.get(&id).is_some_and(|state|matches!(state,ControllerState::Command(command)if command.has_command())){GlobalVars::CTRL_COMMAND as f64}else{0.0},_=>0.0,
+            }
+            }
+        }
         LAccess::Speed => (def.speed * 60.0 / 8.0 * unit.speed_multiplier) as f64,
         LAccess::PayloadCount => unit.payloads.len() as f64,
         LAccess::TotalPayload => (unit.payload_used(&world.blocks) / 64.0) as f64,

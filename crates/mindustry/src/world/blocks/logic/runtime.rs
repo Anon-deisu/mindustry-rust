@@ -51,6 +51,10 @@ pub struct LogicRuntime {
     pub rendering: LogicRendering,
     pub net_client: bool,
     pub rules: Rules,
+    pub delta: f32,
+    pub unit_cache: HashMap<(crate::TeamId, ContentId), Vec<EntityId>>,
+    pub unit_timeouts: HashMap<EntityId, f32>,
+    pub item_transfers: Vec<crate::logic::unit_control::LogicItemTransfer>,
     pub emoji_codes: HashMap<(u8, ContentId), u16>,
     pub displays: Vec<EntityId>,
     building_names: HashMap<EntityId, String>,
@@ -72,6 +76,10 @@ impl Default for LogicRuntime {
             rendering: LogicRendering::Headless,
             net_client: false,
             rules: Rules::default(),
+            delta: 1.0,
+            unit_cache: HashMap::new(),
+            unit_timeouts: HashMap::new(),
+            item_transfers: Vec::new(),
             emoji_codes: HashMap::new(),
             displays: Vec::new(),
             building_names: HashMap::new(),
@@ -81,6 +89,40 @@ impl Default for LogicRuntime {
     }
 }
 impl LogicRuntime {
+    /// Moves the exact subclass state with the building payload. Display
+    /// membership is detached just as LogicDisplayBuild.remove(), not serialized.
+    pub fn take_payload_state(&mut self, id: EntityId) -> Option<LogicState> {
+        let mut state = self.states.remove(&id)?;
+        if let LogicState::Display(display) = &mut state {
+            let last = self.displays.pop().unwrap();
+            if (display.index as usize) < self.displays.len() {
+                self.displays[display.index as usize] = last;
+                let LogicState::Display(last) = self.states.get_mut(&last).unwrap() else {
+                    unreachable!()
+                };
+                last.index = display.index;
+            }
+            display.index = -1;
+        }
+        Some(state)
+    }
+    pub fn restore_payload_state(
+        &mut self,
+        id: EntityId,
+        new_position: crate::TilePosition,
+        mut state: LogicState,
+    ) {
+        if self.states.contains_key(&id) {
+            let _ = self.removed(id);
+        }
+        if let LogicState::Display(display) = &mut state {
+            display.index = self.displays.len() as i32;
+            self.displays.push(id);
+            display.root = id;
+        }
+        self.building_positions.insert(id, new_position);
+        self.states.insert(id, state);
+    }
     pub fn read_state<R: std::io::Read>(
         &mut self,
         building: &mut crate::world::Building,
@@ -388,6 +430,15 @@ impl LogicRuntime {
     }
     pub fn begin_update(&mut self, world: &World, units: &UnitWorld, state: &GameState) {
         self.rules = state.rules.clone();
+        self.unit_cache.clear();
+        for team in 0..256 {
+            if let Some(data) = state.teams.get(team as u8) {
+                for (kind, sequence) in &data.units_by_type {
+                    self.unit_cache
+                        .insert((team as u8, *kind), sequence.clone());
+                }
+            }
+        }
         self.globals.update_time(
             state.tick,
             state.wave,
@@ -417,21 +468,30 @@ impl LogicRuntime {
             let _ = self.removed(id);
         }
     }
-    pub fn update(&mut self, world: &mut World, units: &UnitWorld, state: &GameState, delta: f32) {
+    pub fn update(
+        &mut self,
+        world: &mut World,
+        units: &mut UnitWorld,
+        combat: &crate::entities::CombatWorld,
+        state: &GameState,
+        delta: f32,
+    ) {
         self.begin_update(world, units, state);
         let ids: Vec<_> = self.states.keys().copied().collect();
         for id in ids {
-            self.update_one(world, units, state, id, delta);
+            self.update_one(world, units, combat, state, id, delta);
         }
     }
     pub fn update_one(
         &mut self,
         world: &mut World,
-        units: &UnitWorld,
+        units: &mut UnitWorld,
+        combat: &crate::entities::CombatWorld,
         state: &GameState,
         id: EntityId,
         delta: f32,
     ) {
+        self.delta = delta;
         if !world.buildings.contains_key(&id) {
             self.states.remove(&id);
             return;
@@ -452,6 +512,7 @@ impl LogicRuntime {
         let mut host = WorldLogicHost {
             world,
             units,
+            combat,
             runtime: self,
             globals: &globals,
             current: Some(current),
@@ -529,12 +590,39 @@ impl ProcessorView {
 }
 pub struct WorldLogicHost<'a> {
     pub world: &'a mut World,
-    pub units: &'a UnitWorld,
+    pub units: &'a mut UnitWorld,
+    pub combat: &'a crate::entities::CombatWorld,
     pub runtime: &'a mut LogicRuntime,
     pub globals: &'a GlobalVars,
     pub current: Option<ProcessorView>,
 }
 impl LogicHost for WorldLogicHost<'_> {
+    fn unit_bind(
+        &mut self,
+        kind: &LVar,
+        binds: &mut Vec<i32>,
+        output: &mut LVar,
+        access: LogicAccess,
+    ) {
+        crate::logic::unit_control::bind(self.units, self.runtime, kind, binds, output, access);
+    }
+    fn unit_control(
+        &mut self,
+        unit: &LVar,
+        kind: crate::logic::LUnitControl,
+        params: &[VarRef; 5],
+        access: LogicAccess,
+    ) {
+        crate::logic::unit_control::control(
+            self.world,
+            self.units,
+            self.runtime,
+            unit,
+            kind,
+            params,
+            access,
+        );
+    }
     fn control(&mut self, id: EntityId, kind: LAccess, params: &[LVar; 4], access: LogicAccess) {
         let Some(target) = self.world.buildings.get(&id) else {
             return;
@@ -575,13 +663,41 @@ impl LogicHost for WorldLogicHost<'_> {
                 turret.control_shoot(params[0].numf(), params[1].numf(), params[2].bool());
             }
         }
+        if kind == LAccess::Shootp && params[0].isobj {
+            let target = match params[0].obj() {
+                Some(LogicObject::Unit(id)) => Some(
+                    crate::entities::units::weapon_mount::WeaponTargetId::Unit(*id),
+                ),
+                Some(LogicObject::Building(id)) => {
+                    Some(crate::entities::units::weapon_mount::WeaponTargetId::Building(*id))
+                }
+                _ => None,
+            };
+            crate::world::blocks::defense::turrets::runtime::TurretRuntime::control_shoot_target(
+                self.world,
+                self.units,
+                self.combat,
+                id,
+                target,
+                params[1].bool(),
+                self.runtime.delta,
+            );
+        }
         if kind == LAccess::Config && logic_configurable && params[0].isobj {
             if params[0].building().is_some_and(|id| {
                 matches!(self.runtime.states.get(&id), Some(LogicState::Processor(_)))
             }) {
                 return;
             }
-            match params[0].obj(){Some(LogicObject::Content{kind:0,id})=>{self.world.configure_sorter(position,Some(*id));},None=>{self.world.configure_sorter(position,None);},_=>{}}
+            match params[0].obj() {
+                Some(LogicObject::Content { kind: 0, id }) => {
+                    self.world.configure_sorter(position, Some(*id));
+                }
+                None => {
+                    self.world.configure_sorter(position, None);
+                }
+                _ => {}
+            }
         }
     }
     fn get_block(&self, x: i32, y: i32, layer: crate::logic::TileLayer) -> Option<LogicObject> {
@@ -869,6 +985,43 @@ impl WorldLogicHost<'_> {
             output.setobj(None);
             return;
         };
+        if let Some(value) = self.world.defense.turrets.sense(base, *access) {
+            output.setnum(value);
+            return;
+        }
+        if self.world.defense.turrets.blocks.contains_key(&base.block) {
+            let turret = &self.world.defense.turrets.states[&id];
+            match access {
+                LAccess::Controlled => {
+                    output.setnum(if turret.controlled() {
+                        GlobalVars::CTRL_PLAYER as f64
+                    } else {
+                        0.0
+                    });
+                    return;
+                }
+                LAccess::Range => {
+                    output.setnum(
+                        (turret.range(
+                            &self.world.defense.turrets.blocks[&base.block],
+                            base,
+                            &self.combat.bullet_types,
+                        ) / 8.0) as f64,
+                    );
+                    return;
+                }
+                LAccess::CurrentAmmoType => {
+                    output.setobj(self.world.defense.turrets.ammo_content(base).map(|key| {
+                        LogicObject::Content {
+                            kind: key.content_type as u8,
+                            id: key.id,
+                        }
+                    }));
+                    return;
+                }
+                _ => {}
+            }
+        }
         match access {
             LAccess::Type => {
                 output.setobj(Some(LogicObject::Content {
@@ -887,10 +1040,12 @@ impl WorldLogicHost<'_> {
                 return;
             }
             LAccess::Config => {
-                let value = match self.runtime.states.get(&id) {
-                    Some(LogicState::Message(message)) => {
-                        Some(LogicObject::String(message.message.clone().into()))
-                    }
+                let value = match self.world.logistics.states.get(&base.tile) {
+                    Some(crate::world::blocks::distribution::runtime::LogisticsState::Sorter(
+                        sorter,
+                    )) => sorter
+                        .sort_item
+                        .map(|id| LogicObject::Content { kind: 0, id }),
                     _ => None,
                 };
                 output.setobj(value);

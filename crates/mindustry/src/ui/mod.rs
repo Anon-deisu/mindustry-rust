@@ -141,6 +141,12 @@ impl Ui {
     pub fn set_maps(&mut self, maps: Vec<crate::maps::Map>) {
         self.custom.set_maps(maps);
     }
+    pub fn load_persistent_ui(&mut self) {
+        self.custom.list.settings = self.settings.settings.get_json(
+            "editormapviewsettings",
+            dialogs::map_list_dialog::MapViewSettings::default,
+        );
+    }
     pub fn set_game_state(&mut self, menu: bool, paused: bool) {
         self.menu.visible = menu;
         self.paused = paused;
@@ -233,7 +239,24 @@ impl Ui {
             return self.about.input(event);
         }
         if self.custom.shown() {
-            return self.custom.input(event);
+            let mut actions = self.custom.input(event);
+            if self.custom.list.filters.save_requested {
+                self.custom.list.filters.save_requested = false;
+                match self
+                    .settings
+                    .settings
+                    .put_json("editormapviewsettings", &self.custom.list.settings)
+                {
+                    Ok(()) => actions.push(UiAction::SettingsChanged(
+                        dialogs::settings_menu_dialog::SettingsChange {
+                            name: "editormapviewsettings".into(),
+                            value: self.settings.settings.get("editormapviewsettings").cloned(),
+                        },
+                    )),
+                    Err(error) => self.show_error_message(error.to_string()),
+                }
+            }
+            return actions;
         }
         if !self.menu.visible && event == UiInput::KeyEscape {
             return self.paused_dialog.show();
@@ -341,6 +364,19 @@ impl Ui {
             self.content_info
                 .draw(list, world, in_game, &self.bundle, &self.styles, metrics);
         }
+    }
+    pub fn show_block_info_with_bullets(
+        &mut self,
+        world: &crate::core::World,
+        id: crate::ContentId,
+        unlocked: bool,
+        patched: bool,
+        bullets: &[crate::entities::bullet::BulletDefinition],
+    ) {
+        self.show_block_info(world, id, unlocked, patched);
+        world
+            .defense
+            .append_stats(&mut self.content_info.stats, id, bullets);
     }
     pub fn draw(&self, list: &mut DrawList) {
         list.z = crate::graphics::Layer::MAX + 1.0;

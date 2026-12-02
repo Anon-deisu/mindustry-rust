@@ -11,6 +11,7 @@ use crate::{
 pub enum WeaponTargetId {
     Unit(EntityId),
     Building(EntityId),
+    Bullet(EntityId),
     Position { team: crate::TeamId, x_bits: u32, y_bits: u32 },
 }
 
@@ -66,6 +67,22 @@ pub enum WeaponEvent {
         color: Color,
         parent: Option<EntityId>,
     },
+    BeamEffect {
+        name: String,
+        x: f32,
+        y: f32,
+        rotation: f32,
+        color: Color,
+        target: Vec2,
+    },
+    BlockEffect {
+        name: String,
+        x: f32,
+        y: f32,
+        rotation: f32,
+        color: Color,
+        block: crate::ContentId,
+    },
     Shake {
         intensity: f32,
         duration: f32,
@@ -105,6 +122,7 @@ pub struct WeaponMount {
     pub pending_shots: Vec<QueuedShot>,
     pub events: Vec<WeaponEvent>,
     pub sound_started: bool,
+    pub heal: Option<crate::type_::weapons::repair_beam_weapon::HealBeamMount>,
 }
 impl WeaponMount {
     pub fn new(weapon_index: usize, weapon: &Weapon) -> Self {
@@ -136,6 +154,7 @@ impl WeaponMount {
             pending_shots: Vec::new(),
             events: Vec::new(),
             sound_started: false,
+            heal: None,
         }
     }
 }

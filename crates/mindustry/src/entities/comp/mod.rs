@@ -17,6 +17,7 @@ pub mod fire_comp;
 pub mod player_comp;
 pub mod builder_comp;
 pub mod weather_comp;
+pub mod payload_comp;
 pub use weather_comp::WeatherState;
 pub use player_comp::Player;
 pub use puddle_comp::Puddle;

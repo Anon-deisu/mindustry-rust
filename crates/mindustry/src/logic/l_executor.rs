@@ -13,6 +13,13 @@ use std::{
 
 #[derive(Clone, Debug)]
 pub enum LInstruction {
+    UnitBind {
+        kind: VarRef,
+    },
+    UnitControl {
+        kind: super::LUnitControl,
+        params: [VarRef; 5],
+    },
     Control {
         access: LAccess,
         target: VarRef,
@@ -126,6 +133,20 @@ pub struct LogicAccess {
 /// Implemented by the live world. Permission checks here correspond to
 /// LReadable/LWritable/LPrintable/Senseable, not a second simulation model.
 pub trait LogicHost {
+    fn unit_bind(
+        &mut self,
+        kind: &LVar,
+        binds: &mut Vec<i32>,
+        output: &mut LVar,
+        access: LogicAccess,
+    );
+    fn unit_control(
+        &mut self,
+        unit: &LVar,
+        kind: super::LUnitControl,
+        params: &[VarRef; 5],
+        access: LogicAccess,
+    );
     fn control(&mut self, target: EntityId, kind: LAccess, params: &[LVar; 4], access: LogicAccess);
     fn get_block(&self, x: i32, y: i32, layer: super::TileLayer) -> Option<LogicObject>;
     fn set_block(
@@ -181,6 +202,7 @@ pub struct LExecutor {
     pub privileged: bool,
     pub processor: Option<EntityId>,
     pub random: Rc<RefCell<Rand>>,
+    pub binds: Vec<i32>,
 }
 impl LExecutor {
     pub fn run_logic_script(
@@ -247,6 +269,7 @@ impl LExecutor {
             privileged: builder.privileged,
             processor: None,
             random: builder.random,
+            binds: Vec::new(),
         }
     }
     pub fn initialized(&self) -> bool {
@@ -290,6 +313,15 @@ impl LExecutor {
     }
     pub fn execute(&mut self, instruction: LInstruction, host: &mut dyn LogicHost, delta: f32) {
         match instruction {
+            LInstruction::UnitBind { kind } => {
+                let kind = kind.borrow().clone();
+                let access = self.access();
+                host.unit_bind(&kind, &mut self.binds, &mut self.unit.borrow_mut(), access);
+            }
+            LInstruction::UnitControl { kind, params } => {
+                let unit = self.unit.borrow().clone();
+                host.unit_control(&unit, kind, &params, self.access());
+            }
             LInstruction::Control {
                 access,
                 target,

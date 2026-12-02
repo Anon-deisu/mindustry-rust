@@ -198,6 +198,15 @@ impl UnlockableContent {
     pub fn unlocked_now_host(&self, context: &impl UnlockContext) -> bool {
         !context.is_campaign() || self.unlocked_host(context)
     }
+    pub fn unlocked_now_host_rules(&self, campaign: bool, client: bool, researched: &HashSet<ContentKey>) -> bool {
+        !campaign || self.always_unlocked || if client { researched.contains(&self.key()) } else { self.unlocked }
+    }
+    pub fn unlocked_now_rules(&self, campaign: bool, client: bool, researched: &HashSet<ContentKey>) -> bool {
+        !campaign || self.always_unlocked || self.unlocked || (client && researched.contains(&self.key()))
+    }
+    pub fn unlocked_rules(&self, client: bool, researched: &HashSet<ContentKey>) -> bool {
+        self.always_unlocked || self.unlocked || (client && researched.contains(&self.key()))
+    }
     pub fn locked(&self, context: &impl UnlockContext) -> bool {
         !self.unlocked(context)
     }

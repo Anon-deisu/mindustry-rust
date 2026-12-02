@@ -19,7 +19,7 @@ use crate::{
     arc::math::Rand,
     core::World,
     world::{
-        Building,
+        Block, Building,
         blocks::{distribution::ItemWorld, liquid::LiquidWorld},
         consumers::{ConsumerContext, ConsumptionState},
     },
@@ -175,6 +175,13 @@ pub struct ProductionRuntime {
     dump_timers: BTreeMap<EntityId, f32>,
     random: Rand,
 }
+/// Moves every production-owned transient field with a carried building.
+/// This is not a save-format snapshot: accumulators, heat cycles, and timers survive.
+pub struct ProductionPayloadState {
+    pub state: ProductionState,
+    pub heat: Option<crate::world::blocks::heat::runtime::HeatState>,
+    pub dump_timer: Option<f32>,
+}
 impl Default for ProductionRuntime {
     fn default() -> Self {
         Self {
@@ -190,6 +197,34 @@ impl Default for ProductionRuntime {
     }
 }
 impl ProductionRuntime {
+    pub fn refresh_block_base(&mut self,id:ContentId,block:&Block){
+        let Some(definition)=self.blocks.get_mut(&id)else{return;};
+        let base=match definition{
+            ProductionBlock::Crafter(value)=>&mut value.block,ProductionBlock::Drill(value)=>&mut value.block,
+            ProductionBlock::Pump(value)=>&mut value.block,ProductionBlock::Separator(value)=>&mut value.block,
+            ProductionBlock::AttributeCrafter(value)=>&mut value.crafter.block,ProductionBlock::HeatCrafter(value)=>&mut value.crafter.block,
+            ProductionBlock::HeatProducer(value)=>&mut value.crafter.block,ProductionBlock::HeatConductor(value)=>&mut value.block,
+            ProductionBlock::SolidPump(value)=>&mut value.pump.block,ProductionBlock::Fracker(value)=>&mut value.pump.pump.block,
+            ProductionBlock::Incinerator(value)=>&mut value.block,ProductionBlock::ItemIncinerator(value)=>&mut value.block,
+            ProductionBlock::BeamDrill(value)=>&mut value.block,ProductionBlock::BurstDrill(value)=>&mut value.drill.block,
+            ProductionBlock::WallCrafter(value)=>&mut value.block,
+        };
+        *base=block.clone();
+    }
+
+    pub fn take_payload_state(&mut self,id:EntityId,block:ContentId)->Option<ProductionPayloadState>{
+        let mut state=self.states.remove(&id)?;
+        if matches!(self.blocks.get(&block),Some(ProductionBlock::AttributeCrafter(_))){
+            if let ProductionState::Crafter{warmup,..}=&mut state{*warmup=0.0;}
+        }
+        Some(ProductionPayloadState{state,heat:self.heat_states.remove(&id),dump_timer:self.dump_timers.remove(&id)})
+    }
+    pub fn restore_payload_state(&mut self,id:EntityId,state:ProductionPayloadState){
+        self.states.insert(id,state.state);
+        if let Some(heat)=state.heat{self.heat_states.insert(id,heat);}
+        if let Some(timer)=state.dump_timer{self.dump_timers.insert(id,timer);}
+    }
+
     pub fn can_place_on(
         &self,
         world: &World,

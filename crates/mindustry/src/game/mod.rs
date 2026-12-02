@@ -14,11 +14,15 @@ pub mod objective_markers;
 pub mod objectives;
 pub mod rules;
 mod rules_json;
+pub mod saves;
 pub mod schematic;
 pub mod schematics;
+pub mod sector_info;
 pub mod spawn_group;
+mod stats_json;
 pub mod team;
 pub mod teams;
+pub mod universe;
 pub mod waves;
 
 pub use attack_indicators::{AttackIndicators, Indicator};
@@ -34,9 +38,12 @@ pub use map_objectives::{MapObjective, MapObjectiveContext, MapObjectiveKind, Ma
 pub use objective_markers::{MarkerKind, ObjectiveMarker};
 pub use objectives::{Objective, ObjectiveContext};
 pub use rules::{Rules, TeamRule, TeamRules};
+pub use saves::{SaveBackend, SaveLoadReport, SavePreviewBackend, SaveSlot, Saves};
 pub use schematic::{Schematic, Stile};
 pub use schematics::{SchematicBlockKind, Schematics};
+pub use sector_info::{ExportStat, SectorInfo};
 pub use spawn_group::SpawnGroup;
 pub use team::Team;
 pub use teams::{BlockPlan, TeamData, Teams};
+pub use universe::{SchematicHandle, Universe, UniverseEvent};
 pub use waves::Waves;
