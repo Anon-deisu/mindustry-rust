@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/logic/LogicScript.java
-use super::{AssembleError, GlobalVars, LAssembler, LExecutor, LogicHost};
+use super::{AssembleError, GlobalVars, LAssembler, LExecutor, LogicExecutionError, LogicHost};
 use std::time::Instant;
 
 pub struct LogicScript {
@@ -20,7 +20,7 @@ impl LogicScript {
             script,
         })
     }
-    pub fn run(&mut self, host: &mut dyn LogicHost, delta: f32) {
+    pub fn run(&mut self, host: &mut dyn LogicHost, delta: f32) -> Result<(), LogicExecutionError> {
         if self.reset_vars {
             for var in &self.executor.vars {
                 let mut var = var.borrow_mut();
@@ -43,7 +43,7 @@ impl LogicScript {
             {
                 break;
             }
-            self.executor.run_once(host, delta);
+            self.executor.run_once(host, delta)?;
             time_check += 1;
             if time_check >= 100 {
                 time_check = 0;
@@ -52,5 +52,6 @@ impl LogicScript {
                 }
             }
         }
+        Ok(())
     }
 }

@@ -3,20 +3,70 @@
 use super::unit_comp::{Unit, UnitEvent};
 use crate::ai::types::ControllerState;
 use crate::world::blocks::payloads::{BuildPayload, runtime::PayloadRuntimeError};
+use crate::world::blocks::power::{PowerGraph, PowerWorld};
 use crate::world::build::{Build, BuildEnvironment};
 use crate::{
-    ContentId, EntityId, TeamId,
+    ContentId, EntityId, TeamId, TilePosition,
     arc::{
         graphics::Color,
         math::{Rect, Vec2},
     },
     core::World,
     entities::{entity_group, unit_world::UnitWorld, units::weapon_mount::WeaponEvent},
-    game::{GameState, Team},
+    game::{GameState, Rules, Team},
     type_::UnitType,
     world::blocks::payloads::{Payload, UnitPayload},
 };
 use std::collections::BTreeMap;
+
+struct CarriedPowerValues {
+    produced: Option<f32>,
+    should_consume: Option<bool>,
+    requested: Option<f32>,
+}
+struct CarriedPowerWorld<'a> {
+    world: &'a World,
+    rules: &'a Rules,
+    payloads: &'a mut [Payload],
+    values: BTreeMap<TilePosition, CarriedPowerValues>,
+}
+impl PowerWorld for CarriedPowerWorld<'_> {
+    fn building(&self, index: TilePosition) -> &crate::world::Building {
+        let Payload::Build(payload) = &self.payloads[index as usize] else {
+            unreachable!("the isolated graph contains building payloads")
+        };
+        &payload.build
+    }
+    fn building_mut(&mut self, index: TilePosition) -> &mut crate::world::Building {
+        let Payload::Build(payload) = &mut self.payloads[index as usize] else {
+            unreachable!("the isolated graph contains building payloads")
+        };
+        &mut payload.build
+    }
+    fn block(&self, id: ContentId) -> &crate::world::Block {
+        self.world.block(id)
+    }
+    fn power_production(&self, index: TilePosition) -> f32 {
+        self.values[&index].produced.unwrap()
+    }
+    fn requested_power(&self, index: TilePosition) -> f32 {
+        if let Some(requested) = self.values[&index].requested {
+            return requested;
+        }
+        let building = self.building(index);
+        self.block(building.block)
+            .cons_power
+            .as_ref()
+            .unwrap()
+            .requested_power(building, self.values[&index].should_consume.unwrap())
+    }
+    fn cheating(&self, index: TilePosition) -> bool {
+        self.rules.teams.get(self.building(index).team).cheat
+    }
+    fn power_connections(&self, _index: TilePosition) -> Vec<TilePosition> {
+        unreachable!("PayloadComp populates its isolated graph with add, never a tile flood fill")
+    }
+}
 
 impl World {
     pub fn building_can_pickup(&self, id: EntityId) -> Result<bool, PayloadRuntimeError> {
@@ -58,7 +108,150 @@ pub enum PayloadEvent {
     NotifyUnitSpawn(EntityId),
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct PayloadUnitIdTask {
+    pub object_id: u64,
+}
+
+fn renumber_payload_unit(payload: &mut Payload, object_id: u64, id: EntityId) -> Option<EntityId> {
+    match payload {
+        Payload::Unit(payload) => {
+            if payload.unit.object_id == object_id {
+                let previous = payload.unit.id;
+                payload.unit.id = id;
+                if let Some(controller) = &mut payload.controller_state {
+                    controller.set_unit(id);
+                }
+                return Some(previous);
+            }
+            payload
+                .unit
+                .payloads
+                .iter_mut()
+                .find_map(|payload| renumber_payload_unit(payload, object_id, id))
+        }
+        Payload::Build(payload) => payload
+            .payloads
+            .as_mut()
+            .and_then(|state| state.payload_mut())
+            .and_then(|payload| renumber_payload_unit(payload, object_id, id)),
+    }
+}
+
 impl Unit {
+    /// PowerGraph(false) resolves all carried powered buildings together before
+    /// their updates. Local graph keys are payload slots, not emptyTile aliases.
+    pub fn update_payload_power(
+        &mut self,
+        world: &World,
+        rules: &Rules,
+        delta: f32,
+    ) -> Result<(), PayloadRuntimeError> {
+        let mut values = BTreeMap::new();
+        for (index, payload) in self.payloads.iter_mut().enumerate() {
+            let Payload::Build(payload) = payload else {
+                continue;
+            };
+            if payload.build.power.is_none() {
+                continue;
+            }
+            payload.initialize_transfer_state(world);
+            let block = world.block(payload.build.block);
+            let should_consume = if block.cons_power.is_some() {
+                Some(payload.power_should_consume(world)?)
+            } else {
+                None
+            };
+            let producer = block.outputs_power
+                && !(block.consumes_power
+                    && block
+                        .cons_power
+                        .as_ref()
+                        .is_some_and(|power| power.buffered));
+            let produced = if producer {
+                Some(
+                    payload
+                        .logistics
+                        .as_ref()
+                        .and_then(|state| {
+                            world
+                                .logistics
+                                .definitions
+                                .get(&payload.build.block)
+                                .and_then(|config| state.generated_power(config, &payload.build))
+                        })
+                        .or_else(|| {
+                            payload.payloads.as_ref().and_then(|state| {
+                                world
+                                    .payloads
+                                    .payload_power_production(&payload.build, state)
+                            })
+                        })
+                        .ok_or(PayloadRuntimeError::RuntimeUnavailable(payload.build.block))?,
+                )
+            } else {
+                None
+            };
+            let requested = payload.payloads.as_ref().and_then(|state| {
+                world
+                    .payloads
+                    .payload_requested_power(&payload.build, state, &world.blocks)
+            });
+            values.insert(
+                index as TilePosition,
+                CarriedPowerValues {
+                    produced,
+                    should_consume,
+                    requested,
+                },
+            );
+        }
+        if let Some(graph) = &mut self.payload_power {
+            graph.clear();
+        }
+        if !values.is_empty() && self.payload_power.is_none() {
+            self.payload_power = Some(PowerGraph::without_updater());
+        }
+        if let Some(graph) = &mut self.payload_power {
+            let indices: Vec<_> = values.keys().copied().collect();
+            let mut adapter = CarriedPowerWorld {
+                world,
+                rules,
+                payloads: &mut self.payloads,
+                values,
+            };
+            for index in indices {
+                // Java assigns power.graph = null before every add. init marks
+                // that same lack of an attached graph in the Rust power module.
+                adapter.building_mut(index).power.as_mut().unwrap().init = false;
+                graph.add(&mut adapter, index);
+            }
+            graph.update(&mut adapter, delta);
+        }
+        Ok(())
+    }
+    pub fn update_carried_payloads(
+        &mut self,
+        world: &mut World,
+        rules: &Rules,
+        delta: f32,
+    ) -> Result<(), PayloadRuntimeError> {
+        self.update_payload_power(world, rules, delta)?;
+        let mut pending = std::mem::take(&mut self.payloads).into_iter();
+        while let Some(mut payload) = pending.next() {
+            payload.set(self.x, self.y, self.rotation);
+            match payload.update(world, rules, Some(self.id), None, delta) {
+                Ok(payload) => self.payloads.push(payload),
+                Err((error, payload)) => {
+                    self.payloads.push(payload);
+                    self.payloads.extend(pending);
+                    return Err(error);
+                }
+            }
+        }
+        self.payloads.retain(|payload| !payload.is_dead());
+        Ok(())
+    }
     pub fn can_pickup_unit_payload(
         &self,
         definition: &UnitType,
@@ -89,6 +282,131 @@ impl Unit {
 }
 
 impl UnitWorld {
+    /// Core.app.post captures an object, not its changing network identity.
+    pub fn run_payload_unit_id_task(
+        &mut self,
+        world: &mut World,
+        controllers: &mut BTreeMap<EntityId, ControllerState>,
+        task: PayloadUnitIdTask,
+    ) {
+        let next = entity_group::next_id();
+        if let Some(key) = self
+            .units
+            .iter()
+            .find_map(|(&key, unit)| (unit.object_id == task.object_id).then_some(key))
+        {
+            let mut unit = self.units.remove(&key).unwrap();
+            let previous = unit.id;
+            unit.id = next;
+            self.unit_group.rename_id(key, next);
+            self.units.insert(next, unit);
+            if let Some(mut controller) = controllers.remove(&previous) {
+                controller.set_unit(next);
+                controllers.insert(next, controller);
+            }
+            self.mining.remap_unit(previous, next);
+            return;
+        }
+        let previous = self
+            .units
+            .values_mut()
+            .find_map(|unit| {
+                unit.payloads
+                    .iter_mut()
+                    .find_map(|payload| renumber_payload_unit(payload, task.object_id, next))
+            })
+            .or_else(|| {
+                world.payloads.states.values_mut().find_map(|state| {
+                    state
+                        .payload_mut()
+                        .and_then(|payload| renumber_payload_unit(payload, task.object_id, next))
+                })
+            });
+        if let Some(previous) = previous {
+            self.mining.remap_unit(previous, next);
+        }
+    }
+    /// The AI control-select branch of BuildingComp.handleUnitPayload. Player
+    /// callers clear their canonical Player controller before entering here.
+    /// The returned server task must be posted to the application queue.
+    pub fn control_select_unit_payload(
+        &mut self,
+        world: &mut World,
+        mut unit: Unit,
+        building: EntityId,
+        mut controller: Box<ControllerState>,
+    ) -> Result<Option<PayloadUnitIdTask>, (PayloadRuntimeError, Unit, Box<ControllerState>)> {
+        let block = world.buildings[&building].block;
+        if unit.dead || unit.team != world.buildings[&building].team {
+            return Err((
+                PayloadRuntimeError::InvalidPayloadKind(block),
+                unit,
+                controller,
+            ));
+        }
+        if !self.network_client {
+            match world.can_enter_unit_payload(building, &unit, self.unit_type(unit.type_id)) {
+                Ok(true) => {}
+                Ok(false) => {
+                    return Err((
+                        PayloadRuntimeError::InvalidPayloadKind(block),
+                        unit,
+                        controller,
+                    ));
+                }
+                Err(error) => return Err((error, unit, controller)),
+            }
+        } else if !world.payloads.definitions.contains_key(&block) {
+            return Err((
+                PayloadRuntimeError::RuntimeUnavailable(block),
+                unit,
+                controller,
+            ));
+        }
+        self.events.push(UnitEvent::Effect {
+            unit: unit.id,
+            name: "spawn".into(),
+            x: unit.x,
+            y: unit.y,
+            rotation: 0.0,
+            color: Color::WHITE,
+            parentize: false,
+        });
+        unit.added = false;
+        self.events.push(UnitEvent::Removed(unit.id));
+        for payload in &mut unit.payloads {
+            payload.remove(world);
+        }
+        unit.payloads.clear();
+        controller.removed();
+        let posted = if self.network_client {
+            let previous = unit.id;
+            unit.id = entity_group::next_id();
+            controller.set_unit(unit.id);
+            self.mining.remap_unit(previous, unit.id);
+            None
+        } else {
+            Some(PayloadUnitIdTask {
+                object_id: unit.object_id,
+            })
+        };
+        let (id, x, y) = (unit.id, unit.x, unit.y);
+        let mut payload = UnitPayload::new(unit);
+        payload.controller_state = Some(controller);
+        world
+            .handle_unit_payload(building, Payload::Unit(payload))
+            .unwrap();
+        self.events.push(UnitEvent::Effect {
+            unit: id,
+            name: "unitDrop".into(),
+            x,
+            y,
+            rotation: 0.0,
+            color: Color::WHITE,
+            parentize: false,
+        });
+        Ok(posted)
+    }
     pub fn pickup_build_payload(
         &mut self,
         world: &mut World,
@@ -466,7 +784,7 @@ impl UnitWorld {
         } else {
             (state.rules.unit_cap
                 + if state.rules.unit_cap_variable {
-                    state.teams.get(team).map_or(0, |data| data.unit_cap)
+                    state.teams.get(team).map_or(0, |data| data.unit_cap())
                 } else {
                     0
                 })

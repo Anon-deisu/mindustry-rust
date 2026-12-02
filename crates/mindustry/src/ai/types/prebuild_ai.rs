@@ -1,0 +1,426 @@
+// Source: core/src/mindustry/ai/types/PrebuildAI.java
+use super::{AiContext, miner_ai::MinerTransfer};
+use crate::{
+    ContentId, TilePosition,
+    arc::math::{Angles, Mathf, Rect, Vec2},
+    core::World,
+    entities::{
+        comp::unit_comp::Unit,
+        units::{BuildPlan, ai_controller::AIController},
+    },
+    game::{Rules, teams::BlockPlanRef},
+    type_::{Category, UnitType},
+    world::{
+        Building,
+        build::{Build, BuildEnvironment},
+    },
+};
+use std::collections::VecDeque;
+
+#[derive(Clone, Debug)]
+pub struct PrebuildAI {
+    pub base: AIController,
+    last_plan: Option<BlockPlanRef>,
+    collect_block: Option<ContentId>,
+    collecting_items: bool,
+    mining: bool,
+    last_target_item: Option<ContentId>,
+    ore: Option<TilePosition>,
+}
+impl PrebuildAI {
+    pub fn new(base: AIController) -> Self {
+        Self {
+            base,
+            last_plan: None,
+            collect_block: None,
+            collecting_items: false,
+            mining: false,
+            last_target_item: None,
+            ore: None,
+        }
+    }
+    fn priority(category: Category) -> f32 {
+        match category {
+            Category::Production => 11.0,
+            Category::Distribution => 10.0,
+            Category::Liquid => 9.0,
+            Category::Crafting => 8.0,
+            _ => 0.0,
+        }
+    }
+    pub fn sort_plans(plans: &mut VecDeque<BlockPlanRef>, world: &World) {
+        let mut copy: Vec<_> = plans.drain(..).collect();
+        copy.sort_by(|a, b| {
+            let a = world.block(a.borrow().block);
+            let b = world.block(b.borrow().block);
+            Self::priority(a.category)
+                .total_cmp(&Self::priority(b.category))
+                .then_with(|| a.build_time.total_cmp(&b.build_time))
+        });
+        for plan in copy {
+            plans.push_front(plan);
+        }
+    }
+    fn can_build(
+        unit: &Unit,
+        core: &Building,
+        block: ContentId,
+        world: &World,
+        rules: &Rules,
+    ) -> bool {
+        rules.infinite_resources
+            || rules.teams.get(unit.team).infinite_resources
+            || core.items.as_ref().unwrap().has_stacks(
+                &world.block(block).requirements,
+                rules.build_cost_multiplier,
+            )
+    }
+    fn find_next_plan(&self, unit: &Unit, context: &AiContext<'_>) -> Option<BlockPlanRef> {
+        let world = context.world;
+        let data = context.state.teams.get(unit.team).unwrap();
+        let core = data.core().and_then(|position| world.build_at(position));
+        if !world.block_indexer.has_building_tree(unit.team) || core.is_none() {
+            return None;
+        }
+        let core = core.unwrap();
+        let plans = data.plans.borrow();
+        let candidates = plans.iter().filter(|plan| {
+            let plan = plan.borrow();
+            let block = world.block(plan.block);
+            (Self::can_build(unit, core, plan.block, world, &context.state.rules)
+                || !block
+                    .requirements
+                    .iter()
+                    .any(|stack| !world.block_indexer.has_ore(stack.item)))
+                && (block.category == Category::Production || {
+                    let size = block.size as f32 * 8.0 + 1.0;
+                    world.block_indexer.any_building(
+                        world,
+                        unit.team,
+                        Rect::new(
+                            plan.x as f32 * 8.0 + block.offset - size / 2.0,
+                            plan.y as f32 * 8.0 + block.offset - size / 2.0,
+                            size,
+                            size,
+                        ),
+                    )
+                })
+        });
+        let mut result = None;
+        let mut minimum = f32::MAX;
+        for handle in candidates {
+            let plan = handle.borrow();
+            let score = Mathf::dst(unit.x, unit.y, plan.x as f32 * 8.0, plan.y as f32 * 8.0)
+                - Self::priority(world.block(plan.block).category) * 200.0;
+            if score <= minimum {
+                minimum = score;
+                result = Some(handle.clone());
+            }
+        }
+        result.or_else(|| Some(plans.front().unwrap().clone()))
+    }
+    pub fn update_movement(
+        &mut self,
+        unit: &mut Unit,
+        definition: &UnitType,
+        context: &AiContext<'_>,
+        environment: &BuildEnvironment<'_>,
+    ) -> Option<MinerTransfer> {
+        let world = context.world;
+        if self.base.target.is_some() {
+            let target = context.target(self.base.target.unwrap()).unwrap();
+            unit.look_at(
+                Angles::angle_between(unit.x, unit.y, target.position.x, target.position.y),
+                definition,
+                context.delta,
+            );
+        } else if !definition.flying {
+            unit.look_at(
+                unit.pref_rotation(definition, world),
+                definition,
+                context.delta,
+            );
+        }
+        unit.update_building = !self.collecting_items;
+        let mut moving = false;
+        let mut transfer = None;
+        if self.collecting_items {
+            transfer = self.do_mining(unit, definition, context);
+        } else if let Some(plan_ref) = unit.plans.front().cloned() {
+            let plan = plan_ref.borrow();
+            let build_context = environment.context(world, context.units);
+            let valid = !self
+                .last_plan
+                .as_ref()
+                .is_some_and(|plan| plan.borrow().removed)
+                && (world
+                    .build(plan.x, plan.y)
+                    .and_then(|building| world.construction.states.get(&building.id))
+                    .is_some_and(|construct| Some(construct.current) == plan.block)
+                    || if plan.breaking {
+                        Build::valid_break(&build_context, unit.team, plan.x, plan.y)
+                    } else {
+                        Build::valid_place(
+                            &build_context,
+                            plan.block.unwrap(),
+                            unit.team,
+                            plan.x,
+                            plan.y,
+                            plan.rotation,
+                            true,
+                            true,
+                        )
+                    });
+            if valid {
+                let range = (definition.build_range - 20.0).min(100.0);
+                let tile = world.tile(plan.x, plan.y).unwrap();
+                self.base.move_to(
+                    unit,
+                    definition,
+                    context,
+                    Vec2::new(tile.worldx(), tile.worldy()),
+                    range - 10.0,
+                    20.0,
+                    unit.is_flying(),
+                    None,
+                    false,
+                );
+                moving = !unit.within(tile.worldx(), tile.worldy(), range);
+            } else {
+                unit.plans.pop_front();
+                self.last_plan = None;
+            }
+        } else if !context
+            .state
+            .teams
+            .get(unit.team)
+            .unwrap()
+            .plans
+            .borrow()
+            .is_empty()
+            && self.base.timer_get(2, context.time, 2.0)
+        {
+            if let Some(plan_ref) = self.find_next_plan(unit, context) {
+                let plan = plan_ref.borrow();
+                if Build::valid_place(
+                    &environment.context(world, context.units),
+                    plan.block,
+                    unit.team,
+                    plan.x as i32,
+                    plan.y as i32,
+                    plan.rotation as i32,
+                    true,
+                    true,
+                ) {
+                    let core = world
+                        .build_at(context.state.teams.get(unit.team).unwrap().core().unwrap())
+                        .unwrap();
+                    if !Self::can_build(unit, core, plan.block, world, &context.state.rules) {
+                        self.collecting_items = true;
+                        self.collect_block = Some(plan.block);
+                        self.last_target_item = None;
+                        self.ore = None;
+                        self.base.timers[0] = context.time;
+                    }
+                    self.last_plan = Some(plan_ref.clone());
+                    unit.add_build(
+                        BuildPlan::configured(
+                            plan.x as i32,
+                            plan.y as i32,
+                            plan.rotation as i32,
+                            world.block(plan.block),
+                            plan.config.clone(),
+                        ),
+                        true,
+                        definition,
+                        world,
+                    );
+                }
+            }
+        }
+        if !definition.flying {
+            let floor_id = world
+                .tile_world(unit.x, unit.y)
+                .filter(|tile| tile.block == crate::content::Blocks::AIR)
+                .map_or(crate::content::Blocks::AIR, |tile| tile.floor);
+            let floor = &world.floors[&floor_id];
+            unit.update_boosting(
+                definition.boost_when_building
+                    || moving
+                    || world.block(floor_id).is_duct
+                    || floor.damage_taken > 0.0
+                    || floor.is_deep(),
+                false,
+                definition,
+                world,
+                context.units,
+                context.delta,
+            );
+        }
+        transfer
+    }
+    /// Runs immediately after the caller applies Call.transferItemTo to the canonical core.
+    pub fn after_transfer(
+        &mut self,
+        unit: &Unit,
+        context: &AiContext<'_>,
+        building: crate::EntityId,
+    ) {
+        if Self::can_build(
+            unit,
+            &context.world.buildings[&building],
+            self.collect_block.unwrap(),
+            context.world,
+            &context.state.rules,
+        ) {
+            self.collecting_items = false;
+        }
+    }
+    fn do_mining(
+        &mut self,
+        unit: &mut Unit,
+        definition: &UnitType,
+        context: &AiContext<'_>,
+    ) -> Option<MinerTransfer> {
+        let world = context.world;
+        let core = context
+            .state
+            .teams
+            .closest_core(unit.x, unit.y, unit.team, world);
+        if !unit.can_mine_any(definition, &context.state.rules)
+            || core.is_none()
+            || self.collect_block.is_none()
+        {
+            return None;
+        }
+        let core = core.unwrap();
+        let block = self.collect_block.unwrap();
+        if !unit.valid_mine(
+            unit.mine_tile.and_then(|position| world.tile_at(position)),
+            true,
+            definition,
+            world,
+        ) {
+            unit.mine_tile = None;
+        }
+        let mut transfer = None;
+        if self.mining {
+            let mut item = world
+                .block(block)
+                .requirements
+                .iter()
+                .find(|stack| {
+                    !core.items.as_ref().unwrap().has_amount(
+                        stack.item,
+                        (context.state.rules.build_cost_multiplier * stack.amount as f32).ceil()
+                            as i32,
+                    )
+                })
+                .map(|stack| stack.item);
+            if item.is_some() {
+                self.last_target_item = item;
+            } else {
+                item = self.last_target_item;
+                if !unit.has_item()
+                    && Self::can_build(unit, core, block, world, &context.state.rules)
+                {
+                    self.collecting_items = false;
+                    return None;
+                }
+            }
+            if item.is_some_and(|item| world.accept_stack(core.tile, item, 1, Some(unit.team)) == 0)
+            {
+                unit.clear_item();
+                unit.mine_tile = None;
+                return None;
+            }
+            if item.is_none()
+                || unit.stack.amount >= definition.item_capacity
+                || item.is_some_and(|item| !unit.accepts_item(item, definition))
+            {
+                self.mining = false;
+            } else {
+                if self.base.timer_get(2, context.time, 60.0) && item.is_some() {
+                    self.ore = None;
+                    if definition.mine_floor {
+                        self.ore = world.block_indexer.find_closest_ore(
+                            world,
+                            unit.x,
+                            unit.y,
+                            item.unwrap(),
+                        );
+                    }
+                    if self.ore.is_none() && definition.mine_walls {
+                        self.ore = world.block_indexer.find_closest_wall_ore(
+                            world,
+                            unit.x,
+                            unit.y,
+                            item.unwrap(),
+                        );
+                    }
+                }
+                if let Some(position) = self.ore {
+                    let tile = world.tile_at(position).unwrap();
+                    self.base.move_to(
+                        unit,
+                        definition,
+                        context,
+                        Vec2::new(tile.worldx(), tile.worldy()),
+                        definition.mine_range / 2.0,
+                        20.0,
+                        unit.is_flying(),
+                        None,
+                        false,
+                    );
+                    if unit.within(tile.worldx(), tile.worldy(), definition.mine_range)
+                        && unit.valid_mine(Some(tile), true, definition, world)
+                    {
+                        unit.mine_tile = Some(position);
+                    }
+                }
+            }
+        } else {
+            unit.mine_tile = None;
+            if unit.stack.amount == 0 {
+                self.mining = true;
+                if Self::can_build(unit, core, block, world, &context.state.rules) {
+                    self.collecting_items = false;
+                }
+                return None;
+            }
+            if unit.within(core.x, core.y, definition.range) {
+                if world.accept_stack(
+                    core.tile,
+                    unit.stack.item,
+                    unit.stack.amount,
+                    Some(unit.team),
+                ) > 0
+                {
+                    transfer = Some(MinerTransfer {
+                        building: core.id,
+                        item: unit.stack.item,
+                        amount: unit.stack.amount,
+                        x: unit.x,
+                        y: unit.y,
+                    });
+                }
+                unit.clear_item();
+                self.mining = true;
+                if transfer.is_none()
+                    && Self::can_build(unit, core, block, world, &context.state.rules)
+                {
+                    self.collecting_items = false;
+                }
+            }
+            self.base.circle(
+                unit,
+                definition,
+                Vec2::new(core.x, core.y),
+                definition.range / 1.8,
+                self.base.pref_speed(unit, definition, context),
+                context.delta,
+            );
+        }
+        transfer
+    }
+}

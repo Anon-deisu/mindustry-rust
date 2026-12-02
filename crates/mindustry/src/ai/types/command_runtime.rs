@@ -5,6 +5,7 @@ use super::{
     flying_ai::FlyingAI,
     ground_ai::GroundAI,
     hug_ai::HugAI,
+    miner_ai::{MinerAI, MinerTransfer},
     missile_ai::MissileAI,
     no_ai::NoAI,
     repair_ai::RepairAI,
@@ -89,6 +90,7 @@ impl CommandContext for CommandWorld<'_> {
             | ControllerFactory::Flying
             | ControllerFactory::Hug
             | ControllerFactory::Suicide
+            | ControllerFactory::Miner
             | ControllerFactory::Repair => {
                 let base = AIController::new(unit.id, self.time, &mut self.world.rng);
                 match factory {
@@ -97,6 +99,7 @@ impl CommandContext for CommandWorld<'_> {
                     ControllerFactory::Hug => NestedController::Hug(HugAI::new(base)),
                     ControllerFactory::Suicide => NestedController::Suicide(SuicideAI::new(base)),
                     ControllerFactory::Repair => NestedController::Repair(RepairAI::new(base)),
+                    ControllerFactory::Miner => NestedController::Miner(MinerAI::new(base)),
                     _ => unreachable!(),
                 }
             }
@@ -298,6 +301,17 @@ impl CommandContext for CommandWorld<'_> {
             }
         }
     }
+    fn transfer_mined_items(&mut self, unit: &mut Unit, transfer: MinerTransfer) {
+        self.units.mining.transfer_to_building(
+            unit,
+            self.world,
+            transfer.item,
+            transfer.amount,
+            transfer.x,
+            transfer.y,
+            transfer.building,
+        );
+    }
 }
 
 enum NestedController {
@@ -307,6 +321,7 @@ enum NestedController {
     Hug(HugAI),
     Suicide(SuicideAI),
     Repair(RepairAI),
+    Miner(MinerAI),
     None(NoAI),
 }
 impl NestedController {
@@ -318,6 +333,7 @@ impl NestedController {
             Self::Hug(ai) => Some(&ai.base),
             Self::Suicide(ai) => Some(&ai.base),
             Self::Repair(ai) => Some(&ai.base),
+            Self::Miner(ai) => Some(&ai.base),
             Self::None(_) => None,
         }
     }
@@ -329,11 +345,17 @@ impl NestedController {
             Self::Hug(ai) => Some(&mut ai.base),
             Self::Suicide(ai) => Some(&mut ai.base),
             Self::Repair(ai) => Some(&mut ai.base),
+            Self::Miner(ai) => Some(&mut ai.base),
             Self::None(_) => None,
         }
     }
 }
 impl CommandBehavior for NestedController {
+    fn stance_changed(&mut self, stances: &StanceBits) {
+        if let Self::Miner(ai) = self {
+            ai.stance_changed(stances);
+        }
+    }
     fn unit(&self) -> Option<EntityId> {
         match self {
             Self::None(ai) => ai.unit(),
@@ -406,6 +428,17 @@ impl CommandBehavior for NestedController {
                     &view,
                     stances.get(UnitStance::HOLD_POSITION),
                 );
+            }
+            Self::Miner(ai) => {
+                let transfer = {
+                    let view = context.ai();
+                    ai.base.update_visuals(unit, definition, &view);
+                    ai.base.update_targeting(unit, definition, &view);
+                    ai.update_movement(unit, definition, &view, Some((stances, context.stances())))
+                };
+                if let Some(transfer) = transfer {
+                    context.transfer_mined_items(unit, transfer);
+                }
             }
             Self::None(ai) => ai.update_unit(),
         }

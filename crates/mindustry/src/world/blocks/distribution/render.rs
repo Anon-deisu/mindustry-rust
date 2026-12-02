@@ -11,7 +11,7 @@ use crate::{
     core::World,
     graphics::{
         DrawList, Layer,
-        draw::{RegionSource, TextureRegion},
+        draw::{BlendMode, RegionSource, TextureRegion},
     },
     world::{Building, TILE_SIZE},
 };
@@ -353,6 +353,53 @@ impl LogisticsRuntime {
                 }
                 true
             }
+            (LogisticsBlock::StackRouter(config), LogisticsState::StackRouter(state)) => {
+                // drawCached invokes the DuctRouter parent; the dynamic layer
+                // adds only the power glow. Both feed the same sorted DrawList.
+                draw.z = Layer::BLOCK;
+                sprite(regions, draw, &block.name, building.x, building.y, 0.0);
+                if let Some(item) = state.router.sort_item {
+                    draw.color = world.items[item as usize].color;
+                    sprite(regions, draw, "center", building.x, building.y, 0.0);
+                    draw.color = Color::WHITE;
+                } else {
+                    sprite(
+                        regions,
+                        draw,
+                        &format!("{}-top", block.name),
+                        building.x,
+                        building.y,
+                        rotation as f32 * 90.0,
+                    );
+                }
+                let requested = format!("{}-glow", block.name);
+                let glow = if regions.has_region(&requested) {
+                    requested.as_str()
+                } else {
+                    "arrow-glow"
+                };
+                if regions.has_region(glow) {
+                    if let Some(power) = &building.power {
+                        if power.status > 0.0 {
+                            draw.z = Layer::BLOCK_ADDITIVE;
+                            draw.color = config.glow_color;
+                            draw.color.a = config.glow_alpha * power.status;
+                            draw.blend = BlendMode::Additive;
+                            sprite(
+                                regions,
+                                draw,
+                                glow,
+                                building.x,
+                                building.y,
+                                rotation as f32 * 90.0,
+                            );
+                            draw.blend = BlendMode::Normal;
+                            draw.color = Color::WHITE;
+                        }
+                    }
+                }
+                true
+            }
             (LogisticsBlock::OverflowDuct(_), LogisticsState::OverflowDuct(_)) => {
                 draw.z = Layer::BLOCK;
                 sprite(regions, draw, &block.name, building.x, building.y, 0.0);
@@ -419,7 +466,9 @@ impl LogisticsRuntime {
                 vec![format!("{}-0-0", block.name)]
             }
             LogisticsBlock::Duct(_) => vec!["duct-bottom".into(), format!("{}-top-0", block.name)],
-            LogisticsBlock::DuctRouter(_) | LogisticsBlock::OverflowDuct(_) => {
+            LogisticsBlock::DuctRouter(_)
+            | LogisticsBlock::StackRouter(_)
+            | LogisticsBlock::OverflowDuct(_) => {
                 vec![block.name.clone(), format!("{}-top", block.name)]
             }
             LogisticsBlock::Conduit(_) | LogisticsBlock::ArmoredConduit(_) => {

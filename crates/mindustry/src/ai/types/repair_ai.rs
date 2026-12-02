@@ -2,7 +2,7 @@
 use super::AiContext;
 use crate::{
     EntityId,
-    arc::math::{Angles, Mathf, Vec2},
+    arc::math::{Angles, Vec2},
     entities::{
         comp::unit_comp::Unit,
         units::{ai_controller::AIController, weapon_mount::WeaponTargetId},
@@ -36,16 +36,11 @@ impl RepairAI {
         context: &AiContext<'_>,
     ) {
         if self.base.timer_get(0, context.time, 15.0) {
-            self.damaged_target = context
-                .world
-                .buildings
-                .values()
-                .filter(|building| building.team == unit.team && building.damaged())
-                .min_by(|a, b| {
-                    Mathf::dst2(unit.x, unit.y, a.x, a.y)
-                        .total_cmp(&Mathf::dst2(unit.x, unit.y, b.x, b.y))
-                })
-                .map(|building| building.id);
+            self.damaged_target =
+                context
+                    .world
+                    .block_indexer
+                    .find_damaged(context.world, unit.team, unit.x, unit.y);
             if self.damaged_target.is_some_and(|id| {
                 context
                     .world

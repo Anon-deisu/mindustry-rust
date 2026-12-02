@@ -1,13 +1,16 @@
 // Source: core/src/mindustry/type/Weather.java (WeatherStateComp)
 // Source: annotations/src/main/java/mindustry/annotations/entity/EntityProcess.java (pooled reset)
 use crate::{
-    arc::math::{Mathf, Rand, Vec2},
     ContentId, EntityId,
+    arc::math::{Mathf, Rand, Vec2},
 };
 
 #[derive(Clone, Debug)]
 pub struct WeatherState {
     pub id: EntityId,
+    pub identity: crate::entities::entity_pool::EntityHandle,
+    pub x: f32,
+    pub y: f32,
     pub weather: ContentId,
     pub intensity: f32,
     pub opacity: f32,
@@ -24,6 +27,9 @@ impl WeatherState {
         wind_vector.set_to_random_direction(random);
         Self {
             id,
+            identity: crate::entities::entity_pool::EntityHandle::new(id),
+            x: 0.0,
+            y: 0.0,
             weather: -1,
             intensity: 1.0,
             opacity: 0.0,
@@ -33,8 +39,14 @@ impl WeatherState {
             added: false,
         }
     }
+    pub fn set_id(&mut self, id: EntityId) {
+        self.id = id;
+        self.identity.set_id(id);
+    }
     pub fn reset(&mut self) {
-        self.id = super::super::entity_group::next_id();
+        self.set_id(super::super::entity_group::next_id());
+        self.x = 0.0;
+        self.y = 0.0;
         self.weather = -1;
         self.intensity = 1.0;
         self.opacity = 0.0;

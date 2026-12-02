@@ -28,3 +28,5 @@
 第四阶段仍仅沿用上述六项批准。按主线程本次明确授权，已核对不可变 `snapshot04a-src` 中六个实现文件的原 SHA256 均未变化，公开模块与 re-export 路径仍成立，仅更新模块链哈希。最终以实际 `cargo build --manifest-path target/verification/snapshot04a-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot04a` 的成功结果为编译证据（60 秒，exit0）；日志 SHA256 `aa92de614afa93c51cf5d96ca0b16d887e3dded67ec2403acbc4c213a9c2c21e`。686 路径快照元数据 SHA256 `4bac60c64ffb50b71dd3968ba9e55520e0d7dde24129a11ed5278b105b178180`；不是所有路径均被 Cargo 编译，也没有把基础 source04 的 check 冒称为 source04a 的独立 check。
 
 这六项只证明上述常量、纯 LOD 变换与枚举的逐文件移植，不证明整个图形模块、输入、建造、战役、前端 UI 或游戏功能已经完成，也不证明尚未接入模块树的其他 Rust 文件通过编译。
+
+第五阶段仍无新增批准。不可变 `snapshot05a-src` 中六个原实现SHA256全部未变，已按主线程授权核对公开模块链，只更新链文件哈希。最终实际 build 使用 `--manifest-path target/verification/snapshot05a-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot05a-final`，`snapshot05a-build.log` exit0、1m11s，SHA256 `fbd00af4bb9e5a143607ee92a2a6a0f6fe915f051448a6d8fe159c5f923da319`。731路径快照元数据SHA256 `b489b719060fa5529e521d6e84e9690b673baa8f7411ce23e79802ee27e47f82`。Battle18的实际交火证据只更新功能矩阵，不自动把武器/实体/地图等文件标成 `ported`。

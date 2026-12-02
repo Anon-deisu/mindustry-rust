@@ -14,10 +14,10 @@ use crate::{
     entities::unit_world::UnitWorld,
     game::{GameState, Rules, Team},
     logic::{
-        AssembleError, GlobalVars, LAccess, LVar, LogicAccess, LogicHost, LogicObject, Senseable,
-        VarRef,
+        AssembleError, GlobalVars, LAccess, LVar, LogicAccess, LogicExecutionError, LogicHost,
+        LogicObject, Senseable, VarRef,
     },
-    world::Block,
+    world::{Block, build::BuildEnvironment},
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -431,31 +431,32 @@ impl LogicRuntime {
         world: &mut World,
         units: &mut UnitWorld,
         combat: &crate::entities::CombatWorld,
-        state: &GameState,
+        environment: &BuildEnvironment<'_>,
         delta: f32,
-    ) {
-        self.begin_update(world, units, state);
+    ) -> Result<(), LogicExecutionError> {
+        self.begin_update(world, units, environment.state);
         let ids: Vec<_> = self.states.keys().copied().collect();
         for id in ids {
-            self.update_one(world, units, combat, state, id, delta);
+            self.update_one(world, units, combat, environment, id, delta)?;
         }
+        Ok(())
     }
     pub fn update_one(
         &mut self,
         world: &mut World,
         units: &mut UnitWorld,
         combat: &crate::entities::CombatWorld,
-        state: &GameState,
+        environment: &BuildEnvironment<'_>,
         id: EntityId,
         delta: f32,
-    ) {
+    ) -> Result<(), LogicExecutionError> {
         self.delta = delta;
         if !world.buildings.contains_key(&id) {
             self.states.remove(&id);
-            return;
+            return Ok(());
         }
         if !matches!(self.states.get(&id), Some(LogicState::Processor(_))) {
-            return;
+            return Ok(());
         }
         let LogicState::Processor(mut processor) = self.states.remove(&id).unwrap() else {
             unreachable!()
@@ -464,27 +465,29 @@ impl LogicRuntime {
         let LogicDefinition::Processor(def) = self.definitions[&base.block].clone() else {
             unreachable!()
         };
-        processor.refresh_links(&def, &base, world, &state.rules);
+        processor.refresh_links(&def, &base, world, &environment.state.rules);
         let current = ProcessorView::from_processor(id, &processor);
         let globals = self.globals.clone();
         let mut host = WorldLogicHost {
             world,
             units,
             combat,
+            environment,
             runtime: self,
             globals: &globals,
             current: Some(current),
         };
-        processor.update(
+        let result = processor.update(
             &def,
             &base,
-            state.rules.disable_world_processors,
+            environment.state.rules.disable_world_processors,
             &mut host,
             delta,
         );
         if world.buildings.contains_key(&id) {
             self.states.insert(id, LogicState::Processor(processor));
         }
+        result
     }
 }
 pub struct ProcessorView {
@@ -550,6 +553,7 @@ pub struct WorldLogicHost<'a> {
     pub world: &'a mut World,
     pub units: &'a mut UnitWorld,
     pub combat: &'a crate::entities::CombatWorld,
+    pub environment: &'a BuildEnvironment<'a>,
     pub runtime: &'a mut LogicRuntime,
     pub globals: &'a GlobalVars,
     pub current: Option<ProcessorView>,
@@ -570,16 +574,17 @@ impl LogicHost for WorldLogicHost<'_> {
         kind: crate::logic::LUnitControl,
         params: &[VarRef; 5],
         access: LogicAccess,
-    ) {
+    ) -> Result<(), LogicExecutionError> {
         crate::logic::unit_control::control(
             self.world,
             self.units,
             self.runtime,
+            self.environment,
             unit,
             kind,
             params,
             access,
-        );
+        )
     }
     fn control(&mut self, id: EntityId, kind: LAccess, params: &[LVar; 4], access: LogicAccess) {
         let Some(target) = self.world.buildings.get(&id) else {
@@ -713,9 +718,27 @@ impl LogicHost for WorldLogicHost<'_> {
                             .map_or(0, |b| b.team)
                             != team)
                 {
-                    let privileged = block.privileged;
-                    if let Some(created) = self.world.set_block(x, y, id, team, rotation) {
-                        self.runtime.created(created, id, privileged);
+                    let current_position = self.current.as_ref().and_then(|current| {
+                        self.world
+                            .buildings
+                            .get(&current.id)
+                            .map(|building| building.tile)
+                    });
+                    std::mem::swap(&mut self.world.processors, self.runtime);
+                    let _ = self.world.set_block(x, y, id, team, rotation);
+                    std::mem::swap(&mut self.world.processors, self.runtime);
+                    // The currently executing processor is on the stack, not in
+                    // runtime.states. Its removeFromProximity still resets links.
+                    if let (Some(position), Some(current)) = (current_position, &self.current) {
+                        if !self.world.buildings.contains_key(&current.id) {
+                            for linked in current.links.iter().flatten() {
+                                if let Some(target) = self.world.buildings.get_mut(linked) {
+                                    if !target.enabled && target.last_disabler == Some(position) {
+                                        target.enabled = true;
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

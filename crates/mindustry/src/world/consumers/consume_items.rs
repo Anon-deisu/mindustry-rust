@@ -26,7 +26,7 @@ impl ConsumeItems {
         }
     }
     pub fn trigger(&self, build: &mut Building) {
-        let multiplier = (self.base.multiplier)(build);
+        let multiplier = self.base.multiplier.get(build);
         for stack in &self.items {
             build.items.as_mut().unwrap().remove(
                 stack.item,
@@ -40,7 +40,7 @@ impl ConsumeItems {
                 .items
                 .as_ref()
                 .unwrap()
-                .has_stacks(&self.items, (self.base.multiplier)(build))
+                .has_stacks(&self.items, self.base.multiplier.get(build))
         {
             1.0
         } else {

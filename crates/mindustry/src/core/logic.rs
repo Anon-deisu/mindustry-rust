@@ -43,6 +43,9 @@ pub enum LogicEvent {
         team: TeamId,
         type_id: ContentId,
     },
+    UnitSpawn {
+        unit: EntityId,
+    },
 }
 
 /// Values read from the current planet/preset. The campaign loader supplies
@@ -63,6 +66,8 @@ pub struct Logic {
     pub state: GameState,
     pub combat: CombatWorld,
     pub units: UnitWorld,
+    pub players: crate::entities::PlayerWorld,
+    pub effects: crate::entities::effect::EffectSystem,
     pub pathfinder: WorldPathfinder,
     pub spawner: WaveSpawner,
     pub weather: WeatherWorld,
@@ -82,8 +87,11 @@ pub struct Logic {
 }
 
 impl Logic {
-    pub fn new(world: World, status_effects: Vec<StatusEffect>) -> Self {
-        let state = GameState::default();
+    pub fn new(mut world: World, status_effects: Vec<StatusEffect>) -> Self {
+        let mut state = GameState::default();
+        world
+            .block_indexer
+            .bind_team_indices(state.teams.building_indices());
         let pathfinder = WorldPathfinder::new(&WorldPathAdapter {
             world: &world,
             rules: &state.rules,
@@ -106,6 +114,8 @@ impl Logic {
             state,
             combat: CombatWorld::default(),
             units,
+            players: crate::entities::PlayerWorld::default(),
+            effects: crate::entities::effect::EffectSystem::new(),
             pathfinder,
             spawner: WaveSpawner::new(),
             weather: WeatherWorld::default(),
@@ -152,6 +162,7 @@ impl Logic {
         });
         self.fog
             .world_loaded(self.world.width(), self.world.height());
+        self.fog.world_load_static(&self.world, &self.state.rules);
         self.pathfinder.world_loaded(&WorldPathAdapter {
             world: &self.world,
             rules: &self.state.rules,
@@ -159,6 +170,12 @@ impl Logic {
             building_solid: &Building::check_solid,
         });
         self.refresh_building_teams();
+        for team in 0..=255u8 {
+            let data = self.state.teams.get(team).unwrap();
+            if self.state.rules.teams.get(team).prebuild_ai && data.has_core() {
+                crate::ai::types::PrebuildAI::sort_plans(&mut data.plans.borrow_mut(), &self.world);
+            }
+        }
         self.refresh_team_stats();
         self.refresh_pathfinder();
     }
@@ -226,12 +243,30 @@ impl Logic {
 
     pub fn reset(&mut self) {
         self.physics.reset();
+        // Groups.clear visits Groups.all before the separately grouped players,
+        // bullets and units. Preserve the mixed all-group order when queueing frees.
+        for id in self.world.all_entities.copy() {
+            if self.weather.states.contains_key(&id) {
+                self.weather.remove(&mut self.world, id);
+            } else if self.world.puddles.by_id.contains_key(&id) {
+                Puddles::remove(&mut self.world, id);
+            } else if self.world.fires.by_id.contains_key(&id) {
+                Fires::remove(&mut self.world, id);
+            } else {
+                unreachable!("Groups.all entity must belong to a live canonical store");
+            }
+        }
+        self.effects.clear(&self.world.entity_free_queue);
+        self.players.clear(&mut self.units, &self.state.rules);
+        self.combat.clear(&mut self.world);
+        for id in self.units.unit_group.copy() {
+            self.units.remove(id).unwrap();
+        }
+        self.world.clear_buildings();
         self.world.timers.clear();
-        self.weather.clear(&mut self.world);
-        self.combat.clear();
-        self.units.units.clear();
-        self.units.unit_group.clear();
         self.units.mining = Default::default();
+        self.units.ai = Default::default();
+        self.units.unit_index = Default::default();
         self.events.push(LogicEvent::Reset);
         self.world.resize(0, 0);
         self.spawner = WaveSpawner::new();
@@ -240,6 +275,7 @@ impl Logic {
         self.fog_discovered_buildings.clear();
         let previous = self.state.get_state();
         self.state = GameState::default();
+        self.bind_team_building_indices();
         self.events.push(LogicEvent::StateChanged(StateChangeEvent {
             from: previous,
             to: State::Menu,
@@ -300,6 +336,7 @@ impl Logic {
         );
         self.spawner
             .spawn_enemies(&mut self.world, &mut self.state, &mut host);
+        self.dispatch_wave_events();
         self.state.wave = self.state.wave.wrapping_add(1);
         self.state.wavetime = self.state.rules.wave_spacing * self.wave_time_multiplier();
         self.events.push(LogicEvent::Wave);
@@ -307,6 +344,21 @@ impl Logic {
 
     pub fn skip_wave(&mut self) {
         self.run_wave();
+    }
+
+    fn dispatch_wave_events(&mut self) {
+        let events = &mut self.events;
+        self.wave_events.retain(|event| match event {
+            WaveSpawnEvent::UnitSpawn { unit } => {
+                events.push(LogicEvent::UnitSpawn { unit: *unit });
+                false
+            }
+            WaveSpawnEvent::ExclusionDeath { .. } => {
+                events.push(LogicEvent::Trigger(Trigger::ExclusionDeath));
+                false
+            }
+            _ => true,
+        });
     }
 
     /// Desktop delta is in seconds; Arc simulation delta is in 60 Hz ticks.
@@ -405,9 +457,16 @@ impl Logic {
                 .env_attrs
                 .get(crate::world::meta::Attribute::HEAT);
 
-            self.weather.update_pooling();
+            self.update_pooling();
             self.combat.update_physics(self.world.get_quad_bounds());
             self.units.update_physics(self.world.get_quad_bounds());
+            self.players
+                .update(&mut self.world, &mut self.units, &self.state, delta);
+            self.effects.update(
+                delta,
+                |id| effect_parent(&self.world, &self.units, &self.combat, id),
+                &self.world.entity_free_queue,
+            );
             if !self.state.is_editor() {
                 self.update_all_entities(delta);
             }
@@ -452,10 +511,13 @@ impl Logic {
             match task {
                 SimulationTask::Combat(task) => {
                     self.combat
-                        .run_task(&mut self.world, &mut self.units, &self.state.rules, task)
+                        .run_task(&mut self.world, &mut self.units, &self.state, task)
                 }
                 SimulationTask::Wave(task) => self.spawner.execute_task(task),
                 SimulationTask::WaveVisual(task) => task.execute(&mut self.wave_events),
+                SimulationTask::Effect(spawn) => self.effects.add_delayed(spawn, |id| {
+                    effect_parent(&self.world, &self.units, &self.combat, id)
+                }),
                 SimulationTask::Weapon(task) => crate::type_::weapon::run_weapon_shot(
                     &mut self.world,
                     &mut self.units,
@@ -477,6 +539,36 @@ impl Logic {
                 ),
             }
             queue.finish_task();
+        }
+        queue.finish_update();
+    }
+
+    /// Arc backends call this at their application TaskQueue phase: SDL after
+    /// listener updates and before swap, headless before listener updates.
+    pub fn run_app_tasks(&mut self) {
+        let queue = self.world.app_tasks.clone();
+        queue.run(|task| match task {
+            crate::entities::application_tasks::ApplicationTask::PayloadUnitId(task) => {
+                let mut controllers = std::mem::take(&mut self.units.ai.controllers);
+                self.units
+                    .run_payload_unit_id_task(&mut self.world, &mut controllers, task);
+                self.units.ai.controllers = controllers;
+            }
+        });
+    }
+
+    fn update_pooling(&mut self) {
+        use crate::entities::entity_pool::EntityPoolTask;
+        let queue = self.world.entity_free_queue.clone();
+        queue.begin_update();
+        while let Some(task) = queue.next() {
+            match task {
+                EntityPoolTask::Bullet(handle) => self.combat.free_bullet(handle),
+                EntityPoolTask::Fire(handle) => Fires::free_fire(&mut self.world, handle),
+                EntityPoolTask::Puddle(handle) => Puddles::free_puddle(&mut self.world, handle),
+                EntityPoolTask::Weather(handle) => self.weather.free_weather(handle),
+                EntityPoolTask::Effect(handle) => self.effects.free_effect(handle),
+            }
         }
         queue.finish_update();
     }
@@ -760,16 +852,9 @@ impl Logic {
                             .contains(&BlockFlag::Core)
                 })
             });
-            data.buildings.clear();
-            data.building_types.clear();
         }
         for building in self.world.buildings.values() {
             let data = self.state.teams.get_mut(building.team);
-            data.buildings.push(building.tile);
-            data.building_types
-                .entry(building.block)
-                .or_default()
-                .push(building.tile);
             if self
                 .world
                 .block(building.block)
@@ -786,7 +871,15 @@ impl Logic {
         }
     }
 
-    fn refresh_team_stats(&mut self) {
+    /// Rebind immediately after replacing GameState, before the map loader can
+    /// fire WorldLoad and populate the canonical building indices.
+    pub fn bind_team_building_indices(&mut self) {
+        self.world
+            .block_indexer
+            .bind_team_indices(self.state.teams.building_indices());
+    }
+
+    pub fn refresh_team_stats(&mut self) {
         self.state.teams.begin_stats_update();
         let type_count = self
             .units
@@ -805,6 +898,9 @@ impl Logic {
                 type_count,
             );
             count_payloads(&mut self.state.teams, &unit.payloads, type_count);
+        }
+        for player in self.players.iter_group() {
+            self.state.teams.record_player(player.team, player.id);
         }
         self.state.teams.finish_stats_update(&self.state.rules);
         self.units
@@ -906,16 +1002,27 @@ impl Logic {
                             delta,
                         );
                     } else if self.world.processors.definitions.contains_key(&block_id) {
+                        let visibility = self.build_visibility();
+                        let environment = crate::world::build::BuildEnvironment {
+                            state: &self.state,
+                            fog: &self.fog,
+                            visibility: &visibility,
+                            advanced_launch_pad_unlocked: self.advanced_launch_pad_unlocked(),
+                            sun_id: crate::content::Planets::SUN,
+                        };
                         let mut processors = std::mem::take(&mut self.world.processors);
-                        processors.update_one(
+                        let result = processors.update_one(
                             &mut self.world,
                             &mut self.units,
                             &self.combat,
-                            &self.state,
+                            &environment,
                             id,
                             delta,
                         );
                         self.world.processors = processors;
+                        if let Err(crate::logic::LogicExecutionError::Payload(error)) = result {
+                            self.payload_errors.push((id, error));
+                        }
                     } else {
                         self.world.update_logistics_building(position, delta);
                     }
@@ -1050,6 +1157,31 @@ fn now_millis() -> u64 {
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_millis() as u64
+}
+
+pub fn effect_parent(
+    world: &World,
+    units: &UnitWorld,
+    combat: &CombatWorld,
+    id: EntityId,
+) -> Option<crate::entities::comp::ParentTransform> {
+    use crate::{arc::math::Vec2, entities::comp::ParentTransform};
+    if let Some(unit) = units.units.get(&id) {
+        return Some(ParentTransform {
+            position: Vec2::new(unit.x, unit.y),
+            rotation: Some(unit.rotation),
+        });
+    }
+    if let Some(building) = world.buildings.get(&id) {
+        return Some(ParentTransform {
+            position: Vec2::new(building.x, building.y),
+            rotation: Some(building.rotation as f32 * 90.0),
+        });
+    }
+    combat.bullets.get(&id).map(|bullet| ParentTransform {
+        position: Vec2::new(bullet.x, bullet.y),
+        rotation: Some(bullet.rotation()),
+    })
 }
 
 fn count_payloads(

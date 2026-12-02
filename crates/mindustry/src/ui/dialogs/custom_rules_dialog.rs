@@ -1,6 +1,12 @@
 // Source: core/src/mindustry/ui/dialogs/CustomRulesDialog.java
 //! Direct Rules scalar/team editing with the source conditions and unit conversions.
-//! Weather/loadout/banned-content/color-picker/clipboard child dialogs remain separate work.
+//! Scalar/team rules and content-backed loadout/ban dialogs borrow the canonical game catalog.
+use super::{
+    banned_content_dialog::{BannedCatalog, BannedContentDialog},
+    color_picker::ColorPicker,
+    loadout_dialog::{LoadoutAction, LoadoutDialog},
+    weather_dialog::WeatherDialog,
+};
 use crate::ui::{
     Bundle, Styles, UiInput,
     element::{Bounds, WHITE, rgba},
@@ -124,12 +130,47 @@ enum Hit {
     Back,
     Edit,
     Reset,
+    Child(RulesChild),
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RulesChild {
+    Loadout,
+    BannedBlocks,
+    BannedUnits,
+    Weather,
+    AmbientLight,
+}
+impl RulesChild {
+    fn width(self) -> f32 {
+        match self {
+            Self::AmbientLight | Self::Weather => 250.0,
+            _ => 300.0,
+        }
+    }
+    fn label(self) -> &'static str {
+        match self {
+            Self::Loadout => "@configure",
+            Self::BannedBlocks => "@bannedblocks",
+            Self::BannedUnits => "@bannedunits",
+            Self::Weather => "@rules.weather",
+            Self::AmbientLight => "@rules.ambientlight",
+        }
+    }
+    fn category(self) -> &'static str {
+        match self {
+            Self::Loadout | Self::BannedBlocks => "resourcesbuilding",
+            Self::BannedUnits => "unit",
+            Self::Weather => "environment",
+            Self::AmbientLight => "light",
+        }
+    }
 }
 enum Row {
     Heading(&'static str),
     Field(usize),
     Team(TeamId),
     ChooseTeam(bool),
+    Child(RulesChild),
 }
 
 pub struct CustomRulesDialog {
@@ -149,6 +190,12 @@ pub struct CustomRulesDialog {
     scroll: f32,
     pointer: [f32; 2],
     edit_shown: bool,
+    child_request: Option<RulesChild>,
+    pub loadout: LoadoutDialog,
+    pub banned_blocks: BannedContentDialog,
+    pub banned_units: BannedContentDialog,
+    pub weather: WeatherDialog,
+    pub color_picker: ColorPicker,
 }
 impl CustomRulesDialog {
     pub fn new(show_rule_edit_rule: bool) -> Self {
@@ -169,6 +216,12 @@ impl CustomRulesDialog {
             scroll: 0.0,
             pointer: [0.0, 0.0],
             edit_shown: false,
+            child_request: None,
+            loadout: LoadoutDialog::default(),
+            banned_blocks: BannedContentDialog::default(),
+            banned_units: BannedContentDialog::default(),
+            weather: WeatherDialog::default(),
+            color_picker: ColorPicker::default(),
         }
     }
     pub fn show(&mut self, rules: &Rules) {
@@ -176,6 +229,7 @@ impl CustomRulesDialog {
         self.scroll = 0.0;
         self.focused = Some(Hit::Search);
         self.edit_shown = false;
+        self.child_request = None;
         self.buffers.clear();
         for (index, field) in self.fields.iter().enumerate() {
             match (field.get)(rules) {
@@ -194,6 +248,11 @@ impl CustomRulesDialog {
         self.width = width;
         self.height = height;
         self.scale = scale;
+        self.loadout.resize(width, height, scale);
+        self.banned_blocks.resize(width, height, scale);
+        self.banned_units.resize(width, height, scale);
+        self.weather.resize(width, height, scale);
+        self.color_picker.resize(width, height, scale);
     }
     fn pane(&self) -> Bounds {
         Bounds::new(
@@ -255,6 +314,34 @@ impl CustomRulesDialog {
         {
             result.push(Row::ChooseTeam(true));
         }
+        for child in [
+            RulesChild::Loadout,
+            RulesChild::BannedBlocks,
+            RulesChild::BannedUnits,
+            RulesChild::Weather,
+            RulesChild::AmbientLight,
+        ] {
+            if !bundle
+                .resolve(child.label())
+                .to_lowercase()
+                .contains(&self.rule_search)
+            {
+                continue;
+            }
+            let category = child.category();
+            let last = result.iter().rposition(|row| match row {
+                Row::Field(index) => self.fields[*index].category == category,
+                Row::Heading(name) => *name == category,
+                Row::Child(other) => other.category() == category,
+                _ => false,
+            });
+            if let Some(index) = last {
+                result.insert(index + 1, Row::Child(child));
+            } else {
+                result.push(Row::Heading(category));
+                result.push(Row::Child(child));
+            }
+        }
         result
     }
     fn row_height(&self, row: &Row) -> f32 {
@@ -269,6 +356,7 @@ impl CustomRulesDialog {
             }
             Row::Team(_) => 57.0,
             Row::ChooseTeam(_) => 65.0,
+            Row::Child(_) => 54.0,
         }) * self.scale
     }
     fn row_bounds(&self, bundle: &Bundle) -> Vec<(Row, Bounds)> {
@@ -339,6 +427,17 @@ impl CustomRulesDialog {
         }
         for (row, bounds) in self.row_bounds(bundle) {
             match row {
+                Row::Child(child)
+                    if Bounds::new(
+                        bounds.x,
+                        bounds.y,
+                        child.width() * self.scale,
+                        50.0 * self.scale,
+                    )
+                    .contains(self.pointer[0], self.pointer[1]) =>
+                {
+                    return Some(Hit::Child(child));
+                }
                 Row::Field(index) if (self.fields[index].enabled)(rules, self.in_game) => {
                     let target = if matches!(self.fields[index].kind, RuleKind::Check) {
                         bounds
@@ -386,9 +485,12 @@ impl CustomRulesDialog {
         };
         // Strings.parseInt/parseFloat sentinel values are part of source field callbacks.
         let value = if integer {
-            RuleValue::Integer(text.parse::<i32>().unwrap_or(i32::MIN))
+            RuleValue::Integer(crate::arc::util::strings::parse_int(text, i32::MIN))
         } else {
-            RuleValue::Number(text.parse::<f32>().unwrap_or(f32::NEG_INFINITY))
+            RuleValue::Number(crate::arc::util::strings::parse_float(
+                text,
+                f32::NEG_INFINITY,
+            ))
         };
         (field.set)(rules, value);
         self.changed = true;
@@ -427,6 +529,7 @@ impl CustomRulesDialog {
                             }
                         }
                         Some(Hit::Edit) => self.edit_shown = true,
+                        Some(Hit::Child(child)) => self.child_request = Some(child),
                         Some(Hit::Reset) => {
                             *rules = reset_rules.clone();
                             self.changed = true;
@@ -502,6 +605,124 @@ impl CustomRulesDialog {
             },
         }
     }
+    pub fn has_content_child(&self) -> bool {
+        self.loadout.shown
+            || self.banned_blocks.shown
+            || self.banned_units.shown
+            || self.weather.shown
+            || self.color_picker.shown
+    }
+    pub fn open_content_child(&mut self, rules: &mut Rules, logic: &crate::core::Logic) {
+        match self.child_request.take() {
+            Some(RulesChild::Loadout) => {
+                self.loadout
+                    .show(999999, &rules.loadout, &logic.world.items, |_| true)
+            }
+            Some(RulesChild::BannedBlocks) => self.banned_blocks.show(),
+            Some(RulesChild::BannedUnits) => self.banned_units.show(),
+            Some(RulesChild::Weather) => {
+                let before = rules.weather.len();
+                self.weather.show(&mut rules.weather);
+                self.changed |= before != rules.weather.len();
+            }
+            Some(RulesChild::AmbientLight) => self.color_picker.show(rules.ambient_light, true),
+            None => {}
+        }
+    }
+    pub fn input_content(
+        &mut self,
+        event: UiInput,
+        rules: &mut Rules,
+        logic: &mut crate::core::Logic,
+        bundle: &Bundle,
+    ) -> Option<String> {
+        if self.loadout.shown {
+            match self.loadout.input(event, &mut rules.loadout, None) {
+                Some(LoadoutAction::Reset) => {
+                    rules.loadout.clear();
+                    rules.loadout.push(crate::type_::ItemStack::new(
+                        crate::content::Items::COPPER,
+                        100,
+                    ));
+                    self.loadout
+                        .reseed(&rules.loadout, &logic.world.items, |_| true);
+                    self.changed = true;
+                }
+                Some(LoadoutAction::InvalidAmount(capacity)) => {
+                    return Some(bundle.format("configure.invalid", &[&capacity.to_string()]));
+                }
+                Some(LoadoutAction::Hidden | LoadoutAction::Updated) => self.changed = true,
+                None => {}
+            }
+        } else if self.banned_blocks.shown {
+            self.changed |= self.banned_blocks.input(
+                event,
+                BannedCatalog::Blocks(&logic.world.blocks),
+                &mut rules.banned_blocks,
+            );
+        } else if self.banned_units.shown {
+            self.changed |= self.banned_units.input(
+                event,
+                BannedCatalog::Units(&logic.units.unit_types),
+                &mut rules.banned_units,
+            );
+        } else if self.weather.shown {
+            self.changed |= self.weather.input(
+                event,
+                &mut rules.weather,
+                &logic.weather.definitions,
+                &mut logic.world.rng,
+            );
+        } else if self.color_picker.shown {
+            if let Some(color) = self.color_picker.input(event) {
+                rules.ambient_light = color;
+                self.changed = true;
+            }
+        }
+        None
+    }
+    pub fn draw_content(
+        &self,
+        list: &mut DrawList,
+        rules: &Rules,
+        logic: &crate::core::Logic,
+        bundle: &Bundle,
+        styles: &Styles,
+    ) {
+        if self.weather.shown {
+            self.weather.draw(
+                list,
+                &rules.weather,
+                &logic.weather.definitions,
+                bundle,
+                styles,
+            );
+        }
+        if self.color_picker.shown {
+            self.color_picker.draw(list, bundle, styles);
+        }
+        if self.loadout.shown {
+            self.loadout.draw(list, &logic.world.items, bundle, styles);
+        }
+        if self.banned_blocks.shown {
+            self.banned_blocks.draw(
+                list,
+                BannedCatalog::Blocks(&logic.world.blocks),
+                &rules.banned_blocks,
+                bundle,
+                styles,
+            );
+        }
+        if self.banned_units.shown {
+            self.banned_units.draw(
+                list,
+                BannedCatalog::Units(&logic.units.unit_types),
+                &rules.banned_units,
+                bundle,
+                styles,
+            );
+        }
+    }
     pub fn draw(&self, list: &mut DrawList, rules: &Rules, bundle: &Bundle, styles: &Styles) {
         styles
             .get("defaultDialog")
@@ -563,6 +784,64 @@ impl CustomRulesDialog {
         list.push_clip(self.pane().rect());
         for (row, bounds) in self.row_bounds(bundle) {
             match row {
+                Row::Child(child) => {
+                    let button = Bounds::new(
+                        bounds.x,
+                        bounds.y,
+                        child.width() * self.scale,
+                        50.0 * self.scale,
+                    );
+                    styles
+                        .get("defaultt")
+                        .drawable("up")
+                        .unwrap()
+                        .draw(list, button, self.scale, 1.0);
+                    list.color = WHITE;
+                    if child == RulesChild::AmbientLight {
+                        list.nine_patch(
+                            "pane",
+                            Bounds::new(button.x, button.y, 50.0 * self.scale, 50.0 * self.scale)
+                                .rect(),
+                            self.scale,
+                        );
+                        list.sprite(
+                            "alpha-bg",
+                            button.x + 25.0 * self.scale,
+                            button.y + 25.0 * self.scale,
+                            42.0 * self.scale,
+                            42.0 * self.scale,
+                            0.0,
+                        );
+                        list.color = rules.ambient_light;
+                        list.rect(
+                            button.x + 4.0 * self.scale,
+                            button.y + 4.0 * self.scale,
+                            42.0 * self.scale,
+                            42.0 * self.scale,
+                        );
+                        list.color = WHITE;
+                    }
+                    list.text(
+                        bundle.resolve(child.label()),
+                        [
+                            button.x
+                                + if child == RulesChild::AmbientLight {
+                                    60.0 * self.scale
+                                } else {
+                                    button.width / 2.0
+                                },
+                            button.y + 25.0 * self.scale,
+                        ],
+                        self.scale,
+                        0.0,
+                        if child == RulesChild::AmbientLight {
+                            align::LEFT
+                        } else {
+                            align::CENTER
+                        },
+                        FontKind::Default,
+                    );
+                }
                 Row::Heading(category) => {
                     list.color = crate::graphics::Pal::ACCENT;
                     list.text(
@@ -643,9 +922,12 @@ impl CustomRulesDialog {
                             );
                             let text = &self.buffers[&index];
                             let parsed = if integer {
-                                text.parse::<i32>().ok().map(|value| value as f32)
+                                let value = crate::arc::util::strings::parse_int(text, i32::MIN);
+                                (value != i32::MIN).then_some(value as f32)
                             } else {
-                                text.parse::<f32>().ok()
+                                let value =
+                                    crate::arc::util::strings::parse_float(text, f32::NEG_INFINITY);
+                                (value != f32::NEG_INFINITY).then_some(value)
                             };
                             let valid = parsed.is_some_and(|number| {
                                 number >= min && number <= max && (integer || number >= 0.0)

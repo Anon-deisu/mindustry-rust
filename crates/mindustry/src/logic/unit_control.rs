@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/logic/LExecutor.java
-use super::{LUnitControl, LVar, LogicAccess, LogicObject, VarRef};
+use super::{LUnitControl, LVar, LogicAccess, LogicExecutionError, LogicObject, VarRef};
 use crate::{
     ContentId, EntityId,
     ai::types::{ControllerState, logic_ai::TRANSFER_DELAY},
@@ -74,20 +74,21 @@ pub fn control(
     world: &mut World,
     units: &mut UnitWorld,
     runtime: &mut LogicRuntime,
+    environment: &crate::world::build::BuildEnvironment<'_>,
     unit_var: &LVar,
     kind: LUnitControl,
     params: &[VarRef; 5],
     access: LogicAccess,
-) {
+) -> Result<(), LogicExecutionError> {
     if !access.privileged && !runtime.rules.logic_unit_control {
-        return;
+        return Ok(());
     }
     let Some(LogicObject::Unit(id)) = unit_var.obj() else {
-        return;
+        return Ok(());
     };
     let id = *id;
     let Some(unit) = units.units.get(&id) else {
-        return;
+        return Ok(());
     };
     let is_control = !matches!(kind, LUnitControl::Unbind | LUnitControl::Within);
     let controllable = unit.is_valid()
@@ -96,7 +97,7 @@ pub fn control(
     let old_logic = matches!(unit.controller, UnitControllerKind::Logic(_));
     let has_ai = controllable && (old_logic || is_control);
     if !has_ai && is_control {
-        return;
+        return Ok(());
     }
     if has_ai {
         let unit = units.units.get_mut(&id).unwrap();
@@ -173,13 +174,54 @@ pub fn control(
                 units.units.get_mut(&id).unwrap().mine_tile = mine;
             }
         }
+        LUnitControl::PayDrop => {
+            if !timeout_done(runtime, id, world.time) {
+                return Ok(());
+            }
+            if super::payload_control::is_payload_unit(units, id)
+                && !units.units[&id].payloads.is_empty()
+            {
+                std::mem::swap(&mut world.processors, runtime);
+                let result = super::payload_control::drop(world, units, environment, id);
+                std::mem::swap(&mut world.processors, runtime);
+                result?;
+                runtime.unit_timeouts.insert(id, world.time);
+            }
+        }
+        LUnitControl::PayTake => {
+            if !timeout_done(runtime, id, world.time) {
+                return Ok(());
+            }
+            if super::payload_control::is_payload_unit(units, id) {
+                std::mem::swap(&mut world.processors, runtime);
+                let result = if p1.bool() {
+                    super::payload_control::take_unit(world, units, id);
+                    Ok(())
+                } else {
+                    super::payload_control::take_building(world, units, id)
+                };
+                std::mem::swap(&mut world.processors, runtime);
+                result?;
+                runtime.unit_timeouts.insert(id, world.time);
+            }
+        }
+        LUnitControl::PayEnter => {
+            std::mem::swap(&mut world.processors, runtime);
+            let result = super::payload_control::enter(world, units, id);
+            std::mem::swap(&mut world.processors, runtime);
+            if let Some(task) = result? {
+                world
+                    .app_tasks
+                    .post(crate::entities::application_tasks::ApplicationTask::PayloadUnitId(task));
+            }
+        }
         LUnitControl::Build => {
             let Some(LogicObject::Content {
                 kind: 1,
                 id: block_id,
             }) = p3.obj()
             else {
-                return;
+                return Ok(());
             };
             let block = world.block(*block_id);
             let unit = &units.units[&id];
@@ -188,13 +230,13 @@ pub fn control(
                 || !unit.can_build(&definition)
                 || !block.can_be_built()
             {
-                return;
+                return Ok(());
             }
             let campaign = runtime.rules.sector.is_some();
             if !block.unlocked_now_rules(campaign, runtime.net_client, &runtime.rules.researched)
                 && !crate::game::Team::all()[unit.team as usize].is_ai(&runtime.rules, campaign)
             {
-                return;
+                return Ok(());
             }
             let (tx, ty, rotation) = (
                 World::to_tile(x - block.offset / 8.0),
@@ -245,7 +287,7 @@ pub fn control(
             if !(runtime.rules.logic_unit_deconstruct || access.privileged)
                 || !unit.can_build(&definition)
             {
-                return;
+                return Ok(());
             }
             let (tx, ty, empty, team) = (
                 World::to_tile(x),
@@ -314,14 +356,14 @@ pub fn control(
                 if !runtime.net_client {
                     units.units.get_mut(&id).unwrap().clear_item();
                 }
-                return;
+                return Ok(());
             }
             if !timeout_done(runtime, id, world.time) {
-                return;
+                return Ok(());
             }
             let unit = &units.units[&id];
             let Some(target) = p1.building().and_then(|id| world.buildings.get(&id)) else {
-                return;
+                return Ok(());
             };
             let dropped = unit.stack.amount.min(p2.numi());
             let block = world.block(target.block);
@@ -343,7 +385,7 @@ pub fn control(
                         unit.y,
                     );
                     if target.items.is_none() {
-                        return;
+                        return Ok(());
                     }
                     let unit = units.units.get_mut(&id).unwrap();
                     unit.stack.amount = (unit.stack.amount - accepted).max(0);
@@ -363,18 +405,18 @@ pub fn control(
         }
         LUnitControl::ItemTake => {
             if !timeout_done(runtime, id, world.time) {
-                return;
+                return Ok(());
             }
             let unit = &units.units[&id];
             let Some(target) = p1.building().and_then(|id| world.buildings.get(&id)) else {
-                return;
+                return Ok(());
             };
             let Some(LogicObject::Content { kind: 0, id: item }) = p2.obj() else {
-                return;
+                return Ok(());
             };
             let item = *item;
             let Some(items) = &target.items else {
-                return;
+                return Ok(());
             };
             let def = units.unit_type(unit.type_id);
             if target.team == unit.team
@@ -412,8 +454,8 @@ pub fn control(
                 }
             }
         }
-        _ => unreachable!("assembler admits only implemented ucontrol operations"),
     }
+    Ok(())
 }
 fn timeout_done(runtime: &LogicRuntime, id: EntityId, time: f32) -> bool {
     time >= runtime.unit_timeouts.get(&id).copied().unwrap_or(0.0) + TRANSFER_DELAY

@@ -110,7 +110,7 @@ pub struct WeaponMount {
     pub total_shots: i32,
     pub barrel_counter: i32,
     pub last_length: f32,
-    pub bullet: Option<EntityId>,
+    pub bullet: Option<crate::entities::entity_pool::EntityHandle>,
     pub sound: Option<SoundLoop>,
     pub target: Option<WeaponTargetId>,
     pub retarget: f32,

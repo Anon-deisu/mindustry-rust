@@ -40,7 +40,7 @@ pub use planet::{Planet, PlanetData, PlanetGeneratorKind};
 pub use sector_preset::SectorPreset;
 pub use sector_difficulty::SectorDifficulty;
 pub use status_effect::{StatusDamage, StatusEffect, StatusTarget, StatusTransition};
-pub use unit_type::{ControllerFactory, ControllerSelection, UnitEngine, UnitEntityKind, UnitType};
+pub use unit_type::{ControllerFactory, ControllerSelection, UnitEngine, UnitEntityKind, UnitType, UnitTypeClass};
 pub use weapon::Weapon;
 pub use weapons::{RepairBeamWeapon, PointDefenseWeapon, MineWeapon, BuildWeapon};
 pub use weather::{Weather, WeatherEntry, WeatherKind};

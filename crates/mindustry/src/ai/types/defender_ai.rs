@@ -38,19 +38,21 @@ impl DefenderAI {
         context: &AiContext<'_>,
     ) -> Option<WeaponTargetId> {
         let range = definition.max_range.max(400.0);
-        let ally=context.units.units.values().filter(|other|{
-            let other_type=context.units.unit_type(other.type_id);
-            let controllable=other_type.player_controllable&&!matches!(other.controller,UnitControllerKind::Logic(Some(id)) if context.world.buildings.get(&id).is_some_and(|building|context.world.block(building.block).privileged));
-            other.team==unit.team&&other.is_valid()&&other.type_id!=unit.type_id&&other.targetable(other_type,unit.team)&&controllable&&
-                other.within(unit.x,unit.y,range)
-        }).min_by(|a,b|(-a.max_health+Mathf::dst2(a.x,a.y,unit.x,unit.y)/6400.0).total_cmp(&(-b.max_health+Mathf::dst2(b.x,b.y,unit.x,unit.y)/6400.0)));
+        let ally = context.closest_ally(unit, range, |other| {
+            let other_type = context.units.unit_type(other.type_id);
+            let controllable = other_type.player_controllable && !matches!(other.controller, UnitControllerKind::Logic(Some(id)) if context.world.buildings.get(&id).is_some_and(|building| context.world.block(building.block).privileged));
+            other.type_id != unit.type_id && other.targetable(other_type, unit.team) && controllable
+        }, |other| -other.max_health + Mathf::dst2(other.x, other.y, unit.x, unit.y) / 6400.0);
         if let Some(ally) = ally {
-            return Some(WeaponTargetId::Unit(ally.id));
+            return Some(WeaponTargetId::Unit(ally));
         }
         if let Some(core) =
-            context.target_flag(unit.team, unit.x, unit.y, BlockFlag::Core, false, false)
+            context
+                .state
+                .teams
+                .closest_core(unit.x, unit.y, unit.team, context.world)
         {
-            return Some(core);
+            return Some(WeaponTargetId::Building(core.id));
         }
         if context.state.rules.waves && unit.team == context.state.rules.wave_team {
             return context

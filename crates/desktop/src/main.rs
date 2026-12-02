@@ -87,7 +87,7 @@ struct Application {
     menu_renderer: MenuRenderer,
     fog_renderer: mindustry::graphics::fog_renderer::FogRenderer,
     lights: mindustry::graphics::light_renderer::LightRenderer,
-    player: mindustry::entities::comp::player_comp::Player,
+    local_player_id: mindustry::EntityId,
     bindings: mindustry::input::KeyBindings,
     desktop_input: mindustry::input::DesktopInput,
     unlock_events: Vec<mindustry::ctype::ContentKey>,
@@ -154,7 +154,7 @@ impl Application {
         let fps_cap = ui.settings.settings.get_int("fpscap");
         ui.set_contributors(&fs::read_to_string(config.assets.join("contributors"))?);
         let mut loader = ContentLoader::new();
-        let (mut world, statuses) = loader.create_base_content()?;
+        let (world, statuses) = loader.create_base_content()?;
         let mut maps = Vec::new();
         for path in map_files(&config.assets.join("maps"))? {
             maps.push(mindustry::io::map_io::read_map_info(
@@ -164,9 +164,10 @@ impl Application {
             )?);
         }
         ui.set_maps(maps);
-        let seed = world.rng.next_long();
+        let mut logic = Logic::new(world, statuses);
+        let seed = logic.world.rng.next_long();
         let menu_renderer = MenuRenderer::generate(
-            &mut world,
+            &mut logic.world,
             &mut mindustry::arc::math::Rand::new(seed),
             false,
         );
@@ -179,7 +180,6 @@ impl Application {
         if let Some(audio) = &audio {
             sound.reload(|name| audio.music_id(name));
         }
-        let mut logic = Logic::new(world, statuses);
         logic.weather.definitions = loader.weather_defs;
         mindustry::content::Bullets::load(&mut logic.combat);
         let units = mindustry::content::UnitTypes::load(&loader.registry, &mut logic.combat);
@@ -194,6 +194,9 @@ impl Application {
         } else {
             inspection::Inspection::default()
         };
+        let local_player_id = logic.players.create();
+        logic.players.player_mut(local_player_id).local = true;
+        let visual_effects = effects::VisualEffects::new(&mut logic);
         let application = Self {
             config,
             ui,
@@ -219,19 +222,12 @@ impl Application {
             menu_renderer,
             fog_renderer: mindustry::graphics::fog_renderer::FogRenderer::new(),
             lights: mindustry::graphics::light_renderer::LightRenderer::new(),
-            player: {
-                let mut player = mindustry::entities::comp::player_comp::Player::new(
-                    mindustry::entities::entity_group::next_id(),
-                );
-                player.local = true;
-                player.added = true;
-                player
-            },
+            local_player_id,
             bindings: mindustry::input::KeyBindings::default(),
             desktop_input: mindustry::input::DesktopInput::default(),
             unlock_events: Vec::new(),
             inspection,
-            visual_effects: effects::VisualEffects::new(),
+            visual_effects,
         };
         Ok(application)
     }
@@ -456,7 +452,7 @@ impl Application {
             if self.ui.inventory.input(
                 event.clone(),
                 &self.logic.state,
-                &self.player,
+                self.logic.players.player(self.local_player_id),
                 &mut self.desktop_input.handler,
                 &mut self.logic.world,
                 &mut self.logic.units,
@@ -472,7 +468,9 @@ impl Application {
                 unlocked_event: |key| self.unlock_events.push(key),
             };
             let core = self
-                .player
+                .logic
+                .players
+                .player(self.local_player_id)
                 .core(&self.logic.state, &self.logic.world)
                 .and_then(|build| build.items.as_ref());
             let context = mindustry::ui::fragments::placement_fragment::PlacementContext {
@@ -480,7 +478,11 @@ impl Application {
                 unlock: &unlock,
                 visibility: &visibility,
                 core,
-                player_is_builder: self.player.is_builder(&self.logic.units),
+                player_is_builder: self
+                    .logic
+                    .players
+                    .player(self.local_player_id)
+                    .is_builder(&self.logic.units),
                 advanced_launch_pad_unlocked: advanced_launch_unlocked(&self.logic),
                 sun_id: mindustry::content::Planets::SUN,
             };
@@ -499,7 +501,11 @@ impl Application {
                 },
             ));
         }
-        actions.extend(self.ui.input_game(event, &self.logic));
+        actions.extend(self.ui.input_game(event, &mut self.logic));
+        if let Err(error) = self.ui.prepare_map_rules(&self.content, &mut self.waves) {
+            self.ui.show_error_message(error);
+            return;
+        }
         for action in actions {
             if let Some(audio) = &mut self.audio {
                 audio.play_ui("uiButton");
@@ -627,8 +633,18 @@ impl Application {
         self.visual_effects.reset(&mut self.audio);
         self.ui.inventory.force_hide();
         let info = mindustry::io::map_io::read_map_info(path, &self.logic.world, &self.content)?;
-        let rules = info.apply_rules(mode, &self.content, &mut self.waves)?;
+        let rules = match self.ui.custom.play.rules() {
+            Some(rules) => rules.clone(),
+            None => info.apply_rules(mode, &self.content, &mut self.waves)?,
+        };
         self.logic.reset();
+        // SaveVersion.readRules precedes FilterContext; Control.playMap installs
+        // the selected game-mode rules only after the world has finished loading.
+        self.logic.state.rules = info.rules(&self.content, &mut self.waves)?;
+        let visibility = visibility(&self.logic);
+        let advanced = advanced_launch_unlocked(&self.logic);
+        let state = &self.logic.state;
+        let fog = &self.logic.fog;
         let registry = &self.content;
         let units = &mut self.logic.units;
         let combat = &self.logic.combat;
@@ -638,19 +654,36 @@ impl Application {
             map.apply_filters(
                 world,
                 registry,
-                rules.default_team,
-                rules.wave_team,
+                state.rules.default_team,
+                state.rules.wave_team,
                 |filter, world| {
+                    let mut visibility = visibility.clone();
+                    visibility.core_zone_present = world
+                        .tiles
+                        .iter()
+                        .any(|tile| world.block(tile.floor).name == "core-zone");
+                    let environment = mindustry::world::build::BuildEnvironment {
+                        state,
+                        fog,
+                        visibility: &visibility,
+                        advanced_launch_pad_unlocked: advanced,
+                        sun_id: mindustry::content::Planets::SUN,
+                    };
                     let mut runtime = std::mem::take(&mut world.processors);
-                    runtime
-                        .globals
-                        .update_time(0.0, 1, 0.0, world.width(), world.height());
+                    runtime.globals.update_time(
+                        state.tick,
+                        state.wave,
+                        state.wavetime,
+                        world.width(),
+                        world.height(),
+                    );
                     let globals = runtime.globals.clone();
                     let result = {
                         let mut host = mindustry::world::blocks::logic::runtime::WorldLogicHost {
                             world,
                             units,
                             combat,
+                            environment: &environment,
                             runtime: &mut runtime,
                             globals: &globals,
                             current: None,
@@ -678,12 +711,19 @@ impl Application {
         self.logic.on_world_load();
         self.fog_renderer.world_loaded();
         self.logic.play();
-        self.player
+        self.logic.players.add(self.local_player_id);
+        self.logic
+            .players
+            .player_mut(self.local_player_id)
             .reset(&mut self.logic.units, &self.logic.state.rules);
-        self.player
+        self.logic
+            .players
+            .player_mut(self.local_player_id)
             .set_team(self.logic.state.rules.default_team, &mut self.logic.units);
         if let Some(position) = self
-            .player
+            .logic
+            .players
+            .player(self.local_player_id)
             .closest_core(&self.logic.state, &self.logic.world)
             .map(|core| core.tile)
         {
@@ -691,7 +731,7 @@ impl Application {
                 &mut self.logic.world,
                 position,
                 &mut self.logic.units,
-                &mut self.player,
+                self.logic.players.player_mut(self.local_player_id),
                 &self.logic.state.rules,
                 self.logic.state.is_campaign(),
             );
@@ -743,21 +783,14 @@ impl Application {
         if !self.logic.state.is_game() {
             return Ok(());
         }
-        if !self.logic.state.is_paused() {
-            self.player.update(
-                &mut self.logic.world,
-                &mut self.logic.units,
-                &self.logic.state,
-                delta * 60.0,
-            );
-        }
+        self.desktop_input.double_tap_mine = self.ui.settings.settings.get_bool("doubletapmine");
         let size = self.native.as_ref().unwrap().window.inner_size();
         let (accessible, can_withdraw) = self.inventory_access();
         let camera = &self.camera;
         self.ui.inventory.update(
             delta * 60.0,
             &self.logic.state,
-            &self.player,
+            self.logic.players.player(self.local_player_id),
             &mut self.desktop_input.handler,
             &mut self.logic.world,
             &mut self.logic.units,
@@ -789,7 +822,9 @@ impl Application {
                 unlocked_event: |key| self.unlock_events.push(key),
             };
             let core = self
-                .player
+                .logic
+                .players
+                .player(self.local_player_id)
                 .core(&self.logic.state, &self.logic.world)
                 .and_then(|build| build.items.as_ref());
             let context = mindustry::ui::fragments::placement_fragment::PlacementContext {
@@ -797,7 +832,11 @@ impl Application {
                 unlock: &unlock,
                 visibility: &visibility,
                 core,
-                player_is_builder: self.player.is_builder(&self.logic.units),
+                player_is_builder: self
+                    .logic
+                    .players
+                    .player(self.local_player_id)
+                    .is_builder(&self.logic.units),
                 advanced_launch_pad_unlocked: advanced,
                 sun_id: mindustry::content::Planets::SUN,
             };
@@ -835,7 +874,7 @@ impl Application {
             mouse_captured,
             keyboard_captured,
             delta * 60.0,
-            &mut self.player,
+            self.logic.players.player_mut(self.local_player_id),
             &mut self.logic.world,
             &mut self.logic.units,
             &environment,
@@ -985,9 +1024,17 @@ impl Application {
             now + std::time::Duration::from_secs_f64(1.0 / self.fps_cap as f64)
         };
         self.update_input(delta)?;
-        self.visual_effects
-            .update(&self.logic, delta * 60.0, self.logic.state.is_paused());
         self.logic.update(delta);
+        if !self.logic.payload_errors.is_empty() {
+            let errors = self
+                .logic
+                .payload_errors
+                .drain(..)
+                .map(|(id, error)| format!("Payload entity {id}: {error}"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            return Err(errors.into());
+        }
         for label in traces {
             self.trace_input(&label);
         }
@@ -1162,12 +1209,14 @@ impl Application {
                 |name| native.renderer.has_region(name),
                 &self.logic.world.liquids,
             );
+            let paused = self.logic.state.is_paused();
             self.visual_effects.draw(
+                &mut self.logic,
                 &mut self.draw_list,
                 &mut self.lights,
                 &lighting,
                 delta * 60.0,
-                self.logic.state.is_paused(),
+                paused,
             );
             self.camera
                 .project(&mut self.draw_list, size.width, size.height);
@@ -1210,7 +1259,9 @@ impl Application {
                 unlocked_event: |key| self.unlock_events.push(key),
             };
             let core = self
-                .player
+                .logic
+                .players
+                .player(self.local_player_id)
                 .core(&self.logic.state, &self.logic.world)
                 .and_then(|build| build.items.as_ref());
             let context = mindustry::ui::fragments::placement_fragment::PlacementContext {
@@ -1218,7 +1269,11 @@ impl Application {
                 unlock: &unlock,
                 visibility: &visibility,
                 core,
-                player_is_builder: self.player.is_builder(&self.logic.units),
+                player_is_builder: self
+                    .logic
+                    .players
+                    .player(self.local_player_id)
+                    .is_builder(&self.logic.units),
                 advanced_launch_pad_unlocked: advanced,
                 sun_id: mindustry::content::Planets::SUN,
             };
@@ -1243,6 +1298,7 @@ impl Application {
                 .draw(&mut self.draw_list, &self.logic.world, &self.ui.bundle);
         }
         self.ui.draw(&mut self.draw_list);
+        self.ui.draw_rules_content(&mut self.draw_list, &self.logic);
         self.ui.draw_content_dialog(
             &mut self.draw_list,
             &self.logic.world,
@@ -1285,6 +1341,7 @@ impl Application {
             }
             event_loop.exit();
         }
+        self.logic.run_app_tasks();
         native.surface.swap_buffers(&native.context)?;
         self.input.end_frame();
         self.ui.settings.settings.autosave()?;
@@ -1292,7 +1349,9 @@ impl Application {
     }
     fn trace_input(&self, label: &str) {
         let inventory: Vec<_> = self
-            .player
+            .logic
+            .players
+            .player(self.local_player_id)
             .core(&self.logic.state, &self.logic.world)
             .and_then(|core| core.items.as_ref())
             .map(|items| {
@@ -1333,11 +1392,14 @@ impl Application {
                     building.tile_y(),
                     self.logic.world.block(building.block).name.as_str(),
                     building.team,
+                    building.health,
                 )
             })
             .collect();
         let plans: Vec<_> = self
-            .player
+            .logic
+            .players
+            .player(self.local_player_id)
             .unit
             .and_then(|id| self.logic.units.units.get(&id))
             .map(|unit| {
@@ -1351,7 +1413,9 @@ impl Application {
             })
             .unwrap_or_default();
         let carried = self
-            .player
+            .logic
+            .players
+            .player(self.local_player_id)
             .unit
             .and_then(|id| self.logic.units.units.get(&id))
             .map(|unit| (unit.x, unit.y, unit.stack));
@@ -1364,11 +1428,27 @@ impl Application {
             .iter()
             .map(|(id, turret)| (*id, turret.total_ammo, turret.target))
             .collect();
+        let units: Vec<_> = self
+            .logic
+            .units
+            .units
+            .values()
+            .map(|unit| {
+                (
+                    unit.id,
+                    unit.type_id,
+                    unit.team,
+                    unit.x,
+                    unit.y,
+                    unit.health,
+                )
+            })
+            .collect();
         eprintln!(
-            "[InputTrace] label={label:?} frame={} tick={} player={:?} selected={:?} carried={carried:?} turrets={turrets:?} wave={} enemies={} bullets={} inventory={inventory:?} construction={builds:?} plans={plans:?} buildings={blocks:?}",
+            "[InputTrace] label={label:?} frame={} tick={} player={:?} selected={:?} carried={carried:?} turrets={turrets:?} wave={} enemies={} bullets={} units={units:?} inventory={inventory:?} construction={builds:?} plans={plans:?} buildings={blocks:?}",
             self.frames,
             self.logic.state.tick,
-            self.player.unit,
+            self.logic.players.player(self.local_player_id).unit,
             self.desktop_input.handler.block,
             self.logic.state.wave,
             self.logic.state.enemies,

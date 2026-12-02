@@ -1,8 +1,14 @@
 // Source: core/src/mindustry/game/MapMarkers.java
 use super::objective_markers::{ObjectiveMarker, enabled};
+use crate::io::{
+    data::{Reads, Writes},
+    ubjson,
+};
 use crate::{content::ContentRegistry, logic::LMarkerControl};
+use serde::{Serialize, Serializer, ser::SerializeMap};
 use serde_json::{Map, Value};
 use std::collections::HashMap;
+use std::io::{self, Write};
 
 #[derive(Clone, Copy, Debug)]
 pub enum MarkerChannel {
@@ -149,5 +155,53 @@ impl MapMarkers {
             );
         }
         Ok(markers)
+    }
+    pub fn write<W: Write>(
+        &self,
+        output: &mut Writes<W>,
+        registry: &ContentRegistry,
+    ) -> io::Result<()> {
+        ubjson::write_serialized(
+            output,
+            &SerializedMarkers {
+                markers: self,
+                registry,
+            },
+        )
+    }
+    pub fn read(input: &mut Reads<&[u8]>, registry: &ContentRegistry) -> io::Result<Self> {
+        let ubjson::UbjsonValue::Object(values) = ubjson::read_value(input)? else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "MapMarkers must be an object",
+            ));
+        };
+        let mut markers = Self::default();
+        for (id, value) in values {
+            let id = id
+                .parse::<i32>()
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+            let marker = ObjectiveMarker::from_ubjson(value, registry)
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+            markers.add(id, marker);
+        }
+        Ok(markers)
+    }
+}
+
+struct SerializedMarkers<'a> {
+    markers: &'a MapMarkers,
+    registry: &'a ContentRegistry,
+}
+impl Serialize for SerializedMarkers<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(Some(self.markers.map.len()))?;
+        for (id, marker) in &self.markers.map {
+            let marker = marker
+                .serialized(self.registry)
+                .map_err(serde::ser::Error::custom)?;
+            map.serialize_entry(&id.to_string(), &marker)?;
+        }
+        map.end()
     }
 }

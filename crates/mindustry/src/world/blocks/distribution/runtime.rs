@@ -10,6 +10,7 @@ use super::{
 };
 use super::{DirectionBridgeBuild, DirectionLiquidBridge, DuctBridge, DuctBridgeBuild};
 use super::{DirectionalUnloader, DirectionalUnloaderBuild};
+use super::{StackRouter, StackRouterBuild};
 use crate::world::blocks::liquid::LiquidBridge;
 use crate::world::blocks::storage::{Unloader, UnloaderBuild};
 use crate::world::blocks::{
@@ -17,9 +18,9 @@ use crate::world::blocks::{
         Conduit, ConduitBuild, LiquidJunctionBuild, LiquidRouter, LiquidRouterBuild, LiquidWorld,
     },
     power::{
-        Battery, ConsumeGenerator, ConsumeGeneratorBuild, GeneratorBuild, PowerEnvironment,
-        PowerEvent, PowerGraph, PowerNode, PowerWorld, SolarGenerator, ThermalGenerator,
-        ThermalGeneratorBuild,
+        Battery, ConsumeGenerator, ConsumeGeneratorBuild, GeneratorBuild, PowerDiode,
+        PowerEnvironment, PowerEvent, PowerGraph, PowerNode, PowerWorld, SolarGenerator,
+        ThermalGenerator, ThermalGeneratorBuild,
     },
     production::runtime::ProductionRuntime,
     storage::{CoreBlock, CoreBuild, StorageBlock},
@@ -52,6 +53,7 @@ pub enum LogisticsBlock {
     Storage(StorageBlock),
     Core(CoreBlock),
     PowerNode(PowerNode),
+    PowerDiode(PowerDiode),
     Battery(Battery),
     SolarGenerator(SolarGenerator),
     ThermalGenerator(ThermalGenerator),
@@ -59,6 +61,7 @@ pub enum LogisticsBlock {
     Duct(Duct),
     DuctJunction(DuctJunction),
     DuctRouter(DuctRouter),
+    StackRouter(StackRouter),
     OverflowDuct(OverflowDuct),
     Unloader(Unloader),
     DirectionalUnloader(DirectionalUnloader),
@@ -82,6 +85,7 @@ pub enum LogisticsState {
     Storage { linked_core: Option<TilePosition> },
     Core(CoreBuild),
     PowerNode,
+    PowerDiode,
     Battery,
     SolarGenerator(GeneratorBuild),
     ThermalGenerator(ThermalGeneratorBuild),
@@ -89,6 +93,7 @@ pub enum LogisticsState {
     Duct(DuctBuild),
     DuctJunction(DuctJunctionBuild),
     DuctRouter(DuctRouterBuild),
+    StackRouter(StackRouterBuild),
     OverflowDuct(OverflowDuctBuild),
     Unloader(UnloaderBuild),
     DirectionalUnloader(DirectionalUnloaderBuild),
@@ -299,6 +304,7 @@ impl LogisticsBlock {
             }
             Self::Core(config) => config.apply(block),
             Self::PowerNode(config) => config.apply(block),
+            Self::PowerDiode(config) => config.apply(block),
             Self::Battery(config) => config.apply(block),
             Self::SolarGenerator(config) => config.apply(block),
             Self::ThermalGenerator(config) => config.apply(block),
@@ -306,6 +312,7 @@ impl LogisticsBlock {
             Self::Duct(config) => config.apply(block),
             Self::DuctJunction(config) => config.apply(block),
             Self::DuctRouter(config) => config.apply(block),
+            Self::StackRouter(config) => config.apply(block),
             Self::OverflowDuct(config) => config.apply(block),
         }
     }
@@ -328,6 +335,7 @@ impl LogisticsBlock {
             Self::Duct(_) => LogisticsState::Duct(DuctBuild::default()),
             Self::DuctJunction(_) => LogisticsState::DuctJunction(DuctJunctionBuild::default()),
             Self::DuctRouter(_) => LogisticsState::DuctRouter(DuctRouterBuild::default()),
+            Self::StackRouter(_) => LogisticsState::StackRouter(StackRouterBuild::default()),
             Self::OverflowDuct(_) => LogisticsState::OverflowDuct(OverflowDuctBuild::default()),
             Self::Conveyor(_) | Self::ArmoredConveyor(_) => {
                 LogisticsState::Conveyor(ConveyorBuild::default())
@@ -344,6 +352,7 @@ impl LogisticsBlock {
             Self::Storage(_) => LogisticsState::Storage { linked_core: None },
             Self::Core(_) => LogisticsState::Core(CoreBuild::new(0)),
             Self::PowerNode(_) => LogisticsState::PowerNode,
+            Self::PowerDiode(_) => LogisticsState::PowerDiode,
             Self::Battery(_) => LogisticsState::Battery,
             Self::SolarGenerator(_) => LogisticsState::SolarGenerator(GeneratorBuild::default()),
             Self::ThermalGenerator(_) => {
@@ -612,6 +621,9 @@ impl World {
             (LogisticsBlock::DuctRouter(config), LogisticsState::DuctRouter(state)) => {
                 state.update(config, self, position, delta)
             }
+            (LogisticsBlock::StackRouter(config), LogisticsState::StackRouter(state)) => {
+                state.update(config, self, position)
+            }
             (LogisticsBlock::DuctJunction(config), LogisticsState::DuctJunction(state)) => {
                 state.update(config, self, position, delta)
             }
@@ -666,6 +678,9 @@ impl World {
             }
             (LogisticsBlock::ConsumeGenerator(config), LogisticsState::ConsumeGenerator(state)) => {
                 explode = self.update_consume_generator(position, config, state, delta)
+            }
+            (LogisticsBlock::PowerDiode(_), LogisticsState::PowerDiode) => {
+                PowerDiode::update(self, position);
             }
             _ => {}
         }
@@ -982,9 +997,9 @@ impl ItemWorld for World {
         if let Some(accepted) = ProductionRuntime::accept_item(self, b) {
             return accepted;
         }
-        if let Some(accepted) =
-            crate::world::blocks::payloads::runtime::PayloadRuntime::accept_item(self, b.id, item)
-        {
+        if let Some(accepted) = crate::world::blocks::payloads::runtime::PayloadRuntime::accept_item(
+            self, b.id, source, item,
+        ) {
             return accepted;
         }
         if let (Some(config), Some(state)) = (
@@ -1020,6 +1035,9 @@ impl ItemWorld for World {
                 state.accept_item(config, self, destination, source)
             }
             Some(LogisticsState::DuctRouter(state)) => state.accept_item(self, destination, source),
+            Some(LogisticsState::StackRouter(state)) => {
+                state.accept_item(self, destination, source, item)
+            }
             Some(LogisticsState::DuctJunction(state)) => {
                 state.accept_item(self, destination, source)
             }
@@ -1077,6 +1095,12 @@ impl ItemWorld for World {
                 self.logistics
                     .states
                     .insert(destination, LogisticsState::DuctRouter(state));
+            }
+            Some(LogisticsState::StackRouter(mut state)) => {
+                state.router.handle_item(self, destination, item);
+                self.logistics
+                    .states
+                    .insert(destination, LogisticsState::StackRouter(state));
             }
             Some(LogisticsState::DuctJunction(mut state)) => {
                 state.handle_item(self, destination, source, item);
@@ -1204,6 +1228,13 @@ impl LiquidWorld for World {
             return accepted;
         }
         if let Some(accepted) = ProductionRuntime::accept_liquid(self, b, liquid) {
+            return accepted;
+        }
+        if let Some(accepted) =
+            crate::world::blocks::payloads::runtime::PayloadRuntime::accept_liquid(
+                self, b.id, source, liquid,
+            )
+        {
             return accepted;
         }
         if let (Some(config), Some(state)) = (
@@ -1348,6 +1379,13 @@ impl PowerWorld for World {
         World::block(self, id)
     }
     fn power_production(&self, position: TilePosition) -> f32 {
+        if let Some(production) =
+            crate::world::blocks::payloads::runtime::PayloadRuntime::power_production(
+                self, position,
+            )
+        {
+            return production;
+        }
         let b = self.build_at(position).unwrap();
         match (
             self.logistics.definitions.get(&b.block),
@@ -1373,6 +1411,11 @@ impl PowerWorld for World {
         }
     }
     fn requested_power(&self, position: TilePosition) -> f32 {
+        if let Some(requested) =
+            crate::world::blocks::payloads::runtime::PayloadRuntime::requested_power(self, position)
+        {
+            return requested;
+        }
         let b = self.build_at(position).unwrap();
         self.block(b.block)
             .cons_power

@@ -4,6 +4,13 @@
 use super::{Rect, Vec2};
 pub struct Intersector;
 impl Intersector {
+    /// Distance to the infinite line, not to the finite segment.
+    pub fn distance_line_point(start: Vec2, end: Vec2, point: Vec2) -> f32 {
+        let dx = end.x - start.x;
+        let dy = end.y - start.y;
+        let length = ((dx * dx + dy * dy) as f64).sqrt() as f32;
+        ((point.x - start.x) * dy - (point.y - start.y) * dx).abs() / length
+    }
     pub fn intersect_segments(
         a: Vec2,
         b: Vec2,

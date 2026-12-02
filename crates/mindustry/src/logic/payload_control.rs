@@ -100,7 +100,7 @@ pub(super) fn take_building(
             false
         } else {
             let block = world.block(building.block);
-        if matches!(block.build_visibility, BuildVisibility::Hidden)
+            if matches!(block.build_visibility, BuildVisibility::Hidden)
                 || !world.building_can_pickup(building.id)?
                 || carrier.payload_used(&world.blocks) + (block.size * block.size * 64) as f32
                     > definition.payload_capacity + 0.001
@@ -114,4 +114,35 @@ pub(super) fn take_building(
     let result = units.pickup_build_payload(world, &mut carrier, target, whole_building);
     units.units.insert(id, carrier);
     result.map_err(Into::into)
+}
+
+pub(super) fn enter(
+    world: &mut World,
+    units: &mut UnitWorld,
+    id: EntityId,
+) -> Result<Option<crate::entities::comp::payload_comp::PayloadUnitIdTask>, LogicExecutionError> {
+    let unit = &units.units[&id];
+    let Some(building) = world
+        .build_world(unit.x, unit.y)
+        .filter(|building| building.team == unit.team)
+    else {
+        return Ok(None);
+    };
+    if !world.can_enter_unit_payload(building.id, unit, units.unit_type(unit.type_id))? {
+        return Ok(None);
+    }
+    let building = building.id;
+    let unit = units.units.remove(&id).unwrap();
+    let controller = Box::new(units.ai.controllers.remove(&id).unwrap());
+    match units.control_select_unit_payload(world, unit, building, controller) {
+        Ok(task) => {
+            units.unit_group.remove(id);
+            Ok(task)
+        }
+        Err((error, unit, controller)) => {
+            units.units.insert(id, unit);
+            units.ai.controllers.insert(id, *controller);
+            Err(error.into())
+        }
+    }
 }

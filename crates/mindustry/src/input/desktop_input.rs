@@ -3,7 +3,7 @@ use super::{
     Binding, BindingValue, InputState, KeyBindings, PlaceMode, input_handler::InputHandler,
 };
 use crate::{
-    EntityId,
+    EntityId, TilePosition,
     arc::math::{Angles, Vec2},
     core::World,
     entities::{UnitWorld, comp::Player},
@@ -28,10 +28,13 @@ pub struct DesktopInput {
     pub select_x: i32,
     pub select_y: i32,
     pub conveyor_pathfinding: bool,
+    pub double_tap_mine: bool,
     pub detached_camera: bool,
     pub camera_target: Vec2,
     last_line_x: i32,
     last_line_y: i32,
+    previous_selected: Option<TilePosition>,
+    select_millis: i64,
 }
 impl Default for DesktopInput {
     fn default() -> Self {
@@ -43,10 +46,13 @@ impl Default for DesktopInput {
             select_x: -1,
             select_y: -1,
             conveyor_pathfinding: true,
+            double_tap_mine: false,
             detached_camera: false,
             camera_target: Vec2::new(0.0, 0.0),
             last_line_x: -1,
             last_line_y: -1,
+            previous_selected: None,
+            select_millis: 0,
         }
     }
 }
@@ -110,8 +116,31 @@ impl DesktopInput {
                 self.mode = PlaceMode::None;
                 deselected = true;
             }
+            if input.tap(bindings, Binding::Deselect)
+                && !deselected
+                && !self.handler.command_mode
+                && !player.dead(units)
+            {
+                let unit = units.unit_mut(player.unit.unwrap()).unwrap();
+                if unit.plans.is_empty() {
+                    unit.mine_tile = None;
+                }
+            }
+            if input.tap(bindings, Binding::ClearBuilding) && !player.dead(units) {
+                units
+                    .unit_mut(player.unit.unwrap())
+                    .unwrap()
+                    .clear_building();
+            }
         }
         if !mouse_captured && !keyboard_captured && input.tap(bindings, Binding::Select) {
+            let selected = world
+                .tile_world(cursor_world.x, cursor_world.y)
+                .map(|tile| tile.pos());
+            let now_millis = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis() as i64;
             if input.down(bindings, Binding::BreakBlock) {
                 self.mode = PlaceMode::None;
             } else if self.handler.is_placing() && player.is_builder(units) {
@@ -152,15 +181,26 @@ impl DesktopInput {
                             events.push(DesktopInputEvent::ShowInventory(building.id));
                         } else {
                             events.push(DesktopInputEvent::HideInventory);
-                            player.shooting = !block.consumes_tap || !interactable;
+                            if !block.consumes_tap || !interactable {
+                                self.shoot_or_mine(
+                                    selected,
+                                    now_millis,
+                                    player,
+                                    world,
+                                    units,
+                                    environment,
+                                );
+                            }
                         }
                     }
                 } else {
                     events.push(DesktopInputEvent::HideConfiguration);
                     events.push(DesktopInputEvent::HideInventory);
-                    player.shooting = true;
+                    self.shoot_or_mine(selected, now_millis, player, world, units, environment);
                 }
             }
+            self.select_millis = now_millis;
+            self.previous_selected = selected;
         }
         if !mouse_captured
             && !keyboard_captured
@@ -300,6 +340,48 @@ impl DesktopInput {
             }
         }
         events
+    }
+    fn shoot_or_mine(
+        &mut self,
+        selected: Option<TilePosition>,
+        now_millis: i64,
+        player: &mut Player,
+        world: &World,
+        units: &mut UnitWorld,
+        environment: &BuildEnvironment<'_>,
+    ) {
+        if selected.is_none() {
+            player.shooting = true;
+            return;
+        }
+        let building = player
+            .unit
+            .and_then(|id| units.unit(id))
+            .is_some_and(|unit| {
+                unit.actively_building(
+                    units.unit_type(unit.type_id),
+                    world,
+                    &environment.state.rules,
+                    environment.state.is_editor(),
+                )
+            });
+        if !building
+            && !self.handler.dropping_item
+            && !(self.handler.try_stop_mine_at(selected, player, units)
+                || (!self.double_tap_mine
+                    || (selected == self.previous_selected
+                        && now_millis - self.select_millis < 500))
+                    && self.handler.try_begin_mine(
+                        selected,
+                        player,
+                        world,
+                        units,
+                        false,
+                        self.double_tap_mine,
+                    ))
+        {
+            player.shooting = true;
+        }
     }
     fn update_line(&mut self, world: &World, input: &InputState, bindings: &KeyBindings) {
         self.handler.update_line(

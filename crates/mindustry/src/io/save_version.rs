@@ -17,16 +17,61 @@ pub struct ContentHeader {
     pub entries: Vec<(ContentType, Vec<String>)>,
 }
 impl ContentHeader {
+    pub fn map_object(&self, registry: &ContentRegistry, object: &mut type_io::Object) {
+        use type_io::Object;
+        match object {
+            Object::Content(kind, id) | Object::TechNode(kind, id) => {
+                match self.map_id(registry, *kind, *id) {
+                    Some(mapped) => *id = mapped,
+                    None => *object = Object::Null,
+                }
+            }
+            Object::UnitCommand(id) => {
+                *object = self
+                    .map_id(registry, ContentType::UnitCommand, *id as ContentId)
+                    .map_or(Object::Null, |id| Object::UnitCommand(id as u16));
+            }
+            Object::Objects(values) => {
+                for value in values {
+                    self.map_object(registry, value);
+                }
+            }
+            _ => {}
+        }
+    }
     /// ContentLoader.getByID with SaveVersion's temporary mapper installed.
     /// Missing mapped names resolve to live ID 0; negative references remain null.
-    pub fn map_id(&self, registry: &ContentRegistry, kind: ContentType, id: ContentId) -> Option<ContentId> {
-        if id < 0 { return None; }
-        match self.entries.iter().find(|(entry, names)| *entry == kind && !names.is_empty()) {
+    pub fn map_id(
+        &self,
+        registry: &ContentRegistry,
+        kind: ContentType,
+        id: ContentId,
+    ) -> Option<ContentId> {
+        if id < 0 {
+            return None;
+        }
+        match self
+            .entries
+            .iter()
+            .find(|(entry, names)| *entry == kind && !names.is_empty())
+        {
             Some((_, names)) => {
-                if let Some(mapped) = names.get(id as usize).and_then(|name| registry.id(kind,
-                    if kind == ContentType::Block { map_fallback(name) } else { name },
-                )) { return Some(mapped); }
-                registry.names(kind).first().expect("ContentLoader mapped-content default requires ID 0");
+                if let Some(mapped) = names.get(id as usize).and_then(|name| {
+                    registry.id(
+                        kind,
+                        if kind == ContentType::Block {
+                            map_fallback(name)
+                        } else {
+                            name
+                        },
+                    )
+                }) {
+                    return Some(mapped);
+                }
+                registry
+                    .names(kind)
+                    .first()
+                    .expect("ContentLoader mapped-content default requires ID 0");
                 Some(0)
             }
             None => ((id as usize) < registry.count(kind)).then_some(id),
@@ -335,14 +380,7 @@ pub fn read_team_blocks<R: Read>(input: &mut Reads<R>) -> io::Result<Vec<(i32, V
             let block = input.read_i16()?;
             let config = type_io::read_object(input)?;
             if used.insert((x, y)) {
-                plans.push(BlockPlan {
-                    x,
-                    y,
-                    rotation,
-                    block,
-                    config,
-                    removed: false,
-                });
+                plans.push(BlockPlan::new(x as i32, y as i32, rotation, block, config));
             }
         }
         teams.push((team, plans));
@@ -362,7 +400,10 @@ pub fn write_team_blocks<W: Write>(
             output.write_i16(plan.y)?;
             output.write_i16(plan.rotation)?;
             output.write_i16(plan.block)?;
-            type_io::write_object(output, &plan.config)?;
+            type_io::write_object(
+                output,
+                plan.config.as_deref().unwrap_or(&type_io::Object::Null),
+            )?;
         }
     }
     Ok(())

@@ -38,6 +38,7 @@ impl BlockConfigFragment {
         match state {
             Some(LogisticsState::Sorter(state)) => Some(state.sort_item),
             Some(LogisticsState::DuctRouter(state)) => Some(state.sort_item),
+            Some(LogisticsState::StackRouter(state)) => Some(state.router.sort_item),
             Some(LogisticsState::Unloader(state)) => Some(state.sort_item),
             Some(LogisticsState::DirectionalUnloader(state)) => Some(state.unload_item),
             _ => None,
@@ -73,7 +74,11 @@ impl BlockConfigFragment {
         let block = &world.blocks[build.block as usize];
         let use_defaults = matches!(
             world.logistics.states.get(&build.tile),
-            Some(LogisticsState::DuctRouter(_) | LogisticsState::DirectionalUnloader(_))
+            Some(
+                LogisticsState::DuctRouter(_)
+                    | LogisticsState::StackRouter(_)
+                    | LogisticsState::DirectionalUnloader(_)
+            )
         );
         let mut selector = if use_defaults {
             ItemSelection::new(5, 4, true)

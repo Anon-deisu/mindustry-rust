@@ -47,6 +47,7 @@ pub struct StickyTarget {
 pub trait BulletContext {
     fn add_to_groups(&mut self, id: EntityId);
     fn remove_from_groups(&mut self, id: EntityId);
+    fn queue_free(&mut self, handle: crate::entities::entity_pool::EntityHandle);
     fn groups_clearing(&self) -> bool;
     fn world_size(&self) -> (i32, i32);
     fn target(&self, id: EntityId) -> Option<BulletTarget>;
@@ -81,6 +82,7 @@ pub trait BulletContext {
 }
 
 pub struct Bullet {
+    pub identity: crate::entities::entity_pool::EntityHandle,
     pub id: EntityId,
     pub type_id: ContentId,
     pub team: TeamId,
@@ -90,6 +92,9 @@ pub struct Bullet {
     pub y: f32,
     pub last_x: f32,
     pub last_y: f32,
+    pub delta_x: f32,
+    pub delta_y: f32,
+    pub hit_size: f32,
     pub damage: f32,
     /// Retains the owner's multiplier when that owner leaves the entity store.
     pub owner_damage_multiplier: f32,
@@ -120,6 +125,7 @@ pub struct Bullet {
 impl Bullet {
     pub fn new(id: EntityId, type_id: ContentId, team: TeamId) -> Self {
         Self {
+            identity: crate::entities::entity_pool::EntityHandle::new(id),
             id,
             type_id,
             team,
@@ -129,6 +135,9 @@ impl Bullet {
             y: 0.0,
             last_x: 0.0,
             last_y: 0.0,
+            delta_x: 0.0,
+            delta_y: 0.0,
+            hit_size: 0.0,
             damage: 0.0,
             owner_damage_multiplier: 1.0,
             time: 0.0,
@@ -165,7 +174,7 @@ impl Bullet {
         // Thus init observes added == false, despite group membership already existing.
         context.init_type(self, definition);
         self.added = true;
-        self.last_x=self.x;self.last_y=self.y;
+        self.update_last_position();
     }
     pub fn remove(&mut self, definition: &BulletType, context: &mut impl BulletContext) {
         if !self.added {
@@ -180,6 +189,51 @@ impl Bullet {
             self.collided.clear();
         }
         self.added = false;
+        context.queue_free(self.identity.clone());
+    }
+    pub fn update_last_position(&mut self) {
+        self.delta_x = self.x - self.last_x;
+        self.delta_y = self.y - self.last_y;
+        self.last_x = self.x;
+        self.last_y = self.y;
+    }
+    /// Exact EntityProcess alphabetical reset. Initialized reference fields
+    /// collided, team, timer, and vel are retained; every other field resets.
+    pub fn reset_generated(&mut self) {
+        self.absorbed = false;
+        self.added = false;
+        self.aim_tile = None;
+        self.aim_x = 0.0;
+        self.aim_y = 0.0;
+        self.building_damage_multiplier = 0.0;
+        self.damage = 0.0;
+        self.data_liquid = None;
+        self.delta_x = 0.0;
+        self.delta_y = 0.0;
+        self.fdata = 0.0;
+        self.frags = 0;
+        self.hit = false;
+        self.hit_size = 0.0;
+        self.id = crate::entities::entity_group::next_id();
+        self.identity.set_id(self.id);
+        self.just_spawned = true;
+        self.keep_alive = false;
+        self.last_x = 0.0;
+        self.last_y = 0.0;
+        self.lifetime = 0.0;
+        self.mover = None;
+        self.origin_x = 0.0;
+        self.origin_y = 0.0;
+        self.owner = None;
+        self.rotation = 0.0;
+        self.shooter = None;
+        self.sticky_target = None;
+        self.time = 0.0;
+        self.trail = None;
+        self.type_id = -1;
+        self.x = 0.0;
+        self.y = 0.0;
+        self.owner_damage_multiplier = 1.0;
     }
     pub fn absorb(&mut self, definition: &BulletType, context: &mut impl BulletContext) {
         self.absorbed = true;

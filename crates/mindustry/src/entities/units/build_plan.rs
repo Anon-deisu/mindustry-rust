@@ -195,10 +195,30 @@ impl BuildPlan {
     /// transformed by the concrete block's handler, not treated as points.
     pub fn point_config(
         &mut self,
-        mut transform: impl FnMut(&mut Point2),
+        transform: impl FnMut(&mut Point2),
         mut block_transform: impl FnMut(ContentId, &Object, &mut dyn FnMut(&mut Point2)) -> Object,
     ) {
-        let Some(config) = &self.config else { return };
+        let result = self.try_point_config(transform, |block, value, transform| {
+            Ok::<Object, std::convert::Infallible>(block_transform(block, value, transform))
+        });
+        match result {
+            Ok(()) => {}
+            Err(error) => match error {},
+        }
+    }
+
+    pub fn try_point_config<E>(
+        &mut self,
+        mut transform: impl FnMut(&mut Point2),
+        mut block_transform: impl FnMut(
+            ContentId,
+            &Object,
+            &mut dyn FnMut(&mut Point2),
+        ) -> Result<Object, E>,
+    ) -> Result<(), E> {
+        let Some(config) = &self.config else {
+            return Ok(());
+        };
         let transformed = match config.as_ref() {
             Object::Point2(point) => {
                 let mut point = *point;
@@ -213,10 +233,11 @@ impl BuildPlan {
                 Object::Point2Array(points)
             }
             value => match self.block {
-                Some(block) => block_transform(block, value, &mut transform),
-                None => return,
+                Some(block) => block_transform(block, value, &mut transform)?,
+                None => return Ok(()),
             },
         };
         self.config = Some(Rc::new(transformed));
+        Ok(())
     }
 }

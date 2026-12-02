@@ -6,7 +6,6 @@ use crate::{
     arc::math::Vec2,
     entities::{comp::unit_comp::Unit, units::ai_controller::AIController},
     type_::UnitType,
-    world::meta::BlockFlag,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -55,17 +54,14 @@ impl MinerAI {
         command_stances: Option<(&StanceBits, &UnitStances)>,
     ) -> Option<MinerTransfer> {
         let world = context.world;
-        let core_id = world.block_indexer.find_closest_flag(
-            world,
-            unit.x,
-            unit.y,
-            unit.team,
-            BlockFlag::Core,
-        );
-        if !unit.can_mine_any(definition, &context.state.rules) || core_id.is_none() {
+        let core = context
+            .state
+            .teams
+            .closest_core(unit.x, unit.y, unit.team, world);
+        if !unit.can_mine_any(definition, &context.state.rules) || core.is_none() {
             return None;
         }
-        let core = &world.buildings[&core_id.unwrap()];
+        let core = core.unwrap();
         if !unit.valid_mine(
             unit.mine_tile.and_then(|position| world.tile_at(position)),
             true,
@@ -86,24 +82,24 @@ impl MinerAI {
                 self.target_item = if let Some((bits, stances)) =
                     command_stances.filter(|(bits, _)| !bits.get(UnitStance::MINE_AUTO))
                 {
-                    world
-                        .items
-                        .iter()
-                        .map(|item| item.id)
-                        .filter(|&item| {
+                    least_item(
+                        world.items.iter().map(|item| item.id).filter(|&item| {
                             available(item)
                                 && stances
                                     .get_by_item(Some(item))
                                     .is_some_and(|stance| bits.get(stance.stance.id))
-                        })
-                        .min_by_key(|&item| inventory.get(item))
+                        }),
+                        inventory,
+                    )
                 } else {
-                    definition
-                        .mine_items
-                        .iter()
-                        .copied()
-                        .filter(|&item| available(item))
-                        .min_by_key(|&item| inventory.get(item))
+                    least_item(
+                        definition
+                            .mine_items
+                            .iter()
+                            .copied()
+                            .filter(|&item| available(item)),
+                        inventory,
+                    )
                 };
                 self.target_item_stance = command_stances.and_then(|(_, stances)| {
                     stances
@@ -214,4 +210,20 @@ impl MinerAI {
         }
         transfer
     }
+}
+fn least_item(
+    items: impl Iterator<Item = ContentId>,
+    inventory: &crate::world::modules::ItemModule,
+) -> Option<ContentId> {
+    let mut result = None;
+    let mut minimum = f32::MAX;
+    // Arc Seq.min(Floatf) chooses the last item with an equal score.
+    for item in items {
+        let count = inventory.get(item) as f32;
+        if count <= minimum {
+            minimum = count;
+            result = Some(item);
+        }
+    }
+    result
 }

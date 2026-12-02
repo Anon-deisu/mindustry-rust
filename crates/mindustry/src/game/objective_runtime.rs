@@ -6,14 +6,14 @@ use crate::{
     core::World,
     ctype::{ContentKey, ContentType},
     entities::{CombatWorld, UnitWorld},
-    logic::{AssembleError, LExecutor},
+    logic::{LExecutor, LogicError},
 };
 use std::collections::HashSet;
 
 pub struct ObjectiveRuntimeEvent {
     pub completed: usize,
     /// The source ignores invalid scripts; retain the actual unsupported/error evidence for the caller.
-    pub script_error: Option<AssembleError>,
+    pub script_error: Option<LogicError>,
 }
 
 /// External, read-only frame inputs needed by privileged objective scripts.
@@ -30,7 +30,7 @@ pub fn update_map_objectives(
     units: &mut UnitWorld,
     combat: &CombatWorld,
     state: &mut GameState,
-    selected_units: &[EntityId],
+    environment: &ObjectiveEnvironment<'_>,
     network_client: bool,
     headless: bool,
     delta: f32,
@@ -42,7 +42,7 @@ pub fn update_map_objectives(
         units,
         combat,
         state,
-        selected_units,
+        environment,
         network_client,
         headless,
         delta,
@@ -59,7 +59,7 @@ struct RuntimeContext<'a, F: Fn(ContentKey, &GameState) -> bool> {
     units: &'a mut UnitWorld,
     combat: &'a CombatWorld,
     state: &'a mut GameState,
-    selected_units: &'a [EntityId],
+    environment: &'a ObjectiveEnvironment<'a>,
     network_client: bool,
     headless: bool,
     delta: f32,
@@ -117,7 +117,7 @@ impl<F: Fn(ContentKey, &GameState) -> bool> MapObjectiveUpdateContext for Runtim
         self.headless
     }
     fn selected_commanded_unit(&self) -> bool {
-        self.selected_units.iter().any(|id|matches!(self.units.ai.controllers.get(id),Some(crate::ai::types::ControllerState::Command(command))if command.has_command()))
+        self.environment.selected_units.iter().any(|id|matches!(self.units.ai.controllers.get(id),Some(crate::ai::types::ControllerState::Command(command))if command.has_command()))
     }
     fn flags(&self) -> &HashSet<String> {
         &self.state.rules.objective_flags
@@ -147,6 +147,13 @@ impl<F: Fn(ContentKey, &GameState) -> bool> MapObjectiveUpdateContext for Runtim
         runtime.net_client = self.network_client;
         runtime.delta = self.delta;
         let globals = runtime.globals.clone();
+        let environment = crate::world::build::BuildEnvironment {
+            state: self.state,
+            fog: self.environment.fog,
+            visibility: self.environment.visibility,
+            advanced_launch_pad_unlocked: self.environment.advanced_launch_pad_unlocked,
+            sun_id: self.environment.sun_id,
+        };
         let mut host = crate::world::blocks::logic::runtime::WorldLogicHost {
             world: self.world,
             units: self.units,
@@ -154,6 +161,7 @@ impl<F: Fn(ContentKey, &GameState) -> bool> MapObjectiveUpdateContext for Runtim
             runtime: &mut runtime,
             globals: &globals,
             current: None,
+            environment: &environment,
         };
         let result =
             LExecutor::run_logic_script(code, 100_000, false, &globals, &mut host, self.delta);

@@ -55,7 +55,9 @@ impl LogicBlock {
             return &block.name;
         }
         let last = split[split.len() - 1];
-        if last == "large" || last.parse::<f32>().is_ok() {
+        if last == "large"
+            || crate::arc::util::strings::parse_float(last, f32::NEG_INFINITY) != f32::NEG_INFINITY
+        {
             split[split.len() - 2]
         } else {
             last
@@ -175,6 +177,14 @@ pub struct LogicBuild {
     pub links_var: Option<VarRef>,
     pub pending_load: Option<LogicSavedState>,
 }
+pub(super) struct PreparedLogicCode {
+    assembler: LAssembler,
+    connections: Vec<Option<EntityId>>,
+    links_var: VarRef,
+    old_unit: Option<LogicObject>,
+    code: String,
+    team: crate::TeamId,
+}
 pub struct LogicSavedState {
     pub variables: Vec<(String, crate::logic::value_io::SavedValue)>,
     pub waits: Vec<(usize, f32)>,
@@ -198,9 +208,11 @@ impl LogicBuild {
         }
     }
     pub fn find_link_name(&self, block: &Block) -> String {
+        Self::find_link_name_in(&self.links, block)
+    }
+    pub(super) fn find_link_name_in(links: &[LogicLink], block: &Block) -> String {
         let name = LogicBlock::link_name(block);
-        let taken: HashSet<i32> = self
-            .links
+        let taken: HashSet<i32> = links
             .iter()
             .filter_map(|link| {
                 link.name
@@ -224,10 +236,35 @@ impl LogicBuild {
         rules: &Rules,
         globals: &GlobalVars,
     ) -> Result<(), AssembleError> {
+        let prepared = Self::prepare_code(
+            code,
+            keep,
+            definition,
+            base,
+            world,
+            rules,
+            globals,
+            &self.executor,
+            &mut self.links,
+        )?;
+        self.apply_code(prepared);
+        Ok(())
+    }
+    pub(super) fn prepare_code(
+        code: &str,
+        keep: bool,
+        definition: &LogicBlock,
+        base: &Building,
+        world: &World,
+        rules: &Rules,
+        globals: &GlobalVars,
+        previous: &LExecutor,
+        links: &mut [LogicLink],
+    ) -> Result<PreparedLogicCode, AssembleError> {
         let mut assembler =
             LAssembler::assemble(code, world.block(base.block).privileged, globals)?;
         let mut connections = Vec::new();
-        for link in &mut self.links {
+        for link in links {
             let target = world.build(link.x, link.y);
             link.valid = definition.valid_link(base, world, target, rules);
             if link.valid {
@@ -237,10 +274,10 @@ impl LogicBuild {
                 connections.push(Some(target.id));
             }
         }
-        self.links_var = Some(assembler.put_number("@links", connections.len() as f64));
+        let links_var = assembler.put_number("@links", connections.len() as f64);
         assembler.put_number("@ipt", definition.instructions_per_tick as f64);
         let old_unit = if keep {
-            for var in &self.executor.vars {
+            for var in &previous.vars {
                 let var = var.borrow();
                 if !var.constant {
                     if let Some(dest) = assembler.get_var(&var.name) {
@@ -250,7 +287,7 @@ impl LogicBuild {
                     }
                 }
             }
-            self.executor.unit.borrow().objval.clone()
+            previous.unit.borrow().objval.clone()
         } else {
             None
         };
@@ -261,17 +298,36 @@ impl LogicBuild {
             .setconst(Some(LogicObject::Building(base.id)));
         assembler.put_number("@thisx", World::conv(base.x) as f64);
         assembler.put_number("@thisy", World::conv(base.y) as f64);
+        Ok(PreparedLogicCode {
+            assembler,
+            connections,
+            links_var,
+            old_unit,
+            code: code.to_owned(),
+            team: base.team,
+        })
+    }
+    pub(super) fn apply_code(&mut self, prepared: PreparedLogicCode) {
+        let PreparedLogicCode {
+            assembler,
+            connections,
+            links_var,
+            old_unit,
+            code,
+            team,
+        } = prepared;
         let binds = std::mem::take(&mut self.executor.binds);
         let yielded = self.executor.yield_now;
+        let processor = assembler.get_var("@this").unwrap().borrow().building();
         self.executor = LExecutor::load(assembler, self.ipt);
         self.executor.binds = binds;
         self.executor.yield_now = yielded;
         self.executor.links = connections;
-        self.executor.processor = Some(base.id);
-        self.executor.team = base.team;
+        self.executor.processor = processor;
+        self.executor.team = team;
         self.executor.unit.borrow_mut().setconst(old_unit);
-        self.code = code.to_owned();
-        Ok(())
+        self.links_var = Some(links_var);
+        self.code = code;
     }
     pub fn refresh_links(
         &mut self,
@@ -371,17 +427,17 @@ impl LogicBuild {
         disable_world_processors: bool,
         host: &mut dyn LogicHost,
         delta: f32,
-    ) {
+    ) -> Result<(), crate::logic::LogicExecutionError> {
         self.executor.team = base.team;
         if disable_world_processors && self.executor.privileged {
-            return;
+            return Ok(());
         }
         if base.enabled && self.executor.initialized() {
             self.accumulator = self
                 .accumulator
                 .min((definition.max_instruction_scale * self.ipt) as f32);
             while self.accumulator >= 1.0 {
-                self.executor.run_once(host, delta);
+                self.executor.run_once(host, delta)?;
                 if self.executor.yield_now {
                     self.executor.yield_now = false;
                     break;
@@ -390,6 +446,7 @@ impl LogicBuild {
             }
             self.accumulator += base.edelta(delta) * self.ipt as f32;
         }
+        Ok(())
     }
     pub fn read(&self, position: &LVar, output: &mut LVar) {
         if let Some(LogicObject::String(name)) = position.obj() {

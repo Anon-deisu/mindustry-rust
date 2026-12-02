@@ -44,7 +44,7 @@ pub enum MiningEvent {
 #[derive(Clone, Debug)]
 pub enum MiningTask {
     AddItem {
-        unit: EntityId,
+        object: u64,
         item: ContentId,
     },
     TransferEffect {
@@ -58,7 +58,6 @@ pub enum MiningTask {
 #[derive(Default)]
 pub struct MiningRuntime {
     pub events: Vec<MiningEvent>,
-    unit_aliases: BTreeMap<EntityId, EntityId>,
 }
 
 impl Unit {
@@ -126,7 +125,6 @@ impl Unit {
 impl MiningRuntime {
     /// Payload unloading changes the network ID, not the object captured by Time.run.
     pub fn remap_unit(&mut self, old: EntityId, new: EntityId) {
-        self.unit_aliases.insert(old, new);
         for event in &mut self.events {
             if let MiningEvent::Transfer {
                 target: MiningTransferTarget::Unit(id),
@@ -138,12 +136,6 @@ impl MiningRuntime {
                 }
             }
         }
-    }
-    fn resolve_unit(&self, mut id: EntityId) -> EntityId {
-        while let Some(&next) = self.unit_aliases.get(&id) {
-            id = next;
-        }
-        id
     }
     pub fn transfer_to_building(
         &mut self,
@@ -200,7 +192,7 @@ impl MiningRuntime {
         world.timers.run(
             ITEM_TRANSFER_LIFETIME,
             crate::entities::simulation_timers::SimulationTask::Mining(MiningTask::AddItem {
-                unit: unit.id,
+                object: unit.object_id,
                 item,
             }),
         );
@@ -324,11 +316,11 @@ impl MiningRuntime {
 }
 fn deliver_unit(
     unit: &mut Unit,
-    target: EntityId,
+    target: u64,
     item: ContentId,
     definitions: &BTreeMap<ContentId, Arc<UnitType>>,
 ) -> bool {
-    if unit.id == target {
+    if unit.object_id == target {
         unit.add_item(item, 1, &definitions[&unit.type_id]);
         true
     } else {
@@ -339,7 +331,7 @@ fn deliver_unit(
 }
 fn deliver_payload(
     payload: &mut Payload,
-    target: EntityId,
+    target: u64,
     item: ContentId,
     definitions: &BTreeMap<ContentId, Arc<UnitType>>,
 ) -> bool {
@@ -356,11 +348,10 @@ fn deliver_payload(
 /// Invoked by the single simulation-wide Time.update queue in insertion order.
 pub fn run_task(world: &mut World, units: &mut UnitWorld, task: MiningTask) {
     match task {
-        MiningTask::AddItem { unit, item } => {
-            let id = units.mining.resolve_unit(unit);
+        MiningTask::AddItem { object, item } => {
             let mut delivered = false;
             for unit in units.units.values_mut() {
-                if deliver_unit(unit, id, item, &units.unit_types) {
+                if deliver_unit(unit, object, item, &units.unit_types) {
                     delivered = true;
                     break;
                 }
@@ -368,7 +359,7 @@ pub fn run_task(world: &mut World, units: &mut UnitWorld, task: MiningTask) {
             if !delivered {
                 for state in world.payloads.states.values_mut() {
                     if state.payload_mut().is_some_and(|payload| {
-                        deliver_payload(payload, id, item, &units.unit_types)
+                        deliver_payload(payload, object, item, &units.unit_types)
                     }) {
                         break;
                     }

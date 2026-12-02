@@ -211,6 +211,13 @@ impl Player {
             unit.team = team;
         }
     }
+    pub fn removed(&mut self, units: &mut UnitWorld, rules: &Rules) {
+        if self.unit.is_some() {
+            self.set_unit(None, units, rules);
+        }
+        self.just_switch_from = None;
+        self.just_switch_to = None;
+    }
     /// UnitChangeEvent is retained for the input/render/network listeners.
     pub fn set_unit(&mut self, next: Option<EntityId>, units: &mut UnitWorld, rules: &Rules) {
         if self.local

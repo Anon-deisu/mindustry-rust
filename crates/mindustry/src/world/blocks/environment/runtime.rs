@@ -1,9 +1,12 @@
-use super::{CharacterOverlay, Cliff, RemoveOre, RemoveWall, RuneOverlay};
+use super::{
+    CharacterOverlay, Cliff, RemoveOre, RemoveWall, RuneOverlay, SeaBush, Seaweed, StaticTree,
+    TallBlock, TreeBlock, WobbleProp,
+};
 use crate::{
-    ContentId,
     core::World,
     graphics::draw::{DrawList, RegionSource},
     world::{Block, Tile},
+    ContentId,
 };
 use std::collections::BTreeMap;
 
@@ -14,6 +17,12 @@ pub enum EnvironmentBlock {
     Cliff(Cliff),
     RemoveOre(RemoveOre),
     RemoveWall(RemoveWall),
+    SeaBush(SeaBush),
+    Seaweed(Seaweed),
+    StaticTree(StaticTree),
+    TallBlock(TallBlock),
+    TreeBlock(TreeBlock),
+    WobbleProp(WobbleProp),
 }
 impl EnvironmentBlock {
     pub fn block(&self) -> &Block {
@@ -23,6 +32,12 @@ impl EnvironmentBlock {
             Self::Cliff(value) => &value.block,
             Self::RemoveOre(value) => &value.overlay.floor.block,
             Self::RemoveWall(value) => &value.block,
+            Self::SeaBush(value) => &value.prop.block,
+            Self::Seaweed(value) => &value.prop.block,
+            Self::StaticTree(value) => &value.wall.prop.block,
+            Self::TallBlock(value) => &value.block,
+            Self::TreeBlock(value) => &value.block,
+            Self::WobbleProp(value) => &value.prop.block,
         }
     }
 }
@@ -31,6 +46,12 @@ pub struct EnvironmentRuntime {
     pub definitions: BTreeMap<ContentId, EnvironmentBlock>,
 }
 impl EnvironmentRuntime {
+    pub fn draws_own_shadow(&self, block: ContentId) -> bool {
+        matches!(
+            self.definitions.get(&block),
+            Some(EnvironmentBlock::TreeBlock(_) | EnvironmentBlock::TallBlock(_))
+        )
+    }
     pub fn refresh_block_base(world: &mut World, id: ContentId) {
         let block = &world.blocks[id as usize];
         if let Some(floor) = world.floors.get_mut(&id) {
@@ -46,6 +67,12 @@ impl EnvironmentRuntime {
                 EnvironmentBlock::Cliff(value) => &mut value.block,
                 EnvironmentBlock::RemoveOre(value) => &mut value.overlay.floor.block,
                 EnvironmentBlock::RemoveWall(value) => &mut value.block,
+                EnvironmentBlock::SeaBush(value) => &mut value.prop.block,
+                EnvironmentBlock::Seaweed(value) => &mut value.prop.block,
+                EnvironmentBlock::StaticTree(value) => &mut value.wall.prop.block,
+                EnvironmentBlock::TallBlock(value) => &mut value.block,
+                EnvironmentBlock::TreeBlock(value) => &mut value.block,
+                EnvironmentBlock::WobbleProp(value) => &mut value.prop.block,
             };
             *target = block.clone();
         }
@@ -64,6 +91,22 @@ impl EnvironmentRuntime {
             Some(EnvironmentBlock::RuneOverlay(value)) => value.draw_base(tile, regions, draw),
             Some(EnvironmentBlock::Cliff(value)) => {
                 value.draw_base(tile, world.block(tile.floor).map_color, regions, draw)
+            }
+            Some(EnvironmentBlock::SeaBush(value)) => {
+                value.draw_base(tile, world.time, regions, draw)
+            }
+            Some(EnvironmentBlock::Seaweed(value)) => {
+                value.draw_base(tile, world.time, regions, draw)
+            }
+            Some(EnvironmentBlock::StaticTree(value)) => {
+                value.draw_base(world, tile, regions, draw)
+            }
+            Some(EnvironmentBlock::TallBlock(value)) => value.draw_base(tile, regions, draw),
+            Some(EnvironmentBlock::TreeBlock(value)) => {
+                value.draw_base(tile, world.time, regions, draw)
+            }
+            Some(EnvironmentBlock::WobbleProp(value)) => {
+                value.draw_base(tile, world.time, regions, draw)
             }
             _ => return false,
         }
@@ -96,7 +139,13 @@ impl EnvironmentRuntime {
             }
             EnvironmentBlock::RemoveOre(value) => value.place_ended(world, x, y),
             EnvironmentBlock::RemoveWall(value) => value.place_ended(world, x, y),
-            EnvironmentBlock::Cliff(_) => {}
+            EnvironmentBlock::Cliff(_)
+            | EnvironmentBlock::SeaBush(_)
+            | EnvironmentBlock::Seaweed(_)
+            | EnvironmentBlock::StaticTree(_)
+            | EnvironmentBlock::TallBlock(_)
+            | EnvironmentBlock::TreeBlock(_)
+            | EnvironmentBlock::WobbleProp(_) => {}
         }
     }
     pub fn can_place_on(&self, world: &World, tile: &Tile, block: ContentId) -> Option<bool> {
@@ -109,7 +158,13 @@ impl EnvironmentRuntime {
             }
             EnvironmentBlock::RemoveOre(value) => Some(value.can_place_on(tile)),
             EnvironmentBlock::RemoveWall(value) => Some(value.can_place_on(tile)),
-            EnvironmentBlock::Cliff(_) => None,
+            EnvironmentBlock::Cliff(_)
+            | EnvironmentBlock::SeaBush(_)
+            | EnvironmentBlock::Seaweed(_)
+            | EnvironmentBlock::StaticTree(_)
+            | EnvironmentBlock::TallBlock(_)
+            | EnvironmentBlock::TreeBlock(_)
+            | EnvironmentBlock::WobbleProp(_) => None,
         }
     }
 }

@@ -191,17 +191,6 @@ impl LAssembler {
             },
             "ucontrol" => {
                 let kind = super::LUnitControl::from_name(&f[0]).unwrap();
-                if matches!(
-                    kind,
-                    super::LUnitControl::PayDrop
-                        | super::LUnitControl::PayTake
-                        | super::LUnitControl::PayEnter
-                ) {
-                    return Err(AssembleError::UnimplementedInstruction(format!(
-                        "ucontrol {}",
-                        f[0]
-                    )));
-                }
                 LInstruction::UnitControl {
                     kind,
                     params: [

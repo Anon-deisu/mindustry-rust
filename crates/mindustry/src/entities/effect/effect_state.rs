@@ -1,9 +1,13 @@
 // Source: core/src/mindustry/entities/comp/EffectStateComp.java
+// Source: annotations/src/main/java/mindustry/annotations/entity/EntityProcess.java
 use super::{Effect, EffectContainer, EffectData};
 use crate::{
     EntityId,
     arc::{graphics::Color, math::Vec2},
-    entities::comp::{ChildComp, TimedComp},
+    entities::{
+        comp::{ChildComp, TimedComp},
+        entity_pool::EntityHandle,
+    },
     graphics::{
         DrawList,
         light_renderer::{LightRenderer, Lighting},
@@ -12,6 +16,8 @@ use crate::{
 
 pub struct EffectState {
     pub id: EntityId,
+    pub identity: EntityHandle,
+    pub added: bool,
     pub effect: i32,
     pub position: Vec2,
     pub rotation: f32,
@@ -21,6 +27,34 @@ pub struct EffectState {
     pub timed: TimedComp,
 }
 impl EffectState {
+    pub fn new() -> Self {
+        let id = crate::entities::entity_group::next_id();
+        Self {
+            id,
+            identity: EntityHandle::new(id),
+            added: false,
+            effect: -1,
+            position: Vec2::ZERO,
+            rotation: 0.0,
+            color: Color::WHITE,
+            data: None,
+            child: ChildComp::default(),
+            timed: TimedComp::default(),
+        }
+    }
+    /// EntityProcess resets primitive/uninitialized reference fields; the
+    /// initialized Color object retains its contents until Effect.add sets it.
+    pub fn reset_generated(&mut self) {
+        self.id = crate::entities::entity_group::next_id();
+        self.identity.set_id(self.id);
+        self.added = false;
+        self.effect = -1;
+        self.position = Vec2::ZERO;
+        self.rotation = 0.0;
+        self.data = None;
+        self.child = ChildComp::default();
+        self.timed = TimedComp::default();
+    }
     pub fn draw(
         &mut self,
         effect: &Effect,

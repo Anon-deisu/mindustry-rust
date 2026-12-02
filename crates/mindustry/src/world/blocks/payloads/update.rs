@@ -7,16 +7,16 @@ use super::{
     PayloadDefinition, PayloadRuntime, PayloadRuntimeError, PayloadState,
 };
 use crate::{
-    ContentId, EntityId,
     ai::types::ControllerState,
     arc::math::{Mathf, Vec2},
     core::World,
     entities::unit_world::UnitWorld,
     game::GameState,
     world::{
-        TILE_SIZE,
         consumers::{ConsumeItems, Consumer, ConsumerContext, ConsumptionState},
+        TILE_SIZE,
     },
+    ContentId, EntityId,
 };
 use std::collections::BTreeMap;
 
@@ -37,6 +37,12 @@ pub enum PayloadEvent {
         y: f32,
     },
     SyncBuilding(EntityId),
+    Deconstruct {
+        block: ContentId,
+        x: f32,
+        y: f32,
+        size: f32,
+    },
 }
 
 impl PayloadRuntime {
@@ -115,6 +121,76 @@ impl PayloadRuntime {
                     delta,
                 )?;
             }
+            PayloadDefinition::Loader(block) => {
+                let PayloadState::Loader(state) = &world.payloads.states[&id] else {
+                    unreachable!()
+                };
+                if state.should_export(&world.buildings[&id], &world.blocks) {
+                    Self::move_out(world, units, game, controllers, id, &block.payload, delta)?;
+                } else {
+                    let mut state = world.payloads.states.remove(&id).unwrap();
+                    let PayloadState::Loader(loader) = &mut state else {
+                        unreachable!()
+                    };
+                    let mut building = world.buildings.remove(&id).unwrap();
+                    let result =
+                        if loader
+                            .base
+                            .move_in_payload(&building, &block.payload, delta, true)
+                        {
+                            block.load_contents(world, &mut building, loader, delta)
+                        } else {
+                            Ok(())
+                        };
+                    world.buildings.insert(id, building);
+                    world.payloads.states.insert(id, state);
+                    result?;
+                }
+            }
+            PayloadDefinition::Unloader(block) => {
+                let PayloadState::Unloader(state) = world.payloads.states.get_mut(&id).unwrap()
+                else {
+                    unreachable!()
+                };
+                state.last_output_power = 0.0;
+                if state.should_export(&world.blocks) {
+                    let Payload::Build(payload) = state.loader.base.payload.as_ref().unwrap()
+                    else {
+                        unreachable!()
+                    };
+                    let payload_block = &world.blocks[payload.build.block as usize];
+                    if payload_block.instant_deconstruct {
+                        world.payloads.events.push(PayloadEvent::Deconstruct {
+                            block: payload_block.id,
+                            x: world.buildings[&id].x,
+                            y: world.buildings[&id].y,
+                            size: payload_block.size as f32,
+                        });
+                        state.loader.base.payload = None;
+                    } else {
+                        Self::move_out(
+                            world,
+                            units,
+                            game,
+                            controllers,
+                            id,
+                            &block.loader.payload,
+                            delta,
+                        )?;
+                    }
+                } else {
+                    let building = world.buildings.get_mut(&id).unwrap();
+                    if state.loader.base.move_in_payload(
+                        building,
+                        &block.loader.payload,
+                        delta,
+                        true,
+                    ) {
+                        block.unload_contents(building, state, &world.blocks, world.time, delta);
+                    }
+                }
+                block.dump_contents(world, id, delta);
+            }
             PayloadDefinition::Void(block) => {
                 let base = &world.buildings[&id];
                 let PayloadState::Void(state) = world.payloads.states.get_mut(&id).unwrap() else {
@@ -160,6 +236,9 @@ impl PayloadRuntime {
         base.update_time_scale(delta);
         let mut state = ConsumptionState::base(base);
         state.cheating = world.logistics.cheating_teams.contains(&base.team);
+        state.should_consume = world
+            .payloads
+            .payload_should_consume(base, &world.payloads.states[&id]);
         if producer {
             state.should_consume =
                 base.enabled && recipe.is_some() && world.payloads.states[&id].payload().is_none();
@@ -214,12 +293,14 @@ impl PayloadRuntime {
                 let graph = crate::world::blocks::power::PowerGraph::new();
                 let graph_id = graph.id();
                 world.logistics.graphs.insert(graph_id, graph);
-                let payload = Payload::Build(BuildPayload::new(
+                let mut payload = BuildPayload::new(
                     world.block(recipe),
                     team,
                     (world.item_count, world.liquid_count),
                     graph_id,
-                ));
+                );
+                payload.initialize_state(world);
+                let payload = Payload::Build(payload);
                 let size = payload.size(&world.blocks) / TILE_SIZE;
                 let PayloadState::Producer(state) = world.payloads.states.get_mut(&id).unwrap()
                 else {
@@ -245,7 +326,7 @@ impl PayloadRuntime {
         state.time += state.heat * scaled_delta;
         Self::move_out(world, units, game, controllers, id, &block.payload, delta)
     }
-    pub(super) fn move_out(
+    pub(crate) fn move_out(
         world: &mut World,
         units: &mut UnitWorld,
         game: &GameState,

@@ -2,17 +2,25 @@
 // Source: core/src/mindustry/entities/comp/BuildingComp.java
 use super::{
     item_bridge::ItemBridge,
-    runtime::{LogisticsRuntime, LogisticsState},
+    runtime::{LogisticsBlock, LogisticsRuntime, LogisticsState},
 };
 use crate::world::blocks::liquid::LiquidWorld;
 use crate::{ContentId, TilePosition, core::World, world::Building};
 impl LogisticsRuntime {
     pub fn should_consume(&self, building: &Building) -> bool {
-        match self.states.get(&building.tile) {
-            Some(LogisticsState::ItemBridge(state) | LogisticsState::LiquidBridge(state)) => {
+        match self.definitions.get(&building.block) {
+            Some(LogisticsBlock::ItemBridge(_) | LogisticsBlock::LiquidBridge(_)) => {
+                let (LogisticsState::ItemBridge(state) | LogisticsState::LiquidBridge(state)) =
+                    &self.states[&building.tile]
+                else {
+                    unreachable!("ItemBridge definition owns ItemBridgeBuild");
+                };
                 state.had_valid_link && building.enabled
             }
-            Some(LogisticsState::BufferedItemBridge(state)) => {
+            Some(LogisticsBlock::BufferedItemBridge(_)) => {
+                let LogisticsState::BufferedItemBridge(state) = &self.states[&building.tile] else {
+                    unreachable!("BufferedItemBridge definition owns BufferedItemBridgeBuild");
+                };
                 state.bridge.had_valid_link && building.enabled
             }
             _ => building.should_consume(),

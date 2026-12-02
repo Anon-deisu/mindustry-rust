@@ -91,11 +91,7 @@ impl<'a> UnitCombatAccess<'a> {
         random: &mut Rand,
     ) -> EntityId {
         let def = &self.unit_types[&type_id];
-        let mut unit = Unit::new(next_id(), def, team);
-        unit.controller = assign_kind(def, team, self.rules);
-        unit.rule_health_multiplier = self.rules.unit_health(team);
-        unit.initialize_abilities(self.rules.unit_health(team));
-        unit.resupply_time = random.random_max(10.0);
+        let mut unit = self.create_detached(type_id, team, random);
         unit.x = x;
         unit.y = y;
         unit.rotation = angle;
@@ -108,17 +104,84 @@ impl<'a> UnitCombatAccess<'a> {
         if let UnitControllerKind::Missile { shooter: owner } = &mut unit.controller {
             *owner = shooter;
         }
+        self.add(unit, random)
+    }
+    fn create_detached(&self, type_id: ContentId, team: TeamId, random: &mut Rand) -> Unit {
+        let def = &self.unit_types[&type_id];
+        let mut unit = Unit::new(next_id(), def, team);
+        unit.controller = assign_kind(def, team, self.rules);
+        unit.rule_health_multiplier = self.rules.unit_health(team);
+        unit.initialize_abilities(self.rules.unit_health(team));
+        unit.resupply_time = random.random_max(10.0);
+        unit
+    }
+    fn add(&mut self, mut unit: Unit, random: &mut Rand) -> EntityId {
+        let def = &self.unit_types[&unit.type_id];
         let id = unit.id;
         check_next_id(id);
         unit.added = true;
-        unit.hitbox.last_x = x;
-        unit.hitbox.last_y = y;
+        unit.hitbox.last_x = unit.x;
+        unit.hitbox.last_y = unit.y;
         if let Some(legs) = &mut unit.legs {
-            legs.reset(x, y, angle, def, def.leg_length, random);
+            legs.reset(unit.x, unit.y, unit.rotation, def, def.leg_length, random);
         }
         self.units.insert(id, unit);
         self.unit_group.add(id);
         self.events.push(UnitEvent::Created(id));
+        id
+    }
+    /// UnitType.spawn, including the source's extra child-segment loop.
+    pub fn spawn(
+        &mut self,
+        type_id: ContentId,
+        team: TeamId,
+        x: f32,
+        y: f32,
+        rotation: f32,
+        random: &mut Rand,
+    ) -> EntityId {
+        let def = &self.unit_types[&type_id];
+        let segmented =
+            def.segment_units > 1 && def.constructor == crate::type_::UnitEntityKind::Segment;
+        let (segments, spacing, segment_type, end_type) = (
+            def.segment_units,
+            def.segment_spacing,
+            def.segment_unit,
+            def.segment_end_unit,
+        );
+        let offset = if segmented {
+            Vec2::new(
+                Angles::trnsx(rotation, spacing * segments as f32 / 2.0),
+                Angles::trnsy(rotation, spacing * segments as f32 / 2.0),
+            )
+        } else {
+            Vec2::ZERO
+        };
+        let mut unit = self.create_detached(type_id, team, random);
+        unit.x = x + offset.x;
+        unit.y = y + offset.y;
+        unit.rotation = rotation;
+        let id = self.add(unit, random);
+        if segmented {
+            let mut last = id;
+            for index in 0..segments {
+                let next_type = if index == segments - 1 {
+                    end_type.unwrap_or(segment_type.unwrap_or(type_id))
+                } else {
+                    segment_type.unwrap_or(type_id)
+                };
+                let mut next = self.create_detached(next_type, team, random);
+                next.x = x - Angles::trnsx(rotation, spacing * (index + 1) as f32) + offset.x;
+                next.y = y - Angles::trnsy(rotation, spacing * (index + 1) as f32) + offset.y;
+                next.rotation = rotation;
+                next.parent_segment = Some(last);
+                next.head_segment = Some(id);
+                next.segment_index = index + 1;
+                let next_id = self.add(next, random);
+                self.units.get_mut(&last).unwrap().child_segment = Some(next_id);
+                last = next_id;
+            }
+        }
         id
     }
     pub fn unit_type(&self, id: ContentId) -> &UnitType {

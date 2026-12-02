@@ -1,6 +1,6 @@
 // Source: core/src/mindustry/world/blocks/payloads/BuildPayload.java
 use crate::{
-    EntityId, TeamId,
+    ContentId, EntityId, TeamId,
     core::World,
     entities::unit_world::UnitWorld,
     world::{
@@ -92,6 +92,17 @@ fn locate_descendant(payload: &super::Payload, id: EntityId) -> Option<Vec<Paylo
         }
     }
 }
+fn find_descendant(payload: &super::Payload, id: EntityId) -> Option<&BuildPayload> {
+    match payload {
+        super::Payload::Build(build) if build.build.id == id => Some(build),
+        super::Payload::Build(build) => find_descendant(build.payloads.as_ref()?.payload()?, id),
+        super::Payload::Unit(unit) => unit
+            .unit
+            .payloads
+            .iter()
+            .find_map(|payload| find_descendant(payload, id)),
+    }
+}
 fn take_descendant(payload: &mut super::Payload, children: &[PayloadChild]) -> super::Payload {
     match (&children[0], payload) {
         (PayloadChild::Unit(index), super::Payload::Unit(unit)) => {
@@ -146,6 +157,243 @@ pub struct BuildPayload {
     pub payloads: Option<Box<super::runtime::PayloadState>>,
 }
 impl BuildPayload {
+    pub fn find_carried<'a>(
+        world: &'a World,
+        units: &'a UnitWorld,
+        id: EntityId,
+    ) -> Option<&'a Self> {
+        units
+            .units
+            .values()
+            .find_map(|unit| {
+                unit.payloads
+                    .iter()
+                    .find_map(|payload| find_descendant(payload, id))
+            })
+            .or_else(|| {
+                world.payloads.states.values().find_map(|state| {
+                    state
+                        .payload()
+                        .and_then(|payload| find_descendant(payload, id))
+                })
+            })
+    }
+    /// Completes block.newBuilding().create constructor state against the one
+    /// shared random stream, before readAll or a constructor exports the payload.
+    pub fn initialize_state(&mut self, world: &mut World) {
+        self.initialize_transfer_state(world);
+        if self.defense.is_none() {
+            self.defense = world
+                .defense
+                .create_payload_state(self.build.block, &mut world.rng)
+                .map(Box::new);
+        }
+        if self.logic.is_none() {
+            self.logic = world
+                .processors
+                .definitions
+                .get(&self.build.block)
+                .map(|definition| {
+                    Box::new(definition.new_saved_state(
+                        self.build.id,
+                        world.block(self.build.block).privileged,
+                        &world.processors.globals,
+                    ))
+                });
+        }
+    }
+    fn is_defense(&self, world: &World) -> bool {
+        world.defense.blocks.contains_key(&self.build.block)
+            || world.defense.turrets.handles(self.build.block)
+    }
+    pub(crate) fn initialize_transfer_state(&mut self, world: &World) {
+        if self.production.is_none() {
+            self.production = world
+                .production
+                .create_payload_state(self.build.block, self.build.tile)
+                .map(Box::new);
+        }
+        if self.logistics.is_none() {
+            self.logistics = world
+                .logistics
+                .create_payload_state(world.block(self.build.block), world.items.len())
+                .map(Box::new);
+        }
+        if self.payloads.is_none() {
+            self.payloads = world
+                .payloads
+                .create_payload_state(self.build.block, self.build.rotation)
+                .map(Box::new);
+        }
+    }
+    pub(crate) fn power_should_consume(
+        &self,
+        world: &World,
+    ) -> Result<bool, super::runtime::PayloadRuntimeError> {
+        if let Some(state) = &self.production {
+            return Ok(world.production.payload_should_consume(&self.build, state));
+        }
+        if let Some(state) = &self.logistics {
+            return Ok(state.should_consume(&self.build));
+        }
+        if let Some(state) = &self.payloads {
+            return Ok(world.payloads.payload_should_consume(&self.build, state));
+        }
+        if world.defense.blocks.contains_key(&self.build.block)
+            || world.defense.turrets.blocks.contains_key(&self.build.block)
+            || world
+                .defense
+                .turrets
+                .point_blocks
+                .contains_key(&self.build.block)
+        {
+            return self
+                .defense
+                .as_ref()
+                .map(|state| state.should_consume(world, &self.build))
+                .ok_or(super::runtime::PayloadRuntimeError::RuntimeUnavailable(
+                    self.build.block,
+                ));
+        }
+        // No logic building in this revision overrides Building.shouldConsume.
+        if world.processors.definitions.contains_key(&self.build.block) {
+            return Ok(self.build.should_consume());
+        }
+        Err(super::runtime::PayloadRuntimeError::RuntimeUnavailable(
+            self.build.block,
+        ))
+    }
+    pub fn accept_item(
+        &mut self,
+        world: &World,
+        item: ContentId,
+    ) -> Result<bool, super::runtime::PayloadRuntimeError> {
+        self.initialize_transfer_state(world);
+        if let Some(state) = &self.production {
+            Ok(world
+                .production
+                .payload_accept_item(&self.build, state, item))
+        } else if let Some(state) = &self.logistics {
+            state
+                .payload_accept_item(world, &self.build, item)
+                .map_err(|_| {
+                    super::runtime::PayloadRuntimeError::RuntimeUnavailable(self.build.block)
+                })
+        } else if let Some(state) = &self.payloads {
+            Ok(world
+                .payloads
+                .payload_accept_item(world, &self.build, state, item))
+        } else if self.is_defense(world) {
+            let state = self.defense.as_ref().ok_or(
+                super::runtime::PayloadRuntimeError::RuntimeUnavailable(self.build.block),
+            )?;
+            Ok(state.payload_accept_item(world, &self.build, item))
+        } else {
+            Err(super::runtime::PayloadRuntimeError::RuntimeUnavailable(
+                self.build.block,
+            ))
+        }
+    }
+    pub fn handle_item(
+        &mut self,
+        world: &mut World,
+        item: ContentId,
+    ) -> Result<(), super::runtime::PayloadRuntimeError> {
+        self.initialize_transfer_state(world);
+        if self.production.is_some() {
+            crate::world::blocks::production::runtime::ProductionRuntime::handle_payload_item(
+                world,
+                &mut self.build,
+                item,
+            );
+            Ok(())
+        } else if let Some(state) = &mut self.logistics {
+            state
+                .payload_handle_item(&mut self.build, item)
+                .map_err(|_| {
+                    super::runtime::PayloadRuntimeError::RuntimeUnavailable(self.build.block)
+                })
+        } else if self.payloads.is_some() {
+            self.build.handle_item(item);
+            Ok(())
+        } else if self.is_defense(world) {
+            let state = self.defense.as_mut().ok_or(
+                super::runtime::PayloadRuntimeError::RuntimeUnavailable(self.build.block),
+            )?;
+            state.payload_handle_item(world, &mut self.build, item);
+            Ok(())
+        } else {
+            Err(super::runtime::PayloadRuntimeError::RuntimeUnavailable(
+                self.build.block,
+            ))
+        }
+    }
+    pub fn accept_liquid(
+        &mut self,
+        world: &World,
+        liquid: ContentId,
+    ) -> Result<bool, super::runtime::PayloadRuntimeError> {
+        self.initialize_transfer_state(world);
+        if let Some(state) = &self.production {
+            Ok(world.production.payload_accept_liquid(
+                &self.build,
+                state,
+                &world.liquids[liquid as usize],
+            ))
+        } else if let Some(state) = &self.logistics {
+            state
+                .payload_accept_liquid(world, &mut self.build, liquid)
+                .map_err(|_| {
+                    super::runtime::PayloadRuntimeError::RuntimeUnavailable(self.build.block)
+                })
+        } else if let Some(state) = &self.payloads {
+            Ok(world
+                .payloads
+                .payload_accept_liquid(world, &self.build, state, liquid))
+        } else if self.is_defense(world) {
+            let state = self.defense.as_ref().ok_or(
+                super::runtime::PayloadRuntimeError::RuntimeUnavailable(self.build.block),
+            )?;
+            Ok(state.payload_accept_liquid(world, &self.build, liquid))
+        } else {
+            Err(super::runtime::PayloadRuntimeError::RuntimeUnavailable(
+                self.build.block,
+            ))
+        }
+    }
+    pub fn handle_liquid(
+        &mut self,
+        world: &mut World,
+        liquid: ContentId,
+        amount: f32,
+    ) -> Result<(), super::runtime::PayloadRuntimeError> {
+        self.initialize_transfer_state(world);
+        if self.production.is_some() {
+            crate::world::blocks::production::runtime::ProductionRuntime::handle_payload_liquid(
+                world,
+                &mut self.build,
+                liquid,
+                amount,
+            );
+            Ok(())
+        } else if let Some(state) = &mut self.logistics {
+            state.payload_handle_liquid(&mut self.build, liquid, amount);
+            Ok(())
+        } else if self.payloads.is_some() {
+            self.build.handle_liquid(liquid, amount);
+            Ok(())
+        } else if self.is_defense(world) {
+            let state = self.defense.as_mut().ok_or(
+                super::runtime::PayloadRuntimeError::RuntimeUnavailable(self.build.block),
+            )?;
+            state.payload_handle_liquid(&mut self.build, liquid, amount);
+            Ok(())
+        } else {
+            Err(super::runtime::PayloadRuntimeError::RuntimeUnavailable(
+                self.build.block,
+            ))
+        }
+    }
     /// Finds the same carried building referenced by a delayed building task,
     /// including payload blocks and recursively carried units or buildings.
     pub fn take_carried(

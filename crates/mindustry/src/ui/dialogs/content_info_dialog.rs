@@ -1,5 +1,6 @@
 // Source: core/src/mindustry/ui/dialogs/ContentInfoDialog.java
 //! Displays the content's computed canonical Stats. Java reflection and displayExtra remain pending.
+use crate::arc::util::strings::auto_fixed;
 use crate::ui::{
     Bundle, Styles, UiAction, UiInput,
     element::{Bounds, TextMetrics, WHITE},
@@ -761,34 +762,4 @@ impl ContentInfoDialog {
         );
         list.reset();
     }
-}
-
-fn auto_fixed(mut value: f32, max: i32) -> String {
-    let factor = 10.0_f32.powi(max);
-    value = (value * factor + 0.001).floor() / factor;
-    let precision = if (value.floor() - value).abs() < 0.0001 {
-        0
-    } else if ((value * 10.0).floor() - value * 10.0).abs() < 0.0001 {
-        1
-    } else if ((value * 100.0).floor() - value * 100.0).abs() < 0.0001 {
-        2
-    } else if ((value * 1000.0).floor() - value * 1000.0).abs() < 0.0001 {
-        3
-    } else {
-        4
-    };
-    let decimals = max.min(precision) as usize;
-    let digits =
-        ((value.abs() as f64 * 10.0_f64.powi(decimals as i32) + 0.0001_f32 as f64) as f32) as i32;
-    let sign = if value < 0.0 { "-" } else { "" };
-    if decimals == 0 {
-        return format!("{sign}{digits}");
-    }
-    let divisor = 10_i32.pow(decimals as u32);
-    format!(
-        "{sign}{}.{:0width$}",
-        digits / divisor,
-        digits % divisor,
-        width = decimals
-    )
 }

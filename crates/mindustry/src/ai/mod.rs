@@ -1,4 +1,5 @@
 pub mod astar;
+pub mod base_registry;
 pub mod block_indexer;
 pub mod control_pathfinder;
 pub mod item_unit_stance;
@@ -13,6 +14,7 @@ pub mod wave_spawner;
 pub mod world_adapter;
 
 pub use astar::Astar;
+pub use base_registry::{BasePart, BaseRegistry};
 pub use block_indexer::BlockIndexer;
 pub use control_pathfinder::{ControlPathCost, ControlPathGrid, ControlPathfinder};
 pub use item_unit_stance::ItemUnitStance;

@@ -60,6 +60,8 @@ python tools/port_inventory.py --source-snapshot target/verification/second-rust
 
 来源关联不等于文件被 Cargo 编译：尚未接入 `mod` 树的 `.rs` 同样可以有 `partial` 映射，但不能据工作区某次编译成功推断该文件通过编译。
 
+`Source` 注释中的包级通配表达式（例如 `world/blocks/production/*.java`）只表示范围说明，不等于逐文件实现。扫描器将其显式记录在 `non_file_source_references`，不展开、不给这些 Java 文件增加 `partial` 映射。具体文件路径仍必须存在于固定官方树，拼写错误会使生成失败。第五阶段按此规则处理三条包级说明，没有修改不可变源码快照。
+
 `port-reviews.json` 由验收负责人维护。每个完成项以完整 Java 路径为键，记录 `upstream_sha256`、`rust_sha256`（Rust 路径到 SHA256 的映射）、`module_tree_sha256`（确认纳入编译的模块链文件）、`reviewed_by` 和 `evidence`。`evidence` 应引用具体行为对照、必要构建或运行验收结果，不能仅写“文件存在”或“编译通过”。实现或模块链变动后旧哈希失效，应重新验收。
 
 ## 完成标准

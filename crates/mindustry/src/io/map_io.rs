@@ -206,7 +206,16 @@ pub fn load_map_patched(
 ) -> io::Result<Map> {
     let document = save_io::read_file(file)?;
     apply_document_patches(world, registry, &document, context)?;
-    install_document(file, world, registry, &document, before_end, finish_load, true, None)
+    install_document(
+        file,
+        world,
+        registry,
+        &document,
+        before_end,
+        finish_load,
+        true,
+        None,
+    )
 }
 
 /// Applies the patch phase separately so subsequent filters can borrow the same runtime.
@@ -286,7 +295,10 @@ pub fn apply_document_patches(
         .chain(content.into_iter().map(Asset::Content))
         .collect();
     if !report.unimplemented.is_empty() {
-        context.state.patcher.unapply(&mut patch_context)
+        context
+            .state
+            .patcher
+            .unapply(&mut patch_context)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,
@@ -298,8 +310,8 @@ pub fn apply_document_patches(
 
 pub struct MapEntityContext<'a> {
     pub units: &'a crate::entities::UnitWorld,
+    pub rules: &'a crate::game::Rules,
     pub stances: &'a crate::ai::unit_stance::UnitStances,
-    pub random: &'a mut crate::arc::math::Rand,
     pub time: f32,
 }
 
@@ -315,11 +327,15 @@ pub fn install_document(
 ) -> io::Result<Map> {
     let (header, stored) = map_content(&document, world, registry)?;
     let map = info(file, &document, &header, &stored, world, registry)?;
-    let rules = super::json_io::read::<crate::game::Rules>(
-        map.tags.get("rules").map_or("{}", String::as_str),
-        registry,
-    )
-    .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    let rules = if let Some(context) = &entities {
+        context.rules.clone()
+    } else {
+        super::json_io::read::<crate::game::Rules>(
+            map.tags.get("rules").map_or("{}", String::as_str),
+            registry,
+        )
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?
+    };
     if let Some(bytes) = document.region("patches").filter(|_| !patches_applied) {
         let mut input = Reads::new(bytes);
         let amount = if document.version == 11 {
@@ -382,16 +398,8 @@ pub fn install_document(
                         &mut input,
                         &world.blocks[block as usize],
                         (world.item_count, world.liquid_count),
-                        |id| {
-                            header
-                                .name(ContentType::Item, id)
-                                .and_then(|name| registry.id(ContentType::Item, name))
-                        },
-                        |id| {
-                            header
-                                .name(ContentType::Liquid, id)
-                                .and_then(|name| registry.id(ContentType::Liquid, name))
-                        },
+                        |id| header.map_id(registry, ContentType::Item, id),
+                        |id| header.map_id(registry, ContentType::Liquid, id),
                     )?;
                 }
                 let position = building.tile;
@@ -407,11 +415,7 @@ pub fn install_document(
                         &mut input,
                         saved.revision,
                         &mut world.rng,
-                        |id| {
-                            header
-                                .name(ContentType::Item, id)
-                                .and_then(|name| registry.id(ContentType::Item, name))
-                        },
+                        |id| header.map_id(registry, ContentType::Item, id),
                     )?
                 {
                     let handled = world.processors.read_state(
@@ -421,22 +425,34 @@ pub fn install_document(
                         saved.revision,
                     )?;
                     if !handled && world.payloads.definitions.contains_key(&block) {
-                        let context = entities.as_mut().ok_or_else(|| io::Error::new(
-                            io::ErrorKind::Unsupported,
-                            "payload-bearing map buildings require the entity-aware loader",
-                        ))?;
+                        let context = entities.as_mut().ok_or_else(|| {
+                            io::Error::new(
+                                io::ErrorKind::Unsupported,
+                                "payload-bearing map buildings require the entity-aware loader",
+                            )
+                        })?;
                         let rotation = world.buildings[&id].rotation;
+                        let mut random =
+                            std::mem::replace(&mut world.rng, crate::arc::math::Rand::new(0));
                         let mut reader = super::entity_save::EntityReader {
-                            world, units: context.units, registry, header: &header,
-                            stances: context.stances, random: context.random, time: context.time,
+                            world,
+                            units: context.units,
+                            registry,
+                            header: &header,
+                            stances: context.stances,
+                            random: &mut random,
+                            time: context.time,
                         };
                         let state = world.payloads.read_payload_state(
-                            block, rotation, &mut input, saved.revision,
+                            block,
+                            rotation,
+                            &mut input,
+                            saved.revision,
                             &mut |input| reader.read_payload(input),
-                            &mut |kind, id| header.name(kind, id).and_then(|name| registry.id(
-                                kind, if kind == ContentType::Block { super::save_file_reader::map_fallback(name) } else { name },
-                            )),
-                        )?.unwrap();
+                            &mut |kind, id| header.map_id(registry, kind, id),
+                        );
+                        world.rng = random;
+                        let state = state?.unwrap();
                         world.payloads.states.insert(id, state);
                     }
                     if !handled
@@ -474,9 +490,7 @@ pub fn install_document(
                     ));
                 }
                 world.logistics.remap_item_ids(position, |id| {
-                    header
-                        .name(ContentType::Item, id)
-                        .and_then(|name| registry.id(ContentType::Item, name))
+                    header.map_id(registry, ContentType::Item, id)
                 });
                 world.finish_logistics_read(position);
             }
@@ -494,15 +508,11 @@ pub fn install_document(
         if entities.is_none() {
             let mut processors = std::mem::take(&mut world.processors);
             let finish = processors.after_read_all(
-            world,
-            &rules,
-            &|kind, id| {
-                header
-                    .name(kind, id)
-                    .and_then(|name| registry.id(kind, name))
-            },
-            &|_| false,
-        );
+                world,
+                &rules,
+                &|kind, id| header.map_id(registry, kind, id),
+                &|_| false,
+            );
             world.processors = processors;
             finish?;
         }
@@ -533,9 +543,7 @@ fn read_legacy_base<R: Read>(
     building.rotation = (rotation & 15) as i32;
     if let Some(items) = &mut building.items {
         items.read_mapped(input, true, |id| {
-            header
-                .name(ContentType::Item, id)
-                .and_then(|name| registry.id(ContentType::Item, name))
+            header.map_id(registry, ContentType::Item, id)
         })?;
     }
     if let Some(power) = &mut building.power {
@@ -543,9 +551,7 @@ fn read_legacy_base<R: Read>(
     }
     if let Some(liquids) = &mut building.liquids {
         liquids.read_mapped(input, true, |id| {
-            header
-                .name(ContentType::Liquid, id)
-                .and_then(|name| registry.id(ContentType::Liquid, name))
+            header.map_id(registry, ContentType::Liquid, id)
         })?;
     }
     input.read_u8()?;

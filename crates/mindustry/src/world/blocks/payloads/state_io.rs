@@ -4,7 +4,7 @@
 // Source: core/src/mindustry/world/blocks/payloads/BlockProducer.java
 // Source: core/src/mindustry/world/blocks/payloads/Constructor.java
 use super::{Payload, PayloadBlockState, PayloadDefinition, PayloadRuntime, PayloadState};
-use crate::{ContentId, EntityId, ctype::ContentType};
+use crate::{ctype::ContentType, ContentId, EntityId};
 use std::io::{self, Read, Write};
 
 impl PayloadRuntime {
@@ -57,6 +57,14 @@ impl PayloadRuntime {
                     output.write_all(&state.recipe.unwrap_or(-1).to_be_bytes())?;
                 }
             }
+            PayloadState::Loader(state) => {
+                write_block(&state.base, output, write_payload)?;
+                output.write_all(&[state.exporting as u8])?;
+            }
+            PayloadState::Unloader(state) => {
+                write_block(&state.loader.base, output, write_payload)?;
+                output.write_all(&[state.loader.exporting as u8])?;
+            }
         }
         Ok(true)
     }
@@ -102,6 +110,12 @@ impl PayloadRuntime {
             PayloadDefinition::Constructor(_) | PayloadDefinition::SingleBlockProducer(_) => {
                 PayloadState::Producer(super::BlockProducerState::default())
             }
+            PayloadDefinition::Loader(_) => {
+                PayloadState::Loader(super::payload_loader::PayloadLoaderState::default())
+            }
+            PayloadDefinition::Unloader(_) => {
+                PayloadState::Unloader(super::payload_unloader::PayloadUnloaderState::default())
+            }
         };
         match &mut state {
             PayloadState::Block(state) | PayloadState::Void(state) => {
@@ -142,6 +156,18 @@ impl PayloadRuntime {
                     } else {
                         map_content(ContentType::Block, id)
                     };
+                }
+            }
+            PayloadState::Loader(state) => {
+                read_block(&mut state.base, input, read_payload)?;
+                if revision >= 1 {
+                    state.exporting = read_i8(input)? != 0;
+                }
+            }
+            PayloadState::Unloader(state) => {
+                read_block(&mut state.loader.base, input, read_payload)?;
+                if revision >= 1 {
+                    state.loader.exporting = read_i8(input)? != 0;
                 }
             }
         }

@@ -2,12 +2,12 @@
 // Source: core/src/mindustry/world/Tile.java
 
 use super::pathfinder::{EnemyCoreField, EnemyTarget};
-use super::{PathCost, PathTileProperties, PathWorld, Pathfinder};
+use super::{ControlPathfinder, PathCost, PathTileProperties, PathWorld, Pathfinder};
 use crate::{
+    ContentId, TeamId,
     core::World,
     game::{GameState, Rules},
-    world::{meta::BlockFlag, Building, Tile},
-    ContentId, TeamId,
+    world::{Building, Tile, meta::BlockFlag},
 };
 
 /// A view into the game's real world. Status damage and polymorphic building
@@ -53,30 +53,20 @@ impl WorldPathAdapter<'_> {
         no_input: impl Fn(&Building) -> bool,
     ) -> Vec<i32> {
         field.positions(team, state, spawn_positions, |team, flag| {
-            let teams: Vec<TeamId> = if state.teams.present.is_empty() {
-                (0..=255).collect()
-            } else {
-                state.teams.present.clone()
-            };
-            let mut targets = Vec::new();
-            for enemy in teams {
-                if enemy == team || (enemy == 0 && !state.rules.core_capture) {
-                    continue;
-                }
-                for building in self.world.buildings.values() {
-                    let block = self.world.block(building.block);
-                    if building.team == enemy && block.flags.contains(&flag) {
-                        targets.push(EnemyTarget {
-                            position: building.tile_x()
-                                + building.tile_y() * self.world.tiles.width,
-                            items_any: building.items.as_ref().is_some_and(|items| items.any()),
-                            no_input: no_input(building),
-                            targetable: block.targetable,
-                        });
+            self.world
+                .block_indexer
+                .enemy_flagged(team, flag, state)
+                .into_iter()
+                .map(|id| {
+                    let building = &self.world.buildings[&id];
+                    EnemyTarget {
+                        position: building.tile_x() + building.tile_y() * self.world.tiles.width,
+                        items_any: building.items.as_ref().is_some_and(|items| items.any()),
+                        no_input: no_input(building),
+                        targetable: self.world.block(building.block).targetable,
                     }
-                }
-            }
-            targets
+                })
+                .collect()
         })
     }
 
@@ -159,6 +149,49 @@ impl WorldPathfinder {
     /// change counters have been reset to the same values by World.end_map_load.
     pub fn world_loaded(&mut self, adapter: &WorldPathAdapter<'_>) {
         *self = Self::new(adapter);
+    }
+
+    /// Pathfinder.updateTile: repack linked tiles, notify ControlPathfinder, then
+    /// request the next flowfield refresh. Building team changes call this before
+    /// rebuilding proximity, in the original lifecycle order.
+    pub fn update_tile(
+        &mut self,
+        adapter: &WorldPathAdapter<'_>,
+        tile: &Tile,
+        control: &mut ControlPathfinder,
+        network_client: bool,
+    ) {
+        if network_client {
+            return;
+        }
+        let block = adapter.world.block(tile.block);
+        let linked: Vec<_> = if block.is_multiblock() {
+            (0..block.size)
+                .flat_map(|dx| {
+                    (0..block.size).filter_map(move |dy| {
+                        adapter.world.tile(
+                            tile.x as i32 + dx + block.size_offset,
+                            tile.y as i32 + dy + block.size_offset,
+                        )
+                    })
+                })
+                .collect()
+        } else {
+            vec![tile]
+        };
+        for linked in &linked {
+            let position = linked.array(self.pathfinder.width);
+            if position < self.pathfinder.tiles.len() {
+                let packed = self
+                    .pathfinder
+                    .pack_tile(adapter, linked.x as i32, linked.y as i32);
+                self.pathfinder.tiles[position] = packed;
+            }
+        }
+        for linked in linked {
+            control.update_single_tile(linked.x as i32, linked.y as i32);
+        }
+        self.pathfinder.needs_refresh = true;
     }
 
     /// Returns true when the authoritative tile data changed. Call before the

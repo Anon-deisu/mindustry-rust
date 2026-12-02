@@ -10,7 +10,8 @@ use crate::{
     content::Liquids,
     core::World,
     entities::{
-        CombatWorld, UnitWorld,
+        CombatWorld, UnitWorld, entity_group,
+        entity_pool::EntityHandle,
         fires::Fires,
         puddles::{CellPuddleWorld, PuddleContext, Puddles, chance},
     },
@@ -21,6 +22,7 @@ use crate::{
 #[derive(Clone, Debug)]
 pub struct Puddle {
     pub id: EntityId,
+    pub identity: EntityHandle,
     pub x: f32,
     pub y: f32,
     pub added: bool,
@@ -28,6 +30,8 @@ pub struct Puddle {
     pub update_time: f32,
     pub last_ripple: f32,
     pub effect_time: f32,
+    pub last_updated: i64,
+    pub update_spacing: i64,
     pub amount: f32,
     pub tile: TilePosition,
     pub liquid: ContentId,
@@ -49,6 +53,7 @@ impl Puddle {
         let last_ripple = time + random.random_max(40.0);
         Self {
             id,
+            identity: EntityHandle::new(id),
             x,
             y,
             added: false,
@@ -56,10 +61,35 @@ impl Puddle {
             update_time: 0.0,
             last_ripple,
             effect_time,
+            last_updated: 0,
+            update_spacing: 0,
             amount,
             tile,
             liquid,
         }
+    }
+
+    pub fn set_id(&mut self, id: EntityId) {
+        self.id = id;
+        self.identity.set_id(id);
+    }
+
+    /// EntityProcess resets fields alphabetically when Groups.updatePooling
+    /// releases the allocation, not when a later deposit obtains it.
+    pub fn reset_generated(&mut self, time: f32, random: &mut Rand) {
+        self.accepting = 0.0;
+        self.added = false;
+        self.amount = 0.0;
+        self.effect_time = random.random_max(50.0);
+        self.set_id(entity_group::next_id());
+        self.last_ripple = time + random.random_max(40.0);
+        self.last_updated = 0;
+        self.liquid = -1;
+        self.tile = -1;
+        self.update_spacing = 0;
+        self.update_time = 0.0;
+        self.x = 0.0;
+        self.y = 0.0;
     }
 
     pub fn get_flammability(&self, liquid: &Liquid) -> f32 {
@@ -75,7 +105,9 @@ impl Puddle {
         Puddles::register(world, id);
     }
     pub fn after_sync(world: &mut World, id: EntityId) {
-        Puddles::register(world, id);
+        if world.puddles.by_id[&id].liquid >= 0 {
+            Puddles::register(world, id);
+        }
     }
 
     pub fn update(
@@ -89,6 +121,11 @@ impl Puddle {
             let puddle = &world.puddles.by_id[&id];
             (puddle.tile, puddle.liquid)
         };
+        // ContentId -1 is the generated TypeIO null-liquid representation.
+        if liquid_id < 0 {
+            Self::remove(world, id);
+            return;
+        }
         let Some(tile) = world.tile_at(position).cloned() else {
             Self::remove(world, id);
             return;

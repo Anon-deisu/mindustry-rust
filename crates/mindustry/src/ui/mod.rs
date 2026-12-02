@@ -175,14 +175,26 @@ impl Ui {
             || self.about.shown
             || self.custom.shown()
     }
-    pub fn input_game(&mut self, event: UiInput, logic: &crate::core::Logic) -> Vec<UiAction> {
+    pub fn input_game(&mut self, event: UiInput, logic: &mut crate::core::Logic) -> Vec<UiAction> {
+        if self.error_message.text.is_none() && self.custom.play.custom_rules.has_content_child() {
+            if let Some(message) = self
+                .custom
+                .play
+                .input_rules_content(event, logic, &self.bundle)
+            {
+                self.show_info(message);
+            }
+            return Vec::new();
+        }
         if !self.has_dialog() {
             let actions = self.hud.input(&event, logic);
             if !actions.is_empty() {
                 return actions;
             }
         }
-        self.input(event)
+        let actions = self.input(event);
+        self.custom.play.open_rules_content(logic);
+        actions
     }
     pub fn draw_hud(
         &mut self,
@@ -373,6 +385,15 @@ impl Ui {
             list.z = crate::graphics::Layer::MAX + 1.0;
             self.content_info
                 .draw(list, world, in_game, &self.bundle, &self.styles, metrics);
+        }
+    }
+    pub fn draw_rules_content(&self, list: &mut DrawList, logic: &crate::core::Logic) {
+        list.z = crate::graphics::Layer::MAX + 1.0;
+        self.custom
+            .play
+            .draw_rules_content(list, logic, &self.bundle, &self.styles);
+        if self.custom.play.custom_rules.has_content_child() {
+            self.error_message.draw(list, &self.bundle, &self.styles);
         }
     }
     pub fn show_block_info_with_bullets(

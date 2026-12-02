@@ -113,10 +113,40 @@ pub fn run_payload_turret_shot(
     world.defense.turrets.events.append(&mut state.events);
 }
 impl TurretRuntime {
-    pub fn control_unit(world:&World,units:&mut crate::entities::UnitCombatAccess<'_>,building_id:EntityId)->EntityId{
-        let building=&world.buildings[&building_id];
-        let config=&world.defense.turrets.blocks[&building.block];
-        world.defense.turrets.states[&building_id].sync_control_unit(config,building,world,units)
+    /// Rebind derived definition lookup tables after content patches; loaded ammo amounts are unchanged.
+    pub fn refresh_ammo_multipliers(
+        &mut self,
+        bullets: &[crate::entities::bullet::BulletDefinition],
+    ) {
+        for config in self.blocks.values_mut() {
+            match config {
+                TurretDefinition::Item(item) => {
+                    item.ammo_multipliers.clear();
+                    for &(content, bullet) in &item.ammo_types {
+                        item.ammo_multipliers
+                            .insert(content, bullets[bullet as usize].ammo_multiplier);
+                    }
+                }
+                TurretDefinition::Liquid(liquid) => {
+                    liquid.ammo_multipliers.clear();
+                    for &(content, bullet) in &liquid.ammo_types {
+                        liquid
+                            .ammo_multipliers
+                            .insert(content, bullets[bullet as usize].ammo_multiplier);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    pub fn control_unit(
+        world: &World,
+        units: &mut crate::entities::UnitCombatAccess<'_>,
+        building_id: EntityId,
+    ) -> EntityId {
+        let building = &world.buildings[&building_id];
+        let config = &world.defense.turrets.blocks[&building.block];
+        world.defense.turrets.states[&building_id].sync_control_unit(config, building, world, units)
     }
     fn update_point(
         world: &mut World,
@@ -405,6 +435,18 @@ impl TurretRuntime {
             _ => return None,
         })
     }
+    pub fn range(
+        &self,
+        building: &Building,
+        bullets: &[crate::entities::bullet::BulletDefinition],
+    ) -> Option<f32> {
+        if let Some(config) = self.blocks.get(&building.block) {
+            return Some(self.states[&building.id].range(config, building, bullets));
+        }
+        self.point_blocks
+            .get(&building.block)
+            .map(|config| config.range)
+    }
     pub fn handle_item(&mut self, building: &Building, item: ContentId, pyratite: bool) -> bool {
         let Some(TurretDefinition::Item(config)) = self.blocks.get(&building.block) else {
             return false;
@@ -458,23 +500,21 @@ impl TurretRuntime {
         item_map: impl FnMut(ContentId) -> Option<ContentId>,
     ) -> std::io::Result<bool> {
         if self.point_blocks.contains_key(&block) {
-            let mut state = PointDefenseBuild::default();
+            let state = self.point_states.entry(id).or_default();
             state.block = block;
             state.read_state(input)?;
-            self.point_states.insert(id, state);
             return Ok(true);
         }
         let Some(config) = self.blocks.get(&block) else {
             return Ok(false);
         };
-        let mut state = TurretBuild::default();
+        let state = self.states.entry(id).or_default();
         state.block = config.block.id;
         if let TurretDefinition::Item(config) = config {
-            config.read_state_mapped(&mut state, input, revision, item_map)?;
+            config.read_state_mapped(state, input, revision, item_map)?;
         } else {
             state.read_base(input, revision)?;
         }
-        self.states.insert(id, state);
         Ok(true)
     }
     pub fn write_state<W: Write>(
@@ -813,26 +853,62 @@ impl TurretContext<'_> {
 }
 
 impl TurretBuild {
-    pub fn sync_control_unit(&self,config:&TurretDefinition,building:&Building,world:&World,units:&mut crate::entities::UnitCombatAccess<'_>)->EntityId{
-        let definition=&units.unit_types[&crate::content::unit_types::UnitTypes::BLOCK];
-        let proxy=units.block_units.entry(self.control_unit_id).or_insert_with(||crate::entities::comp::block_unit_comp::BlockUnitComp::new(self.control_unit_id,definition,building.team));
-        proxy.tile(building,&config.block);
-        proxy.unit.team=building.team;proxy.unit.rotation=self.rotation;proxy.unit.dead=building.dead;
-        proxy.unit.added=!building.dead&&world.tile_at(building.tile).is_some_and(|tile|tile.build==Some(building.id));
-        proxy.unit.ammo=match config{
-            TurretDefinition::Item(config)=>self.total_ammo as f32/config.max_ammo as f32,
-            TurretDefinition::Power(config)=>config.ammo_fraction(building),
-            TurretDefinition::Liquid(config)=>config.ammo_fraction(building),
-            TurretDefinition::Base(_)=>1.0,
+    pub fn sync_control_unit(
+        &self,
+        config: &TurretDefinition,
+        building: &Building,
+        world: &World,
+        units: &mut crate::entities::UnitCombatAccess<'_>,
+    ) -> EntityId {
+        let definition = &units.unit_types[&crate::content::unit_types::UnitTypes::BLOCK];
+        let proxy = units
+            .block_units
+            .entry(self.control_unit_id)
+            .or_insert_with(|| {
+                crate::entities::comp::block_unit_comp::BlockUnitComp::new(
+                    self.control_unit_id,
+                    definition,
+                    building.team,
+                )
+            });
+        proxy.tile(building, &config.block);
+        proxy.unit.team = building.team;
+        proxy.unit.rotation = self.rotation;
+        proxy.unit.dead = building.dead;
+        proxy.unit.added = !building.dead
+            && world
+                .tile_at(building.tile)
+                .is_some_and(|tile| tile.build == Some(building.id));
+        proxy.unit.ammo = match config {
+            TurretDefinition::Item(config) => self.total_ammo as f32 / config.max_ammo as f32,
+            TurretDefinition::Power(config) => config.ammo_fraction(building),
+            TurretDefinition::Liquid(config) => config.ammo_fraction(building),
+            TurretDefinition::Base(_) => 1.0,
         };
         self.control_unit_id
     }
-    fn refresh_player_control(&mut self,context:&mut TurretContext<'_>,config:&TurretDefinition,building:&Building){
-        let id=self.sync_control_unit(config,building,context.world,&mut crate::entities::UnitCombatAccess::new(context.units,context.rules));
-        let proxy=&context.units.block_units[&id].unit;
-        self.player_control=match proxy.controller{
-            crate::entities::units::unit_controller::UnitControllerKind::Player(player)=>Some(super::turret::TurretPlayerControl{player,aim:Vec2::new(proxy.aim_x,proxy.aim_y),shooting:proxy.is_shooting}),
-            _=>None,
+    fn refresh_player_control(
+        &mut self,
+        context: &mut TurretContext<'_>,
+        config: &TurretDefinition,
+        building: &Building,
+    ) {
+        let id = self.sync_control_unit(
+            config,
+            building,
+            context.world,
+            &mut crate::entities::UnitCombatAccess::new(context.units, context.rules),
+        );
+        let proxy = &context.units.block_units[&id].unit;
+        self.player_control = match proxy.controller {
+            crate::entities::units::unit_controller::UnitControllerKind::Player(player) => {
+                Some(super::turret::TurretPlayerControl {
+                    player,
+                    aim: Vec2::new(proxy.aim_x, proxy.aim_y),
+                    shooting: proxy.is_shooting,
+                })
+            }
+            _ => None,
         };
     }
     fn can_heal(
@@ -998,7 +1074,7 @@ impl TurretBuild {
         building: &mut Building,
         context: &mut TurretContext<'_>,
     ) {
-        self.refresh_player_control(context,config,building);
+        self.refresh_player_control(context, config, building);
         let delta = context.delta;
         if !self.validate_target(config, building, context) {
             self.target = None;
@@ -1075,8 +1151,13 @@ impl TurretBuild {
             self.rotation,
             -Mathf::pow(self.cur_recoil, config.recoil_pow) * config.recoil,
         );
-        let unit=&mut context.units.block_units.get_mut(&self.control_unit_id).unwrap().unit;
-        unit.rotation=self.rotation;
+        let unit = &mut context
+            .units
+            .block_units
+            .get_mut(&self.control_unit_id)
+            .unwrap()
+            .unit;
+        unit.rotation = self.rotation;
         if self.logic_control_time > 0.0 {
             self.logic_control_time -= delta;
         }
@@ -1191,7 +1272,16 @@ impl TurretBuild {
                     self.target_pos.x,
                     self.target_pos.y,
                 );
-                if !self.controlled(){let unit=&mut context.units.block_units.get_mut(&self.control_unit_id).unwrap().unit;unit.aim_x=self.target_pos.x;unit.aim_y=self.target_pos.y;}
+                if !self.controlled() {
+                    let unit = &mut context
+                        .units
+                        .block_units
+                        .get_mut(&self.control_unit_id)
+                        .unwrap()
+                        .unit;
+                    unit.aim_x = self.target_pos.x;
+                    unit.aim_y = self.target_pos.y;
+                }
                 if config.move_while_charging || !self.charging(config) {
                     self.rotation = Angles::move_toward(
                         self.rotation,
@@ -1362,7 +1452,12 @@ impl TurretBuild {
         };
         let mut spawn = BulletSpawn::new(bullet, building.team, x, y, angle);
         spawn.owner = Some(building.id);
-        let proxy=self.sync_control_unit(config,building,world,&mut crate::entities::UnitCombatAccess::new(units,rules));
+        let proxy = self.sync_control_unit(
+            config,
+            building,
+            world,
+            &mut crate::entities::UnitCombatAccess::new(units, rules),
+        );
         spawn.shooter = Some(proxy);
         spawn.damage_multiplier = rules.block_damage(building.team);
         spawn.velocity_scale = 1.0 - config.velocity_rnd

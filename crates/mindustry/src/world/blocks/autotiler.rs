@@ -3,6 +3,7 @@ use crate::{
     TilePosition,
     core::World,
     world::blocks::distribution::runtime::LogisticsBlock,
+    world::blocks::payloads::runtime::PayloadDefinition,
     world::{Block, Building, edges},
 };
 
@@ -73,12 +74,24 @@ pub fn build_blending(world: &World, position: TilePosition, rotation: i32) -> [
     bits
 }
 pub fn rotated_output(world: &World, block: &Block) -> bool {
+    if let Some(PayloadDefinition::Unloader(config)) = world.payloads.definitions.get(&block.id) {
+        return config.rotated_output(0, 0);
+    }
     match world.logistics.definitions.get(&block.id) {
-        Some(LogisticsBlock::DuctRouter(_) | LogisticsBlock::OverflowDuct(_)) => false,
+        Some(
+            LogisticsBlock::DuctRouter(_)
+            | LogisticsBlock::StackRouter(_)
+            | LogisticsBlock::OverflowDuct(_),
+        ) => false,
         _ => block.rotate,
     }
 }
 pub fn outputs_items(world: &World, block: &Block) -> bool {
+    match world.payloads.definitions.get(&block.id) {
+        Some(PayloadDefinition::Loader(config)) => return config.outputs_items(),
+        Some(PayloadDefinition::Unloader(config)) => return config.outputs_items(),
+        _ => {}
+    }
     match world.logistics.definitions.get(&block.id) {
         Some(
             LogisticsBlock::Storage(_)

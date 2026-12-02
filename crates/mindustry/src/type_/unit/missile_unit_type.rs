@@ -9,6 +9,7 @@ pub struct MissileUnitType;
 impl MissileUnitType {
     pub fn new(id: ContentId, name: impl Into<String>) -> UnitType {
         let mut unit = UnitType::new(id, name);
+        unit.type_class = crate::type_::UnitTypeClass::Missile;
         unit.player_controllable = false;
         unit.create_wreck = false;
         unit.create_scorch = false;

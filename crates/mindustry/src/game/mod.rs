@@ -18,6 +18,7 @@ mod rules_json;
 pub mod saves;
 pub mod schematic;
 pub mod schematics;
+mod schematics_generation;
 pub mod sector_info;
 pub mod spawn_group;
 mod stats_json;
@@ -39,7 +40,7 @@ pub use map_objectives::{
     MapObjective, MapObjectiveContext, MapObjectiveKind, MapObjectiveUpdateContext, MapObjectives,
 };
 pub use objective_markers::{MarkerKind, ObjectiveMarker};
-pub use objective_runtime::{ObjectiveRuntimeEvent, update_map_objectives};
+pub use objective_runtime::{ObjectiveEnvironment, ObjectiveRuntimeEvent, update_map_objectives};
 pub use objectives::{Objective, ObjectiveContext};
 pub use rules::{Rules, TeamRule, TeamRules};
 pub use saves::{SaveBackend, SaveFrame, SaveLoadReport, SavePreviewBackend, SaveSlot, Saves};
@@ -48,6 +49,6 @@ pub use schematics::{SchematicBlockKind, Schematics};
 pub use sector_info::{ExportStat, SectorInfo};
 pub use spawn_group::SpawnGroup;
 pub use team::Team;
-pub use teams::{BlockPlan, TeamData, Teams};
+pub use teams::{BlockPlan, BlockPlanRef, TeamBuildingIndex, TeamBuildingIndexRef, TeamBuildingIndices, TeamData, Teams};
 pub use universe::{SchematicHandle, Universe, UniverseEvent};
 pub use waves::Waves;

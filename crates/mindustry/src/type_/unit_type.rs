@@ -9,6 +9,21 @@ use crate::{
 };
 use std::collections::HashSet;
 
+/// Source configuration-class identity, separate from the generated entity constructor.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum UnitTypeClass {
+    Unit,
+    Erekir,
+    Tank,
+    Missile,
+    Neoplasm,
+}
+impl UnitTypeClass {
+    pub const fn is_erekir(self) -> bool {
+        matches!(self, Self::Erekir | Self::Tank)
+    }
+}
+
 /// Exact generated entity families selected by UnitTypes.java @EntityDef declarations.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UnitEntityKind {
@@ -80,6 +95,7 @@ impl UnitEngine {
 #[derive(Clone)]
 pub struct UnitType {
     pub unlockable: UnlockableContent,
+    pub(super) type_class: UnitTypeClass,
     pub env_required: i32,
     pub env_enabled: i32,
     pub env_disabled: i32,
@@ -338,14 +354,26 @@ impl std::fmt::Debug for UnitType {
     }
 }
 impl UnitType {
+    pub fn type_class(&self) -> UnitTypeClass {
+        self.type_class
+    }
     pub fn estimate_dps(
         &self,
         bullets: &[crate::entities::bullet::BulletDefinition],
         unit_dps: &dyn Fn(ContentId) -> f32,
     ) -> f32 {
         if self.dps_estimate.get() < 0.0 {
-            self.dps_estimate.set(self.weapons.iter().map(|weapon| weapon.dps(bullets, unit_dps)).sum());
-            if self.weapons.iter().any(|weapon| bullets[weapon.bullet as usize].kill_shooter) {
+            self.dps_estimate.set(
+                self.weapons
+                    .iter()
+                    .map(|weapon| weapon.dps(bullets, unit_dps))
+                    .sum(),
+            );
+            if self
+                .weapons
+                .iter()
+                .any(|weapon| bullets[weapon.bullet as usize].kill_shooter)
+            {
                 self.dps_estimate.set(self.dps_estimate.get() / 15.0);
             }
         }
@@ -358,6 +386,7 @@ impl UnitType {
         unlockable.selection_size = 30.0;
         Self {
             unlockable,
+            type_class: UnitTypeClass::Unit,
             env_required: 0,
             env_enabled: env::TERRESTRIAL,
             env_disabled: env::SCORCHING,

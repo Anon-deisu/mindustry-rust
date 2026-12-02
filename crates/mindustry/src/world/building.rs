@@ -126,7 +126,7 @@ impl Building {
         self.health / self.max_health
     }
     pub fn damaged(&self) -> bool {
-        self.health < self.max_health
+        self.health < self.max_health - 0.001
     }
     pub fn heal(&mut self, amount: f32) {
         self.health = (self.health + amount).min(self.max_health);

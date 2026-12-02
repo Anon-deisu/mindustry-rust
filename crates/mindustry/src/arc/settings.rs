@@ -597,6 +597,30 @@ impl UbjsonValue {
     }
 }
 
+/// The shared Arc UBJSON codec, also used by JsonIO's binary save regions.
+pub fn encode_ubjson_value(value: &UbjsonValue) -> io::Result<Vec<u8>> {
+    let mut output = Writes::new(Vec::new());
+    write_ubjson(value, &mut output)?;
+    Ok(output.into_inner())
+}
+
+pub fn decode_ubjson_value(bytes: &[u8]) -> io::Result<UbjsonValue> {
+    decode_ubjson_value_prefix(bytes).map(|(value, _)| value)
+}
+
+/// Reads one value without closing or consuming the bytes following it.
+pub fn decode_ubjson_value_prefix(bytes: &[u8]) -> io::Result<(UbjsonValue, usize)> {
+    let mut input = Reads::new(Cursor::new(bytes));
+    let kind = input.read_u8()?;
+    let value = read_ubjson(&mut input, kind)?;
+    Ok((value, input.position() as usize))
+}
+
+/// Unlike a JSON Value intermediate, this retains f32/f64 and integer widths.
+pub fn encode_ubjson<T: ?Sized + serde::Serialize>(value: &T) -> io::Result<Vec<u8>> {
+    value.serialize(UbjsonSerializer).map_err(io::Error::other)
+}
+
 impl Settings {
     pub fn put_json_value(&mut self, name: &str, value: &UbjsonValue) -> io::Result<()> {
         let mut output = Writes::new(Vec::new());

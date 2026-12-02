@@ -8,6 +8,8 @@ pub mod meta;
 pub mod modules;
 pub mod tile;
 pub mod tiles;
+pub mod tile_gen;
+pub use tile_gen::TileGen;
 pub mod blocks;
 pub mod directional_item_buffer;
 pub mod item_buffer;

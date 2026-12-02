@@ -5,6 +5,7 @@ pub struct TankUnitType;
 impl TankUnitType {
     pub fn new(id: ContentId, name: impl Into<String>) -> UnitType {
         let mut unit = ErekirUnitType::new(id, name);
+        unit.type_class = crate::type_::UnitTypeClass::Tank;
         unit.square_shape = true;
         unit.omni_movement = false;
         unit.rotate_move_first = true;

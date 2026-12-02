@@ -661,6 +661,9 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
         &mut self,
         world: &mut mindustry::core::World,
     ) -> Result<Vec<mindustry::graphics::block_icons::MissingIconRegion>, Box<dyn Error>> {
+        for (name, image) in mindustry::graphics::crack_generator::generate_cracks() {
+            self.register_rgba(&name, image.width, image.height, &image.pixels)?;
+        }
         let mut generated = Vec::new();
         let mut missing = Vec::new();
         for block in &world.blocks {

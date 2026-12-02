@@ -11,10 +11,18 @@ pub struct TileGen {
 
 impl Default for TileGen {
     fn default() -> Self {
-        Self { floor: Blocks::STONE, block: Blocks::AIR, overlay: Blocks::AIR }
+        Self {
+            floor: Blocks::STONE,
+            block: Blocks::AIR,
+            overlay: Blocks::AIR,
+        }
     }
 }
 impl TileGen {
-    pub fn new() -> Self { Self::default() }
-    pub fn reset(&mut self) { *self = Self::default(); }
+    pub fn new() -> Self {
+        Self::default()
+    }
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
 }

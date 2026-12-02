@@ -260,9 +260,13 @@ impl Weapon {
     pub fn shots_per_sec(&self) -> f32 {
         self.shoot.base().shots as f32 * 60.0 / self.reload
     }
-    pub fn dps(&self,bullets:&[BulletDefinition],unit_dps:&dyn Fn(ContentId)->f32)->f32{
-        if let WeaponBehavior::RepairBeam(config)=&self.behavior{return config.dps();}
-        (BulletDefinition::estimate_dps(self.bullet,bullets,unit_dps)/self.reload)*self.shoot.base().shots as f32*60.0
+    pub fn dps(&self, bullets: &[BulletDefinition], unit_dps: &dyn Fn(ContentId) -> f32) -> f32 {
+        if let WeaponBehavior::RepairBeam(config) = &self.behavior {
+            return config.dps();
+        }
+        (BulletDefinition::estimate_dps(self.bullet, bullets, unit_dps) / self.reload)
+            * self.shoot.base().shots as f32
+            * 60.0
     }
     pub fn range(&self, bullets: &[BulletDefinition]) -> f32 {
         bullets[self.bullet as usize].range
@@ -657,10 +661,8 @@ impl Weapon {
             mount.shoot = true;
         }
         if self.continuous && mount.bullet.is_some() {
-            let active = mount.bullet.and_then(|id| combat.bullets.get_mut(&id));
-            if let Some(active) = active.filter(|active| {
-                active.added && active.time < active.lifetime && active.type_id == self.bullet
-            }) {
+            let active = combat.captured_bullet_mut(mount.bullet.as_ref().unwrap());
+            if active.added && active.time < active.lifetime && active.type_id == self.bullet {
                 active.set_rotation(weapon_rotation + 90.0);
                 active.x = bullet_x;
                 active.y = bullet_y;
@@ -936,12 +938,15 @@ impl Weapon {
         spawn.lifetime_scale = life_scale;
         spawn.mover = shot.mover.clone();
         spawn.aim = Vec2::new(mount.aim_x, mount.aim_y);
-        mount.bullet = combat.create_with_units(world, spawn, units);
+        mount.bullet = combat
+            .create_with_units(world, spawn, units)
+            .map(|id| combat.bullet_ref(id).identity.clone());
         if bullet.kill_shooter {
             unit.kill(unit_type);
         }
         if self.continuous {
-            if let Some(active) = mount.bullet.and_then(|id| combat.bullets.get_mut(&id)) {
+            if let Some(handle) = &mount.bullet {
+                let active = combat.captured_bullet_mut(handle);
                 let x = mount_x + Angles::trnsx_xy(weapon_rotation, self.shoot_x, self.shoot_y);
                 let y = mount_y + Angles::trnsy_xy(weapon_rotation, self.shoot_x, self.shoot_y);
                 let angle = self.bullet_rotation(unit.x, unit.y, unit.rotation, mount, x, y);

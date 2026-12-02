@@ -29,3 +29,5 @@ pub use menu_renderer::MenuRenderer;
 pub use pal::Pal;
 pub use trail::Trail;
 pub use unit_renderer::UnitRenderer;
+
+pub mod crack_generator;

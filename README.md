@@ -31,6 +31,8 @@ cargo check --workspace
 
 第四阶段固定 `snapshot04a` 已构建成功：686 个源码/Cargo 路径中有 682 个 Rust 文件；871 个 Java 来源为 525 项部分移植、6 项验收通过、340 项未移植。真实输入已完成 Duo 施工（35 铜）、从核心取出30铜并向炮塔投入15铜（ammo=30）；Duo / Conveyor 图标已修复。仍有20个环境方块图标缺失，开火、波次与完整战斗尚未验收。
 
+第五阶段固定 `snapshot05a` 已构建并完成4200帧原生窄交战：Duo真实开火击杀一名Dagger，炮塔与核心也受到还击。此前因缺少裂纹图退出的Battle17失败记录保留，裂纹生成修复后Battle18退出0。本次清单为727个Rust文件、549项Java部分移植、6项验收通过、316项未移植；包级通配注释不计逐文件覆盖。20个环境图标和3个效果实现仍缺，完整游戏与UI未完成。
+
 仅 `Layer`、`Lod`、`Category`、`PlaceMode`、`BlockGroup`、`SectorDifficulty` 六个文件获逐文件验收；其他来源关联保持部分移植，且包含尚未接入编译模块树的文件。具体构建/运行结果见 `docs/FEATURE_MATRIX.md`，远端同步状态以 `docs/REPOSITORY.md` 和实际分支为准。
 
 新工作目录获取固定官方源码和资源的步骤见 `docs/BOOTSTRAP.md`。

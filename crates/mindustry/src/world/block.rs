@@ -27,6 +27,12 @@ pub struct Block {
     pub outline_color: crate::arc::graphics::Color,
     pub place_sound: String,
     pub break_sound: String,
+    pub destroy_bullet: Option<ContentId>,
+    pub destroy_effect: String,
+    pub destroy_sound: String,
+    pub destroy_sound_choices: Vec<String>,
+    pub break_effect: String,
+    pub place_effect: String,
     pub ambient_sound: String,
     pub cache_layer: i32,
     pub building_cache_layer: crate::graphics::building_cache_layer::BuildingCacheLayer,
@@ -214,6 +220,12 @@ impl Block {
             outline_color: crate::arc::graphics::Color::rgba8888(0x404049ff),
             place_sound: "unset".into(),
             break_sound: "unset".into(),
+            destroy_bullet: None,
+            destroy_effect: "dynamicExplosion".into(),
+            destroy_sound: "unset".into(),
+            destroy_sound_choices: Vec::new(),
+            break_effect: "breakBlock".into(),
+            place_effect: "placeBlock".into(),
             ambient_sound: "none".into(),
             cache_layer: 7,
             building_cache_layer: crate::graphics::building_cache_layer::BuildingCacheLayer::Normal,
@@ -394,6 +406,14 @@ impl Block {
     pub fn is_accessible(&self) -> bool {
         self.has_items && self.item_capacity > 0
     }
+    /// Block.destroySound's RandomSound chooses at playback, after pitch evaluation.
+    pub fn destroy_sound(&self, random: &mut crate::arc::math::Rand) -> &str {
+        if self.destroy_sound_choices.is_empty() {
+            &self.destroy_sound
+        } else {
+            &self.destroy_sound_choices[random.next_int_bound(self.destroy_sound_choices.len() as i32) as usize]
+        }
+    }
     pub fn next_config(&self) -> Option<std::rc::Rc<crate::io::type_io::Object>> {
         if self.save_config {
             self.last_config.clone()
@@ -408,6 +428,10 @@ impl Block {
         self.liquid_filter[liquid as usize]
     }
     pub fn add_consumer(&mut self, consumer: super::consumers::Consumer) {
+        if let super::consumers::Consumer::Power(power) = &consumer {
+            self.consumers.retain(|other| !other.is_power());
+            self.cons_power = Some(power.clone());
+        }
         self.consumers.push(consumer);
     }
     pub fn init_consumers(
@@ -619,6 +643,17 @@ impl Block {
     }
     /// Size/health initialization; requirement material health multipliers come from the content registry.
     pub fn init_geometry(&mut self, mut item_health_scaling: impl FnMut(ContentId) -> f32) {
+        if self.destroy_sound == "unset" {
+            if self.size >= 3 {
+                self.destroy_sound = "blockExplode3".into();
+            } else {
+                let level = if self.size >= 2 { 2 } else { 1 };
+                self.destroy_sound_choices = vec![
+                    format!("blockExplode{level}"),
+                    format!("blockExplode{level}Alt"),
+                ];
+            }
+        }
         if self.place_sound == "unset" {
             self.place_sound = format!("blockPlace{}", self.size.clamp(1, 3));
         }

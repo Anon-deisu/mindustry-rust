@@ -10,9 +10,10 @@ use crate::{
     core::World,
     game::GameState,
     maps::generators::{BasicGenerator, PlanetGenerator},
-    type_::{Planet, Sector},
+    type_::Sector,
     world::{Tile, TileGen, WorldParams, blocks::environment::SteamVent, meta::Attribute},
 };
+use std::sync::{OnceLock, RwLock};
 
 /// Erekir's terrain parameters and the generator's canonical random state.
 pub struct ErekirPlanetGenerator {
@@ -22,6 +23,11 @@ pub struct ErekirPlanetGenerator {
     pub persistence: f32,
     pub height_pow: f32,
     pub height_mult: f32,
+}
+
+/// The source's static tuning fields are shared by all Erekir generators.
+#[derive(Clone, Copy, Debug)]
+pub struct ErekirParameters {
     pub ark_thresh: f32,
     pub ark_scl: f32,
     pub ark_seed: i32,
@@ -47,6 +53,13 @@ impl Default for ErekirPlanetGenerator {
             persistence: 0.7,
             height_pow: 3.0,
             height_mult: 1.6,
+        }
+    }
+}
+
+impl Default for ErekirParameters {
+    fn default() -> Self {
+        Self {
             ark_thresh: 0.28,
             ark_scl: 0.83,
             ark_seed: 7,
@@ -63,6 +76,12 @@ impl Default for ErekirPlanetGenerator {
             air_scl: 14.0,
         }
     }
+}
+
+static PARAMETERS: OnceLock<RwLock<ErekirParameters>> = OnceLock::new();
+
+pub fn parameters() -> &'static RwLock<ErekirParameters> {
+    PARAMETERS.get_or_init(|| RwLock::new(ErekirParameters::default()))
 }
 
 impl ErekirPlanetGenerator {
@@ -115,6 +134,10 @@ impl ErekirPlanetGenerator {
     }
 
     pub fn get_block(&self, position: Vec3) -> ContentId {
+        self.get_block_with(position, &parameters().read().unwrap())
+    }
+
+    fn get_block_with(&self, position: Vec3, parameters: &ErekirParameters) -> ContentId {
         const TERRAIN: [ContentId; 8] = [
             Blocks::REGOLITH,
             Blocks::REGOLITH,
@@ -133,15 +156,15 @@ impl ErekirPlanetGenerator {
             TERRAIN.len() as i32 - 1,
         ) as usize];
         let crystal = Ridged::noise3d(
-            self.base.seed.wrapping_add(self.crystal_seed),
+            self.base.seed.wrapping_add(parameters.crystal_seed),
             (position.x + 4.0) as f64,
             (position.y + 8.0) as f64,
             (position.z + 1.0) as f64,
-            self.crystal_oct,
-            self.crystal_scl,
+            parameters.crystal_oct,
+            parameters.crystal_scl,
         );
         // The literal 0.3 is a Java double; the product remains a Java float.
-        if (ice as f64) < 0.3 + (crystal.abs() * self.crystal_mag) as f64 {
+        if (ice as f64) < 0.3 + (crystal.abs() * parameters.crystal_mag) as f64 {
             return Blocks::CRYSTALLINE_STONE;
         }
         if (ice as f64) < 0.6
@@ -152,28 +175,38 @@ impl ErekirPlanetGenerator {
         {
             return Blocks::CARBON_STONE;
         }
-        if ice < self.red_thresh - self.no_ark_thresh
+        if ice < parameters.red_thresh - parameters.no_ark_thresh
             && Ridged::noise3d(
-                self.base.seed.wrapping_add(self.ark_seed),
+                self.base.seed.wrapping_add(parameters.ark_seed),
                 (position.x + 2.0) as f64,
                 (position.y + 8.0) as f64,
                 (position.z + 1.0) as f64,
-                self.ark_oct,
-                self.ark_scl,
-            ) > self.ark_thresh
+                parameters.ark_oct,
+                parameters.ark_scl,
+            ) > parameters.ark_thresh
         {
             result = Blocks::BERYLLIC_STONE;
         }
-        if ice > self.red_thresh {
+        if ice > parameters.red_thresh {
             result = Blocks::RED_STONE;
-        } else if ice > self.red_thresh - 0.4 {
+        } else if ice > parameters.red_thresh - 0.4 {
             result = Blocks::REGOLITH;
         }
         result
     }
 
     pub fn gen_tile(&mut self, position: Vec3, tile: &mut TileGen, world: &World) {
-        tile.floor = self.get_block(position);
+        self.gen_tile_with(position, tile, world, &parameters().read().unwrap());
+    }
+
+    fn gen_tile_with(
+        &mut self,
+        position: Vec3,
+        tile: &mut TileGen,
+        world: &World,
+        parameters: &ErekirParameters,
+    ) {
+        tile.floor = self.get_block_with(position, parameters);
         if tile.floor == Blocks::RHYOLITE && self.base.rand.chance(0.01) {
             tile.floor = Blocks::RHYOLITE_CRATER;
         }
@@ -184,8 +217,8 @@ impl ErekirPlanetGenerator {
             position.y as f64,
             position.z as f64,
             2,
-            self.air_scl,
-        ) > self.air_thresh
+            parameters.air_scl,
+        ) > parameters.air_thresh
         {
             tile.block = Blocks::AIR;
         }
@@ -210,20 +243,21 @@ impl ErekirPlanetGenerator {
         &mut self,
         world: &mut World,
         sector: &Sector,
-        planet: &Planet,
+        planet_default_env: i32,
         state: &mut GameState,
         params: &WorldParams,
         darkness: &impl Fn(&World, i32, i32) -> f32,
         mut place_launch_loadout: impl FnMut(i32, i32, &mut World, &mut GameState) -> Result<(), E>,
     ) -> Result<(), E> {
         self.base.prepare(sector, params);
+        let parameters = *parameters().read().unwrap();
         let (width, height) = (world.width(), world.height());
         let mut rect = sector.rect.clone();
         for y in 0..height {
             for x in 0..width {
                 let mut generated = TileGen::default();
                 let position = rect.project(x as f32 / width as f32, y as f32 / height as f32);
-                self.gen_tile(position, &mut generated, world);
+                self.gen_tile_with(position, &mut generated, world, &parameters);
                 world.tiles.set(
                     x,
                     y,
@@ -296,7 +330,7 @@ impl ErekirPlanetGenerator {
         BasicGenerator::brush(world, &path, 9);
         BasicGenerator::erase(world, end_x, end_y, 15);
 
-        let (liquid_scale, liquid_threshold) = (self.liq_scl, self.liq_thresh);
+        let (liquid_scale, liquid_threshold) = (parameters.liq_scl, parameters.liq_thresh);
         BasicGenerator::pass(world, &mut self.base.rand, |world, _, x, y, tile| {
             if tile.floor != Blocks::BERYLLIC_STONE {
                 return;
@@ -534,7 +568,11 @@ impl ErekirPlanetGenerator {
                                 continue 'additional_vents;
                             };
                             if world.block(other.block).solid
-                                || world.block(other.floor).attributes.get(Attribute::STEAM) != 0.0
+                                || world.floors[&other.floor]
+                                    .block
+                                    .attributes
+                                    .get(Attribute::STEAM)
+                                    != 0.0
                                 || matches!(other.floor, Blocks::SLAG | Blocks::ARKYCITE_FLOOR)
                             {
                                 continue 'additional_vents;
@@ -595,8 +633,8 @@ impl ErekirPlanetGenerator {
                                     )
                             {
                                 if let Some(destination) = world.tile(rx, ry) {
-                                    if world
-                                        .block(destination.floor)
+                                    if world.floors[&destination.floor]
+                                        .block
                                         .attributes
                                         .get(Attribute::STEAM)
                                         == 0.0
@@ -639,7 +677,7 @@ impl ErekirPlanetGenerator {
             }
         }
         BasicGenerator::decoration(world, &mut self.base.rand, 0.017);
-        state.rules.env = planet.default_env;
+        state.rules.env = planet_default_env;
         state.rules.place_range_check = true;
         place_launch_loadout(spawn_x, spawn_y, world, state)?;
         state.rules.waves = false;

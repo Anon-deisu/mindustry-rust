@@ -132,6 +132,35 @@ impl FogControl {
         self.loaded_static = false;
         self.just_loaded = true;
     }
+    /// WorldLoadEvent runs before entities/custom chunks are read. Only the
+    /// already loaded Groups.build members seed static fog at this point.
+    pub fn world_load_static(&mut self, world: &crate::core::World, rules: &Rules) {
+        if rules.fog && rules.static_fog {
+            self.push_static_blocks(world);
+            self.update_static();
+            self.loaded_static = true;
+            self.known_buildings = current_building_events(world);
+        }
+    }
+    fn push_static_blocks(&mut self, world: &crate::core::World) -> Vec<FogEvent> {
+        self.fog
+            .get_or_insert_with(|| Box::new(std::array::from_fn(|_| None)));
+        let mut events = Vec::new();
+        for id in world.building_group.copy() {
+            let building = &world.buildings[&id];
+            if world
+                .block(building.block)
+                .flags
+                .contains(&crate::world::meta::BlockFlag::HasFogRadius)
+            {
+                let event = building_event(world, id);
+                self.ensure_team(event.team());
+                self.static_events.push(event);
+                events.push(event);
+            }
+        }
+        events
+    }
     pub fn data(&self, team: TeamId) -> Option<&FogData> {
         self.fog
             .as_ref()
@@ -343,38 +372,14 @@ impl FogControl {
         use crate::world::meta::BlockFlag;
         let rules = &state.rules;
         let campaign = state.is_campaign();
-        let current_buildings: HashMap<_, _> = world
-            .buildings
-            .values()
-            .filter(|build| {
-                world.blocks[build.block as usize]
-                    .flags
-                    .contains(&BlockFlag::HasFogRadius)
-            })
-            .map(|build| {
-                (
-                    build.id,
-                    FogEvent::new(
-                        build.tile_x(),
-                        build.tile_y(),
-                        (world.fog_radius(build.id) + 0.5).floor() as i32,
-                        build.team,
-                    ),
-                )
-            })
-            .collect();
+        let current_buildings = current_building_events(world);
         self.fog
             .get_or_insert_with(|| Box::new(std::array::from_fn(|_| None)));
         if rules.static_fog && !self.loaded_static {
-            for &event in current_buildings.values() {
-                self.ensure_team(event.team());
-                self.push_event(
-                    event,
-                    true,
-                    self.just_loaded,
-                    player_team,
-                    &mut render_event,
-                );
+            for event in self.push_static_blocks(world) {
+                if player_team == Some(event.team()) {
+                    render_event(event);
+                }
             }
             self.update_static();
             self.loaded_static = true;
@@ -438,7 +443,7 @@ impl FogControl {
 
         let mut discovered = Vec::new();
         if let Some(viewer) = player_team {
-            let ids: Vec<_> = world.buildings.keys().copied().collect();
+            let ids = world.building_group.copy();
             let mut indices = Vec::new();
             self.update_building_visibility(ids.len(), |index| indices.push(index));
             for index in indices {
@@ -487,10 +492,11 @@ impl FogControl {
             }
             if self.dynamic_due(team, now_ms) {
                 dynamic.extend(
-                    self.known_buildings
-                        .values()
-                        .copied()
-                        .filter(|event| event.team() == team),
+                    world
+                        .block_indexer
+                        .flagged(team, BlockFlag::HasFogRadius)
+                        .iter()
+                        .map(|&id| building_event(world, id)),
                 );
                 dynamic.extend(unit_events);
             }
@@ -609,6 +615,30 @@ impl FogControl {
         }
         Ok(())
     }
+}
+
+fn building_event(world: &crate::core::World, id: crate::EntityId) -> FogEvent {
+    let building = &world.buildings[&id];
+    FogEvent::new(
+        building.tile_x(),
+        building.tile_y(),
+        (world.fog_radius(id) + 0.5).floor() as i32,
+        building.team,
+    )
+}
+
+fn current_building_events(world: &crate::core::World) -> HashMap<crate::EntityId, FogEvent> {
+    world
+        .buildings
+        .values()
+        .filter(|building| {
+            world
+                .block(building.block)
+                .flags
+                .contains(&crate::world::meta::BlockFlag::HasFogRadius)
+        })
+        .map(|building| (building.id, building_event(world, building.id)))
+        .collect()
 }
 
 fn circle(bits: &mut FogBits, width: i32, height: i32, x: i32, y: i32, radius: i32) {

@@ -1,0 +1,485 @@
+// Source: core/src/mindustry/world/blocks/payloads/PayloadBlock.java
+// Source: core/src/mindustry/world/blocks/payloads/PayloadConveyor.java
+// Source: core/src/mindustry/world/blocks/payloads/PayloadRouter.java
+// Source: core/src/mindustry/world/blocks/payloads/BlockProducer.java
+// Source: core/src/mindustry/world/blocks/payloads/PayloadLoader.java
+// Source: core/src/mindustry/world/blocks/payloads/PayloadVoid.java
+use super::{
+    Payload, PayloadBlock, PayloadBlockState, PayloadDefinition, PayloadRuntime, PayloadState,
+};
+use crate::{
+    arc::{graphics::Color, math::Mathf},
+    core::World,
+    ctype::ModOrigin,
+    game::Team,
+    graphics::{
+        block_renderer::BlockRenderer,
+        draw::{DrawList, RegionSource, TextureRegion},
+        drawf::Drawf,
+        layer::Layer,
+        pal::Pal,
+    },
+    world::{draw::sprite, Block, Building, TILE_SIZE},
+    ContentId,
+};
+
+/// The payload model owns the real carried Building/Unit. A draw transform
+/// supplies PayloadBlockBuild.updatePayload's position without making a second
+/// live entity or inserting a visual-only object into World.
+#[derive(Clone, Copy, Debug)]
+pub struct PayloadTransform {
+    pub x: f32,
+    pub y: f32,
+    pub rotation: f32,
+}
+pub trait PayloadDraw {
+    fn draw_payload(&mut self, payload: &Payload, transform: PayloadTransform, draw: &mut DrawList);
+    fn generated_icons(&mut self, block: ContentId) -> Vec<TextureRegion>;
+}
+
+impl PayloadRuntime {
+    pub fn generated_icons(
+        &self,
+        id: ContentId,
+        regions: &impl RegionSource,
+    ) -> Option<Vec<TextureRegion>> {
+        let definition = self.definitions.get(&id)?;
+        let block = definition.block();
+        let region = regions.region(&block.name);
+        Some(match definition {
+            PayloadDefinition::Conveyor(_) | PayloadDefinition::Router(_) => {
+                vec![regions.region(&format!("{}-icon", block.name))]
+            }
+            PayloadDefinition::Void(config) => {
+                vec![region, factory_region(&config.payload, "-top", regions)]
+            }
+            PayloadDefinition::Constructor(config) => {
+                producer_icons(&config.producer.payload, regions)
+            }
+            PayloadDefinition::SingleBlockProducer(config) => {
+                producer_icons(&config.producer.payload, regions)
+            }
+            PayloadDefinition::Loader(config) => loader_icons(&config.payload, regions),
+            PayloadDefinition::Unloader(config) => loader_icons(&config.loader.payload, regions),
+            PayloadDefinition::Block(_) => {
+                let region = if block.variants == 0 {
+                    region
+                } else {
+                    regions.region(&format!("{}1", block.name))
+                };
+                let mut icons = vec![region];
+                let team = format!("{}-team", block.name);
+                if regions.has_region(&team)
+                    && !matches!(block.minfo.origin, Some(ModOrigin::Mod { .. }))
+                {
+                    icons.push(regions.region(&format!("{}-team-sharded", block.name)));
+                }
+                icons
+            }
+        })
+    }
+    pub fn draw(
+        &self,
+        world: &World,
+        building: &Building,
+        regions: &impl RegionSource,
+        draw: &mut DrawList,
+        payload_draw: &mut impl PayloadDraw,
+    ) -> bool {
+        let Some(definition) = self.definitions.get(&building.block) else {
+            return false;
+        };
+        self.draw_state(
+            world,
+            building,
+            definition,
+            &self.states[&building.id],
+            regions,
+            draw,
+            payload_draw,
+        );
+        true
+    }
+    /// Explicit state entry point also serves buildings inside another payload.
+    pub fn draw_state(
+        &self,
+        world: &World,
+        building: &Building,
+        definition: &PayloadDefinition,
+        state: &PayloadState,
+        regions: &impl RegionSource,
+        draw: &mut DrawList,
+        payload_draw: &mut impl PayloadDraw,
+    ) {
+        let block = definition.block();
+        let (x, y, rotation) = (building.x, building.y, building.rotation as f32 * 90.0);
+        let region = regions.region(&block.name);
+        match (definition, state) {
+            (PayloadDefinition::Block(_), PayloadState::Block(_)) => {
+                draw_base(building, block, regions, draw)
+            }
+            (PayloadDefinition::Conveyor(config), PayloadState::Conveyor(state)) => {
+                draw_base(building, block, regions, draw);
+                let fraction = state.fract(config);
+                draw.mix = Team::get(building.team as i32).color;
+                draw.mix.a = ((0.8 - (fraction - 0.5).abs() * 2.0) / 0.8).max(0.0);
+                let top = regions.region(&format!("{}-top", block.name));
+                let size = block.size as f32 * TILE_SIZE;
+                let next_width = top.width * (1.0 - fraction);
+                let next_x = (size - next_width * top.scale) * 0.5;
+                let height_offset = (size - top.height * top.scale) * 0.5;
+                slice(
+                    draw,
+                    &top,
+                    [0.0, 0.0, next_width, top.height],
+                    x,
+                    y,
+                    next_x,
+                    height_offset,
+                    rotation,
+                );
+                let previous_width = top.width * fraction;
+                let previous_x = (previous_width * top.scale - size) * 0.5;
+                let previous_y = (top.height * top.scale - size) * 0.5;
+                let previous_crop = [top.width - previous_width, 0.0, previous_width, top.height];
+                slice(
+                    draw,
+                    &top,
+                    previous_crop,
+                    x,
+                    y,
+                    previous_x,
+                    previous_y,
+                    rotation,
+                );
+                let blends = |direction| {
+                    if direction == building.rotation {
+                        !state.blocked || state.next.is_some()
+                    } else {
+                        blends(world, building, block, direction)
+                    }
+                };
+                for direction in 0..4 {
+                    if blends(direction) && direction != building.rotation {
+                        draw.color.a = 1.0 - fraction.powi(5);
+                        slice(
+                            draw,
+                            &top,
+                            previous_crop,
+                            x,
+                            y,
+                            previous_x,
+                            previous_y,
+                            (direction * 90 + 180) as f32,
+                        );
+                    }
+                }
+                draw.reset();
+                let edge = regions.region(&format!("{}-edge", block.name));
+                for direction in 0..4 {
+                    if !blends(direction) {
+                        sprite(draw, &edge, x, y, direction as f32 * 90.0);
+                    }
+                }
+                draw.z = Layer::BLOCK_OVER;
+                if let Some(payload) = &state.item {
+                    draw_existing_payload(payload, draw, payload_draw);
+                }
+            }
+            (PayloadDefinition::Router(config), PayloadState::Router(state)) => {
+                sprite(draw, &region, x, y, 0.0);
+                let fraction = state.conveyor.fract(&config.conveyor);
+                draw.mix = Team::get(building.team as i32).color;
+                draw.mix.a = ((0.8 - (fraction - 0.5).abs() * 2.0) / 0.8).max(0.0);
+                sprite(
+                    draw,
+                    &regions.region(&format!("{}-top", block.name)),
+                    x,
+                    y,
+                    state.smooth_rot,
+                );
+                draw.reset();
+                sprite(
+                    draw,
+                    &regions.region(&format!("{}-over", block.name)),
+                    x,
+                    y,
+                    0.0,
+                );
+                draw.z = Layer::BLOCK_OVER;
+                if let Some(payload) = &state.conveyor.item {
+                    draw_existing_payload(payload, draw, payload_draw);
+                }
+            }
+            (PayloadDefinition::Void(config), PayloadState::Void(state)) => {
+                sprite(draw, &region, x, y, 0.0);
+                for direction in 0..4 {
+                    if blends(world, building, block, direction) {
+                        sprite(
+                            draw,
+                            &factory_region(&config.payload, "-in", regions),
+                            x,
+                            y,
+                            (direction * 90 - 180) as f32,
+                        );
+                    }
+                }
+                sprite(
+                    draw,
+                    &factory_region(&config.payload, "-top", regions),
+                    x,
+                    y,
+                    0.0,
+                );
+                draw.z = Layer::BLOCK_OVER;
+                draw_block_payload(building, state, draw, payload_draw);
+            }
+            (PayloadDefinition::Constructor(_), PayloadState::Producer(state))
+            | (PayloadDefinition::SingleBlockProducer(_), PayloadState::Producer(state)) => {
+                let (config, recipe) = match definition {
+                    PayloadDefinition::Constructor(config) => {
+                        (&config.producer.payload, state.recipe)
+                    }
+                    PayloadDefinition::SingleBlockProducer(config) => {
+                        (&config.producer.payload, Some(config.result))
+                    }
+                    _ => unreachable!(),
+                };
+                sprite(draw, &region, x, y, 0.0);
+                sprite(
+                    draw,
+                    &factory_region(config, "-out", regions),
+                    x,
+                    y,
+                    rotation,
+                );
+                if let Some(recipe_id) = recipe {
+                    let recipe = world.block(recipe_id);
+                    let progress = state.progress / recipe.build_time;
+                    Drawf::shadow(draw, x, y, recipe.size as f32 * TILE_SIZE * 2.0, progress);
+                    draw.z = Layer::BLOCK_BUILDING;
+                    draw.color = Pal::ACCENT;
+                    for icon in payload_draw.generated_icons(recipe_id) {
+                        draw.block_build(
+                            &icon.name,
+                            [x, y],
+                            [icon.width * icon.scale, icon.height * icon.scale],
+                            if recipe.rotate { rotation } else { 0.0 },
+                            progress,
+                            state.time,
+                            1.0,
+                        );
+                    }
+                    draw.color = Color::WHITE;
+                    draw.z = Layer::BLOCK_BUILDING + 1.0;
+                    draw.color = Pal::ACCENT;
+                    draw.color.a = state.heat;
+                    let line_x = x + Mathf::sin_scaled(
+                        state.time,
+                        10.0,
+                        TILE_SIZE / 2.0 * recipe.size as f32 + 1.0,
+                    );
+                    let half = (recipe.size as f32 * TILE_SIZE + 1.0) / 2.0;
+                    draw.line([line_x, y - half], [line_x, y + half]);
+                    draw.reset();
+                }
+                draw_block_payload(building, &state.payload, draw, payload_draw);
+                draw.z = Layer::BLOCK_BUILDING + 1.1;
+                sprite(draw, &factory_region(config, "-top", regions), x, y, 0.0);
+            }
+            (PayloadDefinition::Loader(config), PayloadState::Loader(state)) => draw_loader(
+                world,
+                building,
+                &config.payload,
+                &state.base,
+                regions,
+                draw,
+                payload_draw,
+            ),
+            (PayloadDefinition::Unloader(config), PayloadState::Unloader(state)) => draw_loader(
+                world,
+                building,
+                &config.loader.payload,
+                &state.loader.base,
+                regions,
+                draw,
+                payload_draw,
+            ),
+            _ => unreachable!("state matches payload definition"),
+        }
+    }
+}
+fn producer_icons(block: &PayloadBlock, regions: &impl RegionSource) -> Vec<TextureRegion> {
+    vec![
+        regions.region(&block.block.name),
+        factory_region(block, "-out", regions),
+        factory_region(block, "-top", regions),
+    ]
+}
+fn loader_icons(block: &PayloadBlock, regions: &impl RegionSource) -> Vec<TextureRegion> {
+    vec![
+        regions.region(&block.block.name),
+        factory_region(block, "-in", regions),
+        factory_region(block, "-out", regions),
+        factory_region(block, "-top", regions),
+    ]
+}
+fn factory_region(
+    block: &PayloadBlock,
+    suffix: &str,
+    regions: &impl RegionSource,
+) -> TextureRegion {
+    let mod_name = match &block.block.minfo.origin {
+        Some(ModOrigin::Mod { name, .. }) => Some(name.as_str()),
+        _ => None,
+    };
+    block.factory_region(suffix, mod_name, regions)
+}
+fn draw_base(building: &Building, block: &Block, regions: &impl RegionSource, draw: &mut DrawList) {
+    let name = if block.variants == 0 {
+        block.name.clone()
+    } else {
+        format!(
+            "{}{}",
+            block.name,
+            Mathf::random_seed_int(building.tile as i64, 0, block.variants - 1) + 1
+        )
+    };
+    sprite(
+        draw,
+        &regions.region(&name),
+        building.x,
+        building.y,
+        if block.rotate && block.rotate_draw {
+            building.rotation as f32 * 90.0
+        } else {
+            0.0
+        },
+    );
+    BlockRenderer::draw_team_top(building, block, regions, draw);
+}
+fn draw_existing_payload(payload: &Payload, draw: &mut DrawList, renderer: &mut impl PayloadDraw) {
+    renderer.draw_payload(
+        payload,
+        PayloadTransform {
+            x: payload.x(),
+            y: payload.y(),
+            rotation: payload.rotation(),
+        },
+        draw,
+    );
+}
+fn draw_block_payload(
+    building: &Building,
+    state: &PayloadBlockState,
+    draw: &mut DrawList,
+    renderer: &mut impl PayloadDraw,
+) {
+    if let Some(payload) = &state.payload {
+        draw.z = Layer::BLOCK_OVER;
+        renderer.draw_payload(
+            payload,
+            PayloadTransform {
+                x: building.x + state.pay_vector.x,
+                y: building.y + state.pay_vector.y,
+                rotation: state.pay_rotation,
+            },
+            draw,
+        );
+    }
+}
+fn draw_loader(
+    world: &World,
+    building: &Building,
+    config: &PayloadBlock,
+    state: &PayloadBlockState,
+    regions: &impl RegionSource,
+    draw: &mut DrawList,
+    renderer: &mut impl PayloadDraw,
+) {
+    let (x, y, rotation) = (building.x, building.y, building.rotation as f32 * 90.0);
+    sprite(draw, &regions.region(&config.block.name), x, y, 0.0);
+    let input = factory_region(config, "-in", regions);
+    let mut connected = false;
+    for direction in 0..4 {
+        if blends(world, building, &config.block, direction) && direction != building.rotation {
+            sprite(draw, &input, x, y, (direction * 90 - 180) as f32);
+            connected = true;
+        }
+    }
+    if !connected {
+        sprite(draw, &input, x, y, rotation);
+    }
+    sprite(
+        draw,
+        &factory_region(config, "-out", regions),
+        x,
+        y,
+        rotation,
+    );
+    sprite(draw, &factory_region(config, "-top", regions), x, y, 0.0);
+    draw.z = Layer::BLOCK_OVER;
+    draw_block_payload(building, state, draw, renderer);
+    let over = format!("{}-over", config.block.name);
+    if regions.has_region(&over) {
+        draw.z = Layer::BLOCK_OVER + 0.1;
+        sprite(draw, &regions.region(&over), x, y, 0.0);
+    }
+}
+fn slice(
+    draw: &mut DrawList,
+    region: &TextureRegion,
+    crop: [f32; 4],
+    x: f32,
+    y: f32,
+    offset_x: f32,
+    offset_y: f32,
+    rotation: f32,
+) {
+    let (cos, sin) = (Mathf::cos_deg(rotation), Mathf::sin_deg(rotation));
+    draw.sprite_slice(
+        &region.name,
+        crop,
+        [
+            x + offset_x * cos - offset_y * sin,
+            y + offset_x * sin + offset_y * cos,
+        ],
+        [crop[2] * region.scale, crop[3] * region.scale],
+        rotation,
+    );
+}
+pub fn blends(world: &World, building: &Building, block: &Block, direction: i32) -> bool {
+    let size = block.size;
+    let stride = size / 2 + 1;
+    let (dx, dy) = [(1, 0), (0, 1), (-1, 0), (0, -1)][direction as usize];
+    let Some(other) = world.build(
+        building.tile_x() + dx * stride,
+        building.tile_y() + dy * stride,
+    ) else {
+        return false;
+    };
+    let other_block = world.block(other.block);
+    if !other_block.outputs_payload {
+        return false;
+    }
+    let (dx, dy) = [(1, 0), (0, 1), (-1, 0), (0, -1)][other.rotation.rem_euclid(4) as usize];
+    (other_block.size == size
+        && (other.tile_x() - building.tile_x()).abs() % size == 0
+        && (other.tile_y() - building.tile_y()).abs() % size == 0
+        && ((other_block.rotate
+            && other.tile_x() + dx * size == building.tile_x()
+            && other.tile_y() + dy * size == building.tile_y())
+            || !other_block.rotate
+            || !other_block.output_facing))
+        || (other_block.size != size
+            && (if other.rotation % 2 == 0 {
+                (other.y - building.y).abs()
+            } else {
+                (other.x - building.x).abs()
+            }) <= ((size - other_block.size) as f32 * TILE_SIZE).abs() / 2.0
+            && (!other_block.rotate
+                || world
+                    .nearby(other.tile, other.rotation)
+                    .is_some_and(|front| front.id == building.id)
+                || !other_block.output_facing))
+}

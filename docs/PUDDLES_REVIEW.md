@@ -14,6 +14,8 @@
 
 ## 原始审计记录
 
+第五阶段快照补充：`snapshot05a-src` 已包含上述第四快照后编写的 null-liquid 分支和跨实体释放队列/池化 provider，并通过正式隔离 build（元数据 SHA256 `b489b719060fa5529e521d6e84e9690b673baa8f7411ce23e79802ee27e47f82`）。它尚不包含之后的 UnitRef 空间引用消费、精确 Java min/max 迁移及三处池化审计修正：无消费者的 unpooled 永久留存、add 多余 checkNextId、force-detach sync 引用跨reset残留。这些新修正保留在工作树，不能使用第五快照的构建或Battle18替它们验收。Battle18未运行液体场景，Puddles保持partial。
+
 基准：Mindustry `19a0f40d44514f4802a8b79770456e7e32e34da0`，Arc `7445105cd2683daf5b9ac7033ebb07265d3e814d`。审计读取固定官方源码、当前 Rust 实现和实际调用方，没有运行新测试。本报告**不批准 `ported`**。
 
 本次主体源码快照：

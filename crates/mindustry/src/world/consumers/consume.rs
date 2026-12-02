@@ -11,11 +11,25 @@ use crate::{
 };
 
 #[derive(Clone, Debug)]
+pub enum ConsumeMultiplier {
+    Function(fn(&Building) -> f32),
+    Constant(f32),
+}
+impl ConsumeMultiplier {
+    pub fn get(&self, build: &Building) -> f32 {
+        match self {
+            Self::Function(function) => function(build),
+            Self::Constant(value) => *value,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
 pub struct Consume {
     pub optional: bool,
     pub booster: bool,
     pub update: bool,
-    pub multiplier: fn(&Building) -> f32,
+    pub multiplier: ConsumeMultiplier,
 }
 impl Default for Consume {
     fn default() -> Self {
@@ -23,7 +37,7 @@ impl Default for Consume {
             optional: false,
             booster: false,
             update: true,
-            multiplier: |_| 1.0,
+            multiplier: ConsumeMultiplier::Constant(1.0),
         }
     }
 }
@@ -189,6 +203,22 @@ impl Consumer {
     }
     pub fn ignore(&self) -> bool {
         matches!(self, Self::Power(c) if c.buffered)
+    }
+    pub fn base_mut(&mut self) -> &mut Consume {
+        match self {
+            Self::Power(c) => &mut c.base,
+            Self::Items(c) => &mut c.base,
+            Self::Liquid(c) => &mut c.base,
+            Self::Liquids(c) => &mut c.base,
+            Self::ItemFilter(c) => &mut c.base,
+            Self::ItemEfficiency(c) => &mut c.filter.base,
+            Self::ItemFlammable(c) => &mut c.base,
+            Self::ItemExplosive(c) => &mut c.base,
+            Self::ItemRadioactive(c) => &mut c.base,
+            Self::LiquidFilter(c) => &mut c.base,
+            Self::LiquidFlammable(c) => &mut c.base,
+            Self::Coolant(c) => &mut c.base,
+        }
     }
     pub fn is_power(&self) -> bool {
         matches!(self, Self::Power(_))

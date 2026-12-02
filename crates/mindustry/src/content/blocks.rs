@@ -4,17 +4,18 @@ use super::{ContentRegistry, DuplicateContentName, Items, Liquids, StatusEffects
 use crate::graphics::building_cache_layer::BuildingCacheLayer;
 use crate::world::blocks::environment::{
     AirBlock, CharacterOverlay, Cliff, EmptyFloor, EnvironmentBlock, EnvironmentRuntime,
-    OverlayFloor, RemoveOre, RemoveWall, RuneOverlay, SpawnBlock, StaticWall,
+    OverlayFloor, RemoveOre, RemoveWall, RuneOverlay, SeaBush, Seaweed, SpawnBlock, StaticTree,
+    StaticWall, TallBlock, TreeBlock, WobbleProp,
 };
 use crate::world::blocks::logic::{
     LogicBlock, LogicDisplay, MemoryBlock, MessageBlock, runtime::LogicDefinition,
 };
 use crate::world::blocks::payloads::{
-    BlockProducer, Constructor, PayloadBlock, PayloadConveyor, PayloadDefinition, PayloadRouter,
-    PayloadRuntime, PayloadVoid,
+    BlockProducer, Constructor, PayloadBlock, PayloadConveyor, PayloadDefinition, PayloadLoader,
+    PayloadRouter, PayloadRuntime, PayloadUnloader, PayloadVoid,
 };
 use crate::world::blocks::power::{
-    Battery, ConsumeGenerator, PowerNode, SolarGenerator, ThermalGenerator,
+    Battery, ConsumeGenerator, PowerDiode, PowerNode, SolarGenerator, ThermalGenerator,
 };
 use crate::world::blocks::storage::{CoreBlock, StorageBlock, Unloader};
 use crate::world::blocks::{
@@ -36,8 +37,9 @@ use crate::{
                 runtime::{DefenseBlock, DefenseRuntime},
             },
             distribution::{
-                BufferedItemBridge, Conveyor, DirectionalUnloader, Duct, DuctJunction, DuctRouter,
-                ItemBridge, Junction, OverflowDuct, OverflowGate, Router, Sorter,
+                BufferedItemBridge, Conveyor, DirectionLiquidBridge, DirectionalUnloader, Duct,
+                DuctBridge, DuctJunction, DuctRouter, ItemBridge, Junction, OverflowDuct,
+                OverflowGate, Router, Sorter, StackRouter,
                 runtime::{LogisticsBlock, LogisticsRuntime},
             },
             environment::Floor,
@@ -578,6 +580,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "remove-wall")?;
             let mut config = RemoveWall::new(id, "remove-wall");
             config.block.allow_rectangle_placement = true;
+            config.block.place_effect = "rotateBlock".into();
             config.block.instant_build = true;
             config.block.ignore_build_darkness = true;
             config.block.placeable_liquid = true;
@@ -596,6 +599,7 @@ impl Blocks {
             let mut config = RemoveOre::new(id, "remove-ore");
             config.overlay.floor.block.use_color = false;
             config.overlay.floor.block.allow_rectangle_placement = true;
+            config.overlay.floor.block.place_effect = "rotateBlock".into();
             config.overlay.floor.block.instant_build = true;
             config.overlay.floor.block.ignore_build_darkness = true;
             config.overlay.floor.block.placeable_liquid = true;
@@ -1743,6 +1747,7 @@ impl Blocks {
             config.prop.block.always_replace = true;
             config.prop.block.instant_deconstruct = true;
             config.prop.block.unit_move_breakable = true;
+            config.prop.block.break_effect = "breakProp".into();
             config.prop.block.break_sound = "rockBreak".into();
             config.prop.block.breakable = false;
             config.prop.block.always_replace = false;
@@ -1751,6 +1756,7 @@ impl Blocks {
             config.prop.block.variants = 2;
             config.prop.block.cache_layer = 8;
             config.prop.block.allow_rectangle_placement = true;
+            config.prop.block.place_effect = "rotateBlock".into();
             config.prop.block.instant_build = true;
             config.prop.block.ignore_build_darkness = true;
             config.prop.block.placeable_liquid = true;
@@ -1769,6 +1775,7 @@ impl Blocks {
             config.prop.block.always_replace = true;
             config.prop.block.instant_deconstruct = true;
             config.prop.block.unit_move_breakable = true;
+            config.prop.block.break_effect = "breakProp".into();
             config.prop.block.break_sound = "rockBreak".into();
             config.prop.block.breakable = false;
             config.prop.block.always_replace = false;
@@ -1777,6 +1784,7 @@ impl Blocks {
             config.prop.block.variants = 2;
             config.prop.block.cache_layer = 8;
             config.prop.block.allow_rectangle_placement = true;
+            config.prop.block.place_effect = "rotateBlock".into();
             config.prop.block.instant_build = true;
             config.prop.block.ignore_build_darkness = true;
             config.prop.block.placeable_liquid = true;
@@ -1797,6 +1805,7 @@ impl Blocks {
             config.prop.block.always_replace = true;
             config.prop.block.instant_deconstruct = true;
             config.prop.block.unit_move_breakable = true;
+            config.prop.block.break_effect = "breakProp".into();
             config.prop.block.break_sound = "rockBreak".into();
             config.prop.block.breakable = false;
             config.prop.block.always_replace = false;
@@ -1805,6 +1814,7 @@ impl Blocks {
             config.prop.block.variants = 2;
             config.prop.block.cache_layer = 8;
             config.prop.block.allow_rectangle_placement = true;
+            config.prop.block.place_effect = "rotateBlock".into();
             config.prop.block.instant_build = true;
             config.prop.block.ignore_build_darkness = true;
             config.prop.block.placeable_liquid = true;
@@ -1822,6 +1832,7 @@ impl Blocks {
             config.prop.block.always_replace = true;
             config.prop.block.instant_deconstruct = true;
             config.prop.block.unit_move_breakable = true;
+            config.prop.block.break_effect = "breakProp".into();
             config.prop.block.break_sound = "rockBreak".into();
             config.prop.block.breakable = false;
             config.prop.block.always_replace = false;
@@ -1830,6 +1841,7 @@ impl Blocks {
             config.prop.block.variants = 2;
             config.prop.block.cache_layer = 8;
             config.prop.block.allow_rectangle_placement = true;
+            config.prop.block.place_effect = "rotateBlock".into();
             config.prop.block.instant_build = true;
             config.prop.block.ignore_build_darkness = true;
             config.prop.block.placeable_liquid = true;
@@ -1847,6 +1859,7 @@ impl Blocks {
             config.prop.block.always_replace = true;
             config.prop.block.instant_deconstruct = true;
             config.prop.block.unit_move_breakable = true;
+            config.prop.block.break_effect = "breakProp".into();
             config.prop.block.break_sound = "rockBreak".into();
             config.prop.block.breakable = false;
             config.prop.block.always_replace = false;
@@ -1855,6 +1868,7 @@ impl Blocks {
             config.prop.block.variants = 2;
             config.prop.block.cache_layer = 8;
             config.prop.block.allow_rectangle_placement = true;
+            config.prop.block.place_effect = "rotateBlock".into();
             config.prop.block.instant_build = true;
             config.prop.block.ignore_build_darkness = true;
             config.prop.block.placeable_liquid = true;
@@ -1874,6 +1888,7 @@ impl Blocks {
             config.prop.block.always_replace = true;
             config.prop.block.instant_deconstruct = true;
             config.prop.block.unit_move_breakable = true;
+            config.prop.block.break_effect = "breakProp".into();
             config.prop.block.break_sound = "rockBreak".into();
             config.prop.block.breakable = false;
             config.prop.block.always_replace = false;
@@ -1882,6 +1897,7 @@ impl Blocks {
             config.prop.block.variants = 2;
             config.prop.block.cache_layer = 8;
             config.prop.block.allow_rectangle_placement = true;
+            config.prop.block.place_effect = "rotateBlock".into();
             config.prop.block.instant_build = true;
             config.prop.block.ignore_build_darkness = true;
             config.prop.block.placeable_liquid = true;
@@ -1899,6 +1915,7 @@ impl Blocks {
             config.prop.block.always_replace = true;
             config.prop.block.instant_deconstruct = true;
             config.prop.block.unit_move_breakable = true;
+            config.prop.block.break_effect = "breakProp".into();
             config.prop.block.break_sound = "rockBreak".into();
             config.prop.block.breakable = false;
             config.prop.block.always_replace = false;
@@ -1907,6 +1924,7 @@ impl Blocks {
             config.prop.block.variants = 2;
             config.prop.block.cache_layer = 8;
             config.prop.block.allow_rectangle_placement = true;
+            config.prop.block.place_effect = "rotateBlock".into();
             config.prop.block.instant_build = true;
             config.prop.block.ignore_build_darkness = true;
             config.prop.block.placeable_liquid = true;
@@ -1930,6 +1948,7 @@ impl Blocks {
             config.prop.block.always_replace = true;
             config.prop.block.instant_deconstruct = true;
             config.prop.block.unit_move_breakable = true;
+            config.prop.block.break_effect = "breakProp".into();
             config.prop.block.break_sound = "rockBreak".into();
             config.prop.block.breakable = false;
             config.prop.block.always_replace = false;
@@ -1938,6 +1957,7 @@ impl Blocks {
             config.prop.block.variants = 2;
             config.prop.block.cache_layer = 8;
             config.prop.block.allow_rectangle_placement = true;
+            config.prop.block.place_effect = "rotateBlock".into();
             config.prop.block.instant_build = true;
             config.prop.block.ignore_build_darkness = true;
             config.prop.block.placeable_liquid = true;
@@ -1957,6 +1977,7 @@ impl Blocks {
             config.prop.block.always_replace = true;
             config.prop.block.instant_deconstruct = true;
             config.prop.block.unit_move_breakable = true;
+            config.prop.block.break_effect = "breakProp".into();
             config.prop.block.break_sound = "rockBreak".into();
             config.prop.block.breakable = false;
             config.prop.block.always_replace = false;
@@ -1965,6 +1986,7 @@ impl Blocks {
             config.prop.block.variants = 2;
             config.prop.block.cache_layer = 8;
             config.prop.block.allow_rectangle_placement = true;
+            config.prop.block.place_effect = "rotateBlock".into();
             config.prop.block.instant_build = true;
             config.prop.block.ignore_build_darkness = true;
             config.prop.block.placeable_liquid = true;
@@ -1986,6 +2008,7 @@ impl Blocks {
             config.prop.block.always_replace = true;
             config.prop.block.instant_deconstruct = true;
             config.prop.block.unit_move_breakable = true;
+            config.prop.block.break_effect = "breakProp".into();
             config.prop.block.break_sound = "rockBreak".into();
             config.prop.block.breakable = false;
             config.prop.block.always_replace = false;
@@ -1994,6 +2017,7 @@ impl Blocks {
             config.prop.block.variants = 2;
             config.prop.block.cache_layer = 8;
             config.prop.block.allow_rectangle_placement = true;
+            config.prop.block.place_effect = "rotateBlock".into();
             config.prop.block.instant_build = true;
             config.prop.block.ignore_build_darkness = true;
             config.prop.block.placeable_liquid = true;
@@ -2015,6 +2039,7 @@ impl Blocks {
             config.prop.block.always_replace = true;
             config.prop.block.instant_deconstruct = true;
             config.prop.block.unit_move_breakable = true;
+            config.prop.block.break_effect = "breakProp".into();
             config.prop.block.break_sound = "rockBreak".into();
             config.prop.block.breakable = false;
             config.prop.block.always_replace = false;
@@ -2023,6 +2048,7 @@ impl Blocks {
             config.prop.block.variants = 2;
             config.prop.block.cache_layer = 8;
             config.prop.block.allow_rectangle_placement = true;
+            config.prop.block.place_effect = "rotateBlock".into();
             config.prop.block.instant_build = true;
             config.prop.block.ignore_build_darkness = true;
             config.prop.block.placeable_liquid = true;
@@ -2042,6 +2068,7 @@ impl Blocks {
             config.prop.block.always_replace = true;
             config.prop.block.instant_deconstruct = true;
             config.prop.block.unit_move_breakable = true;
+            config.prop.block.break_effect = "breakProp".into();
             config.prop.block.break_sound = "rockBreak".into();
             config.prop.block.breakable = false;
             config.prop.block.always_replace = false;
@@ -2050,6 +2077,7 @@ impl Blocks {
             config.prop.block.variants = 2;
             config.prop.block.cache_layer = 8;
             config.prop.block.allow_rectangle_placement = true;
+            config.prop.block.place_effect = "rotateBlock".into();
             config.prop.block.instant_build = true;
             config.prop.block.ignore_build_darkness = true;
             config.prop.block.placeable_liquid = true;
@@ -2069,6 +2097,7 @@ impl Blocks {
             config.prop.block.always_replace = true;
             config.prop.block.instant_deconstruct = true;
             config.prop.block.unit_move_breakable = true;
+            config.prop.block.break_effect = "breakProp".into();
             config.prop.block.break_sound = "rockBreak".into();
             config.prop.block.breakable = false;
             config.prop.block.always_replace = false;
@@ -2077,6 +2106,7 @@ impl Blocks {
             config.prop.block.variants = 2;
             config.prop.block.cache_layer = 8;
             config.prop.block.allow_rectangle_placement = true;
+            config.prop.block.place_effect = "rotateBlock".into();
             config.prop.block.instant_build = true;
             config.prop.block.ignore_build_darkness = true;
             config.prop.block.placeable_liquid = true;
@@ -2096,6 +2126,7 @@ impl Blocks {
             config.prop.block.always_replace = true;
             config.prop.block.instant_deconstruct = true;
             config.prop.block.unit_move_breakable = true;
+            config.prop.block.break_effect = "breakProp".into();
             config.prop.block.break_sound = "rockBreak".into();
             config.prop.block.breakable = false;
             config.prop.block.always_replace = false;
@@ -2104,6 +2135,7 @@ impl Blocks {
             config.prop.block.variants = 2;
             config.prop.block.cache_layer = 8;
             config.prop.block.allow_rectangle_placement = true;
+            config.prop.block.place_effect = "rotateBlock".into();
             config.prop.block.instant_build = true;
             config.prop.block.ignore_build_darkness = true;
             config.prop.block.placeable_liquid = true;
@@ -2124,6 +2156,7 @@ impl Blocks {
             config.prop.block.always_replace = true;
             config.prop.block.instant_deconstruct = true;
             config.prop.block.unit_move_breakable = true;
+            config.prop.block.break_effect = "breakProp".into();
             config.prop.block.break_sound = "rockBreak".into();
             config.prop.block.breakable = false;
             config.prop.block.always_replace = false;
@@ -2132,6 +2165,7 @@ impl Blocks {
             config.prop.block.variants = 2;
             config.prop.block.cache_layer = 8;
             config.prop.block.allow_rectangle_placement = true;
+            config.prop.block.place_effect = "rotateBlock".into();
             config.prop.block.instant_build = true;
             config.prop.block.ignore_build_darkness = true;
             config.prop.block.placeable_liquid = true;
@@ -2152,6 +2186,7 @@ impl Blocks {
             config.prop.block.always_replace = true;
             config.prop.block.instant_deconstruct = true;
             config.prop.block.unit_move_breakable = true;
+            config.prop.block.break_effect = "breakProp".into();
             config.prop.block.break_sound = "rockBreak".into();
             config.prop.block.breakable = false;
             config.prop.block.always_replace = false;
@@ -2160,6 +2195,7 @@ impl Blocks {
             config.prop.block.variants = 2;
             config.prop.block.cache_layer = 8;
             config.prop.block.allow_rectangle_placement = true;
+            config.prop.block.place_effect = "rotateBlock".into();
             config.prop.block.instant_build = true;
             config.prop.block.ignore_build_darkness = true;
             config.prop.block.placeable_liquid = true;
@@ -2178,6 +2214,7 @@ impl Blocks {
             config.prop.block.always_replace = true;
             config.prop.block.instant_deconstruct = true;
             config.prop.block.unit_move_breakable = true;
+            config.prop.block.break_effect = "breakProp".into();
             config.prop.block.break_sound = "rockBreak".into();
             config.prop.block.breakable = false;
             config.prop.block.always_replace = false;
@@ -2186,6 +2223,7 @@ impl Blocks {
             config.prop.block.variants = 2;
             config.prop.block.cache_layer = 8;
             config.prop.block.allow_rectangle_placement = true;
+            config.prop.block.place_effect = "rotateBlock".into();
             config.prop.block.instant_build = true;
             config.prop.block.ignore_build_darkness = true;
             config.prop.block.placeable_liquid = true;
@@ -2201,27 +2239,33 @@ impl Blocks {
         // Blocks.java:670 — StaticTree
         {
             let id = registry.register(ContentType::Block, "red-diamond-wall")?;
-            let mut b = Block::new(id, "red-diamond-wall");
-            b.breakable = true;
-            b.always_replace = true;
-            b.instant_deconstruct = true;
-            b.unit_move_breakable = true;
-            b.break_sound = "rockBreak".into();
-            b.breakable = false;
-            b.always_replace = false;
-            b.unit_move_breakable = false;
-            b.solid = true;
-            b.variants = 2;
-            b.cache_layer = 8;
-            b.allow_rectangle_placement = true;
-            b.instant_build = true;
-            b.ignore_build_darkness = true;
-            b.placeable_liquid = true;
-            b.variants = 0;
-            b.variants = 3;
-            b.subclass = Some("StaticTree".into());
-            initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let mut config = StaticTree::new(id, "red-diamond-wall");
+            config.wall.prop.block.breakable = true;
+            config.wall.prop.block.always_replace = true;
+            config.wall.prop.block.instant_deconstruct = true;
+            config.wall.prop.block.unit_move_breakable = true;
+            config.wall.prop.block.break_effect = "breakProp".into();
+            config.wall.prop.block.break_sound = "rockBreak".into();
+            config.wall.prop.block.breakable = false;
+            config.wall.prop.block.always_replace = false;
+            config.wall.prop.block.unit_move_breakable = false;
+            config.wall.prop.block.solid = true;
+            config.wall.prop.block.variants = 2;
+            config.wall.prop.block.cache_layer = 8;
+            config.wall.prop.block.allow_rectangle_placement = true;
+            config.wall.prop.block.place_effect = "rotateBlock".into();
+            config.wall.prop.block.instant_build = true;
+            config.wall.prop.block.ignore_build_darkness = true;
+            config.wall.prop.block.placeable_liquid = true;
+            config.wall.prop.block.variants = 0;
+            config.wall.prop.block.variants = 3;
+            config.wall.prop.block.subclass = Some("StaticTree".into());
+            initialize(&mut config.wall.prop.block, items, liquids);
+            all.push(config.wall.prop.block.clone());
+            static_walls.insert(id, config.wall.clone());
+            environment
+                .definitions
+                .insert(id, EnvironmentBlock::StaticTree(config));
         }
 
         // Blocks.java:674 — StaticWall
@@ -2232,6 +2276,7 @@ impl Blocks {
             config.prop.block.always_replace = true;
             config.prop.block.instant_deconstruct = true;
             config.prop.block.unit_move_breakable = true;
+            config.prop.block.break_effect = "breakProp".into();
             config.prop.block.break_sound = "rockBreak".into();
             config.prop.block.breakable = false;
             config.prop.block.always_replace = false;
@@ -2240,6 +2285,7 @@ impl Blocks {
             config.prop.block.variants = 2;
             config.prop.block.cache_layer = 8;
             config.prop.block.allow_rectangle_placement = true;
+            config.prop.block.place_effect = "rotateBlock".into();
             config.prop.block.instant_build = true;
             config.prop.block.ignore_build_darkness = true;
             config.prop.block.placeable_liquid = true;
@@ -2262,6 +2308,7 @@ impl Blocks {
             config.prop.block.always_replace = true;
             config.prop.block.instant_deconstruct = true;
             config.prop.block.unit_move_breakable = true;
+            config.prop.block.break_effect = "breakProp".into();
             config.prop.block.break_sound = "rockBreak".into();
             config.prop.block.breakable = false;
             config.prop.block.always_replace = false;
@@ -2270,6 +2317,7 @@ impl Blocks {
             config.prop.block.variants = 2;
             config.prop.block.cache_layer = 8;
             config.prop.block.allow_rectangle_placement = true;
+            config.prop.block.place_effect = "rotateBlock".into();
             config.prop.block.instant_build = true;
             config.prop.block.ignore_build_darkness = true;
             config.prop.block.placeable_liquid = true;
@@ -2287,6 +2335,7 @@ impl Blocks {
             config.prop.block.always_replace = true;
             config.prop.block.instant_deconstruct = true;
             config.prop.block.unit_move_breakable = true;
+            config.prop.block.break_effect = "breakProp".into();
             config.prop.block.break_sound = "rockBreak".into();
             config.prop.block.breakable = false;
             config.prop.block.always_replace = false;
@@ -2295,6 +2344,7 @@ impl Blocks {
             config.prop.block.variants = 2;
             config.prop.block.cache_layer = 8;
             config.prop.block.allow_rectangle_placement = true;
+            config.prop.block.place_effect = "rotateBlock".into();
             config.prop.block.instant_build = true;
             config.prop.block.ignore_build_darkness = true;
             config.prop.block.placeable_liquid = true;
@@ -2312,6 +2362,7 @@ impl Blocks {
             config.prop.block.always_replace = true;
             config.prop.block.instant_deconstruct = true;
             config.prop.block.unit_move_breakable = true;
+            config.prop.block.break_effect = "breakProp".into();
             config.prop.block.break_sound = "rockBreak".into();
             config.prop.block.breakable = false;
             config.prop.block.always_replace = false;
@@ -2320,6 +2371,7 @@ impl Blocks {
             config.prop.block.variants = 2;
             config.prop.block.cache_layer = 8;
             config.prop.block.allow_rectangle_placement = true;
+            config.prop.block.place_effect = "rotateBlock".into();
             config.prop.block.instant_build = true;
             config.prop.block.ignore_build_darkness = true;
             config.prop.block.placeable_liquid = true;
@@ -2332,101 +2384,125 @@ impl Blocks {
         // Blocks.java:685 — StaticTree
         {
             let id = registry.register(ContentType::Block, "spore-pine")?;
-            let mut b = Block::new(id, "spore-pine");
-            b.breakable = true;
-            b.always_replace = true;
-            b.instant_deconstruct = true;
-            b.unit_move_breakable = true;
-            b.break_sound = "rockBreak".into();
-            b.breakable = false;
-            b.always_replace = false;
-            b.unit_move_breakable = false;
-            b.solid = true;
-            b.variants = 2;
-            b.cache_layer = 8;
-            b.allow_rectangle_placement = true;
-            b.instant_build = true;
-            b.ignore_build_darkness = true;
-            b.placeable_liquid = true;
-            b.variants = 0;
-            b.subclass = Some("StaticTree".into());
+            let mut config = StaticTree::new(id, "spore-pine");
+            config.wall.prop.block.breakable = true;
+            config.wall.prop.block.always_replace = true;
+            config.wall.prop.block.instant_deconstruct = true;
+            config.wall.prop.block.unit_move_breakable = true;
+            config.wall.prop.block.break_effect = "breakProp".into();
+            config.wall.prop.block.break_sound = "rockBreak".into();
+            config.wall.prop.block.breakable = false;
+            config.wall.prop.block.always_replace = false;
+            config.wall.prop.block.unit_move_breakable = false;
+            config.wall.prop.block.solid = true;
+            config.wall.prop.block.variants = 2;
+            config.wall.prop.block.cache_layer = 8;
+            config.wall.prop.block.allow_rectangle_placement = true;
+            config.wall.prop.block.place_effect = "rotateBlock".into();
+            config.wall.prop.block.instant_build = true;
+            config.wall.prop.block.ignore_build_darkness = true;
+            config.wall.prop.block.placeable_liquid = true;
+            config.wall.prop.block.variants = 0;
+            config.wall.prop.block.subclass = Some("StaticTree".into());
             floors.get_mut(&Self::MOSS).unwrap().wall = id;
-            initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            initialize(&mut config.wall.prop.block, items, liquids);
+            all.push(config.wall.prop.block.clone());
+            static_walls.insert(id, config.wall.clone());
+            environment
+                .definitions
+                .insert(id, EnvironmentBlock::StaticTree(config));
         }
 
         // Blocks.java:689 — StaticTree
         {
             let id = registry.register(ContentType::Block, "snow-pine")?;
-            let mut b = Block::new(id, "snow-pine");
-            b.breakable = true;
-            b.always_replace = true;
-            b.instant_deconstruct = true;
-            b.unit_move_breakable = true;
-            b.break_sound = "rockBreak".into();
-            b.breakable = false;
-            b.always_replace = false;
-            b.unit_move_breakable = false;
-            b.solid = true;
-            b.variants = 2;
-            b.cache_layer = 8;
-            b.allow_rectangle_placement = true;
-            b.instant_build = true;
-            b.ignore_build_darkness = true;
-            b.placeable_liquid = true;
-            b.variants = 0;
-            b.subclass = Some("StaticTree".into());
-            initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let mut config = StaticTree::new(id, "snow-pine");
+            config.wall.prop.block.breakable = true;
+            config.wall.prop.block.always_replace = true;
+            config.wall.prop.block.instant_deconstruct = true;
+            config.wall.prop.block.unit_move_breakable = true;
+            config.wall.prop.block.break_effect = "breakProp".into();
+            config.wall.prop.block.break_sound = "rockBreak".into();
+            config.wall.prop.block.breakable = false;
+            config.wall.prop.block.always_replace = false;
+            config.wall.prop.block.unit_move_breakable = false;
+            config.wall.prop.block.solid = true;
+            config.wall.prop.block.variants = 2;
+            config.wall.prop.block.cache_layer = 8;
+            config.wall.prop.block.allow_rectangle_placement = true;
+            config.wall.prop.block.place_effect = "rotateBlock".into();
+            config.wall.prop.block.instant_build = true;
+            config.wall.prop.block.ignore_build_darkness = true;
+            config.wall.prop.block.placeable_liquid = true;
+            config.wall.prop.block.variants = 0;
+            config.wall.prop.block.subclass = Some("StaticTree".into());
+            initialize(&mut config.wall.prop.block, items, liquids);
+            all.push(config.wall.prop.block.clone());
+            static_walls.insert(id, config.wall.clone());
+            environment
+                .definitions
+                .insert(id, EnvironmentBlock::StaticTree(config));
         }
 
         // Blocks.java:691 — StaticTree
         {
             let id = registry.register(ContentType::Block, "pine")?;
-            let mut b = Block::new(id, "pine");
-            b.breakable = true;
-            b.always_replace = true;
-            b.instant_deconstruct = true;
-            b.unit_move_breakable = true;
-            b.break_sound = "rockBreak".into();
-            b.breakable = false;
-            b.always_replace = false;
-            b.unit_move_breakable = false;
-            b.solid = true;
-            b.variants = 2;
-            b.cache_layer = 8;
-            b.allow_rectangle_placement = true;
-            b.instant_build = true;
-            b.ignore_build_darkness = true;
-            b.placeable_liquid = true;
-            b.variants = 0;
-            b.subclass = Some("StaticTree".into());
-            initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let mut config = StaticTree::new(id, "pine");
+            config.wall.prop.block.breakable = true;
+            config.wall.prop.block.always_replace = true;
+            config.wall.prop.block.instant_deconstruct = true;
+            config.wall.prop.block.unit_move_breakable = true;
+            config.wall.prop.block.break_effect = "breakProp".into();
+            config.wall.prop.block.break_sound = "rockBreak".into();
+            config.wall.prop.block.breakable = false;
+            config.wall.prop.block.always_replace = false;
+            config.wall.prop.block.unit_move_breakable = false;
+            config.wall.prop.block.solid = true;
+            config.wall.prop.block.variants = 2;
+            config.wall.prop.block.cache_layer = 8;
+            config.wall.prop.block.allow_rectangle_placement = true;
+            config.wall.prop.block.place_effect = "rotateBlock".into();
+            config.wall.prop.block.instant_build = true;
+            config.wall.prop.block.ignore_build_darkness = true;
+            config.wall.prop.block.placeable_liquid = true;
+            config.wall.prop.block.variants = 0;
+            config.wall.prop.block.subclass = Some("StaticTree".into());
+            initialize(&mut config.wall.prop.block, items, liquids);
+            all.push(config.wall.prop.block.clone());
+            static_walls.insert(id, config.wall.clone());
+            environment
+                .definitions
+                .insert(id, EnvironmentBlock::StaticTree(config));
         }
 
         // Blocks.java:693 — TreeBlock
         {
             let id = registry.register(ContentType::Block, "white-tree-dead")?;
-            let mut b = Block::new(id, "white-tree-dead");
-            b.solid = true;
-            b.clip_size = 90.0;
-            b.custom_shadow = true;
-            b.subclass = Some("TreeBlock".into());
-            initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let mut config = TreeBlock::new(id, "white-tree-dead");
+            config.block.solid = true;
+            config.block.clip_size = 90.0;
+            config.block.custom_shadow = true;
+            config.block.subclass = Some("TreeBlock".into());
+            initialize(&mut config.block, items, liquids);
+            all.push(config.block.clone());
+            environment
+                .definitions
+                .insert(id, EnvironmentBlock::TreeBlock(config));
         }
 
         // Blocks.java:695 — TreeBlock
         {
             let id = registry.register(ContentType::Block, "white-tree")?;
-            let mut b = Block::new(id, "white-tree");
-            b.solid = true;
-            b.clip_size = 90.0;
-            b.custom_shadow = true;
-            b.subclass = Some("TreeBlock".into());
-            initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let mut config = TreeBlock::new(id, "white-tree");
+            config.block.solid = true;
+            config.block.clip_size = 90.0;
+            config.block.custom_shadow = true;
+            config.block.subclass = Some("TreeBlock".into());
+            initialize(&mut config.block, items, liquids);
+            all.push(config.block.clone());
+            environment
+                .definitions
+                .insert(id, EnvironmentBlock::TreeBlock(config));
         }
 
         // Blocks.java:697 — Prop
@@ -2437,6 +2513,7 @@ impl Blocks {
             b.always_replace = true;
             b.instant_deconstruct = true;
             b.unit_move_breakable = true;
+            b.break_effect = "breakProp".into();
             b.break_sound = "rockBreak".into();
             b.variants = 3;
             b.break_sound = "plantBreak".into();
@@ -2449,51 +2526,71 @@ impl Blocks {
         // Blocks.java:703 — Seaweed
         {
             let id = registry.register(ContentType::Block, "redweed")?;
-            let mut b = Block::new(id, "redweed");
-            b.breakable = true;
-            b.always_replace = true;
-            b.instant_deconstruct = true;
-            b.unit_move_breakable = true;
-            b.break_sound = "rockBreak".into();
-            b.obstructs_light = false;
-            b.variants = 3;
-            b.subclass = Some("Seaweed".into());
+            let mut config = Seaweed::new(id, "redweed");
+            config.prop.block.breakable = true;
+            config.prop.block.always_replace = true;
+            config.prop.block.instant_deconstruct = true;
+            config.prop.block.unit_move_breakable = true;
+            config.prop.block.break_effect = "breakProp".into();
+            config.prop.block.break_sound = "rockBreak".into();
+            config.prop.block.obstructs_light = false;
+            config.prop.block.variants = 3;
+            config.prop.block.subclass = Some("Seaweed".into());
             floors.get_mut(&Self::REDMAT).unwrap().decoration = Some(id);
-            initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            initialize(&mut config.prop.block, items, liquids);
+            all.push(config.prop.block.clone());
+            environment
+                .definitions
+                .insert(id, EnvironmentBlock::Seaweed(config));
         }
 
         // Blocks.java:708 — SeaBush
         {
             let id = registry.register(ContentType::Block, "pur-bush")?;
-            let mut b = Block::new(id, "pur-bush");
-            b.breakable = true;
-            b.always_replace = true;
-            b.instant_deconstruct = true;
-            b.unit_move_breakable = true;
-            b.break_sound = "rockBreak".into();
-            b.variants = 0;
-            b.obstructs_light = false;
-            b.subclass = Some("SeaBush".into());
+            let mut config = SeaBush::new(id, "pur-bush");
+            config.prop.block.breakable = true;
+            config.prop.block.always_replace = true;
+            config.prop.block.instant_deconstruct = true;
+            config.prop.block.unit_move_breakable = true;
+            config.prop.block.break_effect = "breakProp".into();
+            config.prop.block.break_sound = "rockBreak".into();
+            config.prop.block.variants = 0;
+            config.prop.block.obstructs_light = false;
+            config.prop.block.subclass = Some("SeaBush".into());
             floors.get_mut(&Self::BLUEMAT).unwrap().decoration = Some(id);
-            initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            initialize(&mut config.prop.block, items, liquids);
+            all.push(config.prop.block.clone());
+            environment
+                .definitions
+                .insert(id, EnvironmentBlock::SeaBush(config));
         }
 
         // Blocks.java:712 — SeaBush
         {
             let id = registry.register(ContentType::Block, "yellowcoral")?;
-            let mut b = Block::new(id, "yellowcoral");
-            b.breakable = true;
-            b.always_replace = true;
-            b.instant_deconstruct = true;
-            b.unit_move_breakable = true;
-            b.break_sound = "rockBreak".into();
-            b.variants = 0;
-            b.obstructs_light = false;
-            b.subclass = Some("SeaBush".into());
-            initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let mut config = SeaBush::new(id, "yellowcoral");
+            config.prop.block.breakable = true;
+            config.prop.block.always_replace = true;
+            config.prop.block.instant_deconstruct = true;
+            config.prop.block.unit_move_breakable = true;
+            config.prop.block.break_effect = "breakProp".into();
+            config.prop.block.break_sound = "rockBreak".into();
+            config.prop.block.variants = 0;
+            config.prop.block.obstructs_light = false;
+            config.prop.block.subclass = Some("SeaBush".into());
+            config.lobes_min = 2;
+            config.lobes_max = 3;
+            config.mag_max = 8.0;
+            config.mag_min = 2.0;
+            config.origin = 0.3;
+            config.spread = 40.0;
+            config.scl_min = 60.0;
+            config.scl_max = 100.0;
+            initialize(&mut config.prop.block, items, liquids);
+            all.push(config.prop.block.clone());
+            environment
+                .definitions
+                .insert(id, EnvironmentBlock::SeaBush(config));
         }
 
         // Blocks.java:723 — StaticProp
@@ -2504,6 +2601,7 @@ impl Blocks {
             b.always_replace = true;
             b.instant_deconstruct = true;
             b.unit_move_breakable = true;
+            b.break_effect = "breakProp".into();
             b.break_sound = "rockBreak".into();
             b.draw_dynamic = false;
             b.draw_cached = true;
@@ -2524,6 +2622,7 @@ impl Blocks {
             b.always_replace = true;
             b.instant_deconstruct = true;
             b.unit_move_breakable = true;
+            b.break_effect = "breakProp".into();
             b.break_sound = "rockBreak".into();
             b.draw_dynamic = false;
             b.draw_cached = true;
@@ -2545,6 +2644,7 @@ impl Blocks {
             b.always_replace = true;
             b.instant_deconstruct = true;
             b.unit_move_breakable = true;
+            b.break_effect = "breakProp".into();
             b.break_sound = "rockBreak".into();
             b.draw_dynamic = false;
             b.draw_cached = true;
@@ -2563,6 +2663,7 @@ impl Blocks {
             b.always_replace = true;
             b.instant_deconstruct = true;
             b.unit_move_breakable = true;
+            b.break_effect = "breakProp".into();
             b.break_sound = "rockBreak".into();
             b.draw_dynamic = false;
             b.draw_cached = true;
@@ -2581,6 +2682,7 @@ impl Blocks {
             b.always_replace = true;
             b.instant_deconstruct = true;
             b.unit_move_breakable = true;
+            b.break_effect = "breakProp".into();
             b.break_sound = "rockBreak".into();
             b.draw_dynamic = false;
             b.draw_cached = true;
@@ -2599,6 +2701,7 @@ impl Blocks {
             b.always_replace = true;
             b.instant_deconstruct = true;
             b.unit_move_breakable = true;
+            b.break_effect = "breakProp".into();
             b.break_sound = "rockBreak".into();
             b.draw_dynamic = false;
             b.draw_cached = true;
@@ -2620,6 +2723,7 @@ impl Blocks {
             b.always_replace = true;
             b.instant_deconstruct = true;
             b.unit_move_breakable = true;
+            b.break_effect = "breakProp".into();
             b.break_sound = "rockBreak".into();
             b.draw_dynamic = false;
             b.draw_cached = true;
@@ -2638,6 +2742,7 @@ impl Blocks {
             b.always_replace = true;
             b.instant_deconstruct = true;
             b.unit_move_breakable = true;
+            b.break_effect = "breakProp".into();
             b.break_sound = "rockBreak".into();
             b.draw_dynamic = false;
             b.draw_cached = true;
@@ -2657,6 +2762,7 @@ impl Blocks {
             b.always_replace = true;
             b.instant_deconstruct = true;
             b.unit_move_breakable = true;
+            b.break_effect = "breakProp".into();
             b.break_sound = "rockBreak".into();
             b.draw_dynamic = false;
             b.draw_cached = true;
@@ -2675,6 +2781,7 @@ impl Blocks {
             b.always_replace = true;
             b.instant_deconstruct = true;
             b.unit_move_breakable = true;
+            b.break_effect = "breakProp".into();
             b.break_sound = "rockBreak".into();
             b.draw_dynamic = false;
             b.draw_cached = true;
@@ -2698,6 +2805,7 @@ impl Blocks {
             b.always_replace = true;
             b.instant_deconstruct = true;
             b.unit_move_breakable = true;
+            b.break_effect = "breakProp".into();
             b.break_sound = "rockBreak".into();
             b.variants = 3;
             b.custom_shadow = true;
@@ -2711,57 +2819,77 @@ impl Blocks {
         // Blocks.java:781 — TallBlock
         {
             let id = registry.register(ContentType::Block, "crystal-cluster")?;
-            let mut b = Block::new(id, "crystal-cluster");
-            b.solid = true;
-            b.clip_size = 90.0;
-            b.custom_shadow = true;
-            b.variants = 3;
-            b.clip_size = 128.0;
-            b.subclass = Some("TallBlock".into());
-            initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let mut config = TallBlock::new(id, "crystal-cluster");
+            config.block.solid = true;
+            config.block.clip_size = 90.0;
+            config.block.custom_shadow = true;
+            config.block.variants = 3;
+            config.block.clip_size = 128.0;
+            config.block.subclass = Some("TallBlock".into());
+            initialize(&mut config.block, items, liquids);
+            config.init();
+            all.push(config.block.clone());
+            environment
+                .definitions
+                .insert(id, EnvironmentBlock::TallBlock(config));
         }
 
         // Blocks.java:786 — TallBlock
         {
             let id = registry.register(ContentType::Block, "vibrant-crystal-cluster")?;
-            let mut b = Block::new(id, "vibrant-crystal-cluster");
-            b.solid = true;
-            b.clip_size = 90.0;
-            b.custom_shadow = true;
-            b.variants = 3;
-            b.clip_size = 128.0;
-            b.subclass = Some("TallBlock".into());
-            initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let mut config = TallBlock::new(id, "vibrant-crystal-cluster");
+            config.block.solid = true;
+            config.block.clip_size = 90.0;
+            config.block.custom_shadow = true;
+            config.block.variants = 3;
+            config.block.clip_size = 128.0;
+            config.block.subclass = Some("TallBlock".into());
+            initialize(&mut config.block, items, liquids);
+            config.init();
+            all.push(config.block.clone());
+            environment
+                .definitions
+                .insert(id, EnvironmentBlock::TallBlock(config));
         }
 
         // Blocks.java:791 — TallBlock
         {
             let id = registry.register(ContentType::Block, "crystal-blocks")?;
-            let mut b = Block::new(id, "crystal-blocks");
-            b.solid = true;
-            b.clip_size = 90.0;
-            b.custom_shadow = true;
-            b.variants = 3;
-            b.clip_size = 128.0;
-            b.subclass = Some("TallBlock".into());
-            initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let mut config = TallBlock::new(id, "crystal-blocks");
+            config.block.solid = true;
+            config.block.clip_size = 90.0;
+            config.block.custom_shadow = true;
+            config.block.variants = 3;
+            config.block.clip_size = 128.0;
+            config.block.subclass = Some("TallBlock".into());
+            config.shadow_alpha = 0.5;
+            config.shadow_offset = -2.5;
+            initialize(&mut config.block, items, liquids);
+            config.init();
+            all.push(config.block.clone());
+            environment
+                .definitions
+                .insert(id, EnvironmentBlock::TallBlock(config));
         }
 
         // Blocks.java:798 — TallBlock
         {
             let id = registry.register(ContentType::Block, "crystal-orbs")?;
-            let mut b = Block::new(id, "crystal-orbs");
-            b.solid = true;
-            b.clip_size = 90.0;
-            b.custom_shadow = true;
-            b.variants = 3;
-            b.clip_size = 128.0;
-            b.subclass = Some("TallBlock".into());
-            initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let mut config = TallBlock::new(id, "crystal-orbs");
+            config.block.solid = true;
+            config.block.clip_size = 90.0;
+            config.block.custom_shadow = true;
+            config.block.variants = 3;
+            config.block.clip_size = 128.0;
+            config.block.subclass = Some("TallBlock".into());
+            config.shadow_alpha = 0.5;
+            config.shadow_offset = -2.5;
+            initialize(&mut config.block, items, liquids);
+            config.init();
+            all.push(config.block.clone());
+            environment
+                .definitions
+                .insert(id, EnvironmentBlock::TallBlock(config));
         }
 
         // Blocks.java:805 — StaticProp
@@ -2772,6 +2900,7 @@ impl Blocks {
             b.always_replace = true;
             b.instant_deconstruct = true;
             b.unit_move_breakable = true;
+            b.break_effect = "breakProp".into();
             b.break_sound = "rockBreak".into();
             b.draw_dynamic = false;
             b.draw_cached = true;
@@ -2790,6 +2919,7 @@ impl Blocks {
             b.always_replace = true;
             b.instant_deconstruct = true;
             b.unit_move_breakable = true;
+            b.break_effect = "breakProp".into();
             b.break_sound = "rockBreak".into();
             b.draw_dynamic = false;
             b.draw_cached = true;
@@ -2808,6 +2938,7 @@ impl Blocks {
             b.always_replace = true;
             b.instant_deconstruct = true;
             b.unit_move_breakable = true;
+            b.break_effect = "breakProp".into();
             b.break_sound = "rockBreak".into();
             b.draw_dynamic = false;
             b.draw_cached = true;
@@ -2827,6 +2958,7 @@ impl Blocks {
             b.always_replace = true;
             b.instant_deconstruct = true;
             b.unit_move_breakable = true;
+            b.break_effect = "breakProp".into();
             b.break_sound = "rockBreak".into();
             b.draw_dynamic = false;
             b.draw_cached = true;
@@ -2966,6 +3098,7 @@ impl Blocks {
             config.prop.block.always_replace = true;
             config.prop.block.instant_deconstruct = true;
             config.prop.block.unit_move_breakable = true;
+            config.prop.block.break_effect = "breakProp".into();
             config.prop.block.break_sound = "rockBreak".into();
             config.prop.block.breakable = false;
             config.prop.block.always_replace = false;
@@ -2974,6 +3107,7 @@ impl Blocks {
             config.prop.block.variants = 2;
             config.prop.block.cache_layer = 8;
             config.prop.block.allow_rectangle_placement = true;
+            config.prop.block.place_effect = "rotateBlock".into();
             config.prop.block.instant_build = true;
             config.prop.block.ignore_build_darkness = true;
             config.prop.block.placeable_liquid = true;
@@ -3179,6 +3313,7 @@ impl Blocks {
             config.prop.block.always_replace = true;
             config.prop.block.instant_deconstruct = true;
             config.prop.block.unit_move_breakable = true;
+            config.prop.block.break_effect = "breakProp".into();
             config.prop.block.break_sound = "rockBreak".into();
             config.prop.block.breakable = false;
             config.prop.block.always_replace = false;
@@ -3187,6 +3322,7 @@ impl Blocks {
             config.prop.block.variants = 2;
             config.prop.block.cache_layer = 8;
             config.prop.block.allow_rectangle_placement = true;
+            config.prop.block.place_effect = "rotateBlock".into();
             config.prop.block.instant_build = true;
             config.prop.block.ignore_build_darkness = true;
             config.prop.block.placeable_liquid = true;
@@ -3205,6 +3341,7 @@ impl Blocks {
             config.prop.block.always_replace = true;
             config.prop.block.instant_deconstruct = true;
             config.prop.block.unit_move_breakable = true;
+            config.prop.block.break_effect = "breakProp".into();
             config.prop.block.break_sound = "rockBreak".into();
             config.prop.block.breakable = false;
             config.prop.block.always_replace = false;
@@ -3213,6 +3350,7 @@ impl Blocks {
             config.prop.block.variants = 2;
             config.prop.block.cache_layer = 8;
             config.prop.block.allow_rectangle_placement = true;
+            config.prop.block.place_effect = "rotateBlock".into();
             config.prop.block.instant_build = true;
             config.prop.block.ignore_build_darkness = true;
             config.prop.block.placeable_liquid = true;
@@ -3232,6 +3370,7 @@ impl Blocks {
             config.prop.block.always_replace = true;
             config.prop.block.instant_deconstruct = true;
             config.prop.block.unit_move_breakable = true;
+            config.prop.block.break_effect = "breakProp".into();
             config.prop.block.break_sound = "rockBreak".into();
             config.prop.block.breakable = false;
             config.prop.block.always_replace = false;
@@ -3240,6 +3379,7 @@ impl Blocks {
             config.prop.block.variants = 2;
             config.prop.block.cache_layer = 8;
             config.prop.block.allow_rectangle_placement = true;
+            config.prop.block.place_effect = "rotateBlock".into();
             config.prop.block.instant_build = true;
             config.prop.block.ignore_build_darkness = true;
             config.prop.block.placeable_liquid = true;
@@ -3274,6 +3414,7 @@ impl Blocks {
             b.always_replace = true;
             b.instant_deconstruct = true;
             b.unit_move_breakable = true;
+            b.break_effect = "breakProp".into();
             b.break_sound = "rockBreak".into();
             b.breakable = false;
             b.always_replace = false;
@@ -3282,6 +3423,7 @@ impl Blocks {
             b.variants = 2;
             b.cache_layer = 8;
             b.allow_rectangle_placement = true;
+            b.place_effect = "rotateBlock".into();
             b.instant_build = true;
             b.ignore_build_darkness = true;
             b.placeable_liquid = true;
@@ -3597,6 +3739,7 @@ impl Blocks {
             config.prop.block.always_replace = true;
             config.prop.block.instant_deconstruct = true;
             config.prop.block.unit_move_breakable = true;
+            config.prop.block.break_effect = "breakProp".into();
             config.prop.block.break_sound = "rockBreak".into();
             config.prop.block.breakable = false;
             config.prop.block.always_replace = false;
@@ -3605,6 +3748,7 @@ impl Blocks {
             config.prop.block.variants = 2;
             config.prop.block.cache_layer = 8;
             config.prop.block.allow_rectangle_placement = true;
+            config.prop.block.place_effect = "rotateBlock".into();
             config.prop.block.instant_build = true;
             config.prop.block.ignore_build_darkness = true;
             config.prop.block.placeable_liquid = true;
@@ -7446,6 +7590,8 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "duct-bridge")?;
             let mut b = Block::new(id, "duct-bridge");
+            let mut config = DuctBridge::default();
+            config.apply(&mut b);
             b.update = true;
             b.solid = true;
             b.rotate = true;
@@ -7465,11 +7611,16 @@ impl Blocks {
             b.research_cost_multiplier = 0.3;
             b.crush_fragile = true;
             b.subclass = Some("DuctBridge".into());
+            config.speed = 4.0;
             b.category = Category::Distribution;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![ItemStack::new(Items::BERYLLIUM, 15)];
+            config.bridge.init(&mut b);
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logistics
+                .definitions
+                .insert(id, LogisticsBlock::DuctBridge(config));
         }
 
         // Blocks.java:2229 — DirectionalUnloader
@@ -7554,6 +7705,8 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "surge-router")?;
             let mut b = Block::new(id, "surge-router");
+            let mut config = StackRouter::default();
+            config.apply(&mut b);
             b.group = BlockGroup::Transportation;
             b.update = true;
             b.solid = false;
@@ -7578,6 +7731,8 @@ impl Blocks {
             b.under_bullets = true;
             b.solid = false;
             b.subclass = Some("StackRouter".into());
+            config.router.speed = 6.0;
+            config.base_efficiency = 1.0;
             b.category = Category::Distribution;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![
@@ -7587,6 +7742,9 @@ impl Blocks {
             b.add_consumer(Consumer::Power(ConsumePower::new(3.0 / 60.0, 0.0, false)));
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logistics
+                .definitions
+                .insert(id, LogisticsBlock::StackRouter(config));
         }
 
         // Blocks.java:2271 — UnitCargoLoader
@@ -8212,6 +8370,8 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "reinforced-bridge-conduit")?;
             let mut b = Block::new(id, "reinforced-bridge-conduit");
+            let mut config = DirectionLiquidBridge::default();
+            config.apply(&mut b);
             b.update = true;
             b.solid = true;
             b.rotate = true;
@@ -8237,14 +8397,19 @@ impl Blocks {
             b.flammability_scale = 20.0 / 120.0;
             b.floating = true;
             b.subclass = Some("DirectionLiquidBridge".into());
+            config.bridge.range = 4;
             b.category = Category::Liquid;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![
                 ItemStack::new(Items::GRAPHITE, 8),
                 ItemStack::new(Items::BERYLLIUM, 20),
             ];
+            config.bridge.init(&mut b);
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logistics
+                .definitions
+                .insert(id, LogisticsBlock::DirectionLiquidBridge(config));
         }
 
         // Blocks.java:2449 — LiquidRouter
@@ -8485,6 +8650,8 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "diode")?;
             let mut b = Block::new(id, "diode");
+            let mut config = PowerDiode::default();
+            config.apply(&mut b);
             b.rotate = true;
             b.update = true;
             b.solid = true;
@@ -8503,6 +8670,9 @@ impl Blocks {
             ];
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logistics
+                .definitions
+                .insert(id, LogisticsBlock::PowerDiode(config));
         }
 
         // Blocks.java:2510 — Battery
@@ -10096,6 +10266,7 @@ impl Blocks {
             b.draw_dynamic = true;
             b.allowed_in_payloads = false;
             b.replaceable = false;
+            b.destroy_sound = "explosionCore".into();
             b.destroy_sound_volume = 1.6;
             b.always_unlocked = true;
             b.health = 1100;
@@ -10151,6 +10322,7 @@ impl Blocks {
             b.draw_dynamic = true;
             b.allowed_in_payloads = false;
             b.replaceable = false;
+            b.destroy_sound = "explosionCore".into();
             b.destroy_sound_volume = 1.6;
             b.health = 3500;
             b.item_capacity = 9000;
@@ -10206,6 +10378,7 @@ impl Blocks {
             b.draw_dynamic = true;
             b.allowed_in_payloads = false;
             b.replaceable = false;
+            b.destroy_sound = "explosionCore".into();
             b.destroy_sound_volume = 1.6;
             b.health = 6000;
             b.item_capacity = 13000;
@@ -10262,6 +10435,7 @@ impl Blocks {
             b.draw_dynamic = true;
             b.allowed_in_payloads = false;
             b.replaceable = false;
+            b.destroy_sound = "explosionCore".into();
             b.destroy_sound_volume = 1.6;
             b.health = 4500;
             b.item_capacity = 2000;
@@ -10323,6 +10497,7 @@ impl Blocks {
             b.draw_dynamic = true;
             b.allowed_in_payloads = false;
             b.replaceable = false;
+            b.destroy_sound = "explosionCore".into();
             b.destroy_sound_volume = 1.6;
             b.health = 16000;
             b.item_capacity = 3000;
@@ -10384,6 +10559,7 @@ impl Blocks {
             b.draw_dynamic = true;
             b.allowed_in_payloads = false;
             b.replaceable = false;
+            b.destroy_sound = "explosionCore".into();
             b.destroy_sound_volume = 1.6;
             b.health = 30000;
             b.item_capacity = 4000;
@@ -12851,75 +13027,92 @@ impl Blocks {
         // Blocks.java:6726 — PayloadLoader
         {
             let id = registry.register(ContentType::Block, "payload-loader")?;
-            let mut b = Block::new(id, "payload-loader");
-            b.update = true;
-            b.sync = true;
-            b.group = BlockGroup::Payloads;
-            b.accepts_unit_payloads = true;
-            b.env_enabled |= env::SPACE | env::UNDERWATER;
-            b.has_items = true;
-            b.has_liquids = true;
-            b.has_power = true;
-            b.item_capacity = 100;
-            b.liquid_capacity = 100.0;
-            b.update = true;
-            b.outputs_payload = true;
-            b.size = 3;
-            b.rotate = true;
-            b.can_overdrive = false;
-            b.has_power = true;
-            b.size = 3;
-            b.fog_radius = 5;
-            b.subclass = Some("PayloadLoader".into());
-            b.category = Category::Units;
-            b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
+            let mut config = PayloadLoader::new(PayloadBlock::new(id, "payload-loader"));
+            config.payload.block.update = true;
+            config.payload.block.sync = true;
+            config.payload.block.group = BlockGroup::Payloads;
+            config.payload.block.accepts_unit_payloads = true;
+            config.payload.block.env_enabled |= env::SPACE | env::UNDERWATER;
+            config.payload.block.has_items = true;
+            config.payload.block.has_liquids = true;
+            config.payload.block.has_power = true;
+            config.payload.block.item_capacity = 100;
+            config.payload.block.liquid_capacity = 100.0;
+            config.payload.block.update = true;
+            config.payload.block.outputs_payload = true;
+            config.payload.block.size = 3;
+            config.payload.block.rotate = true;
+            config.payload.block.can_overdrive = false;
+            config.payload.block.has_power = true;
+            config.payload.block.size = 3;
+            config.payload.block.fog_radius = 5;
+            config.payload.block.subclass = Some("PayloadLoader".into());
+            config.payload.region_suffix = "-dark".into();
+            config.payload.block.category = Category::Units;
+            config.payload.block.build_visibility = BuildVisibility::Shown;
+            config.payload.block.requirements = vec![
                 ItemStack::new(Items::GRAPHITE, 80),
                 ItemStack::new(Items::SILICON, 160),
                 ItemStack::new(Items::TUNGSTEN, 90),
             ];
-            b.add_consumer(Consumer::Power(ConsumePower::new(2.0, 0.0, false)));
-            initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            config
+                .payload
+                .block
+                .add_consumer(Consumer::Power(ConsumePower::new(2.0, 0.0, false)));
+            config.init();
+            initialize(&mut config.payload.block, items, liquids);
+            all.push(config.payload.block.clone());
+            payloads
+                .definitions
+                .insert(id, PayloadDefinition::Loader(config));
         }
 
         // Blocks.java:6735 — PayloadUnloader
         {
             let id = registry.register(ContentType::Block, "payload-unloader")?;
-            let mut b = Block::new(id, "payload-unloader");
-            b.update = true;
-            b.sync = true;
-            b.group = BlockGroup::Payloads;
-            b.accepts_unit_payloads = true;
-            b.env_enabled |= env::SPACE | env::UNDERWATER;
-            b.has_items = true;
-            b.has_liquids = true;
-            b.has_power = true;
-            b.item_capacity = 100;
-            b.liquid_capacity = 100.0;
-            b.update = true;
-            b.outputs_payload = true;
-            b.size = 3;
-            b.rotate = true;
-            b.can_overdrive = false;
-            b.outputs_power = true;
-            b.consumes_power = true;
-            b.outputs_liquid = true;
-            b.can_overdrive = false;
-            b.has_power = true;
-            b.size = 3;
-            b.fog_radius = 5;
-            b.subclass = Some("PayloadUnloader".into());
-            b.category = Category::Units;
-            b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
+            let mut config = PayloadUnloader::new(PayloadBlock::new(id, "payload-unloader"));
+            config.loader.payload.block.update = true;
+            config.loader.payload.block.sync = true;
+            config.loader.payload.block.group = BlockGroup::Payloads;
+            config.loader.payload.block.accepts_unit_payloads = true;
+            config.loader.payload.block.env_enabled |= env::SPACE | env::UNDERWATER;
+            config.loader.payload.block.has_items = true;
+            config.loader.payload.block.has_liquids = true;
+            config.loader.payload.block.has_power = true;
+            config.loader.payload.block.item_capacity = 100;
+            config.loader.payload.block.liquid_capacity = 100.0;
+            config.loader.payload.block.update = true;
+            config.loader.payload.block.outputs_payload = true;
+            config.loader.payload.block.size = 3;
+            config.loader.payload.block.rotate = true;
+            config.loader.payload.block.can_overdrive = false;
+            config.loader.payload.block.outputs_power = true;
+            config.loader.payload.block.consumes_power = true;
+            config.loader.payload.block.outputs_liquid = true;
+            config.loader.payload.block.can_overdrive = false;
+            config.loader.payload.block.has_power = true;
+            config.loader.payload.block.size = 3;
+            config.loader.payload.block.fog_radius = 5;
+            config.loader.payload.block.subclass = Some("PayloadUnloader".into());
+            config.loader.payload.region_suffix = "-dark".into();
+            config.loader.payload.block.category = Category::Units;
+            config.loader.payload.block.build_visibility = BuildVisibility::Shown;
+            config.loader.payload.block.requirements = vec![
                 ItemStack::new(Items::GRAPHITE, 140),
                 ItemStack::new(Items::SILICON, 220),
                 ItemStack::new(Items::TUNGSTEN, 180),
             ];
-            b.add_consumer(Consumer::Power(ConsumePower::new(2.0, 0.0, false)));
-            initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            config
+                .loader
+                .payload
+                .block
+                .add_consumer(Consumer::Power(ConsumePower::new(2.0, 0.0, false)));
+            config.loader.init();
+            initialize(&mut config.loader.payload.block, items, liquids);
+            all.push(config.loader.payload.block.clone());
+            payloads
+                .definitions
+                .insert(id, PayloadDefinition::Unloader(config));
         }
 
         // Blocks.java:6747 — PowerSource

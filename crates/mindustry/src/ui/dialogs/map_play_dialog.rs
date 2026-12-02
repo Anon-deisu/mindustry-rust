@@ -95,6 +95,38 @@ impl MapPlayDialog {
             None
         }
     }
+    pub fn open_rules_content(&mut self, logic: &crate::core::Logic) {
+        if self.custom_rules.shown {
+            self.custom_rules
+                .open_content_child(self.prepared_rules.as_mut().unwrap(), logic);
+        }
+    }
+    pub fn input_rules_content(
+        &mut self,
+        event: UiInput,
+        logic: &mut crate::core::Logic,
+        bundle: &Bundle,
+    ) -> Option<String> {
+        self.custom_rules
+            .input_content(event, self.prepared_rules.as_mut().unwrap(), logic, bundle)
+    }
+    pub fn draw_rules_content(
+        &self,
+        list: &mut DrawList,
+        logic: &crate::core::Logic,
+        bundle: &Bundle,
+        styles: &Styles,
+    ) {
+        if self.custom_rules.shown {
+            self.custom_rules.draw_content(
+                list,
+                self.prepared_rules.as_ref().unwrap(),
+                logic,
+                bundle,
+                styles,
+            );
+        }
+    }
     fn panel(&self) -> Bounds {
         Bounds::new(
             (self.width - 460.0 * self.scale) / 2.0,

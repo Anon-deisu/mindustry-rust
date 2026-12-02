@@ -8,6 +8,9 @@ impl crate::core::World {
         match self.logistics.states.get_mut(&position) {
             Some(super::runtime::LogisticsState::Sorter(state)) => state.configure(item),
             Some(super::runtime::LogisticsState::DuctRouter(state)) => state.configure(item),
+            Some(super::runtime::LogisticsState::StackRouter(state)) => {
+                state.router.configure(item)
+            }
             Some(super::runtime::LogisticsState::Unloader(state)) => state.sort_item = item,
             Some(super::runtime::LogisticsState::DirectionalUnloader(state)) => {
                 state.unload_item = item

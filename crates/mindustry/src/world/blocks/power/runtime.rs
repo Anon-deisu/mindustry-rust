@@ -204,9 +204,8 @@ impl World {
             if new_ids.contains(&power.graph) {
                 continue;
             }
-            old_ids.insert(power.graph);
             let mut graph = PowerGraph::new();
-            graph.reflow(self, position);
+            old_ids.extend(graph.reflow(self, position));
             graph.update(self, 1.0);
             new_ids.insert(graph.id());
             self.logistics.graphs.insert(graph.id(), graph);
@@ -214,6 +213,85 @@ impl World {
         for old in old_ids {
             self.logistics.graphs.remove(&old);
         }
+    }
+    /// BuildingComp.changeTeam's power branch, after the canonical team changes.
+    pub fn change_team_power(&mut self, position: TilePosition) {
+        let build = self.build_at(position).unwrap();
+        let team = build.team;
+        let old_graph = build.power.as_ref().unwrap().graph;
+        let proximity = build.proximity.clone();
+        for other in proximity {
+            let split = self.build_at(other).is_some_and(|other| {
+                other.team != team
+                    && other
+                        .power
+                        .as_ref()
+                        .is_some_and(|power| power.graph == old_graph)
+            });
+            if split {
+                self.reflow_team_power_branch(other);
+            }
+        }
+        let mut index = 0;
+        while index
+            < self
+                .build_at(position)
+                .unwrap()
+                .power
+                .as_ref()
+                .unwrap()
+                .links
+                .len()
+        {
+            let link = self
+                .build_at(position)
+                .unwrap()
+                .power
+                .as_ref()
+                .unwrap()
+                .links[index];
+            let split = self.build_at(link).is_some_and(|other| {
+                other.team != team
+                    && other
+                        .power
+                        .as_ref()
+                        .is_some_and(|power| power.graph == old_graph)
+            });
+            if split {
+                self.build_at_mut(position)
+                    .unwrap()
+                    .power
+                    .as_mut()
+                    .unwrap()
+                    .links
+                    .remove(index);
+                let links = &mut self
+                    .build_at_mut(link)
+                    .unwrap()
+                    .power
+                    .as_mut()
+                    .unwrap()
+                    .links;
+                if let Some(other_index) = links.iter().position(|&other| other == position) {
+                    links.remove(other_index);
+                }
+                self.reflow_team_power_branch(link);
+            } else {
+                index += 1;
+            }
+        }
+        self.reflow_team_power_branch(position);
+        for other in super::PowerWorld::power_connections(self, position) {
+            self.merge_power_graphs(other, position);
+        }
+    }
+    fn reflow_team_power_branch(&mut self, position: TilePosition) {
+        let mut graph = PowerGraph::new();
+        let replaced = graph.reflow(self, position);
+        for old in replaced {
+            self.logistics.graphs.remove(&old);
+        }
+        self.logistics.graphs.insert(graph.id(), graph);
     }
     pub fn auto_link_power(&mut self, position: TilePosition) {
         if let Some(config) = PowerNode::definition(self, position).cloned() {

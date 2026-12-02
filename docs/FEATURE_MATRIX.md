@@ -12,9 +12,9 @@
 - 单文件 `ported` 记录只覆盖该文件的已审行为，不自动传递到功能行或相邻模块。
 - Rust 来源关联不等于文件被 Cargo 编译；未接入 `mod` 树的新文件也只记为 `partial`，工作区编译成功不涵盖这些未接线文件。
 
-下表更新至 2026-12-03 的第四阶段实现快照；当前没有任何一行据此声明完整功能验收通过。构建与运行证据单独记录在文末，不用打勾或百分比掩盖缺项。
+下表更新至 2026-12-03 的第五阶段实现快照；当前没有任何一行据此声明完整功能验收通过。构建与运行证据单独记录在文末，不用打勾或百分比掩盖缺项。
 
-本次来源清单使用 `--source-snapshot target/verification/snapshot04a-src.json --source-root target/verification/snapshot04a-src`，覆盖不可变第四快照的 686 个源码与 Cargo 文件路径（682 个 Rust 文件）。它由 source04 加四项明确 overlay 构成，逐项核对哈希。871 个 Java 来源中，525 项 partial、6 项 ported、340 项 unported。后续工作树中的统一池化、完整 v13 保存后端、战役科技树及 ucontrol 新接线不混入本次来源统计。allowlist 与内容哈希保存在清单的 `rust_source_scope` 中；工作树未被回滚。
+本次来源清单使用 `--source-snapshot target/verification/snapshot05a-src.json --source-root target/verification/snapshot05a-src`，覆盖不可变第五快照的 731 个源码与 Cargo 文件路径（727 个 Rust 文件）。它由 source05 加三项裂纹生成/注册 overlay 构成，逐项核对哈希。871 个 Java 来源中，549 项 partial、6 项 ported、316 项 unported；另三条包级 `*.java` 来源说明只列 `non_file_source_references`，不扩展为逐文件覆盖。后续工作树中的 Java 数字格式器、UnitRef 迁移和其它新增叶不混入本次来源统计。allowlist 与内容哈希保存在清单的 `rust_source_scope` 中；工作树未被回滚。
 
 ## 平台、内容与模拟
 
@@ -27,23 +27,23 @@
 | 游戏模式、队伍、规则、状态与事件 | `game/{rules,gamemode,teams,game_state,campaign_rules,...}.rs` 与 `core/logic.rs` | 所有规则生效路径、事件时序、暂停/失败/胜利、队伍数据和客户端/服务端状态一致性 | 源码部分实现；待真实状态转换验收 |
 | 世界、地形、放置、建造、拆除与重建 | 第三阶段真实输入建造/拆除 4 个 conveyor；第四阶段 Duo14 在原 maze 地图捕获施工 progress=0.34285715，随后真实建成 Duo，铜 200→165 | 其他方块/队伍/范围/队列/取消/重建流程及完整 Tile/Building 生命周期 | 已验证这些窄建造流程；不等同建造系统完整 |
 | 物品、液体、物流与存储 | `world/modules/`、`world/blocks/{distribution,liquid,storage}/`、`type_/{item,liquid,...}.rs` | 所有方块变种、方向/桥接/优先级、吞吐与容量边界、配置、过滤、环境/队伍交互和显示 | 源码部分实现；未证明完整物流链 |
-| 地面液体、火灾与细胞液体反应 | 唯一 World / Tiles / Groups.all / CombatWorld；CellLiquid 实时 amount 修正；第四快照已接实际 unit 四叉树查询，并修正 Puddle fresh initializer 随机次序 | 被移除对象的空间引用、统一池化重置 ID/RNG、完整同步/存档、CreateBullet RPC、效果及真实液体场景；第四快照后的池化代码不计入本次，见 `PUDDLES_REVIEW.md` | 实际模块已编译，完整液体场景未验收 |
+| 地面液体、火灾与细胞液体反应 | 唯一 World / Tiles / Groups.all / CombatWorld；CellLiquid 实时 amount、unit 四叉树查询、Puddle fresh 随机次序修正；第五快照包含跨实体 freeQueue 与 Puddle 池化 provider | 第五快照仍含后续审计发现的无用 unpooled 留存、add 多余 checkNextId、detached sync 清理缺口；后续工作树修正不倒计；完整同步/存档/RPC/液体场景仍待闭合，见 `PUDDLES_REVIEW.md` | 实际模块已编译，完整液体场景未验收 |
 | 电力、热量、消耗与生产 | `world/blocks/{power,heat,production}/`、`world/consumers/` | 电网合并/拆分、供需与电池、热传导、全部配方/效率/环境/液体/物品条件，以及 UI 与资源模块接线 | 源码部分实现；未证明完整生产链 |
 | Payload、单位工厂、重构与运输 | `world/blocks/payloads/` 的真实载荷模型、生产/路由/运输 provider 与部分运行调度已进入源码快照 | 完整载荷生命周期、旋转/传输、装卸、单位生产/升级/释放、菜单配置和保存 | 源码部分实现；完整载荷链未运行验收 |
 | 单位、组件、移动、状态与碰撞 | `entities/comp/`、`entities/entity_group.rs`、`entity_collisions.rs`、`unit_world.rs`、`type_/unit_type.rs`、`asyncs/`；`ai/unit_command.rs`、`unit_stance.rs`、`item_unit_stance.rs` 已注册原版命令/姿态与物品姿态 | 全部原版单位内容、生成组件组合、飞行/地面/海军/多足等控制、命令/编队/载荷、实体同步与具体物理适配；未实装控制器的工厂身份不是运行行为 | 源码部分实现；未证明完整单位行为 |
-| AI、寻路、波次与刷怪 | `ai/{astar,pathfinder,control_pathfinder,wave_spawner,...}.rs`、`game/{waves,spawn_group}.rs` | 全部 AI 控制器、寻路与地形/队伍规则、控制命令、波次组合、出生点、攻击模式和单位生命周期整合 | 源码部分实现；待真实波次运行验收 |
-| 防御、武器、子弹、伤害与效果 | 原炮塔 drawer 加载已接；Duo14 真实从核心取出 30 铜，再向 Duo 投入 15 铜，炮塔 ammo=30，玩家余 15 铜 | 实际开火、目标获取、波次、伤害与全炮塔/武器/子弹行为；该运行 enemies=0、bullets=0 | 建造与供弹路径已验证；战斗未验收 |
+| AI、寻路、波次与刷怪 | Battle18 中 Dagger 从原 maze 出生点接近防区、进入射程并还击；后续波次生成新敌人 | 全部 AI 控制器、寻路/地形/队伍规则、命令、波次组合、出生点、攻击模式与完整生命周期 | 已验证本场景的局部刷怪/接近路径；完整 AI/波次未验收 |
+| 防御、武器、子弹、伤害与效果 | Battle18 原生4200帧 exit0：Duo 消耗弹药30→13，Dagger生命150→6后移除；Duo250→196、核心1100→974，证明真实双向伤害与一次击杀 | 全炮塔/武器/子弹、穿透/溅射/状态/伤害规则和长期战斗；spawnShockwave/casing1/dynamicExplosion效果仍明确缺实现 | 这个窄交战流程已验证；完整战斗系统未验收 |
 
 ## 战役、地图、数据、网络与扩展
 
 | 原版要求 | 当前代码与证据范围 | 仍需完成 / 证明的行为 | 完整功能验收状态 |
 | --- | --- | --- | --- |
 | Serpulo 与 Erekir 战役 | `content/planets.rs`、`type_/sector.rs`、`game/{campaign_rules,campaign_stats,objectives}.rs` | 两星球全部扇区/预设、解锁/发射/入侵/离线生产/扇区保存、教程、胜负与跨扇区资源 | 源码部分实现；无完整战役运行证据 |
-| 星球、科技树与研究 | 星球参数与部分树布局见 `graphics/g3d/planet_params.rs`、`ui/layout/` | 全部科技内容、研究消耗/前置/解锁、星球交互与 3D 渲染、研究/发射界面和战役状态接线 | 源码部分实现；未运行完整研究流程 |
+| 星球、科技树与研究 | 第五快照已导出 Serpulo / Erekir 科技树和 Loadouts provider；星球参数与部分布局存在 | 全部研究消耗/前置/解锁、Erekir rebalance、星球交互与3D、研究/发射界面及战役状态接线 | 源码部分实现；未运行完整研究流程 |
 | 地图与程序生成 | `maps/map.rs`、`maps/filters/`、`io/map_io.rs` | 全部原版生成器/行星生成、过滤器顺序与 RNG 语义、元数据、敌人出生、地图规则和真实 World 接线 | 源码部分实现；过滤器实现不代表全部行星生成器已移植 |
 | 地图编辑器 | `editor/{map_editor,draw_operation,editor_tile,operation_stack,...}.rs` | 完整编辑工具、历史/撤销重做、选区/变换、规则/目标/波次/生成器编辑界面，以及导入导出 | 源码部分实现；完整编辑器 UI 待实现/验收 |
 | 原理图与蓝图工作流 | 上游相关文件保留于 `port-manifest.json` | 格式编解码、配置保存、复制/粘贴/旋转、标签/预览/存储/导入导出和建造接线 | 无完整实现证据；未运行 |
-| 存档、地图与原版兼容 | Java endian / MUTF-8、区域与地图读取；第四快照含单位/建筑 codec 与历史实体 schema；来源审计见 `SAVE_SCHEMA.md` | 完整 v13 后端、所有版本/区域/实体/建筑数据、原版互操作与继续运行；第四快照后的新导出不混入本次证据 | 源码部分实现；完整存档兼容尚未证明 |
+| 存档、地图与原版兼容 | Java endian / MUTF-8、区域与地图读取、单位/建筑 codec 与历史实体 schema；第五快照已导出 save_runtime / metadata / non-unit / UBJSON 接线，来源审计见 `SAVE_SCHEMA.md` | 全部 v13 provider、所有版本/区域/实体/建筑数据、原版互操作和保存后继续运行；本轮战斗不是存档往返验收 | 源码部分实现；完整存档兼容尚未证明 |
 | 网络协议、发现、连接与实体同步 | `net/{packet,packets,streamable,network_io,arc_net_provider,...}.rs` 有协议与部分传输结构 | 实际 socket 传输、全部 RPC/序列化、连接/断线/重连、地图与实体同步、权限、版本一致性 | 源码部分实现；端到端联机未验收 |
 | 合作、PvP、管理与专服互通 | 规则与协议类型已有部分实现 | 多客户端同步、合作建造、PvP 队伍/胜负、聊天/管理/投票、作弊与服务器规则的原版行为 | 无完整端到端实现证据；未联机运行 |
 | mlog、处理器与世界交互 | `logic/{l_parser,l_assembler,l_executor,l_statements,...}.rs`、`world/blocks/logic/` | 全部语句/变量/指令时序、传感/单位控制/链接/内存/显示/消息、编辑器交互与真正运行时适配 | 源码部分实现；解析器存在不代表全部处理器行为已验证 |
@@ -80,6 +80,9 @@
 | 第三阶段真实输入建造/拆除 | `build-10-run.json` exit0；原 maze 地图运行930帧，`build-10.events` 注入实际快捷键与鼠标拖动，由 InputHandler / BuilderPlan 路径处理，不直接修改 World；4个conveyor真实出现并拆除，铜200→196→200 | 名为 constructing 的截帧已完成施工，未捕获中间progress；Placement仍缺图；Duo战斗、波次、完整游戏未验收 |
 | 第三阶段 Duo 失败记录 | `duo-11-run.json` exit101，同一 snapshot03 exe；frame9记录原Duo施工进度0.34285715、铜188，随后 `region_part.rs` 因未调用原 `load_drawers` / part load流程而空regions访问溢出 | 捕获一次施工中间进度不等同炮塔成功；炮塔装配、弹药与战斗仍失败待修，不能将此运行改写为通过 |
 | 第四阶段 Duo14 真实输入 | `duo-14-run.json` exit0，190 帧；frame9 施工 progress=0.34285715；frame120 建成 Duo，消耗35铜；frame145 从核心取30铜；frame165 投15铜，炮塔 ammo30、玩家余15；主线程已查看供弹和 Conveyor UI PNG | 无敌人、无子弹，不证明战斗；20 个环境方块图标仍 missing；系统时间随机 seed 未记录，不称确定性回放 |
+| 第五阶段基础构建与失败记录 | source05 的 check28 / 隔离 build 通过；`battle-17-run.json` exit1：已出现Duo发弹与Dagger150→141，随后 `Missing atlas region: cracks-1-0` 退出 | 这次早退不改写为成功；初次交火不代表4200帧完成 |
+| 第五阶段最终隔离构建 | source05a 的731路径逐项核SHA；三项overlay为 crack_generator.rs、graphics/mod.rs、desktop renderer；正式 `snapshot05a-build.log` 1m11s、exit0 | 单独的 aborted build 日志不计成功；基础check28不代称最终overlay单独check；无Java格式器后续代码 |
+| 第五阶段 Battle18 窄交战 | `battle-18-run.json` exit0，4200帧；frame3850敌人6生命降至6，3860该敌人移除；最终ammo13、Duo196、核心974，原生图像和trace已由主线程核对 | 20环境图标及3效果实现缺项仍在；不证明所有战斗、游戏功能、原版UI或存档完整；seed未记录不称确定性回放 |
 
 上述 run JSON、stderr 与 PNG 均位于 `target/verification/`。每个 run JSON 保存实际命令、exe SHA256、构建日志关联、帧数和退出码。build03 exe SHA256 为 `d9b1043029f4f493a0ed92d2e82233bf4d88e1e2fe94871e371e06660ee5751e`；build06 exe SHA256 为 `dbd586c0cfd136a20c92c0d80edae31dcb25d3537a599f7a0bbca72c09273151`。菜单使用 `--assets target/assets --locale en` 或 `zh_CN`，地图增加 `--map target/assets/maps/default/fork.msav` 或 `maze.msav`，均带 `--hidden --frames 3 --capture <PNG>`。首次远端提交 `16051693` 只包含 check10 / build02 快照；build03 及第二阶段运行证据属于后续改动，实际远端同步以 `REPOSITORY.md` 为准。
 
@@ -88,3 +91,5 @@
 第四快照元数据 SHA256 为 `4bac60c64ffb50b71dd3968ba9e55520e0d7dde24129a11ed5278b105b178180`；最终 build 日志为 `aa92de614afa93c51cf5d96ca0b16d887e3dded67ec2403acbc4c213a9c2c21e`。Duo14 exe SHA256 为 `b63e345fda7236b54d12f53be0824a9b5e38bf6695619be199a17de517208d9f`，输入脚本为 `695632fee3d8fd97d64a2c27f57d044d52a6fd9ca50ba4f570e8ea68909756b0`，run JSON 为 `9f8ba47865e2d0289e0320eaf642df72d555f1d1311e712004be349f01ab71e3`。截图、运行参数和 stderr 的精确记录留在 `target/verification/duo-14-*`，不提交二进制输出。
 
 后续只补充与真实改动范围相匹配的必要构建、启动、交互、画面对照及协议/存档验证证据；不为这个矩阵制造测试套件，也不以窄检查替代完整验收。
+
+第五快照元数据 SHA256：`b489b719060fa5529e521d6e84e9690b673baa8f7411ce23e79802ee27e47f82`；正式build日志：`fbd00af4bb9e5a143607ee92a2a6a0f6fe915f051448a6d8fe159c5f923da319`。Battle18 exe SHA256：`f8f0d77a0b51b6eee2fb7c553d2a8b535db485be9941e1ccf52e0108da25160f`；run JSON：`9b1c80f289482c6ea57ce453261ecb911c239cc3825a5e386244056460543c38`；stderr：`5fb9cd59d0aeaf0db91e789e30d7da019610d625bdba7bcaac2e19a2e34676a7`。失败Battle17的run JSON SHA256为 `50c46ff028f4da05e7cf3d75abfaed06d224d61742e6cc481fb9952e41def7e0`，证据保留。完整命令、输入脚本及截图哈希在对应run JSON，不提交构建输出。

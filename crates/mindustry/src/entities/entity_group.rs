@@ -63,6 +63,12 @@ impl EntityIdGroup {
     pub fn contains(&self, id: EntityId) -> bool {
         self.state.borrow().indices.contains_key(&id)
     }
+    /// Generated entity groups retain object identity when a payload assigns a
+    /// fresh ID. Rename the lookup key without changing its Seq slot or cursor.
+    pub fn rename_id(&self,old:EntityId,new:EntityId){
+        let mut state=self.state.borrow_mut();let position=state.indices.remove(&old).unwrap();
+        state.array[position]=new;state.indices.insert(new,position);
+    }
     pub fn size(&self) -> usize {
         self.state.borrow().array.len()
     }

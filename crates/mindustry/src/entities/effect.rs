@@ -6,8 +6,13 @@ use crate::{
     arc::{
         graphics::Color,
         math::{Angles, Vec2},
+        util::time::DelayQueue,
     },
-    entities::comp::{ChildComp, ParentTransform, TimedComp},
+    entities::{
+        comp::{ChildComp, ParentTransform, TimedComp},
+        entity_pool::{EntityFreeQueue, EntityHandle, EntityPoolTask},
+        simulation_timers::SimulationTask,
+    },
     graphics::{
         DrawList, Layer, Viewport,
         light_renderer::{LightRenderer, Lighting},
@@ -176,15 +181,28 @@ pub struct EffectSystem {
     pub definitions: BTreeMap<i32, Effect>,
     names: HashMap<String, i32>,
     pub states: Vec<EffectState>,
-    delayed: Vec<(f32, EffectSpawn)>,
+    retired: BTreeMap<EntityId, EffectState>,
+    free_states: Vec<EffectState>,
     next_effect: i32,
     creation: BTreeMap<i32, EffectCreation>,
 }
 
 impl EffectSystem {
-    pub fn clear(&mut self) {
-        self.states.clear();
-        self.delayed.clear();
+    pub fn clear(&mut self, queue: &EntityFreeQueue<EntityPoolTask>) {
+        // EntityGroup.clear removes in array order while its clearing flag
+        // suppresses the usual swap-removal.
+        for mut state in self.states.drain(..) {
+            state.added = false;
+            queue.queue_free(EntityPoolTask::Effect(state.identity.clone()));
+            self.retired.insert(state.id, state);
+        }
+    }
+    pub fn free_effect(&mut self, handle: EntityHandle) {
+        let mut state = self.retired.remove(&handle.id()).unwrap();
+        state.reset_generated();
+        if self.free_states.len() < 5000 {
+            self.free_states.push(state);
+        }
     }
     pub fn new() -> Self {
         Self::default()
@@ -270,9 +288,10 @@ impl EffectSystem {
         camera: Viewport,
         headless: bool,
         enable_effects: bool,
+        timers: &DelayQueue<SimulationTask>,
         parent: impl Fn(EntityId) -> Option<ParentTransform>,
     ) -> bool {
-        self.create_inner(spawn, camera, headless, enable_effects, &parent)
+        self.create_inner(spawn, camera, headless, enable_effects, timers, &parent)
     }
     fn create_inner(
         &mut self,
@@ -280,6 +299,7 @@ impl EffectSystem {
         camera: Viewport,
         headless: bool,
         enable_effects: bool,
+        timers: &DelayQueue<SimulationTask>,
         parent: &dyn Fn(EntityId) -> Option<ParentTransform>,
     ) -> bool {
         let effect = &self.definitions[&spawn.effect];
@@ -309,6 +329,7 @@ impl EffectSystem {
                         camera,
                         headless,
                         enable_effects,
+                        timers,
                         parent,
                     );
                     rotation += rotation_spacing;
@@ -326,6 +347,7 @@ impl EffectSystem {
                         camera,
                         headless,
                         enable_effects,
+                        timers,
                         parent,
                     );
                 }
@@ -346,6 +368,7 @@ impl EffectSystem {
                     camera,
                     headless,
                     enable_effects,
+                    timers,
                     parent,
                 );
             }
@@ -362,7 +385,7 @@ impl EffectSystem {
         if effect.start_delay <= 0.0 {
             self.add(spawn, parent);
         } else {
-            self.delayed.push((effect.start_delay, spawn));
+            timers.run(effect.start_delay, SimulationTask::Effect(spawn));
         }
         true
     }
@@ -380,42 +403,53 @@ impl EffectSystem {
         let position = Vec2::new(spawn.x, spawn.y);
         let rotation = effect.base_rotation + spawn.rotation;
         child.add(position, rotation, child.parent.and_then(parent));
-        let id = crate::entities::entity_group::next_id();
-        self.states.push(EffectState {
-            id,
-            effect: spawn.effect,
-            position,
-            rotation,
-            color: spawn.color,
-            data: spawn.data,
-            child,
-            timed: TimedComp {
-                time: 0.0,
-                lifetime: effect.lifetime,
-            },
-        });
+        let mut state = self.free_states.pop().unwrap_or_else(EffectState::new);
+        state.effect = spawn.effect;
+        state.position = position;
+        state.rotation = rotation;
+        state.color = spawn.color;
+        state.data = spawn.data;
+        state.child = child;
+        state.timed = TimedComp {
+            time: 0.0,
+            lifetime: effect.lifetime,
+        };
+        state.added = true;
+        self.states.push(state);
     }
-    pub fn update(&mut self, delta: f32, parent: impl Fn(EntityId) -> Option<ParentTransform>) {
-        self.states.retain_mut(|state| {
+    /// Effect.startDelay's Time.run closure calls add directly, without a
+    /// second visibility/settings check when its delay expires.
+    pub fn add_delayed(
+        &mut self,
+        spawn: EffectSpawn,
+        parent: impl Fn(EntityId) -> Option<ParentTransform>,
+    ) {
+        self.add(spawn, &parent);
+    }
+    pub fn update(
+        &mut self,
+        delta: f32,
+        parent: impl Fn(EntityId) -> Option<ParentTransform>,
+        queue: &EntityFreeQueue<EntityPoolTask>,
+    ) {
+        let mut index = 0;
+        while index < self.states.len() {
+            let state = &mut self.states[index];
             state.child.update(
                 &mut state.position,
                 &mut state.rotation,
                 state.child.parent.and_then(&parent),
             );
-            !state.timed.update(delta)
-        });
-        let mut ready = Vec::new();
-        self.delayed.retain_mut(|(delay, spawn)| {
-            *delay -= delta;
-            if *delay <= 0.0 {
-                ready.push(spawn.clone());
-                false
+            if state.timed.update(delta) {
+                // EntityGroup.removeIndex swaps the last entry into this
+                // position and adjusts the update cursor to visit it next.
+                let mut state = self.states.swap_remove(index);
+                state.added = false;
+                queue.queue_free(EntityPoolTask::Effect(state.identity.clone()));
+                self.retired.insert(state.id, state);
             } else {
-                true
+                index += 1;
             }
-        });
-        for spawn in ready {
-            self.add(spawn, &parent);
         }
     }
     pub fn draw(

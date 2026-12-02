@@ -98,6 +98,12 @@ impl World {
                     .states
                     .insert(position, LogisticsState::DuctRouter(state));
             }
+            Some(LogisticsState::StackRouter(mut state)) => {
+                state.router.handle_stack(self, position, item, amount);
+                self.logistics
+                    .states
+                    .insert(position, LogisticsState::StackRouter(state));
+            }
             Some(LogisticsState::OverflowDuct(mut state)) => {
                 state.handle_stack(self, position, item, amount);
                 self.logistics
@@ -155,6 +161,13 @@ impl World {
                 self.logistics
                     .states
                     .insert(position, LogisticsState::DuctRouter(state));
+                removed
+            }
+            Some(LogisticsState::StackRouter(mut state)) => {
+                let removed = state.router.remove_stack(self, position, item, amount);
+                self.logistics
+                    .states
+                    .insert(position, LogisticsState::StackRouter(state));
                 removed
             }
             Some(LogisticsState::DuctJunction(mut state)) => {

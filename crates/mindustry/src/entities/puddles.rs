@@ -1,6 +1,10 @@
 // Source: core/src/mindustry/entities/Puddles.java
 use super::{
-    BulletSpawn, CombatWorld, UnitWorld, comp::puddle_comp::Puddle, entity_group, fires::Fires,
+    BulletSpawn, CombatWorld, UnitWorld,
+    comp::puddle_comp::Puddle,
+    entity_group,
+    entity_pool::{EntityHandle, EntityPoolTask},
+    fires::Fires,
 };
 use crate::{
     ContentId, EntityId, TeamId, TilePosition,
@@ -71,9 +75,50 @@ pub enum PuddleEvent {
 pub struct Puddles {
     pub by_id: BTreeMap<EntityId, Puddle>,
     pub events: Vec<PuddleEvent>,
+    retired: BTreeMap<EntityId, Puddle>,
+    free_puddles: Vec<Puddle>,
+    unpooled: BTreeMap<EntityId, Puddle>,
+    pool_created: bool,
 }
 impl Puddles {
     pub const MAX_LIQUID: f32 = 70.0;
+
+    /// Generated Puddle.create uses Pools.obtain, whereas EntityMapping used
+    /// by save loading directly constructs the class without creating a pool.
+    pub fn obtain(world: &mut World) -> Puddle {
+        world.puddles.pool_created = true;
+        match world.puddles.free_puddles.pop() {
+            Some(puddle) => puddle,
+            None => Puddle::new(
+                entity_group::next_id(),
+                -1,
+                -1,
+                0.0,
+                0.0,
+                0.0,
+                world.time,
+                &mut world.rng,
+            ),
+        }
+    }
+
+    /// Called only by the shared, insertion-ordered Groups.updatePooling phase.
+    pub fn free_puddle(world: &mut World, handle: EntityHandle) {
+        let mut puddle = world.puddles.retired.remove(&handle.id()).unwrap();
+        if !world.puddles.pool_created {
+            // Pools.free ignores classes for which Pools.get was never called.
+            world.puddles.unpooled.insert(puddle.id, puddle);
+            return;
+        }
+        let retain = world.puddles.free_puddles.len() < 5000;
+        puddle.reset_generated(world.time, &mut world.rng);
+        if retain {
+            world.puddles.free_puddles.push(puddle);
+        } else {
+            // Pool.free still resets an allocation when its free list is full.
+            world.puddles.unpooled.insert(puddle.id, puddle);
+        }
+    }
 
     pub fn get(world: &World, tile: TilePosition) -> Option<&Puddle> {
         let tile = world.tile_at(tile)?;
@@ -119,10 +164,17 @@ impl Puddles {
     }
 
     pub fn remove(world: &mut World, id: EntityId) {
-        if let Some(puddle) = world.puddles.by_id.remove(&id) {
-            Self::remove_tile(world, puddle.tile);
-            world.all_entities.remove(id);
-        }
+        if !world.puddles.by_id[&id].added {
+            return;
+        } // EntityProcess-generated remove guard.
+        world.all_entities.remove(id);
+        let mut puddle = world.puddles.by_id.remove(&id).unwrap();
+        puddle.added = false;
+        Self::remove_tile(world, puddle.tile);
+        world
+            .entity_free_queue
+            .queue_free(EntityPoolTask::Puddle(puddle.identity.clone()));
+        world.puddles.retired.insert(id, puddle);
     }
 
     pub fn remove_at(world: &mut World, tile: TilePosition) {
@@ -135,11 +187,6 @@ impl Puddles {
         if let Some(puddle) = Self::get_mut(world, tile) {
             puddle.amount -= amount;
         }
-    }
-
-    pub fn clear(&mut self) {
-        self.by_id.clear();
-        self.events.clear();
     }
 
     pub fn deposit(
@@ -228,21 +275,18 @@ impl Puddles {
         if floor.block.solid {
             return;
         }
-        let existing =
-            Self::get(world, target).map(|puddle| (puddle.id, puddle.liquid, puddle.x, puddle.y));
+        let existing = Self::get(world, target)
+            .filter(|puddle| puddle.liquid >= 0)
+            .map(|puddle| (puddle.id, puddle.liquid, puddle.x, puddle.y));
         match existing {
             None => {
                 if !context.network_client {
-                    let puddle = Puddle::new(
-                        entity_group::next_id(),
-                        target,
-                        liquid_id,
-                        amount.min(Self::MAX_LIQUID),
-                        x,
-                        y,
-                        world.time,
-                        &mut world.rng,
-                    );
+                    let mut puddle = Self::obtain(world);
+                    puddle.tile = target;
+                    puddle.liquid = liquid_id;
+                    puddle.amount = amount.min(Self::MAX_LIQUID);
+                    puddle.x = x;
+                    puddle.y = y;
                     Self::add(world, puddle);
                 }
             }
@@ -292,6 +336,10 @@ impl Puddles {
         y: f32,
         context: PuddleContext,
     ) -> f32 {
+        // The Java reactPuddle entry returns zero for a null destination liquid.
+        if destination < 0 {
+            return 0.0;
+        }
         let dest = &world.liquids[destination as usize];
         let incoming = &world.liquids[liquid as usize];
         if (dest.flammability > 0.3 && incoming.temperature > 0.7)

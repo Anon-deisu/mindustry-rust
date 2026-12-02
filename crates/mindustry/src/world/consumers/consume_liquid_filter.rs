@@ -78,7 +78,7 @@ pub(crate) fn update_filter(
     filter: impl Fn(&Liquid) -> bool,
 ) {
     if let Some(liquid) = get_consumed(build, liquids, filter) {
-        let amount = amount * build.edelta(delta) * (base.multiplier)(build);
+        let amount = amount * build.edelta(delta) * base.multiplier.get(build);
         build.liquids.as_mut().unwrap().remove(liquid, amount);
     }
 }
@@ -96,7 +96,7 @@ pub(crate) fn filter_efficiency(
         return 0.0;
     }
     liquid.map_or(0.0, |id| {
-        (build.liquids.as_ref().unwrap().get(id) / (amount * ed * (base.multiplier)(build)))
+        (build.liquids.as_ref().unwrap().get(id) / (amount * ed * base.multiplier.get(build)))
             .min(1.0)
     })
 }

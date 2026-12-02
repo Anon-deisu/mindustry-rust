@@ -3,7 +3,7 @@ use crate::{
     ContentId, EntityId, TeamId, TilePosition,
     arc::math::{Mathf, Rect, geom::QuadTree},
     core::World,
-    game::GameState,
+    game::{GameState, TeamBuildingIndices},
     world::{Building, Tile, meta::BlockFlag},
 };
 use std::{
@@ -26,10 +26,11 @@ pub struct BlockIndexer {
     damaged: RefCell<[Vec<EntityId>; 256]>,
     was_damaged: HashSet<EntityId>,
     flags: Vec<Vec<Vec<EntityId>>>,
-    floor_flags: Vec<Vec<TilePosition>>,
+    floor_flags: Option<Vec<Vec<TilePosition>>>,
     active_teams: Vec<TeamId>,
     blocks_present: Option<Vec<bool>>,
     building_trees: BTreeMap<TeamId, QuadTree<EntityId>>,
+    team_indices: Option<TeamBuildingIndices>,
 }
 impl Default for BlockIndexer {
     fn default() -> Self {
@@ -44,16 +45,25 @@ impl Default for BlockIndexer {
             damaged: RefCell::new(std::array::from_fn(|_| Vec::new())),
             was_damaged: HashSet::new(),
             flags: vec![vec![Vec::new(); BlockFlag::ALL.len()]; 256],
-            floor_flags: vec![Vec::new(); BlockFlag::ALL.len()],
+            floor_flags: None,
             active_teams: Vec::new(),
             blocks_present: None,
             building_trees: BTreeMap::new(),
+            team_indices: None,
         }
     }
 }
 impl BlockIndexer {
+    pub fn bind_team_indices(&mut self, indices: TeamBuildingIndices) {
+        self.team_indices = Some(indices);
+    }
     pub fn world_loaded(&mut self, world: &World) {
+        let indices = self.team_indices.take().unwrap();
+        for index in &indices {
+            index.borrow_mut().clear();
+        }
         *self = Self::default();
+        self.team_indices = Some(indices);
         self.quad_width = (world.width() as f32 / QUADRANT_SIZE as f32).ceil() as usize;
         self.quad_height = (world.height() as f32 / QUADRANT_SIZE as f32).ceil() as usize;
         self.ores = vec![None; world.items.len()];
@@ -61,6 +71,7 @@ impl BlockIndexer {
         self.all_ores = vec![0; world.items.len()];
         self.all_wall_ores = vec![0; world.items.len()];
         self.blocks_present = Some(vec![false; world.blocks.len()]);
+        self.floor_flags = Some(vec![Vec::new(); BlockFlag::ALL.len()]);
         for tile in &world.tiles {
             self.process(world, tile);
             self.add_floor_index(world, tile, tile.floor);
@@ -112,11 +123,21 @@ impl BlockIndexer {
     pub fn all_present_ores(&self) -> &[ContentId] {
         &self.all_present_ores
     }
+    pub fn has_building_tree(&self, team: TeamId) -> bool {
+        self.building_trees.contains_key(&team)
+    }
+    pub fn any_building(&self, world: &World, team: TeamId, rectangle: Rect) -> bool {
+        !self.query_team(world, team, rectangle).is_empty()
+    }
     pub fn has_ore(&self, item: ContentId) -> bool {
-        self.all_ores[item as usize] > 0
+        self.all_ores
+            .get(item as usize)
+            .is_some_and(|&count| count > 0)
     }
     pub fn has_wall_ore(&self, item: ContentId) -> bool {
-        self.all_wall_ores[item as usize] > 0
+        self.all_wall_ores
+            .get(item as usize)
+            .is_some_and(|&count| count > 0)
     }
     pub fn is_block_present(&self, block: ContentId) -> bool {
         self.blocks_present
@@ -127,17 +148,26 @@ impl BlockIndexer {
         &self.flags[team as usize][flag as usize]
     }
     pub fn flagged_floors(&self, flag: BlockFlag) -> &[TilePosition] {
-        &self.floor_flags[flag as usize]
+        &self.floor_flags.as_ref().unwrap()[flag as usize]
     }
     pub fn enemy_flagged(&self, team: TeamId, flag: BlockFlag, state: &GameState) -> Vec<EntityId> {
-        let present: Vec<TeamId> = if state.teams.present.is_empty() {
+        self.enemy_flagged_parts(team, flag, &state.teams.present, state.rules.core_capture)
+    }
+    pub fn enemy_flagged_parts(
+        &self,
+        team: TeamId,
+        flag: BlockFlag,
+        present: &[TeamId],
+        core_capture: bool,
+    ) -> Vec<EntityId> {
+        let present: Vec<TeamId> = if present.is_empty() {
             (0..=255).collect()
         } else {
-            state.teams.present.clone()
+            present.to_vec()
         };
         present
             .into_iter()
-            .filter(|&enemy| enemy != team && (enemy != 0 || state.rules.core_capture))
+            .filter(|&enemy| enemy != team && (enemy != 0 || core_capture))
             .flat_map(|enemy| self.flagged(enemy, flag).iter().copied())
             .collect()
     }
@@ -225,6 +255,13 @@ impl BlockIndexer {
                     flags.remove(index);
                 }
             }
+            self.team_indices.as_ref().unwrap()[building.team as usize]
+                .borrow_mut()
+                .remove(
+                    id,
+                    building.block,
+                    world.block(building.block).unit_cap_modifier,
+                );
             if let Some(tree) = self.building_trees.get_mut(&building.team) {
                 tree.remove(id, &mut |id| building_hitbox(world, &world.buildings[&id]));
             }
@@ -234,12 +271,18 @@ impl BlockIndexer {
         }
     }
     pub fn remove_floor_index(&mut self, world: &World, tile: &Tile, previous: ContentId) {
+        if self.floor_flags.is_none() {
+            return;
+        }
         for flag in &world.block(previous).flags {
-            remove_unordered(&mut self.floor_flags[*flag as usize], tile.pos());
+            remove_unordered(
+                &mut self.floor_flags.as_mut().unwrap()[*flag as usize],
+                tile.pos(),
+            );
         }
     }
     pub fn add_floor_index(&mut self, world: &World, tile: &Tile, floor: ContentId) {
-        if world.block(floor).flags.is_empty() {
+        if world.block(floor).flags.is_empty() || self.floor_flags.is_none() {
             return;
         }
         if world.block(floor).subclass.as_deref() == Some("SteamVent") {
@@ -258,7 +301,7 @@ impl BlockIndexer {
             }
         }
         for flag in &world.block(floor).flags {
-            self.floor_flags[*flag as usize].push(tile.pos());
+            self.floor_flags.as_mut().unwrap()[*flag as usize].push(tile.pos());
         }
     }
     pub fn notify_health_changed(&mut self, building: &Building) {
@@ -304,7 +347,18 @@ impl BlockIndexer {
         closest(world, self.flagged(team, flag), x, y)
     }
     pub fn find_damaged(&self, world: &World, team: TeamId, x: f32, y: f32) -> Option<EntityId> {
-        closest(world, &self.damaged(world, team), x, y)
+        let mut result = None;
+        let mut minimum = f32::MAX;
+        // Units.findDamagedTile uses Seq.min(Floatf), which keeps the last tie.
+        for id in self.damaged(world, team) {
+            let building = &world.buildings[&id];
+            let distance = Mathf::dst2(x, y, building.x, building.y);
+            if distance <= minimum {
+                minimum = distance;
+                result = Some(id);
+            }
+        }
+        result
     }
     pub fn find_closest_ore(
         &self,
@@ -332,8 +386,9 @@ impl BlockIndexer {
         item: ContentId,
         wall: bool,
     ) -> Option<TilePosition> {
-        let quadrants =
-            (if wall { &self.wall_ores } else { &self.ores })[item as usize].as_ref()?;
+        let quadrants = (if wall { &self.wall_ores } else { &self.ores })
+            .get(item as usize)?
+            .as_ref()?;
         let mut best = None;
         let mut distance = 0.0;
         // The source compares only the first IntSeq tile of each quadrant.
@@ -360,6 +415,13 @@ impl BlockIndexer {
                 for flag in &world.block(tile.block).flags {
                     self.flags[building.team as usize][*flag as usize].push(id);
                 }
+                self.team_indices.as_ref().unwrap()[building.team as usize]
+                    .borrow_mut()
+                    .process(
+                        id,
+                        building.block,
+                        world.block(building.block).unit_cap_modifier,
+                    );
                 if !self.active_teams.contains(&building.team) {
                     self.active_teams.push(building.team);
                 }

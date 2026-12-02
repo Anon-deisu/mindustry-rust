@@ -19,6 +19,7 @@ use crate::{
 #[derive(Debug, Clone)]
 pub struct Fire {
     pub id: EntityId,
+    pub identity: crate::entities::entity_pool::EntityHandle,
     pub tile: Option<TilePosition>,
     pub x: f32,
     pub y: f32,
@@ -44,9 +45,17 @@ impl Fire {
     pub const TILE_DAMAGE: f32 = 1.8;
     pub const UNIT_DAMAGE: f32 = 3.0;
 
-    pub fn new(id: EntityId, random: &mut Rand) -> Self {
+    pub fn new(random: &mut Rand) -> Self {
+        // BaseProcessor.write sorts generated fields by name. Fresh entity
+        // initializers therefore run in this order, not FireComp's declaration order.
+        let animation = random.random_int_max(Self::FRAMES - 1) as f32;
+        let damage_timer = random.random_max(Self::DAMAGE_DELAY);
+        let fireball_timer = random.random_max(Self::FIREBALL_DELAY);
+        let id = crate::entities::entity_group::next_id();
+        let spread_timer = random.random_max(Self::SPREAD_DELAY);
         Self {
             id,
+            identity: crate::entities::entity_pool::EntityHandle::new(id),
             tile: None,
             x: 0.0,
             y: 0.0,
@@ -54,12 +63,34 @@ impl Fire {
             lifetime: 0.0,
             added: false,
             puddle_flammability: 0.0,
-            damage_timer: random.random_max(40.0),
-            spread_timer: random.random_max(Self::SPREAD_DELAY),
-            fireball_timer: random.random_max(Self::FIREBALL_DELAY),
+            damage_timer,
+            spread_timer,
+            fireball_timer,
             warmup: 0.0,
-            animation: random.random_int_max(Self::FRAMES - 1) as f32,
+            animation,
         }
+    }
+    pub fn set_id(&mut self, id: EntityId) {
+        self.id = id;
+        self.identity.set_id(id);
+    }
+    /// EntityProcess.reset sorts all generated fields by name and reruns
+    /// primitive initializers. This runs when Groups.updatePooling frees the
+    /// removed entity, not when the entity is next obtained.
+    pub fn reset_generated(&mut self, random: &mut Rand) {
+        self.added = false;
+        self.animation = random.random_int_max(Self::FRAMES - 1) as f32;
+        self.damage_timer = random.random_max(Self::DAMAGE_DELAY);
+        self.fireball_timer = random.random_max(Self::FIREBALL_DELAY);
+        self.set_id(crate::entities::entity_group::next_id());
+        self.lifetime = 0.0;
+        self.puddle_flammability = 0.0;
+        self.spread_timer = random.random_max(Self::SPREAD_DELAY);
+        self.tile = None;
+        self.time = 0.0;
+        self.warmup = 0.0;
+        self.x = 0.0;
+        self.y = 0.0;
     }
     pub fn fin(&self) -> f32 {
         self.time / self.lifetime
@@ -146,27 +177,28 @@ impl Fire {
                     world.damage_building(building, Self::TILE_DAMAGE);
                 }
                 let area = Rect::new(x - 8.0, y - 8.0, 16.0, 16.0);
-                let targets: Vec<_> = units
-                    .units
-                    .values()
-                    .filter(|unit| {
-                        let definition = units.unit_type(unit.type_id);
-                        unit.added
-                            && !unit.is_flying()
-                            && !definition.immunities.contains(&StatusEffects::BURNING)
-                            && unit.hittable(definition)
-                            && Rect::new(
-                                unit.x - unit.hit_size / 2.0,
-                                unit.y - unit.hit_size / 2.0,
-                                unit.hit_size,
-                                unit.hit_size,
-                            )
-                            .overlaps(area)
+                // Damage.damageUnits(null, ...) uses Groups.unit.intersect,
+                // whose quadtree visit order also orders status RNG draws.
+                let targets = units.unit_index.intersect_with(None, area, |id| {
+                    units.units.get(&id).map(|unit| {
+                        Rect::new(
+                            unit.x - unit.hit_size / 2.0,
+                            unit.y - unit.hit_size / 2.0,
+                            unit.hit_size,
+                            unit.hit_size,
+                        )
                     })
-                    .map(|unit| unit.id)
-                    .collect();
+                });
                 let rules = units.rules.clone();
                 for unit in targets {
+                    let target = &units.units[&unit];
+                    let definition = units.unit_type(target.type_id);
+                    if target.is_flying()
+                        || definition.immunities.contains(&StatusEffects::BURNING)
+                        || !target.hittable(definition)
+                    {
+                        continue;
+                    }
                     units.damage_unit(unit, Self::UNIT_DAMAGE, &rules);
                     units.apply_status(
                         unit,

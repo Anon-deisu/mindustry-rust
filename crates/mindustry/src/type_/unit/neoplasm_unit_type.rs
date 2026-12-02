@@ -11,6 +11,7 @@ pub struct NeoplasmUnitType;
 impl NeoplasmUnitType {
     pub fn new(id: ContentId, name: impl Into<String>) -> UnitType {
         let mut unit = UnitType::new(id, name);
+        unit.type_class = crate::type_::UnitTypeClass::Neoplasm;
         unit.outline_color = Pal::NEOPLASM_OUTLINE;
         unit.immunities
             .extend([StatusEffects::BURNING, StatusEffects::MELTING]);

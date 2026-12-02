@@ -7,14 +7,14 @@ use crate::audio_backend::NativeAudio;
 use mindustry::{
     EntityId,
     ai::WaveSpawnEvent,
-    arc::{graphics::Color, math::Vec2},
+    arc::graphics::Color,
     audio::{SoundControl, SoundLoop},
     content::{Blocks, Fx, UnitTypes},
-    core::Logic,
+    core::{Logic, logic::effect_parent},
     entities::{
         combat_world::CombatEvent,
-        comp::{ParentTransform, unit_comp::UnitEvent},
-        effect::{EffectData, EffectSpawn, EffectSystem},
+        comp::unit_comp::UnitEvent,
+        effect::{EffectData, EffectSpawn},
         fires::FireEvent,
         puddles::PuddleEvent,
         unit_abilities::AbilityEvent,
@@ -66,7 +66,6 @@ pub struct CameraShake {
 }
 
 pub struct VisualEffects {
-    pub system: EffectSystem,
     /// Exact unimplemented effect invocations retained for completion work.
     pub unsupported: Vec<PendingEffect>,
     reported: BTreeSet<String>,
@@ -74,13 +73,11 @@ pub struct VisualEffects {
     loops: BTreeMap<(u8, EntityId, usize), SoundLoop>,
 }
 impl VisualEffects {
-    pub fn new() -> Self {
-        let mut system = EffectSystem::new();
-        Fx::load(&mut system);
-        UnitTypes::load_effects(&mut system);
-        Blocks::load_effects(&mut system);
+    pub fn new(logic: &mut Logic) -> Self {
+        Fx::load(&mut logic.effects);
+        UnitTypes::load_effects(&mut logic.effects);
+        Blocks::load_effects(&mut logic.effects);
         Self {
-            system,
             unsupported: Vec::new(),
             reported: BTreeSet::new(),
             shakes: Vec::new(),
@@ -94,19 +91,21 @@ impl VisualEffects {
             }
         }
         self.loops.clear();
-        self.system.clear();
         self.unsupported.clear();
         self.shakes.clear();
     }
-    fn emit(&mut self, event: PendingEffect, logic: &Logic, view: Viewport, enabled: bool) {
-        let Some(effect) = self.system.find(&event.name).map(|effect| effect.id) else {
+    fn emit(&mut self, event: PendingEffect, logic: &mut Logic, view: Viewport, enabled: bool) {
+        let Some(effect) = logic.effects.find(&event.name).map(|effect| effect.id) else {
             if self.reported.insert(event.name.clone()) {
                 eprintln!("[Effects] Missing source implementation: {}", event.name);
             }
             self.unsupported.push(event);
             return;
         };
-        self.system.create(
+        let world = &logic.world;
+        let units = &logic.units;
+        let combat = &logic.combat;
+        logic.effects.create(
             EffectSpawn {
                 effect,
                 x: event.x,
@@ -119,7 +118,8 @@ impl VisualEffects {
             view,
             false,
             enabled,
-            |id| parent(logic, id),
+            &world.timers,
+            |id| effect_parent(world, units, combat, id),
         );
     }
     /// Call after simulation updates, before SoundControl's per-frame loop flush.
@@ -555,40 +555,18 @@ impl VisualEffects {
             sound.update(audio, x, y, playing, volume, delta);
         }
     }
-    pub fn update(&mut self, logic: &Logic, delta: f32, paused: bool) {
-        if !paused {
-            self.system.update(delta, |id| parent(logic, id));
-        }
-    }
     /// Draw before camera.project; effect light requests use world coordinates.
     pub fn draw(
         &mut self,
+        logic: &mut Logic,
         draw: &mut DrawList,
         lights: &mut LightRenderer,
         lighting: &Lighting,
         delta: f32,
         paused: bool,
     ) {
-        self.system.draw(draw, lights, lighting, delta, paused);
+        logic.effects.draw(draw, lights, lighting, delta, paused);
     }
-}
-fn parent(logic: &Logic, id: EntityId) -> Option<ParentTransform> {
-    if let Some(u) = logic.units.units.get(&id) {
-        return Some(ParentTransform {
-            position: Vec2::new(u.x, u.y),
-            rotation: Some(u.rotation),
-        });
-    }
-    if let Some(b) = logic.world.buildings.get(&id) {
-        return Some(ParentTransform {
-            position: Vec2::new(b.x, b.y),
-            rotation: Some(b.rotation as f32 * 90.0),
-        });
-    }
-    logic.combat.bullets.get(&id).map(|b| ParentTransform {
-        position: Vec2::new(b.x, b.y),
-        rotation: Some(b.rotation()),
-    })
 }
 fn play(audio: &mut Option<NativeAudio>, name: &str, x: f32, y: f32, pitch: f32, volume: f32) {
     if name == "none" {

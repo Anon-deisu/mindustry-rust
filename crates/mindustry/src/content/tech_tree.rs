@@ -20,7 +20,7 @@ pub trait TechTreeContext {
     fn content(&self, key: ContentKey) -> &UnlockableContent;
     fn content_mut(&mut self, key: ContentKey) -> &mut UnlockableContent;
     fn research_requirements(&mut self, key: ContentKey) -> Vec<ItemStack>;
-    fn dependencies(&self, key: ContentKey) -> Vec<ContentKey>;
+    fn dependencies(&mut self, key: ContentKey) -> Vec<ContentKey>;
     fn item_name(&self, item: ContentId) -> &str;
     fn setting_int(&self, key: &str) -> Option<i32>;
     fn set_setting_int(&mut self, key: &str, value: i32);
@@ -206,6 +206,16 @@ impl TechTree {
         let requirements = context.research_requirements(content);
         self.node(context, content, requirements, Vec::new(), children)
     }
+    pub fn node_objectives(
+        &mut self,
+        context: &mut dyn TechTreeContext,
+        content: ContentKey,
+        objectives: Vec<Objective>,
+        children: impl FnOnce(&mut Self, &mut dyn TechTreeContext),
+    ) -> TechNodeId {
+        let requirements = context.research_requirements(content);
+        self.node(context, content, requirements, objectives, children)
+    }
     pub fn node_root(
         &mut self,
         context: &mut dyn TechTreeContext,
@@ -259,6 +269,33 @@ impl TechTree {
                 .shown_planets
                 .insert(planet);
         });
+    }
+    /// Source: Planet.init technology-root resolution and automatic content association.
+    pub fn initialize_planet(
+        &self,
+        planet: ContentId,
+        assigned_root: Option<TechNodeId>,
+        auto_assign_planet: bool,
+        context: &mut dyn TechTreeContext,
+    ) -> Option<TechNodeId> {
+        let root = assigned_root.or_else(|| {
+            self.roots
+                .iter()
+                .copied()
+                .find(|&node| self.nodes[node].planet == Some(planet))
+        });
+        if let Some(root) = root.filter(|_| auto_assign_planet) {
+            self.add_database_tab(
+                root,
+                ContentKey {
+                    content_type: ContentType::Planet,
+                    id: planet,
+                },
+                context,
+            );
+            self.add_planet(root, planet, context);
+        }
+        root
     }
     pub fn remove(&mut self, node: TechNodeId) {
         self.all.retain(|&id| id != node);

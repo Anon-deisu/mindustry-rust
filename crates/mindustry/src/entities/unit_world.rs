@@ -86,6 +86,7 @@ pub struct UnitTransferFailure {
 pub struct UnitWorld {
     pub units: BTreeMap<EntityId, Unit>,
     pub block_units: BTreeMap<EntityId, super::comp::block_unit_comp::BlockUnitComp>,
+    pub retired_units: BTreeMap<u64, Unit>,
     pub unit_group: super::entity_group::EntityIdGroup,
     pub unit_index: UnitSpatialIndex,
     pub builder_events: Vec<super::comp::builder_comp::BuilderEvent>,
@@ -109,6 +110,7 @@ impl Default for UnitWorld {
         Self {
             units: BTreeMap::new(),
             block_units: BTreeMap::new(),
+            retired_units: BTreeMap::new(),
             unit_group: super::entity_group::EntityIdGroup::new(),
             unit_index: UnitSpatialIndex::default(),
             builder_events: Vec::new(),
@@ -130,6 +132,82 @@ impl Default for UnitWorld {
     }
 }
 impl UnitWorld {
+    pub fn resolve_ref<'a>(
+        &'a self,
+        world: &'a World,
+        reference: &super::unit_ref::UnitRef,
+        detached: Option<&'a Unit>,
+    ) -> &'a Unit {
+        use super::unit_ref::{find_in_payload, find_in_unit};
+        detached
+            .and_then(|unit| find_in_unit(unit, reference))
+            .or_else(|| {
+                self.units
+                    .values()
+                    .find_map(|unit| find_in_unit(unit, reference))
+            })
+            .or_else(|| {
+                self.block_units
+                    .values()
+                    .find_map(|proxy| find_in_unit(&proxy.unit, reference))
+            })
+            .or_else(|| {
+                world.payloads.states.values().find_map(|state| {
+                    state
+                        .payload()
+                        .and_then(|payload| find_in_payload(payload, reference))
+                })
+            })
+            .or_else(|| {
+                self.retired_units
+                    .values()
+                    .find_map(|unit| find_in_unit(unit, reference))
+            })
+            .expect("Referenced Unit object must remain in its canonical owning slot")
+    }
+    pub fn resolve_ref_mut<'a>(
+        &'a mut self,
+        world: &'a mut World,
+        reference: &super::unit_ref::UnitRef,
+        detached: Option<&'a mut Unit>,
+    ) -> &'a mut Unit {
+        use super::unit_ref::{find_in_payload_mut, find_in_unit_mut};
+        if let Some(unit) = detached {
+            if let Some(found) = find_in_unit_mut(unit, reference) {
+                return found;
+            }
+        }
+        for unit in self.units.values_mut() {
+            if let Some(found) = find_in_unit_mut(unit, reference) {
+                return found;
+            }
+        }
+        for proxy in self.block_units.values_mut() {
+            if let Some(found) = find_in_unit_mut(&mut proxy.unit, reference) {
+                return found;
+            }
+        }
+        for state in world.payloads.states.values_mut() {
+            if let Some(payload) = state.payload_mut() {
+                if let Some(found) = find_in_payload_mut(payload, reference) {
+                    return found;
+                }
+            }
+        }
+        for unit in self.retired_units.values_mut() {
+            if let Some(found) = find_in_unit_mut(unit, reference) {
+                return found;
+            }
+        }
+        panic!("Referenced Unit object must remain in its canonical owning slot")
+    }
+    pub fn retain_removed(&mut self, unit: Unit) {
+        self.retired_units.insert(unit.object_id, unit);
+    }
+    pub fn collect_retired(&mut self) {
+        self.retired_units
+            .retain(|_, unit| unit.reference.reference_count() > 1);
+    }
     pub fn unit(&self, id: EntityId) -> Option<&Unit> {
         self.units
             .get(&id)
@@ -687,7 +765,7 @@ impl UnitWorld {
                 }
             }
             let mut mining = std::mem::take(&mut self.mining);
-            if def.constructor == UnitEntityKind::Mech {
+            if unit.entity_kind == UnitEntityKind::Mech {
                 self.weapon_events.extend(unit.update_mech(
                     def,
                     world,
@@ -767,7 +845,7 @@ impl UnitWorld {
                 * rules.drag_multiplier;
             let drown_floor = if let Some(legs) = &unit.legs {
                 legs.last_deep_floor.and_then(|id| world.floors.get(&id))
-            } else if def.constructor == UnitEntityKind::Mech {
+            } else if unit.entity_kind == UnitEntityKind::Mech {
                 unit.mech_drown_floor(def, world)
             } else {
                 floor
@@ -869,7 +947,7 @@ impl UnitWorld {
             for mount in &mut unit.mounts {
                 self.weapon_events.append(&mut mount.events);
             }
-            if def.constructor == UnitEntityKind::TimedKill {
+            if unit.entity_kind == UnitEntityKind::TimedKill {
                 unit.time = (unit.time + delta).min(unit.lifetime);
                 if unit.time >= unit.lifetime {
                     unit.kill(def);
@@ -897,6 +975,47 @@ impl UnitWorld {
             if !unit.added || !def.killable {
                 self.units.insert(id, unit);
                 continue;
+            }
+            let item = &world.items[unit.stack.item as usize];
+            let explosiveness = 2.0 + item.explosiveness * unit.stack.amount as f32 * 1.53;
+            let flammability = item.flammability * unit.stack.amount as f32 / 1.9;
+            let power = item.charge * (unit.stack.amount as f32).powf(1.11) * 160.0;
+            let fire = item.flammability > 1.0;
+            if !unit.spawned_by_core {
+                combat.dynamic_explosion(
+                    world, unit.x, unit.y, flammability, explosiveness, power,
+                    (unit.bounds() + def.leg_length / 1.7) / 2.0,
+                    rules.damage_explosions && rules.unit_crash_damage(unit.team) > 0.0,
+                    fire, Some(unit.team), &def.death_explosion_effect, 0.0,
+                );
+            } else {
+                self.events.push(UnitEvent::Effect {
+                    unit: id,
+                    name: def.death_explosion_effect.clone(),
+                    x: unit.x,
+                    y: unit.y,
+                    rotation: unit.bounds() / 16.0,
+                    color: Color::WHITE,
+                    parentize: false,
+                });
+            }
+            let shake = if def.death_shake < 0.0 { 3.0 + unit.hit_size / 3.0 } else { def.death_shake };
+            self.weapon_events.push(WeaponEvent::Shake {
+                intensity: shake, duration: shake, x: unit.x, y: unit.y,
+            });
+            self.events.push(UnitEvent::Sound {
+                unit: id,
+                name: def.death_sound.clone(),
+                x: unit.x,
+                y: unit.y,
+                volume: def.death_sound_volume,
+            });
+            self.events.push(UnitEvent::Destroyed(id));
+            self.events.push(UnitEvent::StatisticsDestroyed {
+                unit: id, team: unit.team, type_id: unit.type_id,
+            });
+            if explosiveness > 7.0 && (unit.local || unit.was_player) {
+                self.events.push(UnitEvent::Trigger("suicideBomb".into()));
             }
             for index in 0..def.weapons.len() {
                 let weapon = &def.weapons[index];
@@ -957,70 +1076,25 @@ impl UnitWorld {
                 let absorbed = defense.absorb_explosion(world, unit.team, unit.x, unit.y, damage);
                 world.defense = defense;
                 if !absorbed {
-                    let enemies: Vec<_> = self
-                        .units
-                        .values()
-                        .filter(|other| {
-                            other.team != unit.team
-                                && other.check_target(false, true)
-                                && other.hittable(self.unit_type(other.type_id))
-                                && other.within(unit.x, unit.y, radius)
-                        })
-                        .map(|other| (other.id, Mathf::dst(other.x, other.y, unit.x, unit.y)))
-                        .collect();
-                    for (enemy, distance) in enemies {
-                        let _ = self.damage_unit(
-                            enemy,
-                            super::damage::calculate_damage(distance, radius, damage),
-                            rules,
-                        );
-                    }
-                    super::damage::tile_damage(
-                        &mut UnitDamageWorld(world),
-                        Some(unit.team),
-                        unit.tile_x(),
-                        unit.tile_y(),
-                        radius / 8.0,
-                        damage,
-                        Some(unit.id),
+                    combat.damage_area_with(
+                        world, &mut super::unit_combat_access::UnitCombatAccess::new(self, rules),
+                        Some(unit.team), unit.x, unit.y, radius, damage, true, false, true,
                     );
                 }
             }
             let def_ref = self.unit_type_ref(unit.type_id);
             let def = &*def_ref;
-            self.events.push(UnitEvent::Effect {
-                unit: id,
-                name: def.death_explosion_effect.clone(),
-                x: unit.x,
-                y: unit.y,
-                rotation: unit.bounds() / 16.0,
-                color: Color::WHITE,
-                parentize: false,
-            });
-            self.events.push(UnitEvent::Sound {
-                unit: id,
-                name: def.death_sound.clone(),
-                x: unit.x,
-                y: unit.y,
-                volume: def.death_sound_volume,
-            });
             super::unit_abilities::death_abilities(&mut unit, self, world, combat, rules);
-            self.events.push(UnitEvent::Destroyed(id));
-            self.events.push(UnitEvent::StatisticsDestroyed {
-                unit: id,
-                team: unit.team,
-                type_id: unit.type_id,
-            });
             unit.added = false;
             self.unit_group.remove(id);
             for mount in &mut unit.mounts {
                 self.weapon_events.append(&mut mount.events);
                 if def.weapons[mount.weapon_index].continuous {
-                    if let Some(bullet_id) = mount.bullet.take() {
-                        if let Some(bullet) = combat.bullets.get_mut(&bullet_id) {
-                            if bullet.owner == Some(id) {
-                                bullet.time = bullet.lifetime - 10.0;
-                            }
+                    if let Some(handle) = &mount.bullet {
+                        let bullet = combat.captured_bullet_mut(handle);
+                        if bullet.owner == Some(id) {
+                            bullet.time = bullet.lifetime - 10.0;
+                            mount.bullet = None;
                         }
                     }
                 }

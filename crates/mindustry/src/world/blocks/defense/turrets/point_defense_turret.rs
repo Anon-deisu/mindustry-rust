@@ -4,7 +4,7 @@ use crate::{
     ContentId, EntityId,
     arc::{
         graphics::Color,
-        math::{Angles, Mathf, Vec2},
+        math::{Angles, Mathf, Rect, Vec2},
     },
     core::World,
     entities::{CombatWorld, UnitCombatAccess, UnitWorld},
@@ -118,14 +118,15 @@ impl PointDefenseBuild {
         ) {
             let mut nearest = None;
             let mut distance = f32::INFINITY;
-            for bullet in combat.bullets.values() {
+            for id in combat.intersect_bullets(Rect::new(
+                building.x - config.range,
+                building.y - config.range,
+                config.range * 2.0,
+                config.range * 2.0,
+            )) {
+                let bullet = combat.bullet_ref(id);
                 let definition = &combat.bullet_types[bullet.type_id as usize];
-                let half = definition.hit_size / 2.0;
-                if bullet.team != building.team
-                    && definition.hittable
-                    && (bullet.x - building.x).abs() <= config.range + half
-                    && (bullet.y - building.y).abs() <= config.range + half
-                {
+                if bullet.team != building.team && definition.hittable {
                     let cost = Mathf::dst2(bullet.x, bullet.y, building.x, building.y);
                     if cost < distance {
                         nearest = Some(bullet.id);

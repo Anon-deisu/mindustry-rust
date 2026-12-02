@@ -1,6 +1,6 @@
 // Source: core/src/mindustry/world/blocks/power/PowerGraph.java
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{BTreeSet, HashSet, VecDeque};
 use std::sync::atomic::{AtomicI32, Ordering};
 
 use crate::world::{Block, Building};
@@ -376,10 +376,16 @@ impl PowerGraph {
         }
     }
 
-    pub fn reflow(&mut self, world: &mut impl PowerWorld, tile: TilePosition) {
+    /// Returns the replaced graph IDs whose updater entities Java add() removes.
+    pub fn reflow(&mut self, world: &mut impl PowerWorld, tile: TilePosition) -> BTreeSet<i32> {
         let mut queue = VecDeque::from([tile]);
         let mut closed = HashSet::new();
+        let mut replaced = BTreeSet::new();
         while let Some(child) = queue.pop_front() {
+            let old_graph = world.building(child).power.as_ref().unwrap().graph;
+            if old_graph != self.graph_id {
+                replaced.insert(old_graph);
+            }
             self.add(world, child);
             self.check_add();
             for next in world.power_connections(child) {
@@ -388,6 +394,7 @@ impl PowerGraph {
                 }
             }
         }
+        replaced
     }
 
     /// Invalidates this graph and returns the newly separated branches.

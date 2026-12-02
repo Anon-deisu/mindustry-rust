@@ -316,8 +316,6 @@ impl WaveSpawner {
             }
         }
         for index in 0..state.rules.spawns.len() {
-            let unit_type = state.rules.spawns[index].unit_type;
-            let flying = host.unit_flying(unit_type);
             let mut spawned = state.rules.spawns[index].get_spawned(state.wave - 1);
             if spawned == 0 {
                 continue;
@@ -332,6 +330,7 @@ impl WaveSpawner {
                 })
                 .max(1);
             }
+            let flying = host.unit_flying(group.unit_type);
             if flying {
                 for point in self.flyer_spawns(world, state, group.spawn) {
                     for _ in 0..spawned {

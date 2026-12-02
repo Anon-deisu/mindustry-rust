@@ -1,5 +1,10 @@
 // Source: core/src/mindustry/entities/Fires.java
-use super::{CombatWorld, UnitWorld, comp::fire_comp::Fire, entity_group};
+use super::{
+    CombatWorld, UnitWorld,
+    comp::fire_comp::Fire,
+    entity_group,
+    entity_pool::{EntityHandle, EntityPoolTask},
+};
 use crate::{
     EntityId, TilePosition,
     core::World,
@@ -54,10 +59,32 @@ pub enum FireEvent {
 pub struct Fires {
     pub by_id: BTreeMap<EntityId, Fire>,
     pub events: Vec<FireEvent>,
+    retired: BTreeMap<EntityId, Fire>,
+    free: Vec<Fire>,
+    pool_created: bool,
 }
 
 impl Fires {
     pub const BASE_LIFETIME: f32 = 1000.0;
+    pub fn obtain(world: &mut World) -> Fire {
+        world.fires.pool_created = true;
+        match world.fires.free.pop() {
+            Some(fire) => fire,
+            None => Fire::new(&mut world.rng),
+        }
+    }
+    pub fn free_fire(world: &mut World, handle: EntityHandle) {
+        let mut fire = world.fires.retired.remove(&handle.id()).unwrap();
+        // EntityMapping uses Class::new for loading, while Pools.obtain creates
+        // the class pool. Pools.free ignores classes whose pool does not exist.
+        if !world.fires.pool_created {
+            return;
+        }
+        fire.reset_generated(&mut world.rng);
+        if world.fires.free.len() < 5000 {
+            world.fires.free.push(fire);
+        }
+    }
     pub fn create(world: &mut World, tile: Option<TilePosition>, context: FireContext) {
         Self::create_for_environment(
             world,
@@ -88,7 +115,7 @@ impl Fires {
             fire.lifetime = Self::BASE_LIFETIME;
             fire.time = 0.0;
         } else {
-            let mut fire = Fire::new(entity_group::next_id(), &mut world.rng);
+            let mut fire = Self::obtain(world);
             fire.tile = Some(position);
             fire.lifetime = Self::BASE_LIFETIME;
             fire.x = x;
@@ -145,6 +172,7 @@ impl Fires {
     }
     pub fn add(world: &mut World, mut fire: Fire) {
         entity_group::check_next_id(fire.id);
+        fire.identity.set_id(fire.id);
         let id = fire.id;
         fire.added = true;
         world.all_entities.add(id);
@@ -159,7 +187,7 @@ impl Fires {
         }
     }
     pub fn remove(world: &mut World, id: EntityId) {
-        let fire = world.fires.by_id.remove(&id).unwrap();
+        let mut fire = world.fires.by_id.remove(&id).unwrap();
         world.all_entities.remove(id);
         world.fires.events.push(FireEvent::Effect {
             name: "fireRemove",
@@ -168,10 +196,11 @@ impl Fires {
             rotation: fire.animation,
         });
         Self::remove_tile(world, fire.tile);
-    }
-    pub fn clear(&mut self) {
-        self.by_id.clear();
-        self.events.clear();
+        fire.added = false;
+        world
+            .entity_free_queue
+            .queue_free(EntityPoolTask::Fire(fire.identity.clone()));
+        world.fires.retired.insert(id, fire);
     }
     /// Called by the shared Groups.all dispatcher at this entity's insertion position.
     pub fn update_one(

@@ -154,13 +154,96 @@ pub struct DefensePayloadState {
     pub point: Option<super::turrets::PointDefenseBuild>,
 }
 impl DefensePayloadState {
-    pub fn should_consume(&self,world:&World,building:&Building)->bool{
-        if let Some(turret)=&self.turret{return turret.should_consume(&world.defense.turrets.blocks[&building.block]);}
-        if let Some(point)=&self.point{return point.should_consume(building);}
+    pub fn payload_accept_item(&self, world: &World, building: &Building, item: ContentId) -> bool {
+        match world.defense.turrets.blocks.get(&building.block) {
+            Some(super::turrets::TurretDefinition::Item(config)) => {
+                config.accept_item(self.turret.as_ref().unwrap(), item)
+            }
+            Some(super::turrets::TurretDefinition::Liquid(_)) => false,
+            _ => building.accept_item(world.block(building.block), item),
+        }
+    }
+    pub fn payload_handle_item(
+        &mut self,
+        world: &mut World,
+        building: &mut Building,
+        item: ContentId,
+    ) {
+        if let Some(super::turrets::TurretDefinition::Item(config)) =
+            world.defense.turrets.blocks.get(&building.block)
+        {
+            let state = self.turret.as_mut().unwrap();
+            config.handle_item(state, item, world.items[item as usize].name == "pyratite");
+            world.defense.turrets.events.append(&mut state.events);
+        } else {
+            building.handle_item(item);
+        }
+    }
+    pub fn payload_accept_liquid(
+        &self,
+        world: &World,
+        building: &Building,
+        liquid: ContentId,
+    ) -> bool {
+        match world.defense.turrets.blocks.get(&building.block) {
+            Some(super::turrets::TurretDefinition::Liquid(config)) => {
+                config.accept_liquid(building, liquid)
+            }
+            _ => building.accept_liquid(world.block(building.block), liquid),
+        }
+    }
+    pub fn payload_handle_liquid(
+        &mut self,
+        building: &mut Building,
+        liquid: ContentId,
+        amount: f32,
+    ) {
+        building.handle_liquid(liquid, amount);
+    }
+    pub fn should_consume(&self, world: &World, building: &Building) -> bool {
+        if let Some(turret) = &self.turret {
+            return turret.should_consume(&world.defense.turrets.blocks[&building.block]);
+        }
+        if let Some(point) = &self.point {
+            return point.should_consume(building);
+        }
         building.enabled
     }
 }
 impl DefenseRuntime {
+    /// Executes subclass field initializers for a newly constructed, unplaced payload building.
+    pub fn create_payload_state(
+        &self,
+        block: ContentId,
+        random: &mut crate::arc::math::Rand,
+    ) -> Option<DefensePayloadState> {
+        if let Some(config) = self.blocks.get(&block) {
+            return Some(DefensePayloadState {
+                defense: Some(new_defense_state(config, random)),
+                turret: None,
+                point: None,
+            });
+        }
+        if self.turrets.blocks.contains_key(&block) {
+            let mut turret = super::turrets::TurretBuild::default();
+            turret.block = block;
+            return Some(DefensePayloadState {
+                defense: None,
+                turret: Some(turret),
+                point: None,
+            });
+        }
+        if self.turrets.point_blocks.contains_key(&block) {
+            let mut point = super::turrets::PointDefenseBuild::default();
+            point.block = block;
+            return Some(DefensePayloadState {
+                defense: None,
+                turret: None,
+                point: Some(point),
+            });
+        }
+        None
+    }
     pub fn state_revision(&self, block: ContentId) -> Option<i8> {
         self.turrets
             .version(block)
@@ -545,6 +628,51 @@ impl DefenseRuntime {
         self.turrets.accept_liquid(building, liquid)
     }
     /// ExplosionShield dispatch used by crashing units and dynamic explosion waves.
+    pub fn absorb_explosion_candidates(
+        world: &mut World,
+        candidates: &[EntityId],
+        x: f32,
+        y: f32,
+        damage: f32,
+    ) -> bool {
+        for id in candidates {
+            let building = &world.buildings[id];
+            let Some(DefenseBlock::Force(config)) = world.defense.blocks.get(&building.block)
+            else {
+                continue;
+            };
+            let DefenseState::Force {
+                broken,
+                buildup,
+                radscl,
+                hit,
+                phase_heat,
+                ..
+            } = world.defense.states.get_mut(id).unwrap()
+            else {
+                unreachable!()
+            };
+            let radius = (config.radius + *phase_heat * config.phase_radius_boost) * *radscl;
+            if !*broken
+                && crate::arc::math::geom::Intersector::is_in_regular_polygon(
+                    config.sides,
+                    building.x,
+                    building.y,
+                    radius,
+                    config.shield_rotation,
+                    x,
+                    y,
+                )
+            {
+                world.defense.events.push(DefenseEvent::Absorb { x, y });
+                *hit = 1.0;
+                *buildup += damage * config.crash_damage_multiplier;
+                return true;
+            }
+        }
+        false
+    }
+    /// Legacy caller retained until UnitWorld receives the canonical Teams.present index.
     pub fn absorb_explosion(
         &mut self,
         world: &World,
@@ -1124,6 +1252,10 @@ impl DefenseRuntime {
                     smooth_efficiency: *smooth_efficiency,
                 };
                 build.update_tile(config, delta, &mut context);
+                context
+                    .world
+                    .block_indexer
+                    .notify_health_changed(&build.base);
                 *heat = build.heat;
                 *charge = build.charge;
                 *phase_heat = build.phase_heat;
@@ -1276,16 +1408,10 @@ impl ForceContext for ForceRuntimeContext<'_, '_> {
     }
     fn bullets_in_rect(&self, x: f32, y: f32, width: f32, height: f32) -> Vec<EntityId> {
         self.combat
-            .bullets
-            .values()
-            .filter(|bullet| {
-                bullet.x >= x && bullet.y >= y && bullet.x <= x + width && bullet.y <= y + height
-            })
-            .map(|bullet| bullet.id)
-            .collect()
+            .intersect_bullets(crate::arc::math::Rect::new(x, y, width, height))
     }
     fn bullet(&self, id: EntityId) -> ShieldBulletSnapshot {
-        let bullet = &self.combat.bullets[&id];
+        let bullet = self.combat.bullet_ref(id);
         let definition = &self.combat.bullet_types[bullet.type_id as usize];
         ShieldBulletSnapshot {
             x: bullet.x,
@@ -1474,7 +1600,9 @@ impl MendContext for RuntimeContext<'_> {
         )
     }
     fn heal(&mut self, id: EntityId, amount: f32) {
-        self.world.buildings.get_mut(&id).unwrap().heal(amount);
+        let building = self.world.buildings.get_mut(&id).unwrap();
+        building.heal(amount);
+        self.world.block_indexer.notify_health_changed(building);
     }
     fn recently_healed(&mut self, id: EntityId) {
         self.world.buildings.get_mut(&id).unwrap().last_heal_time = self.world.time;
@@ -1524,6 +1652,39 @@ impl OverdriveContext for RuntimeContext<'_> {
     }
 }
 
+fn new_defense_state(config: &DefenseBlock, random: &mut crate::arc::math::Rand) -> DefenseState {
+    match config {
+        DefenseBlock::Wall(_) => DefenseState::Wall { bits: 0, hit: 0.0 },
+        DefenseBlock::ShieldWall(config) => DefenseState::ShieldWall {
+            bits: 0,
+            hit: 0.0,
+            shield: config.shield_health,
+            radius: 0.0,
+            break_timer: 0.0,
+        },
+        DefenseBlock::Mend(config) => DefenseState::Mend {
+            heat: 0.0,
+            charge: random.random_max(config.reload),
+            phase_heat: 0.0,
+            smooth_efficiency: 0.0,
+        },
+        DefenseBlock::Overdrive(config) => DefenseState::Overdrive {
+            heat: 0.0,
+            charge: random.random_max(config.reload),
+            phase_heat: 0.0,
+            smooth_efficiency: 0.0,
+            use_progress: 0.0,
+        },
+        DefenseBlock::Force(_) => DefenseState::Force {
+            broken: true,
+            buildup: 0.0,
+            radscl: 0.0,
+            hit: 0.0,
+            warmup: 0.0,
+            phase_heat: 0.0,
+        },
+    }
+}
 fn read_defense_fields<R: Read>(
     config: &DefenseBlock,
     input: &mut R,

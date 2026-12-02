@@ -82,7 +82,7 @@ pub trait CommandBehavior {
         context: &mut dyn CommandContext,
         stances: &StanceBits,
     ) -> Result<CommandUpdate, CommandError>;
-    fn stance_changed(&mut self) {}
+    fn stance_changed(&mut self, _stances: &StanceBits) {}
     fn command_position(&mut self, _position: Vec2) {}
     fn command_target(&mut self, _target: WeaponTargetId) {}
 }
@@ -140,6 +140,7 @@ pub trait CommandContext {
     ) -> Result<(), CommandError>;
     fn can_enter_payload(&self, unit: &Unit, building: EntityId) -> Result<bool, CommandError>;
     fn ground_stuck(&mut self, unit: &Unit, radius: f32);
+    fn transfer_mined_items(&mut self, unit: &mut Unit, transfer: super::miner_ai::MinerTransfer);
 }
 
 pub struct CommandAI {
@@ -233,7 +234,7 @@ impl CommandAI {
     }
     pub fn stance_changed(&mut self) {
         if let Some(controller) = &mut self.command_controller {
-            controller.stance_changed();
+            controller.stance_changed(&self.stances);
         }
     }
     pub fn should_boost(&self) -> bool {

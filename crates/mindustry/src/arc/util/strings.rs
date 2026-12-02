@@ -1,6 +1,40 @@
 // Source: Arc/arc-core/src/arc/util/Strings.java
 use crate::arc::graphics::colors::Colors;
 
+/// Arc Strings.fixed/fixedBuilder, including its supported precision range and Java casts.
+pub fn fixed(value: f32, decimal_places: i32) -> String {
+    assert!((0..=8).contains(&decimal_places), "Unsupported number of decimal places: {decimal_places}");
+    let negative = value < 0.0;
+    let digits = ((value.abs() as f64 * 10.0_f64.powi(decimal_places) + 0.0001_f32 as f64) as f32) as i32;
+    let digits = digits.to_string();
+    let mut result = String::new();
+    if negative { result.push('-'); }
+    if decimal_places == 0 { result.push_str(&digits); return result; }
+    let decimal_position = digits.len() as i32 - decimal_places;
+    if decimal_position > 0 {
+        let split = decimal_position as usize;
+        result.push_str(&digits[..split]); result.push('.'); result.push_str(&digits[split..]);
+    } else {
+        result.push_str("0.");
+        for _ in decimal_position..0 { result.push('0'); }
+        result.push_str(&digits);
+    }
+    result
+}
+
+/// Arc Strings.autoFixed; source truncation precedes fractional precision selection.
+pub fn auto_fixed(mut value: f32, max: i32) -> String {
+    use crate::arc::math::Mathf;
+    let factor = Mathf::pow(10.0, max as f32);
+    value = Mathf::floor(value * factor + 0.001) as f32 / factor;
+    let precision = if (Mathf::floor(value) as f32 - value).abs() < 0.0001 { 0 }
+        else if (Mathf::floor(value * 10.0) as f32 - value * 10.0).abs() < 0.0001 { 1 }
+        else if (Mathf::floor(value * 100.0) as f32 - value * 100.0).abs() < 0.0001 { 2 }
+        else if (Mathf::floor(value * 1000.0) as f32 - value * 1000.0).abs() < 0.0001 { 3 }
+        else { 4 };
+    fixed(value, max.min(precision))
+}
+
 /// Removes recognized Arc color markup. Unknown named tags and malformed hex
 /// tags remain text, and each '[' of an escaped opening is processed separately.
 pub fn strip_colors(value: &str) -> String {
@@ -83,7 +117,7 @@ fn parse_integer_units(units:&[u16],radix:i32,minimum:i64,maximum:i64)->Option<i
     Some(if negative{result}else{-result})
 }
 /// Java Character.digit(char, radix): UTF-16 surrogate units are not code points.
-fn character_digit(unit:u16,radix:i32)->Option<i32>{
+pub(crate) fn character_digit(unit:u16,radix:i32)->Option<i32>{
     let code=unit as u32;
     let digit=match unit{
         0x0041..=0x005a=>Some((unit-0x0041)as i32+10),

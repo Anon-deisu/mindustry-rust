@@ -74,7 +74,8 @@ impl Build {
             return true;
         }
         let bounds = Self::bounds(block, x, y);
-        !units.units.values().any(|unit| {
+        !units.units_in_rect(None, bounds).into_iter().any(|id| {
+            let unit = units.unit(id).unwrap();
             if !unit.is_grounded() || units.unit_type(unit.type_id).allow_leg_step {
                 return false;
             }

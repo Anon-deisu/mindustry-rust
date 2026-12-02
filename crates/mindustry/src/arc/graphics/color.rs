@@ -84,14 +84,36 @@ impl Color {
             a: (value & 255) as f32 / 255.0,
         }
     }
-    pub fn from_hex(hex: &str) -> Result<Self, std::num::ParseIntError> {
-        let hex = hex.strip_prefix('#').unwrap_or(hex);
-        let value = u32::from_str_radix(hex, 16)?;
-        Ok(if hex.len() == 8 {
-            Self::rgba8888(value)
-        } else {
-            Self::rgba8888((value << 8) | 255)
-        })
+    pub fn from_hex(hex: &str) -> Result<Self, ColorParseError> {
+        Self::value_of(hex)
+    }
+    pub fn value_of(hex: &str) -> Result<Self, ColorParseError> {
+        let units: Vec<u16> = hex.encode_utf16().collect();
+        let first = *units.first().ok_or(ColorParseError { length: 0 })?;
+        let offset = usize::from(first == b'#' as u16);
+        if units.len() < offset + 6 {
+            return Err(ColorParseError {
+                length: units.len(),
+            });
+        }
+        let component = |start: usize| {
+            let digit = |value| {
+                // Character.digit returns -1 for a non-hex UTF-16 character;
+                // Color.parseHex still includes it before Color.set clamps.
+                crate::arc::util::strings::character_digit(value, 16).unwrap_or(-1)
+            };
+            (digit(units[start]) * 16 + digit(units[start + 1])) as f32 / 255.0
+        };
+        Ok(Self::new(
+            component(offset),
+            component(offset + 2),
+            component(offset + 4),
+            if units.len() - offset == 8 {
+                component(offset + 6)
+            } else {
+                1.0
+            },
+        ))
     }
     pub fn rgba(self) -> u32 {
         ((self.r * 255.0) as i32 as u32) << 24
@@ -475,6 +497,21 @@ impl Color {
         )
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ColorParseError {
+    pub length: usize,
+}
+impl std::fmt::Display for ColorParseError {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            out,
+            "Color.valueOf: UTF-16 index {} is outside length {}",
+            self.length, self.length
+        )
+    }
+}
+impl std::error::Error for ColorParseError {}
+
 impl PartialEq for Color {
     fn eq(&self, other: &Self) -> bool {
         self.abgr() == other.abgr()

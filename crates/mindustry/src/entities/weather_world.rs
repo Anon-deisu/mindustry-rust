@@ -41,6 +41,7 @@ pub struct WeatherWorld {
     pub group: EntityIdGroup,
     pool: Vec<WeatherState>,
     pending_free: Vec<WeatherState>,
+    pool_created: bool,
 }
 impl WeatherWorld {
     pub fn instance(&self, weather: ContentId) -> Option<&WeatherState> {
@@ -52,6 +53,39 @@ impl WeatherWorld {
     pub fn is_active(&self, weather: ContentId) -> bool {
         self.instance(weather).is_some()
     }
+    /// Generated WeatherState.create obtains a pooled gameplay entity. Save
+    /// EntityMapping uses the fresh constructor instead; group addition is separate.
+    pub fn obtain(&mut self, world: &mut World) -> WeatherState {
+        self.pool_created = true;
+        match self.pool.pop() {
+            Some(state) => state,
+            None => WeatherState::new(&mut world.rng),
+        }
+    }
+    pub fn free_weather(&mut self, handle: super::entity_pool::EntityHandle) {
+        let index = self
+            .pending_free
+            .iter()
+            .position(|state| state.identity.ptr_eq(&handle))
+            .unwrap();
+        let mut state = self.pending_free.remove(index);
+        if !self.pool_created {
+            // Pools.free ignores a class whose gameplay pool was never requested.
+            return;
+        }
+        state.reset();
+        if self.pool.len() < 5000 {
+            self.pool.push(state);
+        }
+    }
+    pub fn add(&mut self, world: &mut World, mut state: WeatherState) {
+        super::entity_group::check_next_id(state.id);
+        state.added = true;
+        let id = state.id;
+        self.states.insert(id, state);
+        self.group.add(id);
+        world.all_entities.add(id);
+    }
     pub fn create(
         &mut self,
         world: &mut World,
@@ -59,18 +93,12 @@ impl WeatherWorld {
         intensity: f32,
         duration: f32,
     ) -> EntityId {
-        let mut state = match self.pool.pop() {
-            Some(state) => state,
-            None => WeatherState::new(&mut world.rng),
-        };
+        let mut state = self.obtain(world);
         state.weather = weather;
         state.intensity = Mathf::clamp(intensity);
         state.life = duration;
-        state.added = true;
         let id = state.id;
-        self.states.insert(id, state);
-        self.group.add(id);
-        world.all_entities.add(id);
+        self.add(world, state);
         self.events.push(WeatherEvent::Created {
             id,
             weather,
@@ -105,20 +133,16 @@ impl WeatherWorld {
             id,
             weather: state.weather,
         });
+        let handle = state.identity.clone();
         self.pending_free.push(state);
-    }
-    /// Called at the source Groups.updatePooling phase, before Groups.all.update.
-    pub fn update_pooling(&mut self) {
-        for mut state in self.pending_free.drain(..) {
-            state.reset();
-            self.pool.push(state);
-        }
+        world
+            .entity_free_queue
+            .queue_free(super::entity_pool::EntityPoolTask::Weather(handle));
     }
     pub fn clear(&mut self, world: &mut World) {
         for id in self.group.copy() {
             self.remove(world, id);
         }
-        self.update_pooling();
         self.events.clear();
     }
     pub fn add_environment_attributes(&self, attributes: &mut Attributes) {

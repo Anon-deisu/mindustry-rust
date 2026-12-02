@@ -43,18 +43,7 @@ impl PatchContext<'_> {
                     .get_mut(index)
                     .ok_or("Liquid exists in registry but has no live definition")?,
             ),
-            ContentType::Block => {
-                if self.world.floors.contains_key(&key.id) {
-                    Field::Object(self.world.floors.get_mut(&key.id).unwrap())
-                } else {
-                    Field::Object(
-                        self.world
-                            .blocks
-                            .get_mut(index)
-                            .ok_or("Block exists in registry but has no live definition")?,
-                    )
-                }
-            }
+            ContentType::Block => Field::BlockObject(self.world, key.id),
             ContentType::Unit => {
                 let units = self
                     .units
@@ -152,12 +141,25 @@ impl PatchContext<'_> {
                     block.size_offset = -((block.size - 1) / 2);
                     after_patch_block_consumers(block, &self.world.items, &self.world.liquids);
                 }
+                self.world
+                    .production
+                    .after_patch(key.id, &mut self.world.blocks[key.id as usize]);
                 refresh_block_views(self.world, key.id);
             }
             ContentType::Bullet => {}
             kind => return Err(format!("afterPatch for {} is not implemented", kind.name())),
         }
         Ok(())
+    }
+    fn refresh_ammo_views(&mut self) {
+        if let Some(combat) = self.combat.as_deref() {
+            // Java reads BulletType.ammoMultiplier directly through ammoTypes.
+            // Refresh only Rust's lookup mirrors; loaded ammo amounts are state.
+            self.world
+                .defense
+                .turrets
+                .refresh_ammo_multipliers(&combat.bullet_types);
+        }
     }
 }
 
@@ -393,6 +395,7 @@ impl DataPatcher {
         for &content in &self.after_callbacks {
             context.after_patch(content)?;
         }
+        context.refresh_ammo_views();
         Ok(report)
     }
 
@@ -481,6 +484,10 @@ impl DataPatcher {
                 self.after_callbacks.push(visited);
             }
         }
+        let bullets = context
+            .combat
+            .as_deref()
+            .and_then(|combat| combat.special_bullets);
         let field = match context.field(key, &path) {
             Ok(field) => field,
             Err(error) => {
@@ -554,9 +561,9 @@ impl DataPatcher {
             });
         }
         let result = if append {
-            field.append(value, registry)
+            field.append_with_bullets(value, registry, bullets)
         } else {
-            field.assign(value, registry)
+            field.assign_with_bullets(value, registry, bullets)
         };
         match result {
             Ok(()) => {
@@ -643,6 +650,7 @@ impl DataPatcher {
             fix_content_arrays(context.world, context.editor && !context.headless);
         }
         self.added_content.clear();
+        context.refresh_ammo_views();
         self.recorded.clear();
         self.used_patches.clear();
         self.after_callbacks.clear();

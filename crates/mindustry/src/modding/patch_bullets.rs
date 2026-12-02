@@ -75,8 +75,8 @@ impl PatchObject for BulletType {
             "armorMultiplier" => Field::F32(&mut self.armor_multiplier),
             "blockArmorMultiplier" => Field::F32(&mut self.block_armor_multiplier),
             "despawnHit" => Field::Bool(&mut self.despawn_hit),
-            "hitEffect" => Field::Text(&mut self.hit_effect),
-            "despawnEffect" => Field::Text(&mut self.despawn_effect),
+            "hitEffect" => Field::EffectName(&mut self.hit_effect),
+            "despawnEffect" => Field::EffectName(&mut self.despawn_effect),
             "intervalBullet" => {
                 Field::OptionalContent(&mut self.interval_bullet, ContentType::Bullet)
             }
@@ -105,9 +105,9 @@ impl PatchObject for BulletType {
             "inaccuracy" => Field::F32(&mut self.inaccuracy),
             "recoil" => Field::F32(&mut self.recoil),
             "optimalLifeFract" => Field::F32(&mut self.optimal_life_fract),
-            "chargeEffect" => Field::Text(&mut self.charge_effect),
-            "shootEffect" => Field::Text(&mut self.shoot_effect),
-            "smokeEffect" => Field::Text(&mut self.smoke_effect),
+            "chargeEffect" => Field::EffectName(&mut self.charge_effect),
+            "shootEffect" => Field::EffectName(&mut self.shoot_effect),
+            "smokeEffect" => Field::EffectName(&mut self.smoke_effect),
             "hitColor" => Field::Color(&mut self.hit_color),
             "maxDamageFraction" => Field::F32(&mut self.max_damage_fraction),
             "lifesteal" => Field::F32(&mut self.lifesteal),
@@ -128,7 +128,7 @@ impl PatchObject for BulletType {
             "trailChance" => Field::F32(&mut self.trail_chance),
             "trailInterval" => Field::F32(&mut self.trail_interval),
             "trailMinVelocity" => Field::F32(&mut self.trail_min_velocity),
-            "trailEffect" => Field::Text(&mut self.trail_effect),
+            "trailEffect" => Field::EffectName(&mut self.trail_effect),
             "trailSpread" => Field::F32(&mut self.trail_spread),
             "trailParam" => Field::F32(&mut self.trail_param),
             "trailRotation" => Field::Bool(&mut self.trail_rotation),
@@ -226,7 +226,7 @@ impl PatchObject for FireBulletType {
             "velMin" => Field::F32(&mut self.vel_min),
             "velMax" => Field::F32(&mut self.vel_max),
             "fireTrailChance" => Field::F32(&mut self.fire_trail_chance),
-            "trailEffect2" => Field::Text(&mut self.trail_effect2),
+            "trailEffect2" => Field::EffectName(&mut self.trail_effect2),
             "fireEffectChance" => Field::F32(&mut self.fire_effect_chance),
             "fireEffectChance2" => Field::F32(&mut self.fire_effect_chance2),
             _ => return self.base.field(name),
@@ -249,7 +249,7 @@ impl PatchObject for LightningBulletType {
 impl PatchObject for LaserBulletType {
     fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
         Ok(match name {
-            "laserEffect" => Field::Text(&mut self.laser_effect),
+            "laserEffect" => Field::EffectName(&mut self.laser_effect),
             "length" => Field::F32(&mut self.length),
             "width" => Field::F32(&mut self.width),
             "lengthFalloff" => Field::F32(&mut self.length_falloff),

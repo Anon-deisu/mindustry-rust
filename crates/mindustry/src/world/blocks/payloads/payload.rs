@@ -40,11 +40,19 @@ impl Payload {
                     payload.build = building;
                     payload.production = Some(Box::new(state));
                     Ok(Self::Build(payload))
-                } else if world.logistics.definitions.contains_key(&payload.build.block) {
+                } else if world
+                    .logistics
+                    .definitions
+                    .contains_key(&payload.build.block)
+                {
                     if payload.logistics.is_none() {
-                        payload.logistics = world.logistics.create_payload_state(
-                            world.block(payload.build.block), world.items.len()
-                        ).map(Box::new);
+                        payload.logistics = world
+                            .logistics
+                            .create_payload_state(
+                                world.block(payload.build.block),
+                                world.items.len(),
+                            )
+                            .map(Box::new);
                     }
                     if crate::world::blocks::distribution::runtime::LogisticsRuntime::update_power_payload(
                         world, &mut payload.build, payload.logistics.as_mut().unwrap(), delta

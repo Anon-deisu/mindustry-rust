@@ -77,7 +77,11 @@ pub struct Unit {
     pub id: EntityId,
     /// Runtime object identity survives the source's network-ID reassignment.
     pub object_id: u64,
+    /// The generated Java class identity survives content-definition patches.
+    pub generated_class: Option<u8>,
+    pub reference: crate::entities::unit_ref::UnitRef,
     pub type_id: ContentId,
+    pub entity_kind: crate::type_::UnitEntityKind,
     pub team: TeamId,
     pub x: f32,
     pub y: f32,
@@ -145,6 +149,7 @@ pub struct Unit {
     pub heal_time: f32,
     pub was_healed: bool,
     pub was_flying: bool,
+    pub was_player: bool,
     pub has_target: bool,
     pub target_dummy_building: Option<EntityId>,
     pub tether_building: Option<EntityId>,
@@ -159,10 +164,22 @@ pub struct Unit {
 }
 impl Unit {
     pub fn new(id: EntityId, def: &UnitType, team: TeamId) -> Self {
+        Self::new_loaded(id, def, team, def.constructor)
+    }
+    pub fn new_loaded(
+        id: EntityId,
+        def: &UnitType,
+        team: TeamId,
+        entity_kind: crate::type_::UnitEntityKind,
+    ) -> Self {
+        let object_id = NEXT_UNIT_OBJECT.fetch_add(1, Ordering::Relaxed);
         Self {
             id,
-            object_id: NEXT_UNIT_OBJECT.fetch_add(1, Ordering::Relaxed),
+            object_id,
+            generated_class: None,
+            reference: crate::entities::unit_ref::UnitRef::new(object_id, id),
             type_id: def.id,
+            entity_kind,
             team,
             x: 0.0,
             y: 0.0,
@@ -171,7 +188,7 @@ impl Unit {
             walk_time: 0.0,
             walk_extension: 0.0,
             walked: false,
-            is_mech: def.constructor == crate::type_::UnitEntityKind::Mech,
+            is_mech: entity_kind == crate::type_::UnitEntityKind::Mech,
             vel: Vec2::new(0.0, 0.0),
             elevation: if def.flying { 1.0 } else { 0.0 },
             hit_size: def.hit_size,
@@ -247,6 +264,7 @@ impl Unit {
             heal_time: 0.0,
             was_healed: false,
             was_flying: false,
+            was_player: false,
             has_target: false,
             target_dummy_building: None,
             tether_building: None,
@@ -256,7 +274,7 @@ impl Unit {
             child_segment: None,
             head_segment: None,
             segment_index: 0,
-            legs: if def.constructor == crate::type_::unit_type::UnitEntityKind::Legs {
+            legs: if entity_kind == crate::type_::unit_type::UnitEntityKind::Legs {
                 Some(super::legs_comp::LegsComp::default())
             } else {
                 None
@@ -288,6 +306,13 @@ impl Unit {
                 .map(|(i, w)| WeaponMount::new(i, w))
                 .collect();
         }
+    }
+    pub fn unit_ref(&self) -> crate::entities::unit_ref::UnitRef {
+        self.reference.clone()
+    }
+    pub fn set_id(&mut self, id: EntityId) {
+        self.id = id;
+        self.reference.set_id(id);
     }
     /// UnitComp.afterRead type-derived state; controller restoration is owned by AiRuntime.
     pub fn after_read(&mut self, def: &UnitType) {
@@ -462,11 +487,12 @@ impl Unit {
         } else {
             world
                 .tile_world(self.x, self.y)
+                .filter(|tile| tile.block == 0)
                 .map_or(0, |tile| tile.floor)
         };
         let floor = &world.floors[&floor_id];
         if matches!(
-            def.constructor,
+            self.entity_kind,
             crate::type_::UnitEntityKind::WaterMove | crate::type_::UnitEntityKind::WaterCrawl
         ) {
             (if floor.shallow { 1.0 } else { 1.3 }) * self.speed_multiplier
@@ -663,6 +689,7 @@ impl Unit {
         }
     }
     pub fn killed(&mut self, def: &UnitType) {
+        self.was_player = self.local;
         self.health = self.health.min(0.0);
         self.dead = true;
         self.events.push(UnitEvent::Killed(self.id));

@@ -41,6 +41,25 @@ pub enum Object {
     UnitCommand(u16),
 }
 
+/// Applies readObject's immediate entity lookup after decoding a non-boxed value.
+/// Logic memory uses boxed references and deliberately does not call this step.
+pub fn resolve_object_entities(
+    object: &mut Object,
+    building_exists: &impl Fn(TilePosition) -> bool,
+    unit_exists: &impl Fn(EntityId) -> bool,
+) {
+    match object {
+        Object::Building(position) if !building_exists(*position) => *object = Object::Null,
+        Object::Unit(id) if !unit_exists(*id) => *object = Object::Null,
+        Object::Objects(values) => {
+            for value in values {
+                resolve_object_entities(value, building_exists, unit_exists);
+            }
+        }
+        _ => {}
+    }
+}
+
 pub fn array_length(value: i32) -> io::Result<usize> {
     usize::try_from(value).map_err(|_| {
         io::Error::new(

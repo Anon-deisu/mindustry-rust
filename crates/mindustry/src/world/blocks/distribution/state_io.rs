@@ -25,6 +25,10 @@ impl LogisticsState {
                 s.current = s.current.and_then(&mut map);
                 s.sort_item = s.sort_item.and_then(map);
             }
+            Self::StackRouter(s) => {
+                s.router.current = s.router.current.and_then(&mut map);
+                s.router.sort_item = s.router.sort_item.and_then(map);
+            }
             Self::DuctJunction(s) => {
                 for item in &mut s.item_data {
                     *item = item.and_then(&mut map);
@@ -39,6 +43,7 @@ impl LogisticsState {
             Self::Conveyor(_)
             | Self::Duct(_)
             | Self::DuctRouter(_)
+            | Self::StackRouter(_)
             | Self::Junction(_)
             | Self::ItemBridge(_)
             | Self::BufferedItemBridge(_)
@@ -58,6 +63,7 @@ impl LogisticsState {
             Self::Conveyor(s) => s.write(output)?,
             Self::Duct(s) => s.write(output)?,
             Self::DuctRouter(s) => s.write(output)?,
+            Self::StackRouter(s) => s.router.write(output)?,
             Self::DuctJunction(s) => s.write(output)?,
             Self::Junction(s) => s.write(output)?,
             Self::Sorter(s) => s.write(output)?,
@@ -77,6 +83,7 @@ impl LogisticsState {
             | Self::LiquidJunction
             | Self::Storage { .. }
             | Self::PowerNode
+            | Self::PowerDiode
             | Self::Battery
             | Self::DuctBridge(_)
             | Self::DirectionLiquidBridge(_) => {}
@@ -88,6 +95,7 @@ impl LogisticsState {
             Self::Conveyor(s) => s.read(input, revision)?,
             Self::Duct(s) => s.read(input, revision, None)?,
             Self::DuctRouter(s) => s.read(input, revision)?,
+            Self::StackRouter(s) => s.router.read(input, revision)?,
             Self::DuctJunction(s) => s.read(input)?,
             Self::Junction(s) => s.read(input, revision)?,
             Self::Sorter(s) => {
@@ -121,6 +129,7 @@ impl LogisticsState {
             | Self::LiquidJunction
             | Self::Storage { .. }
             | Self::PowerNode
+            | Self::PowerDiode
             | Self::Battery
             | Self::DuctBridge(_)
             | Self::DirectionLiquidBridge(_) => {}

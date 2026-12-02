@@ -5,21 +5,83 @@ use super::{
 };
 use crate::{ContentId, EntityId, TeamId, TilePosition};
 use std::collections::{HashMap, VecDeque};
+use std::{
+    cell::{Ref, RefCell, RefMut},
+    rc::Rc,
+};
+
+/// The one building membership index shared by TeamData and BlockIndexer.
+pub type TeamBuildingIndexRef = Rc<RefCell<TeamBuildingIndex>>;
+pub type TeamBuildingIndices = [TeamBuildingIndexRef; 256];
+
+#[derive(Debug, Default)]
+pub struct TeamBuildingIndex {
+    pub buildings: Vec<EntityId>,
+    pub building_types: HashMap<ContentId, Vec<EntityId>>,
+    pub unit_cap: i32,
+    indices: HashMap<EntityId, (usize, usize)>,
+}
+impl TeamBuildingIndex {
+    pub fn clear(&mut self) {
+        self.buildings.clear();
+        self.building_types.clear();
+        self.unit_cap = 0;
+        self.indices.clear();
+    }
+
+    /// BlockIndexer.process: append to both unordered sequences and cache their indices.
+    pub fn process(&mut self, id: EntityId, block: ContentId, unit_cap_modifier: i32) {
+        let target_types = self.building_types.entry(block).or_default();
+        self.indices
+            .insert(id, (self.buildings.len(), target_types.len()));
+        self.buildings.push(id);
+        target_types.push(id);
+        self.unit_cap = self.unit_cap.wrapping_add(unit_cap_modifier);
+    }
+
+    /// BlockIndexer.removeIndex: use the cached index, then the source identity search.
+    pub fn remove(&mut self, id: EntityId, block: ContentId, unit_cap_modifier: i32) {
+        // A newly created Java Building has both cached index fields initialized to zero.
+        let (build_index, type_index) = self.indices.remove(&id).unwrap_or((0, 0));
+        let index = if self.buildings.get(build_index) == Some(&id) {
+            Some(build_index)
+        } else {
+            self.buildings.iter().position(|&other| other == id)
+        };
+        if let Some(index) = index {
+            self.buildings.swap_remove(index);
+            if let Some(&moved) = self.buildings.get(index) {
+                self.indices.get_mut(&moved).unwrap().0 = index;
+            }
+        }
+        let target_types = self.building_types.entry(block).or_default();
+        let index = if target_types.get(type_index) == Some(&id) {
+            Some(type_index)
+        } else {
+            target_types.iter().position(|&other| other == id)
+        };
+        if let Some(index) = index {
+            target_types.swap_remove(index);
+            if let Some(&moved) = target_types.get(index) {
+                self.indices.get_mut(&moved).unwrap().1 = index;
+            }
+        }
+        self.unit_cap = self.unit_cap.wrapping_sub(unit_cap_modifier);
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct TeamData {
     pub team: TeamId,
     pub core_enemies: Vec<TeamId>,
-    pub plans: VecDeque<BlockPlan>,
+    pub plans: RefCell<VecDeque<BlockPlanRef>>,
     pub cores: Vec<TilePosition>,
     pub last_core: Option<TilePosition>,
-    pub unit_cap: i32,
+    pub building_index: TeamBuildingIndexRef,
     pub unit_count: i32,
     pub type_counts: Vec<i32>,
-    pub building_types: HashMap<ContentId, Vec<TilePosition>>,
     pub units: Vec<EntityId>,
     pub players: Vec<EntityId>,
-    pub buildings: Vec<TilePosition>,
     pub units_by_type: HashMap<ContentId, Vec<EntityId>>,
     present_flag: bool,
     clustered_counts: HashMap<i32, i32>,
@@ -30,27 +92,37 @@ impl TeamData {
         Self {
             team,
             core_enemies: Vec::new(),
-            plans: VecDeque::with_capacity(16),
+            plans: RefCell::new(VecDeque::with_capacity(16)),
             cores: Vec::new(),
             last_core: None,
-            unit_cap: 0,
+            building_index: Rc::new(RefCell::new(TeamBuildingIndex::default())),
             unit_count: 0,
             type_counts: Vec::new(),
-            building_types: HashMap::new(),
             units: Vec::new(),
             players: Vec::new(),
-            buildings: Vec::new(),
             units_by_type: HashMap::new(),
             present_flag: false,
             clustered_counts: HashMap::new(),
             last_cluster_update_timer: -100.0,
         }
     }
-    pub fn get_buildings(&mut self, block: ContentId) -> &mut Vec<TilePosition> {
-        self.building_types.entry(block).or_default()
+    pub fn buildings(&self) -> Ref<'_, Vec<EntityId>> {
+        Ref::map(self.building_index.borrow(), |index| &index.buildings)
+    }
+    pub fn get_buildings(&self, block: ContentId) -> RefMut<'_, Vec<EntityId>> {
+        RefMut::map(self.building_index.borrow_mut(), |index| {
+            index.building_types.entry(block).or_default()
+        })
     }
     pub fn get_count(&self, block: ContentId) -> usize {
-        self.building_types.get(&block).map_or(0, Vec::len)
+        self.building_index
+            .borrow()
+            .building_types
+            .get(&block)
+            .map_or(0, Vec::len)
+    }
+    pub fn unit_cap(&self) -> i32 {
+        self.building_index.borrow().unit_cap
     }
     pub fn unit_cache(&self, unit_type: ContentId) -> Option<&[EntityId]> {
         self.units_by_type.get(&unit_type).map(Vec::as_slice)
@@ -72,7 +144,7 @@ impl TeamData {
     pub fn active(&self, rules: &Rules) -> bool {
         (self.team == rules.wave_team && rules.waves)
             || !self.cores.is_empty()
-            || !self.buildings.is_empty()
+            || !self.building_index.borrow().buildings.is_empty()
             || (self.team == NEOPLASTIC && !self.units.is_empty())
     }
     pub fn has_core(&self) -> bool {
@@ -141,6 +213,10 @@ impl Default for Teams {
     }
 }
 impl Teams {
+    /// Bind these identities to the world's BlockIndexer before loading or mutating a world.
+    pub fn building_indices(&mut self) -> TeamBuildingIndices {
+        std::array::from_fn(|id| Rc::clone(&self.get_mut(id as TeamId).building_index))
+    }
     pub fn closest_enemy_core<'a>(
         &self,
         x: f32,
@@ -307,7 +383,7 @@ impl Teams {
         self.bosses.clear();
         for id in 0..=255u8 {
             let data = self.get_mut(id);
-            data.present_flag = !data.buildings.is_empty();
+            data.present_flag = !data.building_index.borrow().buildings.is_empty();
             data.unit_count = 0;
             data.units.clear();
             data.players.clear();
@@ -367,7 +443,7 @@ pub struct BlockPlan {
     pub y: i16,
     pub rotation: i16,
     pub block: ContentId,
-    pub config: crate::io::type_io::Object,
+    pub config: Option<Rc<crate::io::type_io::Object>>,
     pub removed: bool,
 }
 impl BlockPlan {
@@ -383,8 +459,35 @@ impl BlockPlan {
             y: y as i16,
             rotation,
             block,
-            config,
+            config: if matches!(config, crate::io::type_io::Object::Null) {
+                None
+            } else {
+                Some(Rc::new(config))
+            },
             removed: false,
         }
+    }
+}
+
+/// Shared BlockPlan identity, including `removed`, while builders rotate the canonical team queue.
+#[derive(Clone, Debug)]
+pub struct BlockPlanRef(Rc<RefCell<BlockPlan>>);
+impl BlockPlanRef {
+    pub fn new(plan: BlockPlan) -> Self {
+        Self(Rc::new(RefCell::new(plan)))
+    }
+    pub fn borrow(&self) -> Ref<'_, BlockPlan> {
+        self.0.borrow()
+    }
+    pub fn borrow_mut(&self) -> RefMut<'_, BlockPlan> {
+        self.0.borrow_mut()
+    }
+    pub fn ptr_eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+impl From<BlockPlan> for BlockPlanRef {
+    fn from(plan: BlockPlan) -> Self {
+        Self::new(plan)
     }
 }

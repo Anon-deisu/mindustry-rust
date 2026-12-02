@@ -1,3 +1,4 @@
+pub mod assembler_ai;
 pub mod command_ai;
 pub mod command_runtime;
 pub mod defender_ai;
@@ -9,9 +10,11 @@ pub mod logic_ai;
 pub mod miner_ai;
 pub mod missile_ai;
 pub mod no_ai;
+pub mod prebuild_ai;
 pub mod repair_ai;
 mod runtime;
 pub mod suicide_ai;
+pub use assembler_ai::AssemblerAI;
 pub use defender_ai::DefenderAI;
 pub use flying_ai::FlyingAI;
 pub use flying_follow_ai::FlyingFollowAI;
@@ -21,6 +24,7 @@ pub use logic_ai::LogicAI;
 pub use miner_ai::MinerAI;
 pub use missile_ai::MissileAI;
 pub use no_ai::NoAI;
+pub use prebuild_ai::PrebuildAI;
 pub use repair_ai::RepairAI;
 pub use suicide_ai::SuicideAI;
 
@@ -67,6 +71,7 @@ pub enum ControllerState {
     Defender(DefenderAI),
     FlyingFollow(FlyingFollowAI),
     Miner(MinerAI),
+    Assembler(AssemblerAI),
 }
 pub enum AiUpdate {
     Active,
@@ -112,7 +117,14 @@ impl ControllerState {
                     Self::FlyingFollow(_),
                     UnitControllerKind::Factory(ControllerFactory::FlyingFollow)
                 )
-                | (Self::Miner(_), UnitControllerKind::Factory(ControllerFactory::Miner))
+                | (
+                    Self::Miner(_),
+                    UnitControllerKind::Factory(ControllerFactory::Miner)
+                )
+                | (
+                    Self::Assembler(_),
+                    UnitControllerKind::Factory(ControllerFactory::Assembler)
+                )
         )
     }
     pub fn removed(&mut self) {
@@ -139,6 +151,7 @@ impl ControllerState {
             Self::Repair(c) => c.base.unit_id = Some(id),
             Self::Defender(c) => c.base.unit_id = Some(id),
             Self::Miner(c) => c.base.unit_id = Some(id),
+            Self::Assembler(c) => c.base.unit_id = Some(id),
             Self::FlyingFollow(c) => {
                 c.flying.base.unit_id = Some(id);
                 if let Some(fallback) = &mut c.fallback {
@@ -440,12 +453,15 @@ impl AiContext<'_> {
         let mut result = None;
         let mut distance = 0.0;
         let mut priority = -99999.0;
-        for unit in self.units.units.values() {
+        for id in self.units.enemy_units_in_rect(
+            team,
+            crate::arc::math::Rect::new(x - range, y - range, range * 2.0, range * 2.0),
+            None,
+        ) {
+            let unit = &self.units.units[&id];
             let definition = self.units.unit_type(unit.type_id);
-            if unit.team == team
-                || unit.team == 0
+            if unit.team == 0
                 || unit.dead
-                || !unit.added
                 || !unit_predicate(unit, definition)
                 || !unit.targetable(definition, team)
                 || self.unit_in_fog(unit, team)
@@ -465,47 +481,52 @@ impl AiContext<'_> {
         if result.is_some() {
             return result;
         }
-        for building in self.world.buildings.values() {
-            let block = self.world.block(building.block);
-            if building.team == team
-                || (building.team == 0 && !self.state.rules.core_capture)
-                || building.dead
-                || !block.targetable
-                || !building_predicate(building)
-                || !self.building_discovered(building, team)
-            {
+        self.world
+            .block_indexer
+            .find_enemy_tile(
+                self.world,
+                team,
+                x,
+                y,
+                range,
+                self.state.rules.core_capture,
+                |building| self.world.block(building.block).priority,
+                building_predicate,
+                |building| self.building_discovered(building, team),
+                None,
+            )
+            .map(WeaponTargetId::Building)
+    }
+    pub fn closest_ally(
+        &self,
+        unit: &Unit,
+        range: f32,
+        predicate: impl Fn(&Unit) -> bool,
+        cost: impl Fn(&Unit) -> f32,
+    ) -> Option<EntityId> {
+        let mut result = None;
+        let mut minimum = 0.0;
+        for id in self.units.units_in_rect_with(
+            Some(unit.team),
+            crate::arc::math::Rect::new(unit.x-range, unit.y-range, range*2.0, range*2.0),
+            Some(unit),
+        ) {
+            let other = if id == unit.id { unit } else { self.units.unit(id).unwrap() };
+            if !other.within(unit.x, unit.y, range + other.hit_size / 2.0) || !other.is_valid() || !predicate(other) {
                 continue;
             }
-            let current = Mathf::dst(x, y, building.x, building.y) - block.size as f32 * 4.0;
-            if current < range
-                && (result.is_none()
-                    || (current < distance && block.priority >= priority)
-                    || block.priority > priority)
-            {
-                result = Some(WeaponTargetId::Building(building.id));
-                distance = current;
-                priority = block.priority;
+            let score = cost(other);
+            if result.is_none() || score < minimum {
+                result = Some(id);
+                minimum = score;
             }
         }
         result
     }
     pub fn closest_enemy_core(&self, unit: &Unit) -> Option<&Building> {
-        self.world
-            .buildings
-            .values()
-            .filter(|building| {
-                building.team != unit.team
-                    && (building.team != 0 || self.state.rules.core_capture)
-                    && self
-                        .world
-                        .block(building.block)
-                        .flags
-                        .contains(&BlockFlag::Core)
-            })
-            .min_by(|a, b| {
-                Mathf::dst2(unit.x, unit.y, a.x, a.y)
-                    .total_cmp(&Mathf::dst2(unit.x, unit.y, b.x, b.y))
-            })
+        self.state
+            .teams
+            .closest_enemy_core(unit.x, unit.y, unit.team, self.world)
     }
     pub fn closest_spawner(&self, x: f32, y: f32) -> Option<Vec2> {
         self.spawns
@@ -525,21 +546,23 @@ impl AiContext<'_> {
         if team == 0 {
             return None;
         }
-        self.world
-            .buildings
-            .values()
+        let candidates = if enemy {
+            self.world
+                .block_indexer
+                .enemy_flagged(team, flag, self.state)
+        } else {
+            self.world.block_indexer.flagged(team, flag).to_vec()
+        };
+        candidates
+            .into_iter()
+            .map(|id| &self.world.buildings[&id])
             .filter(|building| {
                 let block = self.world.block(building.block);
-                (if enemy {
-                    building.team != team && (building.team != 0 || self.state.rules.core_capture)
-                } else {
-                    building.team == team
-                }) && block.flags.contains(&flag)
-                    && (!active
-                        || ((building.items.as_ref().is_some_and(|items| items.any())
-                            || building_status(self.world, building, self.state.tick)
-                                != BlockStatus::NoInput)
-                            && block.targetable))
+                !active
+                    || ((building.items.as_ref().is_some_and(|items| items.any())
+                        || building_status(self.world, building, self.state.tick)
+                            != BlockStatus::NoInput)
+                        && block.targetable)
             })
             .min_by(|a, b| Mathf::dst2(x, y, a.x, a.y).total_cmp(&Mathf::dst2(x, y, b.x, b.y)))
             .map(|building| WeaponTargetId::Building(building.id))

@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/input/InputHandler.java
 use super::placement::Placement;
 use crate::{
-    ContentId, EntityId,
+    ContentId, EntityId, TilePosition,
     core::World,
     entities::{
         UnitWorld,
@@ -76,6 +76,89 @@ impl InputHandler {
     pub const MAX_LENGTH: i32 = 100;
     pub const ITEM_TRANSFER_RANGE: f32 = 220.0;
     pub const PLAYER_SELECT_RANGE: f32 = 11.0;
+
+    pub fn can_mine(
+        &self,
+        tile: Option<TilePosition>,
+        player: &Player,
+        world: &World,
+        units: &UnitWorld,
+        mouse_captured: bool,
+        double_tap_mine: bool,
+    ) -> bool {
+        if mouse_captured || player.dead(units) {
+            return false;
+        }
+        let unit = units.unit(player.unit.unwrap()).unwrap();
+        let definition = units.unit_type(unit.type_id);
+        let tile = tile.and_then(|position| world.tile_at(position));
+        if !unit.valid_mine(tile, true, definition, world) {
+            return false;
+        }
+        let tile = tile.unwrap();
+        let item = unit.get_mine_result(Some(tile), definition, world).unwrap();
+        let overlay = world.block(tile.overlay);
+        unit.accepts_item(item, definition)
+            && !(!double_tap_mine
+                && world.block(tile.floor).player_unmineable
+                && overlay.item_drop.is_none())
+            && !(!double_tap_mine && overlay.player_unmineable && overlay.item_drop.is_some())
+    }
+
+    pub fn try_begin_mine(
+        &self,
+        tile: Option<TilePosition>,
+        player: &Player,
+        world: &World,
+        units: &mut UnitWorld,
+        mouse_captured: bool,
+        double_tap_mine: bool,
+    ) -> bool {
+        if self.can_mine(tile, player, world, units, mouse_captured, double_tap_mine) {
+            units.unit_mut(player.unit.unwrap()).unwrap().mine_tile = tile;
+            return true;
+        }
+        false
+    }
+
+    pub fn try_stop_mine(
+        &self,
+        player: &Player,
+        world: &World,
+        units: &mut UnitWorld,
+        state: &crate::game::GameState,
+    ) -> bool {
+        if !player.dead(units) {
+            let id = player.unit.unwrap();
+            let unit = units.unit(id).unwrap();
+            if unit.mining(
+                units.unit_type(unit.type_id),
+                world,
+                &state.rules,
+                state.is_editor(),
+            ) {
+                units.unit_mut(id).unwrap().mine_tile = None;
+                return true;
+            }
+        }
+        false
+    }
+
+    pub fn try_stop_mine_at(
+        &self,
+        tile: Option<TilePosition>,
+        player: &Player,
+        units: &mut UnitWorld,
+    ) -> bool {
+        if !player.dead(units) {
+            let unit = units.unit_mut(player.unit.unwrap()).unwrap();
+            if unit.mine_tile == tile {
+                unit.mine_tile = None;
+                return true;
+            }
+        }
+        false
+    }
 
     /// Authoritative requestItem/takeItems path. Network RPC validation is
     /// performed by the server before invoking the same inventory mutation.

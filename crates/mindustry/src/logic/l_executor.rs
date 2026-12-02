@@ -1,6 +1,7 @@
 // Source: core/src/mindustry/logic/LExecutor.java
 use super::{
-    ConditionOp, LAccess, LAssembler, LVar, LogicObject, LogicOp, VarRef, logic_op::java_round,
+    ConditionOp, LAccess, LAssembler, LVar, LogicExecutionError, LogicObject, LogicOp, VarRef,
+    logic_op::java_round,
 };
 use crate::{
     EntityId, TeamId,
@@ -146,7 +147,7 @@ pub trait LogicHost {
         kind: super::LUnitControl,
         params: &[VarRef; 5],
         access: LogicAccess,
-    );
+    ) -> Result<(), LogicExecutionError>;
     fn control(&mut self, target: EntityId, kind: LAccess, params: &[LVar; 4], access: LogicAccess);
     fn get_block(&self, x: i32, y: i32, layer: super::TileLayer) -> Option<LogicObject>;
     fn set_block(
@@ -212,7 +213,7 @@ impl LExecutor {
         globals: &super::GlobalVars,
         host: &mut dyn LogicHost,
         delta: f32,
-    ) -> Result<Self, super::AssembleError> {
+    ) -> Result<Self, super::LogicError> {
         let assembler = LAssembler::assemble(code, true, globals)?;
         let mut executor = Self::load(assembler, 0);
         for _ in 1..max_instructions {
@@ -222,7 +223,7 @@ impl LExecutor {
             {
                 break;
             }
-            executor.run_once(host, delta);
+            executor.run_once(host, delta)?;
         }
         Ok(executor)
     }
@@ -295,23 +296,32 @@ impl LExecutor {
             processor: self.processor,
         }
     }
-    pub fn run_once(&mut self, host: &mut dyn LogicHost, delta: f32) {
+    pub fn run_once(
+        &mut self,
+        host: &mut dyn LogicHost,
+        delta: f32,
+    ) -> Result<(), LogicExecutionError> {
         let address = {
             let mut counter = self.counter.borrow_mut();
             if counter.numval >= self.instructions.len() as f64 || counter.numval < 0.0 {
                 counter.numval = 0.0;
             }
             if !(counter.numval < self.instructions.len() as f64) {
-                return;
+                return Ok(());
             }
             counter.isobj = false;
             let address = counter.numval as i32 as usize;
             counter.numval += 1.0;
             address
         };
-        self.execute(self.instructions[address].clone(), host, delta);
+        self.execute(self.instructions[address].clone(), host, delta)
     }
-    pub fn execute(&mut self, instruction: LInstruction, host: &mut dyn LogicHost, delta: f32) {
+    pub fn execute(
+        &mut self,
+        instruction: LInstruction,
+        host: &mut dyn LogicHost,
+        delta: f32,
+    ) -> Result<(), LogicExecutionError> {
         match instruction {
             LInstruction::UnitBind { kind } => {
                 let kind = kind.borrow().clone();
@@ -320,7 +330,7 @@ impl LExecutor {
             }
             LInstruction::UnitControl { kind, params } => {
                 let unit = self.unit.borrow().clone();
-                host.unit_control(&unit, kind, &params, self.access());
+                host.unit_control(&unit, kind, &params, self.access())?;
             }
             LInstruction::Control {
                 access,
@@ -420,7 +430,7 @@ impl LExecutor {
             }
             LInstruction::Print { value } => {
                 if self.text_buffer.len() >= Self::MAX_TEXT_BUFFER {
-                    return;
+                    return Ok(());
                 }
                 let value = value.borrow();
                 let text = print_value(&value, host);
@@ -435,7 +445,7 @@ impl LExecutor {
             }
             LInstruction::PrintChar { value } => {
                 if self.text_buffer.len() >= Self::MAX_TEXT_BUFFER {
-                    return;
+                    return Ok(());
                 }
                 let value = value.borrow();
                 if value.isobj {
@@ -538,7 +548,7 @@ impl LExecutor {
                 let property = sense.borrow().obj().cloned();
                 if target.is_none() && property == Some(LogicObject::Access(LAccess::Dead)) {
                     to.borrow_mut().setnum(1.0);
-                    return;
+                    return Ok(());
                 }
                 if matches!(
                     property,
@@ -551,7 +561,7 @@ impl LExecutor {
                     };
                     if let Some(size) = size {
                         to.borrow_mut().setnum(size as f64);
-                        return;
+                        return Ok(());
                     }
                 }
                 match (target, property) {
@@ -578,6 +588,7 @@ impl LExecutor {
                 }
             }
         }
+        Ok(())
     }
 }
 impl LExecutor {

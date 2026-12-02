@@ -169,6 +169,15 @@ pub struct ObjectiveMarker {
     #[serde(flatten)]
     pub kind: MarkerKind,
 }
+
+#[derive(Serialize)]
+pub(crate) struct SerializedMarker<'a> {
+    #[serde(flatten)]
+    marker: &'a ObjectiveMarker,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    texture: Option<Value>,
+}
+
 impl ObjectiveMarker {
     pub fn new(kind: MarkerKind) -> Self {
         Self {
@@ -229,19 +238,63 @@ impl ObjectiveMarker {
         }
     }
     pub fn to_json(&self, registry: &ContentRegistry) -> Result<Value, String> {
-        let mut value = serde_json::to_value(self).map_err(|e| e.to_string())?;
+        serde_json::to_value(self.serialized(registry)?).map_err(|error| error.to_string())
+    }
+    pub(crate) fn serialized(
+        &self,
+        registry: &ContentRegistry,
+    ) -> Result<SerializedMarker<'_>, String> {
         let texture = match &self.kind {
             MarkerKind::Texture(value) => Some(&value.texture),
             MarkerKind::Quad(value) => Some(&value.texture),
             _ => None,
         };
-        if let Some(texture) = texture {
-            value
-                .as_object_mut()
-                .unwrap()
-                .insert("texture".into(), texture.to_json(registry)?);
+        Ok(SerializedMarker {
+            marker: self,
+            texture: texture
+                .map(|texture| texture.to_json(registry))
+                .transpose()?,
+        })
+    }
+    pub fn from_ubjson(
+        mut value: crate::io::ubjson::UbjsonValue,
+        registry: &ContentRegistry,
+    ) -> Result<Self, String> {
+        use crate::io::ubjson::{self, UbjsonValue};
+        let UbjsonValue::Object(fields) = &mut value else {
+            return Err("ObjectiveMarker must be an object".into());
+        };
+        for (name, value) in fields.iter_mut() {
+            if matches!(name.as_str(), "world" | "minimap" | "light") {
+                if let UbjsonValue::Bool(visible) = value {
+                    *value = UbjsonValue::Integer(if *visible { 1 } else { -1 });
+                }
+            }
         }
-        Ok(value)
+        let texture = fields
+            .iter()
+            .find(|(name, _)| name == "texture")
+            .map(|(_, value)| value.clone());
+        let texture_name = fields
+            .iter()
+            .find(|(name, _)| name == "textureName")
+            .map(|(_, value)| value.clone());
+        let mut marker: Self = ubjson::deserialize(value).map_err(|error| error.to_string())?;
+        if let Some(holder) = marker.texture_mut() {
+            if let Some(texture) = texture {
+                *holder = TextureHolder::from_json(
+                    &texture.into_json().map_err(|error| error.to_string())?,
+                    registry,
+                )?;
+            }
+            if let Some(texture_name) = texture_name {
+                let UbjsonValue::String(name) = texture_name else {
+                    return Err("textureName must be a string".into());
+                };
+                holder.value = TextureReference::String(name);
+            }
+        }
+        Ok(marker)
     }
     pub fn from_json(value: &Value, registry: &ContentRegistry) -> Result<Self, String> {
         let mut value = value.clone();

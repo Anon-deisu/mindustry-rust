@@ -19,6 +19,7 @@ fn implemented(kind: UnitControllerKind) -> bool {
                     | ControllerFactory::Defender
                     | ControllerFactory::FlyingFollow
                     | ControllerFactory::Miner
+                    | ControllerFactory::Assembler
             )
     )
 }
@@ -42,15 +43,9 @@ impl AiRuntime {
         }
         if !self.controller_keeps_state(unit.id) {
             self.controllers.remove(&unit.id);
-            unit.controller =
-                crate::entities::units::unit_controller::assign_kind(definition, unit.team, rules);
-            if !implemented(unit.controller) {
-                let UnitControllerKind::Factory(factory) = unit.controller else {
-                    unreachable!()
-                };
-                return Err(command_ai::CommandError::ControllerUnavailable(factory));
-            }
-            self.ensure_controller(unit, definition, world);
+            let controller =
+                Self::loaded_controller(unit, definition, rules, world.time, &mut world.rng)?;
+            self.controllers.insert(unit.id, controller);
         }
         Ok(())
     }
@@ -58,6 +53,21 @@ impl AiRuntime {
         if let Some(ControllerState::Command(controller)) = self.controllers.get_mut(&id) {
             controller.after_read_units(units);
         }
+    }
+    pub fn reset_unit_controller(
+        &mut self,
+        unit: &mut Unit,
+        definition: &UnitType,
+        rules: &crate::game::Rules,
+        time: f32,
+        random: &mut crate::arc::math::Rand,
+    ) -> Result<(), command_ai::CommandError> {
+        if let Some(mut old) = self.controllers.remove(&unit.id) {
+            old.removed();
+        }
+        let controller = Self::loaded_controller(unit, definition, rules, time, random)?;
+        self.controllers.insert(unit.id, controller);
+        Ok(())
     }
     /// Updates shared request queues and publishes completed formation work, without advancing a unit.
     pub fn prepare_frame(
@@ -173,89 +183,88 @@ impl AiRuntime {
             });
         }
     }
-    fn ensure_controller(&mut self, unit: &Unit, definition: &UnitType, world: &mut World) {
+    fn create_state(
+        unit: &Unit,
+        definition: &UnitType,
+        time: f32,
+        random: &mut crate::arc::math::Rand,
+    ) -> ControllerState {
         let id = unit.id;
         let kind = unit.controller;
-        let matches = self
+        match kind {
+            UnitControllerKind::Command => ControllerState::Command(command_ai::CommandAI::new(
+                AIController::new(id, time, random),
+                definition,
+            )),
+            UnitControllerKind::Ground => {
+                ControllerState::Ground(GroundAI::new(AIController::new(id, time, random)))
+            }
+            UnitControllerKind::Factory(ControllerFactory::Flying) => {
+                ControllerState::Flying(FlyingAI::new(AIController::new(id, time, random)))
+            }
+            UnitControllerKind::Missile { .. } => {
+                ControllerState::Missile(MissileAI::new(id, time))
+            }
+            UnitControllerKind::Factory(ControllerFactory::Hug) => {
+                ControllerState::Hug(HugAI::new(AIController::new(id, time, random)))
+            }
+            UnitControllerKind::Factory(ControllerFactory::Suicide) => {
+                ControllerState::Suicide(SuicideAI::new(AIController::new(id, time, random)))
+            }
+            UnitControllerKind::Logic(owner) => {
+                let mut logic = LogicAI::new(AIController::new(id, time, random));
+                logic.controller = owner;
+                ControllerState::Logic(logic)
+            }
+            UnitControllerKind::Factory(ControllerFactory::None) => {
+                ControllerState::NoAI(NoAI::new(id))
+            }
+            UnitControllerKind::Factory(ControllerFactory::Repair) => {
+                ControllerState::Repair(RepairAI::new(AIController::new(id, time, random)))
+            }
+            UnitControllerKind::Factory(ControllerFactory::Defender) => {
+                ControllerState::Defender(DefenderAI::new(AIController::new(id, time, random)))
+            }
+            UnitControllerKind::Factory(ControllerFactory::FlyingFollow) => {
+                ControllerState::FlyingFollow(FlyingFollowAI::new(AIController::new(
+                    id, time, random,
+                )))
+            }
+            UnitControllerKind::Factory(ControllerFactory::Miner) => {
+                ControllerState::Miner(MinerAI::new(AIController::new(id, time, random)))
+            }
+            UnitControllerKind::Factory(ControllerFactory::Assembler) => {
+                ControllerState::Assembler(AssemblerAI::new(AIController::new(id, time, random)))
+            }
+            UnitControllerKind::Ai => ControllerState::Base(AIController::new(id, time, random)),
+            _ => unreachable!("controller list contains only implemented kinds"),
+        }
+    }
+    pub fn loaded_controller(
+        unit: &mut Unit,
+        definition: &UnitType,
+        rules: &crate::game::Rules,
+        time: f32,
+        random: &mut crate::arc::math::Rand,
+    ) -> Result<ControllerState, command_ai::CommandError> {
+        unit.controller =
+            crate::entities::units::unit_controller::assign_kind(definition, unit.team, rules);
+        if !implemented(unit.controller) {
+            let UnitControllerKind::Factory(factory) = unit.controller else {
+                unreachable!()
+            };
+            return Err(command_ai::CommandError::ControllerUnavailable(factory));
+        }
+        Ok(Self::create_state(unit, definition, time, random))
+    }
+    fn ensure_controller(&mut self, unit: &Unit, definition: &UnitType, world: &mut World) {
+        if !self
             .controllers
-            .get(&id)
-            .is_some_and(|controller| controller.matches_kind(kind));
-        if !matches {
-            self.controllers.insert(
-                id,
-                match kind {
-                    UnitControllerKind::Command => {
-                        ControllerState::Command(command_ai::CommandAI::new(
-                            AIController::new(id, world.time, &mut world.rng),
-                            definition,
-                        ))
-                    }
-                    UnitControllerKind::Ground => ControllerState::Ground(GroundAI::new(
-                        AIController::new(id, world.time, &mut world.rng),
-                    )),
-                    UnitControllerKind::Factory(ControllerFactory::Flying) => {
-                        ControllerState::Flying(FlyingAI::new(AIController::new(
-                            id,
-                            world.time,
-                            &mut world.rng,
-                        )))
-                    }
-                    UnitControllerKind::Missile { .. } => {
-                        ControllerState::Missile(MissileAI::new(id, world.time))
-                    }
-                    UnitControllerKind::Factory(ControllerFactory::Hug) => ControllerState::Hug(
-                        HugAI::new(AIController::new(id, world.time, &mut world.rng)),
-                    ),
-                    UnitControllerKind::Factory(ControllerFactory::Suicide) => {
-                        ControllerState::Suicide(SuicideAI::new(AIController::new(
-                            id,
-                            world.time,
-                            &mut world.rng,
-                        )))
-                    }
-                    UnitControllerKind::Logic(owner) => {
-                        let mut logic =
-                            LogicAI::new(AIController::new(id, world.time, &mut world.rng));
-                        logic.controller = owner;
-                        ControllerState::Logic(logic)
-                    }
-                    UnitControllerKind::Factory(ControllerFactory::None) => {
-                        ControllerState::NoAI(NoAI::new(id))
-                    }
-                    UnitControllerKind::Factory(ControllerFactory::Repair) => {
-                        ControllerState::Repair(RepairAI::new(AIController::new(
-                            id,
-                            world.time,
-                            &mut world.rng,
-                        )))
-                    }
-                    UnitControllerKind::Factory(ControllerFactory::Defender) => {
-                        ControllerState::Defender(DefenderAI::new(AIController::new(
-                            id,
-                            world.time,
-                            &mut world.rng,
-                        )))
-                    }
-                    UnitControllerKind::Factory(ControllerFactory::FlyingFollow) => {
-                        ControllerState::FlyingFollow(FlyingFollowAI::new(AIController::new(
-                            id,
-                            world.time,
-                            &mut world.rng,
-                        )))
-                    }
-                    UnitControllerKind::Factory(ControllerFactory::Miner) => {
-                        ControllerState::Miner(MinerAI::new(AIController::new(
-                            id,
-                            world.time,
-                            &mut world.rng,
-                        )))
-                    }
-                    UnitControllerKind::Ai => {
-                        ControllerState::Base(AIController::new(id, world.time, &mut world.rng))
-                    }
-                    _ => unreachable!("controller list contains only implemented kinds"),
-                },
-            );
+            .get(&unit.id)
+            .is_some_and(|controller| controller.matches_kind(unit.controller))
+        {
+            let controller = Self::create_state(unit, definition, world.time, &mut world.rng);
+            self.controllers.insert(unit.id, controller);
         }
     }
     /// Called at the UnitComp priority, after StatusComp and before WeaponsComp.
@@ -465,6 +474,12 @@ impl AiRuntime {
                         transfer.building,
                     );
                 }
+                None
+            }
+            ControllerState::Assembler(assembler) => {
+                assembler.base.update_visuals(unit, definition, &view!());
+                assembler.base.update_targeting(unit, definition, &view!());
+                assembler.update_movement(unit, definition, &view!());
                 None
             }
             ControllerState::Defender(defender) => {

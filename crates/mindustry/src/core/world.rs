@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// The one authoritative tile grid and building store shared by simulation, rendering, and editor.
 pub struct World {
+    pub entity_free_queue:crate::entities::entity_pool::EntityFreeQueue<crate::entities::entity_pool::EntityPoolTask>,
     pub tiles: Tiles,
     pub buildings: BTreeMap<EntityId, Building>,
     pub block_indexer: crate::ai::BlockIndexer,
@@ -37,6 +38,7 @@ pub struct World {
     pub default_team: TeamId,
     pub time: f32,
     pub timers:crate::arc::util::time::DelayQueue<crate::entities::simulation_timers::SimulationTask>,
+    pub app_tasks: crate::arc::util::TaskQueue<crate::entities::application_tasks::ApplicationTask>,
     pub tile_changes: i32,
     pub floor_changes: i32,
     pub logistics: LogisticsRuntime,
@@ -79,6 +81,7 @@ impl World {
     pub fn new(blocks: Vec<Block>, item_count: usize, liquid_count: usize) -> Self {
         Self {
             tiles: Tiles::new(0, 0),
+            entity_free_queue:crate::entities::entity_pool::EntityFreeQueue::default(),
             buildings: BTreeMap::new(),
             block_indexer: crate::ai::BlockIndexer::default(),
             building_group: crate::entities::entity_group::EntityIdGroup::new(),
@@ -103,6 +106,7 @@ impl World {
             default_team: 1,
             time: 0.0,
             timers:crate::arc::util::time::DelayQueue::default(),
+            app_tasks: crate::arc::util::TaskQueue::default(),
             tile_changes: 1,
             floor_changes: 1,
             logistics: LogisticsRuntime::default(),
@@ -156,6 +160,31 @@ impl World {
             if self.block(tile.block).is_darkened() {
                 dark = dark.max(tile.data as f32);
             }
+        }
+        dark
+    }
+    /// Procedural campaign-sector polygon clipping from World.getDarkness.
+    pub fn get_darkness_sector(&self, x: i32, y: i32, rules: &crate::game::Rules,
+        sector: &crate::type_::Sector, planet: &crate::type_::Planet) -> f32 {
+        use crate::arc::{math::{Angles, Mathf, Vec2, geom::Intersector}, util::noise::Noise};
+        let mut dark = self.get_darkness(x, y, rules);
+        if sector.preset.is_none() {
+            let offset = sector.rect.rotation + 90.0;
+            let angle = Angles::angle_between(x as f32, y as f32, (self.width() / 2) as f32, (self.height() / 2) as f32) + offset;
+            let step = 360.0 / sector.tile.corners.len() as f32;
+            let previous = Mathf::round_step(angle, step);
+            let next = previous + step;
+            let length = sector.get_size(planet) as f32 / 2.0;
+            let mut from = Vec2::ZERO;
+            let mut to = Vec2::ZERO;
+            let mut position = Vec2::new((x - self.width() / 2) as f32, (y - self.height() / 2) as f32);
+            from.trns(previous, length);
+            to.trns(next, length);
+            position.rotate(offset);
+            let mut raw_distance = Intersector::distance_line_point(from, to, position) / Mathf::SQRT3 - 1.0;
+            raw_distance += Noise::noise(x as f32, y as f32, 11.0, 7.0) + Noise::noise(x as f32, y as f32, 22.0, 15.0);
+            let circle_distance = (raw_distance - (length - 5.0)) as i32;
+            if circle_distance > 0 { dark = dark.max(circle_distance as f32); }
         }
         dark
     }
@@ -301,13 +330,6 @@ impl World {
     }
     pub fn resize(&mut self, width: i32, height: i32) -> &mut Tiles {
         self.clear_buildings();
-        self.puddles.clear();
-        self.fires.clear();
-        self.all_entities.clear();
-        for index in 0..self.tiles.array.len() {
-            self.tiles.set_puddle(index, None);
-            self.tiles.set_fire(index, None);
-        }
         if self.width() != width || self.height() != height {
             self.tiles = Tiles::new(width, height);
         }

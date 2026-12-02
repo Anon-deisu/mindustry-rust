@@ -34,6 +34,30 @@ impl LogisticsRuntime {
         let state = &world.logistics.states[&building.tile];
         let block = world.block(building.block);
         match (definition, state) {
+            (LogisticsBlock::PowerDiode(_), LogisticsState::PowerDiode) => {
+                for (name, rotation) in [
+                    (block.name.clone(), 0.0),
+                    (
+                        format!("{}-arrow", block.name),
+                        if block.rotate {
+                            building.rotation as f32 * 90.0
+                        } else {
+                            0.0
+                        },
+                    ),
+                ] {
+                    let region = regions.region(&name);
+                    draw.sprite(
+                        &region.name,
+                        building.x,
+                        building.y,
+                        region.width * region.scale,
+                        region.height * region.scale,
+                        rotation,
+                    );
+                }
+                true
+            }
             (LogisticsBlock::PowerNode(config), LogisticsState::PowerNode) => {
                 draw.z = Layer::BLOCK;
                 let region = regions.region(&block.name);

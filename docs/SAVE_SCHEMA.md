@@ -110,7 +110,7 @@ abilities 编码：有符号 byte 数量，每项仅 float `data`。长度不同
 
 ## 当前实现边界
 
-基础单位与建筑 codec 已进入 `snapshot04-src`；本轮完整 v13 运行时接线属于该快照之后的工作。metadata / 非单位实体 provider 已陆续导出，`save_runtime.rs` 完整后端仍待导出。实际接受范围以对应统一构建和真实保存/加载结果为准。格式映射不是运行验收。
+基础单位与建筑 codec 已进入 `snapshot04-src`；第五不可变 `snapshot05a-src` 已导出 metadata、非单位实体、UBJSON 与 `save_runtime.rs` 运行时后端。该模块树已随第五阶段实际 build 编译；完整保存/加载行为仍以实际 provider 和往返结果为准。Battle18交战不证明存档互操作，格式映射也不是运行验收。
 
 - LaunchPayload 尚缺可保存的完整运行实体，不能写空数据冒充支持。
 - 同 tile 重复 Fire/Puddle 的读取、afterRead 注册与延迟重复 ID 重分配顺序仍须闭合。

@@ -12,7 +12,8 @@ pub struct DirectionalItemBuffer {
 impl DirectionalItemBuffer {
     pub fn remap_items(&mut self, mut map: impl FnMut(ContentId) -> Option<ContentId>) {
         for direction in 0..4 {
-            for value in &mut self.buffers[direction][..self.indexes[direction] as usize] {
+            for index in 0..self.indexes[direction] {
+                let value = &mut self.buffers[direction][index as usize];
                 *value =
                     pack_buffer_item(map(buffer_item(*value)).unwrap_or(-1), buffer_time(*value));
             }

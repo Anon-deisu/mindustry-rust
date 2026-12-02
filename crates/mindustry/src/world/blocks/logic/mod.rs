@@ -1,3 +1,5 @@
+pub mod config;
+pub use config::LogicConfigError;
 pub mod logic_block;
 pub mod logic_display;
 pub mod memory_block;

@@ -12,7 +12,7 @@ pub fn solid_for(unit: &Unit, def: &UnitType, world: &World, x: i32, y: i32) -> 
     if unit.is_flying() || unit.parent_segment.is_some() {
         return false;
     }
-    match def.constructor {
+    match unit.entity_kind {
         UnitEntityKind::Unit
         | UnitEntityKind::Payload
         | UnitEntityKind::TimedKill
@@ -38,7 +38,7 @@ impl Unit {
         if self.is_flying()
             || self.parent_segment.is_some()
             || matches!(
-                def.constructor,
+                self.entity_kind,
                 UnitEntityKind::Unit
                     | UnitEntityKind::Payload
                     | UnitEntityKind::TimedKill

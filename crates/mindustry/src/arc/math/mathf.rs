@@ -7,6 +7,7 @@ pub const PI: f32 = 3.1415927;
 pub const PI2: f32 = PI * 2.0;
 pub const HALF_PI: f32 = PI / 2.0;
 pub const E: f32 = 2.7182818;
+pub const SQRT3: f32 = 1.7320508;
 pub const RAD_DEG: f32 = 180.0 / PI;
 pub const DEG_RAD: f32 = PI / 180.0;
 pub const DOUBLE_DEG_RAD: f64 = 0.017453292519943295;
@@ -39,6 +40,7 @@ pub struct Mathf;
 impl Mathf {
     pub const PI: f32 = PI;
     pub const PI2: f32 = PI2;
+    pub const SQRT3: f32 = SQRT3;
     pub const DEG_RAD: f32 = DEG_RAD;
     pub const RAD_DEG: f32 = RAD_DEG;
     pub const FLOAT_ROUNDING_ERROR: f32 = FLOAT_ROUNDING_ERROR;
@@ -68,30 +70,18 @@ impl Mathf {
     }
     pub fn angle(x: f32, y: f32) -> f32 {
         let result = Self::atan2(x, y) * RAD_DEG;
-        if result < 0.0 {
-            result + 360.0
-        } else {
-            result
-        }
+        if result < 0.0 { result + 360.0 } else { result }
     }
     pub fn angle_exact(x: f32, y: f32) -> f32 {
         let result = (y as f64).atan2(x as f64) as f32 * RAD_DEG;
-        if result < 0.0 {
-            result + 360.0
-        } else {
-            result
-        }
+        if result < 0.0 { result + 360.0 } else { result }
     }
     pub fn wrap_angle_around_zero(a: f32) -> f32 {
         let mut rotation = (if a >= 0.0 { a } else { -a }) % PI2;
         if rotation > PI {
             rotation -= PI2;
         }
-        if a >= 0.0 {
-            rotation
-        } else {
-            -rotation
-        }
+        if a >= 0.0 { rotation } else { -rotation }
     }
     fn atn(i: f64) -> f32 {
         let n = i.abs();
@@ -135,11 +125,7 @@ impl Mathf {
     pub fn digits(n: i32) -> i32 {
         if n < 100000 {
             if n < 100 {
-                if n < 10 {
-                    1
-                } else {
-                    2
-                }
+                if n < 10 { 1 } else { 2 }
             } else if n < 1000 {
                 3
             } else if n < 10000 {
@@ -148,11 +134,7 @@ impl Mathf {
                 5
             }
         } else if n < 10000000 {
-            if n < 1000000 {
-                6
-            } else {
-                7
-            }
+            if n < 1000000 { 6 } else { 7 }
         } else if n < 100000000 {
             8
         } else if n < 1000000000 {
@@ -181,18 +163,10 @@ impl Mathf {
         Self::map(value, 0.0, 1.0, from, to)
     }
     pub fn sign(value: f32) -> i32 {
-        if value < 0.0 {
-            -1
-        } else {
-            1
-        }
+        if value < 0.0 { -1 } else { 1 }
     }
     pub fn sign_bool(value: bool) -> i32 {
-        if value {
-            1
-        } else {
-            -1
-        }
+        if value { 1 } else { -1 }
     }
     pub fn num(value: bool) -> i32 {
         value as i32

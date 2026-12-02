@@ -1,0 +1,1492 @@
+// Source: core/src/mindustry/maps/planet/SerpuloPlanetGenerator.java
+use crate::{
+    ContentId,
+    arc::{
+        graphics::Color,
+        math::{Angles, Mathf, Rand, Vec2, Vec3, geom::Geometry},
+        util::noise::{Ridged, Simplex},
+    },
+    content::{Blocks, Liquids},
+    core::World,
+    game::{GameState, Team, Waves},
+    maps::generators::{
+        BasicGenerator, PlanetGenerator,
+        base_generator::{
+            BaseGenerator, BaseGeneratorCallbacks, GenerationEnvironment, GenerationRandom,
+        },
+    },
+    type_::{Planet, Sector, SectorId, SectorPreset, SectorRect},
+    world::{Tile, TileGen, WorldParams},
+};
+use std::{
+    collections::HashSet,
+    io,
+    sync::atomic::{AtomicBool, Ordering},
+};
+
+pub static INDIRECT_PATHS: AtomicBool = AtomicBool::new(false);
+pub static GEN_LAKES: AtomicBool = AtomicBool::new(false);
+
+pub struct SerpuloPlanetGenerator {
+    pub base: PlanetGenerator,
+    pub basegen: BaseGenerator,
+    pub height_y_offset: f32,
+    pub scale: f32,
+    pub water_offset: f32,
+    pub height_scale: f32,
+    pub base_position: Vec3,
+}
+
+impl Default for SerpuloPlanetGenerator {
+    fn default() -> Self {
+        Self {
+            base: PlanetGenerator::new(0),
+            basegen: BaseGenerator::default(),
+            height_y_offset: 42.7,
+            scale: 5.0,
+            water_offset: 0.04,
+            height_scale: 1.01,
+            base_position: Vec3::new(0.9341721, 0.0, 0.3568221),
+        }
+    }
+}
+
+impl SerpuloPlanetGenerator {
+    pub const DEFAULT_LOADOUT: &'static str = "basicShard";
+    pub const WATER: f32 = 2.0 / 13.0;
+    pub const TERRAIN: [[ContentId; 13]; 13] = [
+        [
+            Blocks::WATER,
+            Blocks::DARKSAND_WATER,
+            Blocks::DARKSAND,
+            Blocks::DARKSAND,
+            Blocks::DARKSAND,
+            Blocks::DARKSAND,
+            Blocks::SAND,
+            Blocks::SAND,
+            Blocks::SAND,
+            Blocks::SAND,
+            Blocks::DARKSAND_TAINTED_WATER,
+            Blocks::STONE,
+            Blocks::STONE,
+        ],
+        [
+            Blocks::WATER,
+            Blocks::DARKSAND_WATER,
+            Blocks::DARKSAND,
+            Blocks::DARKSAND,
+            Blocks::SAND,
+            Blocks::SAND,
+            Blocks::SAND,
+            Blocks::SAND,
+            Blocks::SAND,
+            Blocks::DARKSAND_TAINTED_WATER,
+            Blocks::STONE,
+            Blocks::STONE,
+            Blocks::STONE,
+        ],
+        [
+            Blocks::WATER,
+            Blocks::DARKSAND_WATER,
+            Blocks::DARKSAND,
+            Blocks::SAND,
+            Blocks::SALT,
+            Blocks::SAND,
+            Blocks::SAND,
+            Blocks::SAND,
+            Blocks::SAND,
+            Blocks::DARKSAND_TAINTED_WATER,
+            Blocks::STONE,
+            Blocks::STONE,
+            Blocks::STONE,
+        ],
+        [
+            Blocks::WATER,
+            Blocks::SAND_WATER,
+            Blocks::SAND,
+            Blocks::SALT,
+            Blocks::SALT,
+            Blocks::SALT,
+            Blocks::SAND,
+            Blocks::STONE,
+            Blocks::STONE,
+            Blocks::STONE,
+            Blocks::SNOW,
+            Blocks::ICE_SNOW,
+            Blocks::ICE,
+        ],
+        [
+            Blocks::DEEPWATER,
+            Blocks::WATER,
+            Blocks::SAND_WATER,
+            Blocks::SAND,
+            Blocks::SALT,
+            Blocks::SAND,
+            Blocks::SAND,
+            Blocks::BASALT,
+            Blocks::SNOW,
+            Blocks::SNOW,
+            Blocks::SNOW,
+            Blocks::SNOW,
+            Blocks::ICE,
+        ],
+        [
+            Blocks::DEEPWATER,
+            Blocks::WATER,
+            Blocks::SAND_WATER,
+            Blocks::SAND,
+            Blocks::SAND,
+            Blocks::SAND,
+            Blocks::MOSS,
+            Blocks::ICE_SNOW,
+            Blocks::SNOW,
+            Blocks::SNOW,
+            Blocks::ICE,
+            Blocks::SNOW,
+            Blocks::ICE,
+        ],
+        [
+            Blocks::DEEPWATER,
+            Blocks::SAND_WATER,
+            Blocks::SAND,
+            Blocks::SAND,
+            Blocks::MOSS,
+            Blocks::MOSS,
+            Blocks::SNOW,
+            Blocks::BASALT,
+            Blocks::BASALT,
+            Blocks::BASALT,
+            Blocks::ICE,
+            Blocks::SNOW,
+            Blocks::ICE,
+        ],
+        [
+            Blocks::DEEP_TAINTED_WATER,
+            Blocks::DARKSAND_TAINTED_WATER,
+            Blocks::DARKSAND,
+            Blocks::DARKSAND,
+            Blocks::BASALT,
+            Blocks::MOSS,
+            Blocks::BASALT,
+            Blocks::HOTROCK,
+            Blocks::BASALT,
+            Blocks::ICE,
+            Blocks::SNOW,
+            Blocks::ICE,
+            Blocks::ICE,
+        ],
+        [
+            Blocks::DARKSAND_WATER,
+            Blocks::DARKSAND,
+            Blocks::DARKSAND,
+            Blocks::DARKSAND,
+            Blocks::MOSS,
+            Blocks::SPORE_MOSS,
+            Blocks::SNOW,
+            Blocks::BASALT,
+            Blocks::BASALT,
+            Blocks::ICE,
+            Blocks::SNOW,
+            Blocks::ICE,
+            Blocks::ICE,
+        ],
+        [
+            Blocks::DARKSAND_WATER,
+            Blocks::DARKSAND,
+            Blocks::DARKSAND,
+            Blocks::SPORE_MOSS,
+            Blocks::ICE,
+            Blocks::ICE,
+            Blocks::SNOW,
+            Blocks::SNOW,
+            Blocks::SNOW,
+            Blocks::SNOW,
+            Blocks::ICE,
+            Blocks::ICE,
+            Blocks::ICE,
+        ],
+        [
+            Blocks::DEEP_TAINTED_WATER,
+            Blocks::DARKSAND_TAINTED_WATER,
+            Blocks::DARKSAND,
+            Blocks::SPORE_MOSS,
+            Blocks::SPORE_MOSS,
+            Blocks::ICE,
+            Blocks::ICE,
+            Blocks::SNOW,
+            Blocks::SNOW,
+            Blocks::ICE,
+            Blocks::ICE,
+            Blocks::ICE,
+            Blocks::ICE,
+        ],
+        [
+            Blocks::TAINTED_WATER,
+            Blocks::DARKSAND_TAINTED_WATER,
+            Blocks::DARKSAND,
+            Blocks::SPORE_MOSS,
+            Blocks::MOSS,
+            Blocks::SPORE_MOSS,
+            Blocks::ICE_SNOW,
+            Blocks::SNOW,
+            Blocks::ICE,
+            Blocks::ICE,
+            Blocks::ICE,
+            Blocks::ICE,
+            Blocks::ICE,
+        ],
+        [
+            Blocks::DARKSAND_WATER,
+            Blocks::DARKSAND,
+            Blocks::SNOW,
+            Blocks::ICE,
+            Blocks::ICE_SNOW,
+            Blocks::SNOW,
+            Blocks::SNOW,
+            Blocks::SNOW,
+            Blocks::ICE,
+            Blocks::ICE,
+            Blocks::ICE,
+            Blocks::ICE,
+            Blocks::ICE,
+        ],
+    ];
+
+    pub fn new() -> Self {
+        Self::default()
+    }
+    pub fn raw_height(&self, position: Vec3) -> f32 {
+        (Mathf::pow(
+            Simplex::noise3d(
+                self.base.seed,
+                7.0,
+                0.5f32 as f64,
+                (1.0f32 / 3.0) as f64,
+                (position.x * self.scale) as f64,
+                (position.y * self.scale + self.height_y_offset) as f64,
+                (position.z * self.scale) as f64,
+            ) * self.height_scale,
+            2.3,
+        ) + self.water_offset)
+            / (1.0 + self.water_offset)
+    }
+    pub fn get_height(&self, position: Vec3) -> f32 {
+        self.raw_height(position).max(Self::WATER)
+    }
+    pub fn size_scale(&self) -> f32 {
+        3200.0
+    }
+    pub fn sector_size(&self, sector: &Sector) -> i32 {
+        PlanetGenerator::sector_size_with_scale(sector, self.size_scale())
+    }
+    pub fn is_emissive(&self) -> bool {
+        true
+    }
+    pub fn noise(
+        seed: i32,
+        rect: &SectorRect,
+        x: f32,
+        y: f32,
+        octaves: f64,
+        falloff: f64,
+        scale: f64,
+        magnitude: f64,
+    ) -> f32 {
+        let mut position = rect.clone().project(x, y);
+        position.scl(5.0);
+        Simplex::noise3d(
+            seed,
+            octaves,
+            falloff,
+            1.0 / scale,
+            position.x as f64,
+            position.y as f64,
+            position.z as f64,
+        ) * magnitude as f32
+    }
+    fn terrain_block(&self, position: Vec3) -> (ContentId, bool) {
+        let (px, py, pz) = (
+            position.x * self.scale,
+            position.y * self.scale,
+            position.z * self.scale,
+        );
+        let mut temperature = (py * 2.0).abs() / self.scale;
+        temperature = temperature.clamp(0.0, 1.0);
+        let noise = Simplex::noise3d(
+            self.base.seed,
+            7.0,
+            0.56,
+            (1.0f32 / 3.0) as f64,
+            px as f64,
+            (py + 999.0 - 0.1) as f64,
+            pz as f64,
+        );
+        temperature = Mathf::lerp(temperature, noise, 0.5);
+        let height = (self.raw_height(position) * 1.2).clamp(0.0, 1.0);
+        let tar = Simplex::noise3d(
+            self.base.seed,
+            4.0,
+            0.55f32 as f64,
+            0.5,
+            px as f64,
+            (py + 999.0) as f64,
+            pz as f64,
+        ) * 0.3
+            + position.dst(Vec3::new(0.0, 0.0, 1.0)) * 0.2;
+        let result = Self::TERRAIN[((temperature * 13.0) as i32).clamp(0, 12) as usize]
+            [((height * 13.0) as i32).clamp(0, 12) as usize];
+        if tar > 0.5 {
+            return (
+                if result == Blocks::SPORE_MOSS || result == Blocks::MOSS {
+                    Blocks::SHALE
+                } else {
+                    result
+                },
+                true,
+            );
+        }
+        (result, false)
+    }
+    pub fn get_block(
+        &self,
+        position: Vec3,
+        visual_only: bool,
+        planet: &Planet,
+        state: &GameState,
+        presets: &[SectorPreset],
+    ) -> ContentId {
+        let (result, tar) = self.terrain_block(position);
+        if tar {
+            return result;
+        }
+        if visual_only && position.within(self.base_position, 0.65) {
+            let mut distance = 999.0_f32;
+            for sector in &planet.sectors {
+                if sector.has_enemy_base(state, sector.preset.map(|id| &presets[id as usize])) {
+                    distance = distance.min(position.dst(sector.tile.v));
+                }
+            }
+            let base_distance = self.base_position.dst(position);
+            if distance * 0.85
+                + Simplex::noise3d(
+                    self.base.seed,
+                    3.0,
+                    0.4,
+                    5.5f32 as f64,
+                    position.x as f64,
+                    (position.y + 200.0) as f64,
+                    position.z as f64,
+                ) * 0.015
+                + if base_distance % 0.05 < 0.05 / 2.0 {
+                    0.07
+                } else {
+                    0.0
+                }
+                < 0.15
+            {
+                return if (base_distance + 0.01) % 0.07 < 0.07 * 0.65 {
+                    Blocks::METAL_FLOOR
+                } else {
+                    Blocks::DARK_PANEL6
+                };
+            }
+        }
+        result
+    }
+    pub fn get_color(
+        &self,
+        position: Vec3,
+        output: &mut Color,
+        planet: &Planet,
+        state: &GameState,
+        presets: &[SectorPreset],
+        world: &World,
+    ) {
+        let mut block = self.get_block(position, true, planet, state, presets);
+        if block == Blocks::SALT {
+            block = Blocks::SAND;
+        }
+        output
+            .set(world.blocks[block as usize].map_color)
+            .a(1.0 - world.blocks[block as usize].albedo);
+    }
+    pub fn gen_tile(&mut self, position: Vec3, tile: &mut TileGen, world: &World) {
+        tile.floor = self.terrain_block(position).0;
+        if tile.floor == Blocks::DARK_PANEL6 {
+            tile.floor = Blocks::DARK_PANEL3;
+        }
+        tile.block = world.floors[&tile.floor].wall;
+        if Ridged::noise3d(
+            self.base.seed.wrapping_add(1),
+            position.x as f64,
+            position.y as f64,
+            position.z as f64,
+            2,
+            22.0,
+        ) > 0.31
+        {
+            tile.block = Blocks::AIR;
+        }
+    }
+    pub fn allow_numbered_launch(
+        sector: &Sector,
+        state: &GameState,
+        network_client: bool,
+        world: &World,
+    ) -> bool {
+        sector.has_base(state)
+            && !sector.is_attacked(state, network_client)
+            && (world.blocks[sector.info.best_core_type as usize].size >= 4
+                || sector.is_being_played(state, network_client)
+                    && state
+                        .teams
+                        .cores(state.rules.default_team)
+                        .iter()
+                        .any(|position| {
+                            world.build_at(*position).is_some_and(|building| {
+                                world.blocks[building.block as usize].size >= 4
+                            })
+                        }))
+    }
+    pub fn allow_landing(
+        planet: &Planet,
+        sector: &Sector,
+        state: &GameState,
+        network_client: bool,
+        world: &World,
+    ) -> bool {
+        planet.allow_launch_to_numbered
+            && (sector.has_base(state)
+                || sector.near().iter().any(|neighbor| {
+                    Self::allow_numbered_launch(
+                        &planet.sectors[neighbor.id as usize],
+                        state,
+                        network_client,
+                        world,
+                    )
+                }))
+    }
+    pub fn numbered_launch_candidate(
+        planet: &Planet,
+        destination: &Sector,
+        selected: Option<SectorId>,
+        state: &GameState,
+        network_client: bool,
+        world: &World,
+    ) -> Option<SectorId> {
+        if let Some(selected) = selected.filter(|key| key.planet == planet.id) {
+            let sector = &planet.sectors[selected.id as usize];
+            if sector.is_near(destination)
+                && Self::allow_numbered_launch(sector, state, network_client, world)
+            {
+                return Some(selected);
+            }
+        }
+        destination.near().iter().copied().find(|key| {
+            Self::allow_numbered_launch(
+                &planet.sectors[key.id as usize],
+                state,
+                network_client,
+                world,
+            )
+        })
+    }
+
+    pub fn get_emissive_color(
+        &self,
+        position: Vec3,
+        output: &mut Color,
+        planet: &Planet,
+        state: &GameState,
+        network_client: bool,
+        presets: &[SectorPreset],
+    ) {
+        let (mut distance, mut capture_distance, mut light_scale) = (999.0_f32, 999.0_f32, 0.0_f32);
+        for sector in &planet.sectors {
+            let preset = sector.preset.map(|id| &presets[id as usize]);
+            if sector.has_enemy_base(state, preset) && !sector.is_captured(state, network_client) {
+                distance = distance.min(
+                    position.dst(sector.tile.v)
+                        - preset.map_or(0.0, |preset| preset.difficulty / 10.0 * 0.03 - 0.03),
+                );
+            } else if sector.has_base(state) {
+                let current = position.dst(sector.tile.v);
+                if current < capture_distance {
+                    capture_distance = current;
+                    light_scale = sector.info.light_coverage;
+                }
+            }
+        }
+        light_scale = (light_scale / 50000.0).min(1.3);
+        if light_scale < 1.0 {
+            light_scale = crate::arc::math::interp::Interp::POW5_OUT.apply(light_scale);
+        }
+        let base_distance = self.base_position.dst(position);
+        let glow = if base_distance < 0.3 {
+            distance as f64 * 0.25
+                + (Simplex::noise3d(
+                    self.base.seed.wrapping_add(1),
+                    3.0,
+                    0.4,
+                    5.5,
+                    position.x as f64,
+                    (position.y + 200.0) as f64,
+                    position.z as f64,
+                ) * 0.08) as f64
+                + if base_distance % 0.05 < 0.05 / 2.0 {
+                    0.07f32 as f64
+                } else {
+                    0.0
+                }
+                < 0.08f32 as f64
+        } else {
+            distance as f64 * 0.25
+                + ((Simplex::noise3d(
+                    self.base.seed,
+                    3.0,
+                    0.4,
+                    9.0,
+                    position.x as f64,
+                    (position.y + 370.0) as f64,
+                    position.z as f64,
+                ) * 0.06) as f64)
+                < 0.045
+        };
+        if glow {
+            output
+                .set(Team::get(2).color)
+                .mul(
+                    0.8 + Simplex::noise3d(
+                        self.base.seed,
+                        1.0,
+                        1.0,
+                        9.0,
+                        position.x as f64,
+                        (position.y + 99.0) as f64,
+                        position.z as f64,
+                    ) * 0.4,
+                )
+                .lerp(
+                    Team::get(1).color,
+                    0.2 * Simplex::noise3d(
+                        self.base.seed,
+                        1.0,
+                        1.0,
+                        9.0,
+                        position.x as f64,
+                        (position.y + 999.0) as f64,
+                        position.z as f64,
+                    ),
+                );
+        } else if capture_distance as f64 * 0.25
+            + ((Simplex::noise3d(
+                self.base.seed,
+                3.0,
+                0.4,
+                9.0,
+                position.x as f64,
+                (position.y + 600.0) as f64,
+                position.z as f64,
+            ) * 0.07) as f64)
+            < 0.05 * light_scale as f64
+        {
+            output
+                .set(Team::get(1).color)
+                .mul(
+                    0.7 + Simplex::noise3d(
+                        self.base.seed,
+                        1.0,
+                        1.0,
+                        9.0,
+                        position.x as f64,
+                        (position.y + 99.0) as f64,
+                        position.z as f64,
+                    ) * 0.4,
+                )
+                .lerp(
+                    Team::get(2).color,
+                    0.3 * Simplex::noise3d(
+                        self.base.seed,
+                        1.0,
+                        1.0,
+                        9.0,
+                        position.x as f64,
+                        (position.y + 999.0) as f64,
+                        position.z as f64,
+                    ),
+                );
+        }
+    }
+}
+
+#[derive(Clone)]
+struct Room {
+    x: i32,
+    y: i32,
+    radius: i32,
+    connected: HashSet<usize>,
+}
+impl Room {
+    fn new(id: usize, x: i32, y: i32, radius: i32) -> Self {
+        Self {
+            x,
+            y,
+            radius,
+            connected: HashSet::from([id]),
+        }
+    }
+    fn join(
+        world: &mut World,
+        random: &mut Rand,
+        start: (i32, i32),
+        end: (i32, i32),
+        liquid: bool,
+        noise: &impl Fn(f32, f32, f64, f64, f64, f64) -> f32,
+        darkness: &impl Fn(&World, i32, i32) -> f32,
+    ) {
+        let scale = random.random(100.0, 140.0) * 6.0;
+        let radius = if liquid {
+            random.random_int(7, 11)
+        } else {
+            random.random_int(3, 9)
+        };
+        let path = BasicGenerator::pathfind(
+            world,
+            start,
+            end,
+            |tile| {
+                let obstructed = world.solid(tile.x as i32, tile.y as i32)
+                    || (liquid && !world.floors[&tile.floor].is_liquid);
+                (if obstructed {
+                    if liquid { 70.0 } else { 50.0 }
+                } else {
+                    0.0
+                }) + noise(
+                    tile.x as f32,
+                    tile.y as f32,
+                    2.0,
+                    0.4f32 as f64,
+                    (1.0f32 / scale) as f64,
+                    1.0,
+                ) * 500.0
+            },
+            darkness,
+        );
+        if !liquid {
+            BasicGenerator::brush(world, &path, radius);
+            return;
+        }
+        let avoid = 2 + radius;
+        for (tx, ty) in path {
+            if Mathf::dst2(tx as f32, ty as f32, end.0 as f32, end.1 as f32)
+                <= (avoid * avoid) as f32
+            {
+                continue;
+            }
+            for x in -radius..=radius {
+                for y in -radius..=radius {
+                    let (wx, wy) = (tx + x, ty + y);
+                    if world.tiles.in_bounds(wx, wy)
+                        && Mathf::within(x as f32, y as f32, 0.0, 0.0, radius as f32)
+                    {
+                        world.set_block(wx, wy, Blocks::AIR, 0, 0);
+                        let floor = world.tiles.getn(wx, wy).floor;
+                        if Mathf::within(x as f32, y as f32, 0.0, 0.0, (radius - 1) as f32)
+                            && !world.floors[&floor].is_liquid
+                        {
+                            world.set_floor(
+                                wx,
+                                wy,
+                                if floor == Blocks::SAND || floor == Blocks::SALT {
+                                    Blocks::SAND_WATER
+                                } else {
+                                    Blocks::DARKSAND_TAINTED_WATER
+                                },
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+    fn connect(
+        rooms: &mut [Self],
+        from: usize,
+        to: usize,
+        world: &mut World,
+        random: &mut Rand,
+        liquid: bool,
+        indirect: bool,
+        noise: &impl Fn(f32, f32, f64, f64, f64, f64) -> f32,
+        darkness: &impl Fn(&World, i32, i32) -> f32,
+    ) {
+        if (!liquid && !rooms[from].connected.insert(to)) || to == from {
+            return;
+        }
+        let (x, y, tx, ty) = (rooms[from].x, rooms[from].y, rooms[to].x, rooms[to].y);
+        let mut midpoint = Vec2::new(tx as f32, ty as f32);
+        midpoint.add_xy(x as f32, y as f32).scl(0.5);
+        random.next_float();
+        let mut offset = Vec2::ZERO;
+        if !liquid && indirect {
+            offset
+                .set(1.0, 0.0)
+                .set_angle(
+                    Angles::angle_between(tx as f32, ty as f32, x as f32, y as f32)
+                        + 90.0 * if random.chance(0.5) { 1.0 } else { -1.0 },
+                )
+                .scl(midpoint.dst_xy(x as f32, y as f32) * 2.0);
+        } else {
+            offset
+                .set_to_random_direction(random)
+                .scl(midpoint.dst_xy(x as f32, y as f32));
+        }
+        midpoint
+            .add(offset)
+            .sub_xy(world.width() as f32 / 2.0, world.height() as f32 / 2.0)
+            .limit(world.width() as f32 / 2.0 / Mathf::SQRT3)
+            .add_xy(world.width() as f32 / 2.0, world.height() as f32 / 2.0);
+        let middle = (midpoint.x as i32, midpoint.y as i32);
+        Self::join(world, random, (x, y), middle, liquid, noise, darkness);
+        Self::join(world, random, middle, (tx, ty), liquid, noise, darkness);
+    }
+}
+
+impl SerpuloPlanetGenerator {
+    pub fn generate(
+        &mut self,
+        world: &mut World,
+        state: &mut GameState,
+        environment: &GenerationEnvironment<'_>,
+        bases: &mut crate::ai::base_registry::BaseRegistry,
+        sector: &mut Sector,
+        planet_default_env: i32,
+        has_enemy_base: bool,
+        params: &WorldParams,
+        registry: &crate::content::ContentRegistry,
+        unit_flags: impl Fn(ContentId) -> (bool, bool),
+        darkness: &impl Fn(&World, i32, i32) -> f32,
+        callbacks: &mut BaseGeneratorCallbacks<'_, io::Error>,
+        mut place_launch_loadout: impl FnMut(i32, i32, &mut World, &mut GameState) -> io::Result<()>,
+        count_ground_spawns: impl Fn(&World, &GameState) -> usize,
+    ) -> io::Result<()> {
+        self.base.prepare(sector, params);
+        let (width, height) = (world.width(), world.height());
+        let mut rect = sector.rect.clone();
+        let mut generated = TileGen::new();
+        for y in 0..height {
+            for x in 0..width {
+                generated.reset();
+                self.gen_tile(
+                    rect.project(x as f32 / width as f32, y as f32 / height as f32),
+                    &mut generated,
+                    world,
+                );
+                world.tiles.set(
+                    x,
+                    y,
+                    Tile::with_blocks(x, y, generated.floor, generated.overlay, generated.block),
+                );
+            }
+        }
+        let seed = self.base.seed;
+        let rect = sector.rect.clone();
+        let noise = |x, y, octaves, falloff, scale, magnitude| {
+            Self::noise(seed, &rect, x, y, octaves, falloff, scale, magnitude)
+        };
+        BasicGenerator::cells(world, 4, 16, 16, 3);
+        BasicGenerator::distort(world, 10.0, 12.0, &noise);
+        let radius = width as f32 / 2.0 / Mathf::SQRT3;
+        let rooms_count = self.base.rand.random_int(2, 5);
+        let mut rooms = Vec::new();
+        for _ in 0..rooms_count {
+            let mut vector = Vec2::ZERO;
+            vector.trns(
+                self.base.rand.random_max(360.0),
+                self.base.rand.random_max(radius / 1.3),
+            );
+            let max_radius = radius - vector.len();
+            let room_radius = self.base.rand.random(9.0, max_radius / 2.0).min(30.0);
+            rooms.push(Room::new(
+                rooms.len(),
+                (width as f32 / 2.0 + vector.x) as i32,
+                (height as f32 / 2.0 + vector.y) as i32,
+                room_radius as i32,
+            ));
+        }
+        let mut enemies = Vec::new();
+        let enemy_spawns = self
+            .base
+            .rand
+            .random_int(1, ((sector.threat * 4.0) as i32).max(1));
+        let offset = self.base.rand.next_int_bound(360);
+        let length = width as f32 / 2.55 - self.base.rand.random_int(13, 23) as f32;
+        let mut spawn_index = None;
+        for angle_offset in (0..360).step_by(5) {
+            let angle = offset + angle_offset;
+            let cx = ((width / 2) as f32 + Angles::trnsx(angle as f32, length)) as i32;
+            let cy = ((height / 2) as f32 + Angles::trnsy(angle as f32, length)) as i32;
+            let mut water_tiles = 0;
+            for rx in -5..=5 {
+                for ry in -5..=5 {
+                    if world
+                        .tile(cx + rx, cy + ry)
+                        .is_none_or(|tile| world.floors[&tile.floor].liquid_drop.is_some())
+                    {
+                        water_tiles += 1;
+                    }
+                }
+            }
+            if water_tiles <= 4 || angle_offset + 5 >= 360 {
+                spawn_index = Some(rooms.len());
+                rooms.push(Room::new(
+                    rooms.len(),
+                    cx,
+                    cy,
+                    self.base.rand.random_int(8, 15),
+                ));
+                for _ in 0..enemy_spawns {
+                    let enemy_offset = self.base.rand.range(60.0);
+                    let mut vector = Vec2::new((cx - width / 2) as f32, (cy - height / 2) as f32);
+                    vector
+                        .rotate(180.0 + enemy_offset)
+                        .add_xy((width / 2) as f32, (height / 2) as f32);
+                    enemies.push(rooms.len());
+                    rooms.push(Room::new(
+                        rooms.len(),
+                        vector.x as i32,
+                        vector.y as i32,
+                        self.base.rand.random_int(8, 16),
+                    ));
+                }
+                break;
+            }
+        }
+        let spawn_index = spawn_index.unwrap();
+        let spawn = rooms[spawn_index].clone();
+        for room in &rooms {
+            BasicGenerator::erase(world, room.x, room.y, room.radius);
+        }
+        let connections = self
+            .base
+            .rand
+            .random_int((rooms_count - 1).max(1), rooms_count + 3);
+        let indirect = INDIRECT_PATHS.load(Ordering::Relaxed);
+        for _ in 0..connections {
+            let from = self.base.rand.random_int_max(rooms.len() as i32 - 1) as usize;
+            let to = self.base.rand.random_int_max(rooms.len() as i32 - 1) as usize;
+            Room::connect(
+                &mut rooms,
+                from,
+                to,
+                world,
+                &mut self.base.rand,
+                false,
+                indirect,
+                &noise,
+                darkness,
+            );
+        }
+        for to in 0..rooms.len() {
+            Room::connect(
+                &mut rooms,
+                spawn_index,
+                to,
+                world,
+                &mut self.base.rand,
+                false,
+                indirect,
+                &noise,
+                darkness,
+            );
+        }
+        BasicGenerator::cells(world, 1, 16, 16, 3);
+        let (mut total, mut waters) = (0, 0);
+        for tile in &world.tiles {
+            if tile.block == Blocks::AIR {
+                total += 1;
+                if world.floors[&tile.floor].liquid_drop == Some(Liquids::WATER) {
+                    waters += 1;
+                }
+            }
+        }
+        let naval = waters as f32 / total as f32 >= 0.19;
+        if naval {
+            for &from in &enemies {
+                Room::connect(
+                    &mut rooms,
+                    from,
+                    spawn_index,
+                    world,
+                    &mut self.base.rand,
+                    true,
+                    false,
+                    &noise,
+                    darkness,
+                );
+            }
+        }
+        BasicGenerator::distort(world, 10.0, 6.0, &noise);
+
+        // Rivers preserve existing liquid and frozen terrain.
+        BasicGenerator::pass(world, &mut self.base.rand, |world, _, x, y, tile| {
+            if world.blocks[tile.block as usize].solid {
+                return;
+            }
+            let position = rect.clone().project(x as f32, y as f32);
+            let rr = Simplex::noise2d(
+                sector.key.id,
+                2.0,
+                0.6f32 as f64,
+                (1.0f32 / 7.0) as f64,
+                x as f64,
+                y as f64,
+            ) * 0.1;
+            let value = Ridged::noise3d(
+                2,
+                position.x as f64,
+                position.y as f64,
+                position.z as f64,
+                1,
+                1.0 / 55.0,
+            ) + rr;
+            let river_scale = rr * 44.0 - 2.0;
+            if value > 0.17
+                && !Mathf::within(
+                    x as f32,
+                    y as f32,
+                    spawn.x as f32,
+                    spawn.y as f32,
+                    12.0 + river_scale,
+                )
+            {
+                let deep = value > 0.17 + 0.1
+                    && !Mathf::within(
+                        x as f32,
+                        y as f32,
+                        spawn.x as f32,
+                        spawn.y as f32,
+                        15.0 + river_scale,
+                    );
+                let spore = tile.floor != Blocks::SAND && tile.floor != Blocks::SALT;
+                if !matches!(tile.floor, Blocks::ICE | Blocks::ICE_SNOW | Blocks::SNOW)
+                    && !world.floors[&tile.floor].is_liquid
+                {
+                    tile.floor = if spore {
+                        if deep {
+                            Blocks::TAINTED_WATER
+                        } else {
+                            Blocks::DARKSAND_TAINTED_WATER
+                        }
+                    } else if deep {
+                        Blocks::WATER
+                    } else if tile.floor == Blocks::SAND || tile.floor == Blocks::SALT {
+                        Blocks::SAND_WATER
+                    } else {
+                        Blocks::DARKSAND_WATER
+                    };
+                }
+            }
+        });
+        BasicGenerator::pass(world, &mut self.base.rand, |world, _, x, y, tile| {
+            if world.floors[&tile.floor].is_liquid && world.floors[&tile.floor].shallow {
+                for cx in -3..=3 {
+                    for cy in -3..=3 {
+                        if cx * cx + cy * cy <= 9
+                            && world.tile(x + cx, y + cy).is_some_and(|tile| {
+                                !world.floors[&tile.floor].is_liquid || tile.block != Blocks::AIR
+                            })
+                        {
+                            return;
+                        }
+                    }
+                }
+                tile.floor = if tile.floor == Blocks::DARKSAND_TAINTED_WATER {
+                    Blocks::TAINTED_WATER
+                } else {
+                    Blocks::WATER
+                };
+            }
+        });
+        if naval {
+            BasicGenerator::pass(world, &mut self.base.rand, |world, _, x, y, tile| {
+                let floor = &world.floors[&tile.floor];
+                if floor.is_liquid && !floor.is_deep() && !floor.shallow {
+                    for cx in -2..=2 {
+                        for cy in -2..=2 {
+                            if cx * cx + cy * cy <= 4
+                                && world.tile(x + cx, y + cy).is_some_and(|tile| {
+                                    world.floors[&tile.floor].shallow
+                                        || !world.floors[&tile.floor].is_liquid
+                                })
+                            {
+                                return;
+                            }
+                        }
+                    }
+                    tile.floor = if tile.floor == Blocks::WATER {
+                        Blocks::DEEPWATER
+                    } else {
+                        Blocks::TAINTED_WATER
+                    };
+                }
+            });
+        }
+        let mut ores = vec![Blocks::ORE_COPPER, Blocks::ORE_LEAD];
+        let poles = sector.tile.v.y.abs();
+        let v = sector.tile.v;
+        if Simplex::noise3d(seed, 2.0, 0.5, 1.0, v.x as f64, v.y as f64, v.z as f64) * 0.5 + poles
+            > 0.25 * 1.3
+        {
+            ores.push(Blocks::ORE_COAL);
+        }
+        if Simplex::noise3d(
+            seed,
+            2.0,
+            0.5,
+            1.0,
+            (v.x + 1.0) as f64,
+            v.y as f64,
+            v.z as f64,
+        ) * 0.5
+            + poles
+            > 0.5 * 1.3
+        {
+            ores.push(Blocks::ORE_TITANIUM);
+        }
+        if Simplex::noise3d(
+            seed,
+            2.0,
+            0.5,
+            1.0,
+            (v.x + 2.0) as f64,
+            v.y as f64,
+            v.z as f64,
+        ) * 0.5
+            + poles
+            > 0.7 * 1.3
+            && sector.key.id != 218
+        {
+            ores.push(Blocks::ORE_THORIUM);
+        }
+        if self.base.rand.chance(0.25) {
+            ores.push(Blocks::ORE_SCRAP);
+        }
+        let frequencies: Vec<_> = (0..ores.len())
+            .map(|i| self.base.rand.random(-0.1, 0.01) - i as f32 * 0.01 + poles * 0.04)
+            .collect();
+        BasicGenerator::pass(world, &mut self.base.rand, |world, random, x, y, tile| {
+            if !world.floors[&tile.floor].has_surface() {
+                return;
+            }
+            let (ox, oy) = (x - 4, y + 23);
+            for i in (0..ores.len()).rev() {
+                if (0.5
+                    - noise(
+                        ox as f32,
+                        (oy + i as i32 * 999) as f32,
+                        2.0,
+                        0.7,
+                        (40 + i * 2) as f64,
+                        1.0,
+                    ))
+                .abs() as f64
+                    > 0.22f32 as f64 + i as f64 * 0.01
+                    && (0.5
+                        - noise(
+                            ox as f32,
+                            (oy - i as i32 * 999) as f32,
+                            1.0,
+                            1.0,
+                            (30 + i * 4) as f64,
+                            1.0,
+                        ))
+                    .abs()
+                        > 0.37 + frequencies[i]
+                {
+                    tile.overlay = ores[i];
+                    break;
+                }
+            }
+            if tile.overlay == Blocks::ORE_SCRAP && random.chance(0.33) {
+                tile.floor = Blocks::METAL_FLOOR_DAMAGED;
+            }
+        });
+        BasicGenerator::trim_dark(world, darkness);
+        BasicGenerator::median(world, 2, 0.5, None);
+        BasicGenerator::inverse_flood_fill(world, (spawn.x, spawn.y));
+        BasicGenerator::tech(
+            world,
+            &mut self.base.rand,
+            Blocks::DARK_PANEL3,
+            Blocks::DARK_PANEL4,
+            Blocks::DARK_METAL,
+            &noise,
+        );
+        let lakes = GEN_LAKES.load(Ordering::Relaxed);
+        BasicGenerator::pass(world, &mut self.base.rand, |world, random, x, y, tile| {
+            if tile.floor == Blocks::SPORE_MOSS
+                && (0.5 - noise((x - 90) as f32, y as f32, 4.0, 0.8, 65.0, 1.0)).abs() as f64 > 0.02
+            {
+                tile.floor = Blocks::MOSS;
+            }
+            if tile.floor == Blocks::DARKSAND
+                && (0.5 - noise((x - 40) as f32, y as f32, 2.0, 0.7, 80.0, 1.0)).abs() > 0.25
+                && (0.5
+                    - noise(
+                        x as f32,
+                        (y + sector.key.id * 10) as f32,
+                        1.0,
+                        1.0,
+                        60.0,
+                        1.0,
+                    ))
+                .abs()
+                    > 0.41
+                && !rooms.iter().any(|room| {
+                    Mathf::within(x as f32, y as f32, room.x as f32, room.y as f32, 30.0)
+                })
+            {
+                tile.floor = Blocks::TAR;
+            }
+            if tile.floor == Blocks::HOTROCK {
+                if (0.5 - noise((x - 90) as f32, y as f32, 4.0, 0.8, 80.0, 1.0)).abs() as f64
+                    > 0.035
+                {
+                    tile.floor = Blocks::BASALT;
+                } else {
+                    tile.overlay = Blocks::AIR;
+                    if Geometry::D4.iter().all(|p| {
+                        world.tile(x + p.x, y + p.y).is_some_and(|other| {
+                            matches!(other.floor, Blocks::HOTROCK | Blocks::MAGMAROCK)
+                        })
+                    }) {
+                        tile.floor = Blocks::MAGMAROCK;
+                    }
+                }
+            } else if lakes
+                && tile.floor != Blocks::BASALT
+                && tile.floor != Blocks::ICE
+                && world.floors[&tile.floor].has_surface()
+            {
+                let value = noise((x + 782) as f32, y as f32, 5.0, 0.75f32 as f64, 260.0, 1.0);
+                if value > 0.67
+                    && !rooms.iter().any(|room| {
+                        Mathf::within(x as f32, y as f32, room.x as f32, room.y as f32, 14.0)
+                    })
+                {
+                    tile.floor = if value > 0.72 {
+                        if value > 0.78 {
+                            Blocks::TAINTED_WATER
+                        } else if tile.floor == Blocks::SAND {
+                            Blocks::SAND_WATER
+                        } else {
+                            Blocks::DARKSAND_TAINTED_WATER
+                        }
+                    } else if tile.floor == Blocks::SAND {
+                        tile.floor
+                    } else {
+                        Blocks::DARKSAND
+                    };
+                }
+            }
+            if random.chance(0.0075) {
+                let mut any = false;
+                let mut all = true;
+                for p in Geometry::D4 {
+                    if world
+                        .tile(x + p.x, y + p.y)
+                        .is_some_and(|other| other.block == Blocks::AIR)
+                    {
+                        any = true;
+                    } else {
+                        all = false;
+                    }
+                }
+                if any
+                    && (matches!(tile.block, Blocks::SNOW_WALL | Blocks::ICE_WALL)
+                        || (all
+                            && tile.block == Blocks::AIR
+                            && tile.floor == Blocks::SNOW
+                            && random.chance(0.03)))
+                {
+                    tile.block = if random.chance(0.5) {
+                        Blocks::WHITE_TREE
+                    } else {
+                        Blocks::WHITE_TREE_DEAD
+                    };
+                }
+            }
+            if !Geometry::D4.iter().any(|p| {
+                world
+                    .tile(x + p.x, y + p.y)
+                    .is_some_and(|other| other.block != Blocks::AIR)
+            }) && random.chance(0.01)
+                && world.floors[&tile.floor].has_surface()
+                && tile.block == Blocks::AIR
+            {
+                tile.block = match tile.floor {
+                    Blocks::SPORE_MOSS | Blocks::MOSS => Blocks::SPORE_CLUSTER,
+                    Blocks::TAINTED_WATER => Blocks::WATER,
+                    Blocks::DARKSAND_TAINTED_WATER => Blocks::DARKSAND_WATER,
+                    floor => world.floors[&floor]
+                        .decoration
+                        .expect("Floor decoration is initialized"),
+                };
+            }
+        });
+
+        self.generate_ruins(
+            world,
+            state,
+            environment,
+            bases,
+            (spawn.x, spawn.y),
+            sector.threat,
+            darkness,
+            callbacks,
+        )?;
+        for index in 0..world.tiles.array.len() {
+            let tile = world.tiles.geti(index);
+            if world.floors[&tile.overlay].needs_surface && !world.floors[&tile.floor].has_surface()
+            {
+                world.set_overlay(tile.x as i32, tile.y as i32, Blocks::AIR);
+            }
+        }
+        place_launch_loadout(spawn.x, spawn.y, world, state)?;
+        let enemy_positions: Vec<_> = enemies
+            .iter()
+            .map(|&index| (rooms[index].x, rooms[index].y))
+            .collect();
+        for &(x, y) in &enemy_positions {
+            world.set_overlay(x, y, Blocks::SPAWN);
+        }
+        let difficulty = sector.threat;
+        if has_enemy_base {
+            self.basegen.generate(
+                world,
+                state,
+                environment,
+                bases,
+                &enemy_positions,
+                (spawn.x, spawn.y),
+                state.rules.wave_team,
+                sector,
+                difficulty,
+                darkness,
+                callbacks,
+            )?;
+            state.rules.attack_mode = true;
+            sector.info.attack = true;
+        } else {
+            state.rules.win_wave = 10 + 5 * (difficulty * 10.0).max(1.0) as i32;
+            sector.info.win_wave = state.rules.win_wave;
+        }
+        state.rules.wave_spacing = Mathf::lerp(
+            (60 * 65 * 2) as f32,
+            60.0 * 60.0,
+            (difficulty - 0.4).max(0.0),
+        );
+        state.rules.waves = true;
+        state.rules.env = planet_default_env;
+        state.rules.enemy_core_build_radius = 600.0;
+        state.rules.spawns = Waves::generate(
+            difficulty,
+            &mut Rand::new(sector.key.id as i64),
+            state.rules.attack_mode,
+            state.rules.attack_mode && count_ground_spawns(world, state) == 0,
+            naval,
+            registry,
+            unit_flags,
+        )
+        .map_err(io::Error::other)?;
+        Ok(())
+    }
+
+    fn generate_ruins(
+        &mut self,
+        world: &mut World,
+        state: &GameState,
+        environment: &GenerationEnvironment<'_>,
+        bases: &mut crate::ai::base_registry::BaseRegistry,
+        spawn: (i32, i32),
+        difficulty: f32,
+        darkness: &impl Fn(&World, i32, i32) -> f32,
+        callbacks: &mut BaseGeneratorCallbacks<'_, io::Error>,
+    ) -> io::Result<()> {
+        use crate::ctype::{ContentKey, ContentType};
+        let ruin_count = self.base.rand.random_int(-2, 4);
+        if ruin_count <= 0 {
+            return Ok(());
+        }
+        let mut locations = Vec::new();
+        for x in 25..world.width() - 25 {
+            for y in 25..world.height() - 25 {
+                let tile = world.tiles.getn(x, y);
+                let drop = if tile.overlay == Blocks::AIR
+                    || world.blocks[tile.overlay as usize].item_drop.is_none()
+                {
+                    world.blocks[tile.floor as usize].item_drop
+                } else {
+                    world.blocks[tile.overlay as usize].item_drop
+                };
+                if !world.solid(x, y)
+                    && (drop.is_some() || world.floors[&tile.floor].liquid_drop.is_some())
+                {
+                    locations.push((x, y));
+                }
+            }
+        }
+        for i in (0..locations.len()).rev() {
+            let j = self.base.rand.next_int_bound(i as i32 + 1) as usize;
+            locations.swap(i, j);
+        }
+        let mut placed = 0;
+        for (x, y) in locations {
+            if placed >= ruin_count {
+                break;
+            }
+            if Mathf::within(x as f32, y as f32, spawn.0 as f32, spawn.1 as f32, 18.0) {
+                continue;
+            }
+            let fraction = difficulty + self.base.rand.random_max(0.4);
+            let tile = world.tiles.getn(x, y);
+            let part = if let Some(item) = world.blocks[tile.overlay as usize].item_drop {
+                part_fraction(
+                    bases.for_resource(ContentKey {
+                        content_type: ContentType::Item,
+                        id: item,
+                    }),
+                    fraction,
+                )
+            } else if let Some(liquid) = world.floors[&tile.floor]
+                .liquid_drop
+                .filter(|_| self.base.rand.chance(0.05))
+            {
+                part_fraction(
+                    bases.for_resource(ContentKey {
+                        content_type: ContentType::Liquid,
+                        id: liquid,
+                    }),
+                    fraction,
+                )
+            } else if self.base.rand.chance(0.05) {
+                part_fraction(&bases.parts, fraction)
+            } else {
+                None
+            };
+            if let Some(part) = part {
+                let mut random = GenerationRandom::Local(&mut self.base.rand);
+                let mut ore_callback =
+                    |world: &mut World, random: &mut GenerationRandom<'_>, cx: i32, cy: i32| {
+                        let floor = world.tiles.getn(cx, cy).floor;
+                        if world.floors[&floor].has_surface() {
+                            world.set_overlay(cx, cy, Blocks::ORE_SCRAP);
+                            for distance in 1..=2 {
+                                for point in Geometry::D8 {
+                                    let (x, y) = (cx + point.x * distance, cy + point.y * distance);
+                                    if world
+                                        .tile(x, y)
+                                        .is_some_and(|tile| world.floors[&tile.floor].has_surface())
+                                        && random
+                                            .chance(world, if distance == 1 { 0.4 } else { 0.2 })
+                                    {
+                                        world.set_overlay(x, y, Blocks::ORE_SCRAP);
+                                    }
+                                }
+                            }
+                        }
+                    };
+                if BaseGenerator::try_place(
+                    world,
+                    state,
+                    environment,
+                    bases,
+                    &part,
+                    x,
+                    y,
+                    0,
+                    &mut random,
+                    darkness,
+                    callbacks,
+                    Some(&mut ore_callback),
+                )? {
+                    placed += 1;
+                    let schematic = part.schematic.borrow();
+                    let radius = schematic.width.max(schematic.height) / 2 + 3;
+                    let mut circle = Vec::new();
+                    Geometry::circle_bounded(
+                        x,
+                        y,
+                        world.width(),
+                        world.height(),
+                        radius,
+                        |cx, cy| circle.push((cx, cy)),
+                    );
+                    for (cx, cy) in circle {
+                        let distance = Mathf::dst(cx as f32, cy as f32, x as f32, y as f32);
+                        let remove_chance = Mathf::lerp(0.05, 0.5, distance / radius as f32);
+                        let tile = world.tiles.getn(cx, cy);
+                        if let Some(id) = tile.build {
+                            let building = &world.buildings[&id];
+                            if building.tile == tile.pos() {
+                                if building.team == 0 && self.base.rand.chance(remove_chance as f64)
+                                {
+                                    world.set_block(cx, cy, Blocks::AIR, 0, 0);
+                                } else if self.base.rand.chance(0.5) {
+                                    let building = world.buildings.get_mut(&id).unwrap();
+                                    building.health -=
+                                        self.base.rand.random_max(building.health * 0.9);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn post_generate(
+        &mut self,
+        world: &mut World,
+        state: &mut GameState,
+        sector: &Sector,
+        has_enemy_base: bool,
+        registry: &crate::content::ContentRegistry,
+        unit_flags: impl Fn(ContentId) -> (bool, bool),
+        callbacks: &mut BaseGeneratorCallbacks<'_, io::Error>,
+        count_ground_spawns: impl Fn(&World, &GameState) -> usize,
+    ) -> io::Result<()> {
+        if has_enemy_base {
+            self.basegen.post_generate(world, state, callbacks)?;
+            if count_ground_spawns(world, state) == 0 {
+                state.rules.spawns = Waves::generate(
+                    sector.threat,
+                    &mut Rand::new(sector.key.id as i64),
+                    state.rules.attack_mode,
+                    true,
+                    false,
+                    registry,
+                    unit_flags,
+                )
+                .map_err(io::Error::other)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn part_fraction(
+    parts: &[std::rc::Rc<crate::ai::base_registry::BasePart>],
+    fraction: f32,
+) -> Option<std::rc::Rc<crate::ai::base_registry::BasePart>> {
+    if parts.is_empty() {
+        None
+    } else {
+        Some(std::rc::Rc::clone(
+            &parts[((fraction * parts.len() as f32) as i32).clamp(0, parts.len() as i32 - 1)
+                as usize],
+        ))
+    }
+}

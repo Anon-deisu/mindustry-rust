@@ -85,6 +85,19 @@ GitHub 的创建树接口拒绝空条目列表；清空提交直接引用标准�
 
 本节记录发布内容与验收依据；实际发布 SHA 由对应提交和远端分支确定。本地精确审计/回读结果保存在 `target/verification/fourth-rust-{source-audit,published}.json`，不将提交自身 SHA 硬编码进自身形成循环。
 
+## 第五阶段快照（partial）
+
+- 父提交：`f2917e2ef375d6f0f6d20b49da6020c1cfb3d274`，第四次进度发布已由主线程独立核验。
+- 精确来源：不可变 `target/verification/snapshot05a-src/`，731 个源码/Cargo 路径（727 个 Rust 文件）。元数据 SHA256：`b489b719060fa5529e521d6e84e9690b673baa8f7411ce23e79802ee27e47f82`；每一项按元数据 SHA256 核对，不读取继续开发中的根工作树源码。
+- 基础 snapshot05 的 `workspace-check-28.log` 为 exit0；最终 05a 由基础 730 路径加元数据列出的裂纹生成/模块声明/renderer 三项 overlay 组成。基础 check 不代称为 overlay 后的 check。
+- 最终隔离构建 `snapshot05a-build.log`：71 秒，exit0。先前 `snapshot05a-build-aborted.log` 是中止尝试，不纳入通过证据。
+- 最终 exe SHA256：`f8f0d77a0b51b6eee2fb7c553d2a8b535db485be9941e1ccf52e0108da25160f`，12,165,632 字节。
+- `battle-18-run.json` 使用同一 exe、原版 maze 地图和真实输入运行 4,200 帧，exit0；主线程已看 3850 帧 PNG 并核对关键日志，确认 Duo 真实击杀以及双方伤害这一窄战斗链。
+- `battle-17` 首次 HP 150→141 的命中后因缺裂纹资源退出，失败记录保留，不改写为完整通过。05a 与 battle18 是后续独立修复证据。
+- 仍有 20 项原图标缺失；未完成全部功能或 UI 验收。运行 seed 来自系统时间且未记录，不声称确定性回放。
+
+此次使用独立 `GIT_INDEX_FILE` 固定不可变源码，再纳入明确的 snapshot-scoped 文档/清单；不会 `git add` 根移动树、checkout 或回滚其他代理的修改。后续 OpenJDK formatter 及其他新 leaf 不在此源码快照，新增的 OpenJDK 许可与 NOTICE 工作树改动留待对应源码发布，不能提前混入本次已验实现。提交与远端同步仍为单父、`force:false`，发布后核对 ref/commit/完整 tree 路径及 blob SHA。
+
 ## 验收删除范围
 
 使用路径级信息核对原文件删除与新文件加入，不读取旧实现：

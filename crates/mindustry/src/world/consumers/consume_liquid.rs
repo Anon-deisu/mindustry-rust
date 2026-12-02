@@ -28,7 +28,7 @@ impl ConsumeLiquid {
         liquid == self.liquid
     }
     pub fn update(&self, build: &mut Building, delta: f32) {
-        let amount = self.amount * build.edelta(delta) * (self.base.multiplier)(build);
+        let amount = self.amount * build.edelta(delta) * self.base.multiplier.get(build);
         build.liquids.as_mut().unwrap().remove(self.liquid, amount);
     }
     pub fn efficiency(&self, build: &Building, delta: f32, scale: f32) -> f32 {
@@ -37,7 +37,7 @@ impl ConsumeLiquid {
             return 0.0;
         }
         (build.liquids.as_ref().unwrap().get(self.liquid)
-            / (self.amount * ed * (self.base.multiplier)(build)))
+            / (self.amount * ed * self.base.multiplier.get(build)))
         .min(1.0)
     }
 }

@@ -74,7 +74,8 @@ def module(path: str) -> str:
 
 
 def rust_mappings(pattern: re.Pattern = JAVA_REFERENCE, source_files: dict[str, str] | None = None,
-                  source_root: Path = ROOT) -> tuple[dict[str, list[str]], int]:
+                  source_root: Path = ROOT,
+                  non_file_references: list[dict[str, str]] | None = None) -> tuple[dict[str, list[str]], int]:
     mapped: dict[str, list[str]] = defaultdict(list)
     rust_files = sorted((source_root / "crates").rglob("*.rs")) if source_files is None else [
         source_root / path for path in sorted(source_files) if path.endswith(".rs")
@@ -83,6 +84,14 @@ def rust_mappings(pattern: re.Pattern = JAVA_REFERENCE, source_files: dict[str, 
         contents = rust_file.read_text(encoding="utf-8-sig")
         for comment in SOURCE_COMMENT.findall(contents):
             for source in pattern.findall(comment):
+                if any(character in source for character in "*?[]{}"):
+                    if non_file_references is not None:
+                        non_file_references.append({
+                            "rust_path": rust_file.relative_to(source_root).as_posix(),
+                            "source_expression": source,
+                            "reason": "package_or_wildcard_scope_is_not_an_individual_source_file",
+                        })
+                    continue
                 mapped[source].append(rust_file.relative_to(source_root).as_posix())
     return {source: sorted(set(paths)) for source, paths in mapped.items()}, len(rust_files)
 
@@ -92,7 +101,8 @@ def write_arc_manifest(tree: dict, upstream: dict, source_files: dict[str, str] 
     if tree["truncated"] or tree["sha"] != upstream["commit"]:
         raise ValueError("Arc Git tree is truncated or differs from the pinned revision")
     blobs = sorted((entry for entry in tree["tree"] if entry["type"] == "blob"), key=lambda entry: entry["path"])
-    mappings, _ = rust_mappings(ARC_REFERENCE, source_files, source_root)
+    non_file_references = []
+    mappings, _ = rust_mappings(ARC_REFERENCE, source_files, source_root, non_file_references)
     unknown = sorted(set(mappings) - {entry["path"] for entry in blobs})
     if unknown:
         raise ValueError(f"Arc Source comments refer to absent files: {unknown}")
@@ -119,7 +129,13 @@ def write_arc_manifest(tree: dict, upstream: dict, source_files: dict[str, str] 
         if source_state == "mismatch":
             entry["observed_git_blob_sha1"] = observed
         files.append(entry)
-    manifest = {"schema_version": 1, "upstream": upstream, "rust_source_scope": source_scope, "files": files}
+    manifest = {
+        "schema_version": 1,
+        "upstream": upstream,
+        "rust_source_scope": source_scope,
+        "non_file_source_references": non_file_references,
+        "files": files,
+    }
     (ROOT / "docs" / "arc-manifest.json").write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
@@ -194,6 +210,7 @@ def render_summary(manifest: dict) -> str:
         "Rust 文件来源关联不等于被 Cargo 编译：未接入 `mod` 树的文件也只记录为 `partial`。",
         "`ported` 必须有绑定上游及 Rust 文件 SHA256 的人工验收记录；不由文件存在、编译或映射数量推断。",
         "非 Java 文件保留为 `reference_only`，不计入 Rust 源码完成率。",
+        f"包级/通配来源说明：{len(manifest['non_file_source_references'])} 条，单列为 `non_file_source_references`，不展开为逐文件映射。",
         "",
         "| 上游模块 | Java 文件 | 未移植 | 部分移植 | 验收通过 |",
         "| --- | ---: | ---: | ---: | ---: |",
@@ -320,7 +337,9 @@ def main() -> None:
             "source_root": str(source_root),
         }
     reviews = json.loads((ROOT / "docs" / "port-reviews.json").read_text(encoding="utf-8"))
-    mappings, rust_count = rust_mappings(source_files=source_files, source_root=source_root)
+    non_file_references = []
+    mappings, rust_count = rust_mappings(source_files=source_files, source_root=source_root,
+                                       non_file_references=non_file_references)
     tracked_set = set(tracked)
     unknown = sorted(set(mappings) - tracked_set)
     if unknown:
@@ -378,6 +397,7 @@ def main() -> None:
         "upstream": lock,
         "rust_source_files": rust_count,
         "rust_source_scope": source_scope,
+        "non_file_source_references": non_file_references,
         "files": files,
     }
     output = ROOT / "docs" / "port-manifest.json"
