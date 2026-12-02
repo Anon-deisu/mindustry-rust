@@ -1,0 +1,847 @@
+// Source: core/src/mindustry/ui/fragments/PlacementFragment.java
+//! The original category/grid selector. The selected block is borrowed from InputHandler.block.
+//! Unit command tables, building configuration actors, and entity hover display remain pending.
+use crate::ui::{
+    Bundle, Styles, UiAction, UiInput,
+    element::{Bounds, WHITE, rgba},
+    fonts::icon_code,
+    format::format_amount,
+};
+use crate::{
+    ContentId,
+    core::Logic,
+    ctype::UnlockContext,
+    graphics::draw::{DrawList, FontKind, align},
+    input::{Binding, InputState, Key, KeyBindings},
+    type_::Category,
+    world::{Block, meta::VisibilityContext, modules::ItemModule},
+};
+
+pub struct PlacementContext<'a, U: UnlockContext> {
+    pub logic: &'a Logic,
+    pub unlock: &'a U,
+    pub visibility: &'a VisibilityContext,
+    pub core: Option<&'a ItemModule>,
+    pub player_is_builder: bool,
+    pub advanced_launch_pad_unlocked: bool,
+    pub sun_id: ContentId,
+}
+impl<U: UnlockContext> PlacementContext<'_, U> {
+    fn visible(&self, block: &Block) -> bool {
+        block.is_visible(
+            &self.logic.state.rules,
+            Some(self.visibility),
+            self.advanced_launch_pad_unlocked,
+        )
+    }
+    fn placeable(&self, block: &Block) -> bool {
+        block.is_placeable(
+            &self.logic.state.rules,
+            Some(self.visibility),
+            self.advanced_launch_pad_unlocked,
+        )
+    }
+    fn environment_buildable(&self, block: &Block) -> bool {
+        block.environment_buildable(Some(self.logic.state.get_planet()), self.sun_id)
+    }
+    pub fn unlocked(&self, block: &Block) -> bool {
+        block.unlocked_now_host(self.unlock)
+            && block.placeable_player
+            && self.environment_buildable(block)
+            && block.supports_env(self.logic.state.rules.env)
+    }
+}
+
+const BLOCK_SELECT: [Binding; 14] = [
+    Binding::BlockSelect01,
+    Binding::BlockSelect02,
+    Binding::BlockSelect03,
+    Binding::BlockSelect04,
+    Binding::BlockSelect05,
+    Binding::BlockSelect06,
+    Binding::BlockSelect07,
+    Binding::BlockSelect08,
+    Binding::BlockSelect09,
+    Binding::BlockSelect10,
+    Binding::BlockSelectLeft,
+    Binding::BlockSelectRight,
+    Binding::BlockSelectUp,
+    Binding::BlockSelectDown,
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Hit {
+    Block(ContentId),
+    Category(Category),
+    Info,
+    Toolbar(usize),
+}
+
+pub struct PlacementFragment {
+    pub current_category: Category,
+    pub menu_hover_block: Option<ContentId>,
+    selected_blocks: [Option<ContentId>; 10],
+    selected_initialized: [bool; 10],
+    scroll_positions: [f32; 10],
+    category_empty: [bool; 10],
+    block_select_end: bool,
+    block_select_seq: i32,
+    block_select_seq_millis: i64,
+    width: f32,
+    height: f32,
+    scale: f32,
+    pointer: [f32; 2],
+    pressed: Option<Hit>,
+}
+impl Default for PlacementFragment {
+    fn default() -> Self {
+        Self {
+            current_category: Category::Distribution,
+            menu_hover_block: None,
+            selected_blocks: [None; 10],
+            selected_initialized: [false; 10],
+            scroll_positions: [0.0; 10],
+            category_empty: [false; 10],
+            block_select_end: false,
+            block_select_seq: 0,
+            block_select_seq_millis: 0,
+            width: 0.0,
+            height: 0.0,
+            scale: 1.0,
+            pointer: [0.0, 0.0],
+            pressed: None,
+        }
+    }
+}
+impl PlacementFragment {
+    pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
+        self.width = width;
+        self.height = height;
+        self.scale = scale;
+    }
+    pub fn world_loaded(&mut self, selected: &mut Option<ContentId>) {
+        self.current_category = Category::Distribution;
+        *selected = None;
+        self.menu_hover_block = None;
+    }
+    pub fn reset(&mut self) {
+        self.selected_blocks = [None; 10];
+        self.selected_initialized = [false; 10];
+    }
+    pub fn by_category<U: UnlockContext>(
+        &self,
+        category: Category,
+        context: &PlacementContext<'_, U>,
+    ) -> Vec<ContentId> {
+        context
+            .logic
+            .world
+            .blocks
+            .iter()
+            .filter(|block| {
+                block.category == category
+                    && context.visible(block)
+                    && context.environment_buildable(block)
+            })
+            .map(|block| block.id)
+            .collect()
+    }
+    pub fn unlocked_by_category<U: UnlockContext>(
+        &self,
+        category: Category,
+        context: &PlacementContext<'_, U>,
+    ) -> Vec<ContentId> {
+        let mut result: Vec<_> = context
+            .logic
+            .world
+            .blocks
+            .iter()
+            .filter(|block| {
+                block.category == category && context.visible(block) && context.unlocked(block)
+            })
+            .map(|block| block.id)
+            .collect();
+        result.sort_by_key(|id| !context.placeable(&context.logic.world.blocks[*id as usize]));
+        result
+    }
+    fn selected_block<U: UnlockContext>(
+        &mut self,
+        category: Category,
+        context: &PlacementContext<'_, U>,
+    ) -> Option<ContentId> {
+        if !self.selected_initialized[category as usize] {
+            self.selected_blocks[category as usize] = self
+                .by_category(category, context)
+                .into_iter()
+                .find(|id| context.unlocked(&context.logic.world.blocks[*id as usize]));
+            self.selected_initialized[category as usize] = true;
+        }
+        self.selected_blocks[category as usize]
+    }
+    fn remember(&mut self, selected: Option<ContentId>) {
+        self.selected_blocks[self.current_category as usize] = selected;
+        self.selected_initialized[self.current_category as usize] = true;
+    }
+    pub fn rebuild<U: UnlockContext>(&mut self, context: &PlacementContext<'_, U>) {
+        for category in Category::ALL {
+            self.category_empty[category as usize] =
+                self.unlocked_by_category(category, context).is_empty();
+        }
+        if self.category_empty[self.current_category as usize] {
+            if let Some(category) = self
+                .categories()
+                .into_iter()
+                .find(|category| !self.category_empty[*category as usize])
+            {
+                self.current_category = category;
+            }
+        }
+    }
+    fn categories(&self) -> Vec<Category> {
+        let mut result = Category::ALL.to_vec();
+        result.sort_by_key(|category| self.category_empty[*category as usize]);
+        result
+    }
+    pub fn grid_update<U: UnlockContext>(
+        &mut self,
+        input: &InputState,
+        bindings: &KeyBindings,
+        time_millis: i64,
+        keyboard_captured: bool,
+        selected: &mut Option<ContentId>,
+        context: &PlacementContext<'_, U>,
+    ) -> bool {
+        if keyboard_captured {
+            return false;
+        }
+        for (index, binding) in BLOCK_SELECT.into_iter().enumerate() {
+            if !input.tap(bindings, binding) {
+                continue;
+            }
+            if index > 9 {
+                let blocks = self.unlocked_by_category(self.current_category, context);
+                let current = self.selected_block(self.current_category, context);
+                if let Some(mut position) = blocks.iter().position(|id| Some(*id) == current) {
+                    match index {
+                        10 => position = (position + blocks.len() - 1) % blocks.len(),
+                        11 => position = (position + 1) % blocks.len(),
+                        12 => {
+                            position = if position > 3 {
+                                position - 4
+                            } else {
+                                blocks.len() - blocks.len() % 4 + position
+                            };
+                            if position >= blocks.len() {
+                                position -= 4;
+                            }
+                        }
+                        13 => {
+                            position = if (position as i32) < (blocks.len() as i32 - 4) {
+                                position + 4
+                            } else {
+                                position % 4
+                            }
+                        }
+                        _ => unreachable!(),
+                    }
+                    *selected = Some(blocks[position]);
+                    self.remember(*selected);
+                }
+            } else if self.block_select_end
+                || time_millis.wrapping_sub(self.block_select_seq_millis) > 400
+            {
+                let category = Category::ALL[index];
+                if !self.unlocked_by_category(category, context).is_empty() {
+                    self.current_category = category;
+                    if selected.is_some() {
+                        *selected = self.selected_block(category, context);
+                    }
+                    self.block_select_end = false;
+                    self.block_select_seq = 0;
+                    self.block_select_seq_millis = time_millis;
+                }
+            } else {
+                let mut block_index = index as i32;
+                if self.block_select_seq == 0 {
+                    self.block_select_seq = block_index + 1;
+                } else {
+                    block_index +=
+                        (self.block_select_seq - if block_index != 9 { 0 } else { 1 }) * 10;
+                    self.block_select_end = true;
+                }
+                let blocks = self.by_category(self.current_category, context);
+                if block_index >= blocks.len() as i32
+                    || !context.unlocked(
+                        &context.logic.world.blocks[blocks[block_index as usize] as usize],
+                    )
+                {
+                    return true;
+                }
+                *selected = Some(blocks[block_index as usize]);
+                self.remember(*selected);
+                self.block_select_seq_millis = time_millis;
+            }
+            return true;
+        }
+        for (binding, next) in [
+            (Binding::CategoryPrev, false),
+            (Binding::CategoryNext, true),
+        ] {
+            if input.tap(bindings, binding) {
+                let mut count = 0;
+                loop {
+                    self.current_category = if next {
+                        self.current_category.next()
+                    } else {
+                        self.current_category.prev()
+                    };
+                    count += 1;
+                    if !self.category_empty[self.current_category as usize] || count >= 10 {
+                        break;
+                    }
+                }
+                *selected = self.selected_block(self.current_category, context);
+                return true;
+            }
+        }
+        false
+    }
+    pub fn picked<U: UnlockContext>(
+        &mut self,
+        block: ContentId,
+        context: &PlacementContext<'_, U>,
+    ) {
+        let block = &context.logic.world.blocks[block as usize];
+        if context.visible(block) {
+            self.current_category = block.category;
+        }
+    }
+    fn frame(&self) -> Bounds {
+        Bounds::new(
+            self.width - 302.0 * self.scale,
+            0.0,
+            302.0 * self.scale,
+            250.0 * self.scale,
+        )
+    }
+    fn grid(&self) -> Bounds {
+        let frame = self.frame();
+        Bounds::new(
+            frame.x + 4.0 * self.scale,
+            52.0 * self.scale,
+            194.0 * self.scale,
+            194.0 * self.scale,
+        )
+    }
+    fn category_bounds(&self, index: usize) -> Bounds {
+        let frame = self.frame();
+        Bounds::new(
+            frame.x + 202.0 * self.scale + (index % 2) as f32 * 50.0 * self.scale,
+            (4 - index / 2) as f32 * 50.0 * self.scale,
+            50.0 * self.scale,
+            50.0 * self.scale,
+        )
+    }
+    fn block_bounds(&self, index: usize) -> Bounds {
+        let grid = self.grid();
+        Bounds::new(
+            grid.x + 5.0 * self.scale + (index % 4) as f32 * 46.0 * self.scale,
+            grid.y + grid.height - 5.0 * self.scale - (index / 4 + 1) as f32 * 46.0 * self.scale
+                + self.scroll_positions[self.current_category as usize],
+            46.0 * self.scale,
+            46.0 * self.scale,
+        )
+    }
+    fn info_bounds<U: UnlockContext>(
+        &self,
+        selected: Option<ContentId>,
+        context: &PlacementContext<'_, U>,
+    ) -> Option<Bounds> {
+        let id = self.menu_hover_block.or(selected)?;
+        let block = &context.logic.world.blocks[id as usize];
+        let extra = if self.unplaceable_reason(block, context).is_some() {
+            46.0
+        } else {
+            0.0
+        };
+        Some(Bounds::new(
+            self.frame().x,
+            254.0 * self.scale,
+            302.0 * self.scale,
+            (50.0 + block.requirements.len() as f32 * 22.0 + extra) * self.scale,
+        ))
+    }
+    pub fn has_mouse<U: UnlockContext>(
+        &self,
+        point: [f32; 2],
+        selected: Option<ContentId>,
+        context: &PlacementContext<'_, U>,
+    ) -> bool {
+        self.frame().contains(point[0], point[1])
+            || self
+                .info_bounds(selected, context)
+                .is_some_and(|bounds| bounds.contains(point[0], point[1]))
+    }
+    fn hit<U: UnlockContext>(
+        &self,
+        selected: Option<ContentId>,
+        context: &PlacementContext<'_, U>,
+    ) -> Option<Hit> {
+        for (index, category) in self.categories().into_iter().enumerate() {
+            if !self.category_empty[category as usize]
+                && self
+                    .category_bounds(index)
+                    .contains(self.pointer[0], self.pointer[1])
+            {
+                return Some(Hit::Category(category));
+            }
+        }
+        if self.grid().contains(self.pointer[0], self.pointer[1]) {
+            for (index, id) in self
+                .unlocked_by_category(self.current_category, context)
+                .into_iter()
+                .enumerate()
+            {
+                if self
+                    .block_bounds(index)
+                    .contains(self.pointer[0], self.pointer[1])
+                {
+                    return Some(Hit::Block(id));
+                }
+            }
+        }
+        if let Some(bounds) = self.info_bounds(selected, context) {
+            if Bounds::new(
+                bounds.x + bounds.width - 40.0 * self.scale,
+                bounds.y + bounds.height - 40.0 * self.scale,
+                40.0 * self.scale,
+                40.0 * self.scale,
+            )
+            .contains(self.pointer[0], self.pointer[1])
+            {
+                return Some(Hit::Info);
+            }
+        }
+        for index in 0..if context.logic.state.is_campaign() {
+            4
+        } else {
+            2
+        } {
+            if Bounds::new(
+                self.frame().x + 4.0 * self.scale + index as f32 * 48.0 * self.scale,
+                0.0,
+                48.0 * self.scale,
+                48.0 * self.scale,
+            )
+            .contains(self.pointer[0], self.pointer[1])
+            {
+                return Some(Hit::Toolbar(index));
+            }
+        }
+        None
+    }
+    pub fn input<U: UnlockContext>(
+        &mut self,
+        event: UiInput,
+        input: &InputState,
+        selected: &mut Option<ContentId>,
+        context: &PlacementContext<'_, U>,
+        content_emoji: impl Fn(ContentId) -> Option<char>,
+    ) -> Vec<UiAction> {
+        match event {
+            UiInput::PointerMoved { x, y } => {
+                self.pointer = [x, y];
+                self.menu_hover_block = match self.hit(*selected, context) {
+                    Some(Hit::Block(id)) => Some(id),
+                    _ => None,
+                };
+            }
+            UiInput::Scroll { amount }
+                if self.grid().contains(self.pointer[0], self.pointer[1]) =>
+            {
+                let content_height = (self
+                    .unlocked_by_category(self.current_category, context)
+                    .len()
+                    .div_ceil(4) as f32
+                    * 46.0
+                    + 10.0)
+                    * self.scale;
+                let scroll = &mut self.scroll_positions[self.current_category as usize];
+                *scroll = (*scroll + amount * 40.0 * self.scale)
+                    .clamp(0.0, (content_height - 194.0 * self.scale).max(0.0));
+            }
+            UiInput::PointerDown => self.pressed = self.hit(*selected, context),
+            UiInput::PointerUp => {
+                let pressed = self.pressed.take();
+                if pressed == self.hit(*selected, context) {
+                    match pressed {
+                        Some(Hit::Block(id)) => {
+                            if (input.pressed(Key::ShiftLeft) || input.pressed(Key::ControlLeft))
+                                && content_emoji(id).is_some()
+                            {
+                                return vec![UiAction::CopyToClipboard(
+                                    content_emoji(id).unwrap().to_string(),
+                                )];
+                            }
+                            *selected = if *selected == Some(id) {
+                                None
+                            } else {
+                                Some(id)
+                            };
+                            self.remember(*selected);
+                        }
+                        Some(Hit::Category(category)) => {
+                            self.current_category = category;
+                            if selected.is_some() {
+                                *selected = self.selected_block(category, context);
+                            }
+                        }
+                        Some(Hit::Info) => {
+                            if let Some(id) = self.menu_hover_block.or(*selected) {
+                                return vec![UiAction::ShowBlockInfo(id)];
+                            }
+                        }
+                        Some(Hit::Toolbar(index)) => {
+                            return vec![match index {
+                                0 => UiAction::Schematics,
+                                1 => UiAction::Database,
+                                2 => UiAction::PauseCommand(
+                                    crate::ui::dialogs::paused_dialog::PauseCommand::Research,
+                                ),
+                                3 => UiAction::PauseCommand(
+                                    crate::ui::dialogs::paused_dialog::PauseCommand::PlanetMap,
+                                ),
+                                _ => unreachable!(),
+                            }];
+                        }
+                        None => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+        Vec::new()
+    }
+    pub fn unplaceable_reason<U: UnlockContext>(
+        &self,
+        block: &Block,
+        context: &PlacementContext<'_, U>,
+    ) -> Option<PlacementReason> {
+        if !context.player_is_builder {
+            return Some(PlacementReason::NotBuilder);
+        }
+        let state = &context.logic.state;
+        if state.is_editor() {
+            return None;
+        }
+        if !block.supports_env(state.rules.env) {
+            return Some(PlacementReason::Environment);
+        }
+        if block.is_banned(&state.rules) {
+            return Some(PlacementReason::Banned);
+        }
+        let count = state
+            .teams
+            .get(context.logic.player_team)
+            .map_or(0, |team| team.get_count(block.id));
+        if block.is_over_placement_limit(
+            context.logic.player_team,
+            &state.rules,
+            state.is_campaign(),
+            count,
+        ) {
+            return Some(PlacementReason::Limit(state.rules.block_limits[&block.id]));
+        }
+        None
+    }
+    pub fn draw<U: UnlockContext>(
+        &self,
+        list: &mut DrawList,
+        selected: Option<ContentId>,
+        context: &PlacementContext<'_, U>,
+        bundle: &Bundle,
+        styles: &Styles,
+    ) {
+        let frame = self.frame();
+        let grid = self.grid();
+        list.z = crate::graphics::Layer::MAX + 1.0;
+        list.reset();
+        list.nine_patch(
+            "pane-2",
+            [frame.x, 0.0, 202.0 * self.scale, 250.0 * self.scale],
+            self.scale,
+        );
+        list.color = rgba(0x454545ff);
+        list.rect(
+            frame.x,
+            250.0 * self.scale,
+            302.0 * self.scale,
+            4.0 * self.scale,
+        );
+        list.rect(
+            frame.x + 4.0 * self.scale,
+            48.0 * self.scale,
+            194.0 * self.scale,
+            4.0 * self.scale,
+        );
+        list.push_clip(grid.rect());
+        let state = &context.logic.state;
+        for (index, id) in self
+            .unlocked_by_category(self.current_category, context)
+            .into_iter()
+            .enumerate()
+        {
+            let block = &context.logic.world.blocks[id as usize];
+            let bounds = self.block_bounds(index);
+            styles
+                .get("selecti")
+                .drawable(if selected == Some(id) {
+                    "checked"
+                } else {
+                    "up"
+                })
+                .unwrap()
+                .draw(list, bounds, self.scale, 1.0);
+            let affordable = state.rules.is_infinite_resources(context.logic.player_team)
+                || context.core.is_some_and(|core| {
+                    core.has_stacks(&block.requirements, state.rules.build_cost_multiplier)
+                        || state.rules.infinite_resources
+                });
+            list.color = if !context.placeable(block) {
+                crate::arc::graphics::Color::DARK_GRAY
+            } else if affordable && context.player_is_builder {
+                WHITE
+            } else {
+                crate::arc::graphics::Color::GRAY
+            };
+            let icon = block
+                .ui_icon
+                .as_ref()
+                .expect("Placement content icons are loaded");
+            let fit = (32.0 * self.scale / icon.width).min(32.0 * self.scale / icon.height);
+            list.sprite(
+                &icon.name,
+                bounds.x + bounds.width / 2.0,
+                bounds.y + bounds.height / 2.0,
+                icon.width * fit,
+                icon.height * fit,
+                0.0,
+            );
+        }
+        list.pop_clip();
+        for (index, category) in self.categories().into_iter().enumerate() {
+            let bounds = self.category_bounds(index);
+            if self.category_empty[category as usize] {
+                styles.drawables["black6"].draw(list, bounds, self.scale, 1.0);
+                continue;
+            }
+            let state = if self.current_category == category {
+                "checked"
+            } else if self.pressed == Some(Hit::Category(category)) {
+                "down"
+            } else if bounds.contains(self.pointer[0], self.pointer[1]) {
+                "over"
+            } else {
+                "up"
+            };
+            styles
+                .get("clearTogglei")
+                .drawable(state)
+                .unwrap()
+                .draw(list, bounds, self.scale, 1.0);
+            list.color = WHITE;
+            list.text(
+                icon_code(category.name()).unwrap().to_string(),
+                [
+                    bounds.x + bounds.width / 2.0,
+                    bounds.y + bounds.height / 2.0,
+                ],
+                self.scale,
+                0.0,
+                align::CENTER,
+                FontKind::Icon,
+            );
+        }
+        for (index, icon) in ["paste", "book", "tree", "map"]
+            .into_iter()
+            .take(if state.is_campaign() { 4 } else { 2 })
+            .enumerate()
+        {
+            let bounds = Bounds::new(
+                frame.x + 4.0 * self.scale + index as f32 * 48.0 * self.scale,
+                0.0,
+                48.0 * self.scale,
+                48.0 * self.scale,
+            );
+            let state = if self.pressed == Some(Hit::Toolbar(index)) {
+                "down"
+            } else if bounds.contains(self.pointer[0], self.pointer[1]) {
+                "over"
+            } else {
+                "up"
+            };
+            styles
+                .get("clearNonei")
+                .drawable(state)
+                .unwrap()
+                .draw(list, bounds, self.scale, 1.0);
+            list.color = WHITE;
+            list.text(
+                icon_code(icon).unwrap().to_string(),
+                [bounds.x + 24.0 * self.scale, bounds.y + 24.0 * self.scale],
+                self.scale,
+                0.0,
+                align::CENTER,
+                FontKind::Icon,
+            );
+        }
+        if let (Some(id), Some(bounds)) = (
+            self.menu_hover_block.or(selected),
+            self.info_bounds(selected, context),
+        ) {
+            let block = &context.logic.world.blocks[id as usize];
+            list.color = WHITE;
+            list.nine_patch("button-edge-2", bounds.rect(), self.scale);
+            let icon = block.ui_icon.as_ref().unwrap();
+            let fit = (32.0 * self.scale / icon.width).min(32.0 * self.scale / icon.height);
+            list.sprite(
+                &icon.name,
+                bounds.x + 21.0 * self.scale,
+                bounds.y + bounds.height - 21.0 * self.scale,
+                icon.width * fit,
+                icon.height * fit,
+                0.0,
+            );
+            list.text_wrapped(
+                &block.localized_name,
+                [
+                    bounds.x + 42.0 * self.scale,
+                    bounds.y + bounds.height - 5.0 * self.scale,
+                ],
+                190.0 * self.scale,
+                self.scale,
+                align::LEFT | align::TOP,
+                FontKind::Default,
+            );
+            let info = Bounds::new(
+                bounds.x + bounds.width - 40.0 * self.scale,
+                bounds.y + bounds.height - 40.0 * self.scale,
+                40.0 * self.scale,
+                40.0 * self.scale,
+            );
+            styles
+                .get("flatBordert")
+                .drawable(if info.contains(self.pointer[0], self.pointer[1]) {
+                    "over"
+                } else {
+                    "up"
+                })
+                .unwrap()
+                .draw(list, info, self.scale, 1.0);
+            list.color = WHITE;
+            list.text(
+                "?",
+                [info.x + 20.0 * self.scale, info.y + 20.0 * self.scale],
+                self.scale,
+                0.0,
+                align::CENTER,
+                FontKind::Default,
+            );
+            for (index, requirement) in block.requirements.iter().enumerate() {
+                let item = &context.logic.world.items[requirement.item as usize];
+                let icon = item
+                    .ui_icon
+                    .as_ref()
+                    .expect("Placement requirement icons are loaded");
+                let x = bounds.x + 8.0 * self.scale;
+                let y = bounds.y + bounds.height - (52.0 + index as f32 * 22.0) * self.scale;
+                list.color = WHITE;
+                let fit = (16.0 * self.scale / icon.width).min(16.0 * self.scale / icon.height);
+                list.sprite(
+                    &icon.name,
+                    x + 8.0 * self.scale,
+                    y,
+                    icon.width * fit,
+                    icon.height * fit,
+                    0.0,
+                );
+                list.color = rgba(0xbfbfbfff);
+                list.text(
+                    &item.localized_name,
+                    [x + 18.0 * self.scale, y],
+                    self.scale,
+                    0.0,
+                    align::LEFT,
+                    FontKind::Default,
+                );
+                let cost = (requirement.amount as f32 * state.rules.build_cost_multiplier + 0.5)
+                    .floor() as i32;
+                let amount = if context.core.is_none()
+                    || state.rules.is_infinite_resources(context.logic.player_team)
+                {
+                    format!("*/{cost}")
+                } else {
+                    let amount = context.core.unwrap().get(requirement.item);
+                    let tint = if (amount as f32) < cost as f32 / 2.0 {
+                        "[scarlet]"
+                    } else if amount < cost {
+                        "[accent]"
+                    } else {
+                        "[white]"
+                    };
+                    format!(
+                        "{tint}{}[white]/{cost}",
+                        format_amount(amount as i64, bundle)
+                    )
+                };
+                list.color = WHITE;
+                list.text(
+                    amount,
+                    [bounds.x + bounds.width - 8.0 * self.scale, y],
+                    self.scale,
+                    0.0,
+                    align::RIGHT,
+                    FontKind::Default,
+                );
+            }
+            if let Some(reason) = self.unplaceable_reason(block, context) {
+                list.color = crate::arc::graphics::Color::SCARLET;
+                list.text(
+                    icon_code("cancel").unwrap().to_string(),
+                    [bounds.x + 15.0 * self.scale, bounds.y + 22.0 * self.scale],
+                    self.scale,
+                    0.0,
+                    align::CENTER,
+                    FontKind::Icon,
+                );
+                list.color = WHITE;
+                list.text_wrapped(
+                    reason.localized(bundle),
+                    [bounds.x + 32.0 * self.scale, bounds.y + 35.0 * self.scale],
+                    190.0 * self.scale,
+                    self.scale,
+                    align::LEFT | align::TOP,
+                    FontKind::Default,
+                );
+            }
+        }
+        list.reset();
+    }
+}
+
+pub enum PlacementReason {
+    NotBuilder,
+    Environment,
+    Banned,
+    Limit(i32),
+}
+impl PlacementReason {
+    pub fn localized(&self, bundle: &Bundle) -> String {
+        match self {
+            Self::NotBuilder => bundle.resolve("@unit.nobuild").to_owned(),
+            Self::Environment => bundle.resolve("@unsupported.environment").to_owned(),
+            Self::Banned => bundle.resolve("@banned").to_owned(),
+            Self::Limit(limit) => bundle.format("block.limit", &[&limit.to_string()]),
+        }
+    }
+}

@@ -1,6 +1,7 @@
 // Source: core/src/mindustry/graphics/BlockRenderer.java
 // Source: core/src/mindustry/world/Block.java
 // Source: core/src/mindustry/entities/comp/BuildingComp.java
+// Source: core/src/mindustry/world/blocks/environment/StaticWall.java
 //! Shared default block drawing and world wiring. Subclass draw dispatch, fog,
 //! shadow framebuffer, destroyed plans and cached building meshes remain.
 use super::{
@@ -23,6 +24,7 @@ pub struct BlockRenderer {
     pub floor: FloorRenderer,
     pub lod: Lod,
     pub random: Rand,
+    pub laser_opacity: f32,
 }
 impl Default for BlockRenderer {
     fn default() -> Self {
@@ -30,6 +32,7 @@ impl Default for BlockRenderer {
             floor: FloorRenderer::new(),
             lod: Lod::default(),
             random: Rand::new(0),
+            laser_opacity: 0.5,
         }
     }
 }
@@ -132,13 +135,28 @@ impl BlockRenderer {
             }
             draw.z = Layer::BLOCK;
             let handled = tile.build.is_some_and(|id| {
-                world.production.draw(
+                crate::world::blocks::defense::turrets::runtime::TurretRuntime::draw_building(
+                    world,
+                    &world.buildings[&id],
+                    regions,
+                    draw,
+                    &mut self.random,
+                    self.lod,
+                ) || world.production.draw(
                     world,
                     &world.buildings[&id],
                     regions,
                     draw,
                     &mut self.random,
                     &self.lod,
+                ) || crate::world::blocks::distribution::runtime::LogisticsRuntime::draw(
+                    world,
+                    &world.buildings[&id],
+                    regions,
+                    draw,
+                    &mut self.random,
+                    &self.lod,
+                    self.laser_opacity,
                 )
             });
             if !handled {
@@ -174,7 +192,17 @@ impl BlockRenderer {
         regions: &impl RegionSource,
         draw: &mut DrawList,
     ) {
+        if world
+            .environment
+            .draw(world, tile, tile.block, regions, draw)
+        {
+            return;
+        }
         let block = world.block(tile.block);
+        if let Some(wall) = world.static_walls.get(&tile.block) {
+            Self::draw_static_wall(world, wall, tile, regions, draw);
+            return;
+        }
         let name = if block.variants == 0 {
             block.name.clone()
         } else {
@@ -200,6 +228,105 @@ impl BlockRenderer {
                 0.0,
             );
         }
+    }
+    pub fn draw_static_wall(
+        world: &World,
+        wall: &crate::world::blocks::environment::StaticWall,
+        tile: &Tile,
+        regions: &impl RegionSource,
+        draw: &mut DrawList,
+    ) {
+        let block = &wall.prop.block;
+        if wall.autotile {
+            let mut bits = 0;
+            for (i, [dx, dy]) in [
+                [1, 0],
+                [1, 1],
+                [0, 1],
+                [-1, 1],
+                [-1, 0],
+                [-1, -1],
+                [0, -1],
+                [1, -1],
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                if world
+                    .tile(tile.x as i32 + dx, tile.y as i32 + dy)
+                    .is_some_and(|other| other.block == block.id)
+                {
+                    bits |= 1 << i;
+                }
+            }
+            let bit = crate::world::blocks::tile_bitmask::TileBitmask::VALUES[bits];
+            let name = if bit == 13 && wall.autotile_mid_variants > 1 {
+                let index = wall.variant(tile.x as i32, tile.y as i32, wall.autotile_mid_variants);
+                if index == 0 {
+                    format!("{}-13", block.name)
+                } else {
+                    format!("{}-mid-{}", block.name, index + 1)
+                }
+            } else {
+                format!("{}-{bit}", block.name)
+            };
+            sprite(regions, draw, &name, tile.worldx(), tile.worldy(), 0.0);
+        } else {
+            let rx = tile.x as i32 / 2 * 2;
+            let ry = tile.y as i32 / 2 * 2;
+            let large = format!("{}-large", block.name);
+            let equal = wall.large_region_matches(rx, ry, world.width(), world.height(), |x, y| {
+                world.raw_tile(x, y).block
+            });
+            if regions.has_region(&large)
+                && equal
+                && Mathf::random_seed((((rx as i16 as i32) << 16) | (ry as u16 as i32)) as i64)
+                    < 0.5
+            {
+                let region = regions.region(&large);
+                let size = (region.width as i32 / 2) as f32;
+                if size > 0.0 && region.width / size >= 2.0 && region.height / size >= 2.0 {
+                    let base_name = if block.variants > 0 {
+                        format!("{}1", block.name)
+                    } else {
+                        block.name.clone()
+                    };
+                    let scale = regions.region(&base_name).scale;
+                    draw.sprite_slice(
+                        large,
+                        [
+                            (tile.x % 2) as f32 * size,
+                            (1 - tile.y % 2) as f32 * size,
+                            size,
+                            size,
+                        ],
+                        [tile.worldx(), tile.worldy()],
+                        [size * scale, size * scale],
+                        0.0,
+                    );
+                } else {
+                    Self::draw_static_variant(block, tile, regions, draw);
+                }
+            } else {
+                Self::draw_static_variant(block, tile, regions, draw);
+            }
+        }
+        if tile.overlay != 0 && world.floors[&tile.overlay].wall_ore {
+            FloorRenderer::draw_base(world, &world.floors[&tile.overlay], tile, regions, draw);
+        }
+    }
+    fn draw_static_variant(
+        block: &Block,
+        tile: &Tile,
+        regions: &impl RegionSource,
+        draw: &mut DrawList,
+    ) {
+        let name = if block.variants > 0 {
+            format!("{}{}", block.name, variant(tile, block) + 1)
+        } else {
+            block.name.clone()
+        };
+        sprite(regions, draw, &name, tile.worldx(), tile.worldy(), 0.0);
     }
     pub fn draw_team_top(
         building: &Building,

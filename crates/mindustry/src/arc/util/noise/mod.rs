@@ -4,3 +4,5 @@ pub use simplex::Simplex;
 pub mod ridged;
 mod vector_table;
 pub use ridged::Ridged;
+pub mod noise;
+pub use noise::Noise;

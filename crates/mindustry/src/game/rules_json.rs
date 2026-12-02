@@ -415,8 +415,9 @@ fn read_block_id(registry: &ContentRegistry, name: &str) -> ContentId {
         .unwrap_or(0)
 }
 fn weather_to_json(weather: &WeatherEntry, registry: &ContentRegistry) -> Result<Value, String> {
+    let weather_name = weather.weather.map(|id| name(registry, ContentType::Weather, id)).transpose()?;
     Ok(serde_json::json!({
-        "weather": name(registry, ContentType::Weather, weather.weather)?,
+        "weather": weather_name,
         "minFrequency": weather.min_frequency, "maxFrequency": weather.max_frequency,
         "minDuration": weather.min_duration, "maxDuration": weather.max_duration,
         "cooldown": weather.cooldown, "intensity": weather.intensity, "always": weather.always,
@@ -426,10 +427,12 @@ fn weather_from_json(value: &Value, registry: &ContentRegistry) -> Result<Weathe
     let object = value.as_object().ok_or("Weather entry must be an object")?;
     let mut weather = WeatherEntry::default();
     if let Some(value) = object.get("weather") {
-        let name = value.as_str().ok_or("Weather must be a content name")?;
-        weather.weather = registry
-            .id(ContentType::Weather, name)
-            .ok_or_else(|| format!("Unknown weather {name}"))?;
+        weather.weather = if value.is_null() {
+            None
+        } else {
+            let name = value.as_str().ok_or("Weather must be a content name")?;
+            registry.id(ContentType::Weather, name)
+        };
     }
     read_scalars!(weather, object, min_frequency => "minFrequency", max_frequency => "maxFrequency", min_duration => "minDuration", max_duration => "maxDuration", cooldown => "cooldown", intensity => "intensity", always => "always",);
     Ok(weather)

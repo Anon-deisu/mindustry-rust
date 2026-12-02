@@ -14,6 +14,7 @@ use crate::{
 };
 use std::io::{Read, Write};
 
+#[derive(Clone, Debug)]
 pub struct OverdriveProjector {
     pub block: Block,
     pub reload: f32,

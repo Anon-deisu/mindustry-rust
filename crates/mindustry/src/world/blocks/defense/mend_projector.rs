@@ -14,6 +14,7 @@ use crate::{
 };
 use std::io::{Read, Write};
 
+#[derive(Clone, Debug)]
 pub struct MendProjector {
     pub block: Block,
     pub timer_use: i32,

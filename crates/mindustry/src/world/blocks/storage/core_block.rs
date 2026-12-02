@@ -2,7 +2,7 @@
 
 use super::StorageBlock;
 use crate::{
-    TeamId,
+    ContentId, TeamId,
     arc::math::Vec2,
     world::{Block, meta::BlockFlag},
 };
@@ -14,6 +14,7 @@ use std::io::{self, Read, Write};
 pub struct CoreBlock {
     pub is_first_tier: bool,
     pub allow_spawn: bool,
+    pub unit_type: ContentId,
     pub requires_core_zone: bool,
     pub incinerate_non_buildable: bool,
     pub thruster_length: f32,
@@ -29,6 +30,7 @@ impl Default for CoreBlock {
         Self {
             is_first_tier: false,
             allow_spawn: true,
+            unit_type: crate::content::UnitTypes::ALPHA,
             requires_core_zone: false,
             incinerate_non_buildable: false,
             thruster_length: 3.5,
@@ -42,6 +44,91 @@ impl Default for CoreBlock {
 }
 
 impl CoreBlock {
+    pub fn request_spawn(
+        world: &mut crate::core::World,
+        position: crate::TilePosition,
+        units: &mut crate::entities::UnitWorld,
+        player: &mut crate::entities::comp::player_comp::Player,
+        rules: &crate::game::Rules,
+        campaign: bool,
+    ) -> Option<crate::EntityId> {
+        let building = world.build_at(position)?;
+        let crate::world::blocks::distribution::runtime::LogisticsBlock::Core(config) =
+            world.logistics.definitions.get(&building.block)?
+        else {
+            return None;
+        };
+        if !config.allow_spawn || !units.unit_type(config.unit_type).supports_env(rules.env) {
+            return None;
+        }
+        if units.network_client {
+            world
+                .logistics
+                .core_spawn_events
+                .push(CoreSpawnEvent::Request {
+                    core: position,
+                    player: player.id,
+                });
+            return None;
+        }
+        Self::player_spawn(world, position, units, player, rules, campaign)
+    }
+
+    /// Server/local implementation of CoreBlock.playerSpawn. The unit is placed
+    /// in the canonical UnitWorld and controlled through Player's real handle.
+    pub fn player_spawn(
+        world: &mut crate::core::World,
+        position: crate::TilePosition,
+        units: &mut crate::entities::UnitWorld,
+        player: &mut crate::entities::comp::player_comp::Player,
+        rules: &crate::game::Rules,
+        campaign: bool,
+    ) -> Option<crate::EntityId> {
+        let building = world.build_at(position)?;
+        let crate::world::blocks::distribution::runtime::LogisticsBlock::Core(config) =
+            world.logistics.definitions.get(&building.block)?
+        else {
+            return None;
+        };
+        let (type_id, team, x, y, visible) = (
+            config.unit_type,
+            building.team,
+            building.x,
+            building.y,
+            building.was_visible,
+        );
+        player.x = x;
+        player.y = y;
+        if visible {
+            world
+                .logistics
+                .core_spawn_events
+                .push(CoreSpawnEvent::Effect { x, y });
+        }
+        let id = if !units.network_client {
+            let mut unit = units.create_detached_with_rng(type_id, team, &mut world.rng);
+            for mount in &mut unit.mounts {
+                mount.reload = units.unit_type(type_id).weapons[mount.weapon_index].reload;
+            }
+            unit.x = x;
+            unit.y = y;
+            unit.rotation = 90.0;
+            unit.impulse(Vec2::new(0.0, 3.0));
+            unit.spawned_by_core = true;
+            let id = units.add(unit);
+            player.set_unit(Some(id), units, rules);
+            Some(id)
+        } else {
+            None
+        };
+        if campaign && player.local {
+            world
+                .logistics
+                .core_spawn_events
+                .push(CoreSpawnEvent::UnlockUnit(type_id));
+        }
+        id
+    }
     pub fn apply(&self, block: &mut Block) {
         StorageBlock::default().apply(block);
         block.solid = true;
@@ -62,6 +149,19 @@ impl CoreBlock {
         block.replaceable = false;
         block.destroy_sound_volume = 1.6;
     }
+}
+
+#[derive(Clone, Debug)]
+pub enum CoreSpawnEvent {
+    Request {
+        core: crate::TilePosition,
+        player: crate::EntityId,
+    },
+    Effect {
+        x: f32,
+        y: f32,
+    },
+    UnlockUnit(ContentId),
 }
 
 #[derive(Debug, Clone)]

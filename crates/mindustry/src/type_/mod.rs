@@ -35,4 +35,4 @@ pub use sector_difficulty::SectorDifficulty;
 pub use status_effect::{StatusDamage, StatusEffect, StatusTarget, StatusTransition};
 pub use unit_type::{ControllerFactory, ControllerSelection, UnitEngine, UnitEntityKind, UnitType};
 pub use weapon::Weapon;
-pub use weather::WeatherEntry;
+pub use weather::{Weather, WeatherEntry, WeatherKind};

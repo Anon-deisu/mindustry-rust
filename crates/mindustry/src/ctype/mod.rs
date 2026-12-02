@@ -6,4 +6,4 @@ pub mod unlockable_content;
 pub use content::{Content, ContentKey, ModContentInfo, ModOrigin};
 pub use content_type::{ContentClass, ContentType};
 pub use mappable_content::MappableContent;
-pub use unlockable_content::{UnlockContext, UnlockableContent};
+pub use unlockable_content::{RuntimeUnlockContext, UnlockContext, UnlockableContent};

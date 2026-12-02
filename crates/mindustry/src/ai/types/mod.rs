@@ -1,7 +1,23 @@
+pub mod command_ai;
+pub mod flying_ai;
 pub mod ground_ai;
+pub mod hug_ai;
+pub mod logic_ai;
+pub mod missile_ai;
+pub mod no_ai;
+pub mod suicide_ai;
+pub use flying_ai::FlyingAI;
 pub use ground_ai::GroundAI;
+pub use hug_ai::HugAI;
+pub use logic_ai::LogicAI;
+pub use missile_ai::MissileAI;
+pub use no_ai::NoAI;
+pub use suicide_ai::SuicideAI;
 
-use super::{EnemyCoreField, PathCost, WorldPathAdapter, WorldPathfinder};
+use super::{
+    ControlPathGrid, ControlPathfinder, EnemyCoreField, PathCost, UnitGroup, WorldPathAdapter,
+    WorldPathfinder,
+};
 use crate::{
     ContentId, EntityId, TeamId,
     arc::math::{Mathf, Vec2},
@@ -18,23 +34,104 @@ use crate::{
         },
     },
     game::{FogControl, GameState, Team},
+    type_::{ControllerFactory, UnitType},
     world::{
         Building,
         meta::{BlockFlag, BlockStatus},
     },
 };
 use std::collections::{BTreeMap, BTreeSet};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub enum ControllerState {
     Base(AIController),
     Ground(GroundAI),
+    Flying(FlyingAI),
+    Missile(MissileAI),
+    Hug(HugAI),
+    Suicide(SuicideAI),
+    Logic(LogicAI),
+    NoAI(NoAI),
 }
-#[derive(Default)]
+impl ControllerState {
+    fn matches_kind(&self, kind: UnitControllerKind) -> bool {
+        matches!(
+            (self, kind),
+            (Self::Base(_), UnitControllerKind::Ai)
+                | (Self::Ground(_), UnitControllerKind::Ground)
+                | (
+                    Self::Flying(_),
+                    UnitControllerKind::Factory(ControllerFactory::Flying)
+                )
+                | (Self::Missile(_), UnitControllerKind::Missile { .. })
+                | (
+                    Self::Hug(_),
+                    UnitControllerKind::Factory(ControllerFactory::Hug)
+                )
+                | (
+                    Self::Suicide(_),
+                    UnitControllerKind::Factory(ControllerFactory::Suicide)
+                )
+                | (Self::Logic(_), UnitControllerKind::Logic(_))
+                | (
+                    Self::NoAI(_),
+                    UnitControllerKind::Factory(ControllerFactory::None)
+                )
+        )
+    }
+}
 pub struct AiRuntime {
     pub controllers: BTreeMap<EntityId, ControllerState>,
     pub avoidance: AvoidanceProcess,
+    pub control_pathfinder: ControlPathfinder,
+    pub groups: Vec<UnitGroup>,
     target_fields: BTreeMap<(TeamId, PathCost), EnemyCoreField>,
+}
+impl Default for AiRuntime {
+    fn default() -> Self {
+        Self {
+            controllers: BTreeMap::new(),
+            avoidance: AvoidanceProcess::default(),
+            control_pathfinder: ControlPathfinder::new(0, 0),
+            groups: Vec::new(),
+            target_fields: BTreeMap::new(),
+        }
+    }
+}
+impl AiRuntime {
+    pub fn logic_mut(
+        &mut self,
+        unit: &mut Unit,
+        processor: EntityId,
+        time: f32,
+        random: &mut crate::arc::math::Rand,
+    ) -> &mut LogicAI {
+        self.logic_mut_optional(unit, Some(processor), time, random)
+    }
+    pub fn logic_mut_optional(
+        &mut self,
+        unit: &mut Unit,
+        processor: Option<EntityId>,
+        time: f32,
+        random: &mut crate::arc::math::Rand,
+    ) -> &mut LogicAI {
+        if !matches!(
+            self.controllers.get(&unit.id),
+            Some(ControllerState::Logic(_))
+        ) {
+            self.controllers.insert(
+                unit.id,
+                ControllerState::Logic(LogicAI::new(AIController::new(unit.id, time, random))),
+            );
+        }
+        unit.controller = UnitControllerKind::Logic(processor);
+        let ControllerState::Logic(controller) = self.controllers.get_mut(&unit.id).unwrap() else {
+            unreachable!()
+        };
+        controller.controller = processor;
+        controller.control_timer = logic_ai::LOGIC_CONTROL_TIMEOUT;
+        controller
+    }
 }
 
 pub struct AiContext<'a> {
@@ -119,6 +216,21 @@ impl AiContext<'_> {
     }
     pub fn target(&self, id: WeaponTargetId) -> Option<WeaponTarget> {
         match id {
+            WeaponTargetId::Position {
+                team,
+                x_bits,
+                y_bits,
+            } => Some(WeaponTarget {
+                id,
+                team,
+                position: Vec2::new(f32::from_bits(x_bits), f32::from_bits(y_bits)),
+                delta: Vec2::ZERO,
+                hit_size: 0.0,
+                priority: 0.0,
+                flying: false,
+                under_bullets: false,
+                valid: true,
+            }),
             WeaponTargetId::Unit(id) => self.units.units.get(&id).map(|unit| WeaponTarget {
                 id: WeaponTargetId::Unit(id),
                 team: unit.team,
@@ -182,6 +294,26 @@ impl AiContext<'_> {
         ground: bool,
         target_under_blocks: bool,
     ) -> Option<WeaponTargetId> {
+        self.find_target_filtered(
+            team,
+            x,
+            y,
+            range,
+            |unit, _| unit.check_target(air, ground),
+            |building| {
+                ground && (target_under_blocks || !self.world.block(building.block).under_bullets)
+            },
+        )
+    }
+    pub fn find_target_filtered(
+        &self,
+        team: TeamId,
+        x: f32,
+        y: f32,
+        range: f32,
+        unit_predicate: impl Fn(&Unit, &UnitType) -> bool,
+        building_predicate: impl Fn(&Building) -> bool,
+    ) -> Option<WeaponTargetId> {
         if team == 0 {
             return None;
         }
@@ -194,7 +326,7 @@ impl AiContext<'_> {
                 || unit.team == 0
                 || unit.dead
                 || !unit.added
-                || !unit.check_target(air, ground)
+                || !unit_predicate(unit, definition)
                 || !unit.targetable(definition, team)
                 || self.unit_in_fog(unit, team)
             {
@@ -210,7 +342,7 @@ impl AiContext<'_> {
                 priority = definition.target_priority;
             }
         }
-        if result.is_some() || !ground {
+        if result.is_some() {
             return result;
         }
         for building in self.world.buildings.values() {
@@ -219,7 +351,7 @@ impl AiContext<'_> {
                 || (building.team == 0 && !self.state.rules.core_capture)
                 || building.dead
                 || !block.targetable
-                || (!target_under_blocks && block.under_bullets)
+                || !building_predicate(building)
                 || !self.building_discovered(building, team)
             {
                 continue;
@@ -324,6 +456,18 @@ pub fn update_unit_ai(
     delta: f32,
 ) {
     let mut runtime = std::mem::take(&mut units.ai);
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    runtime.control_pathfinder.update_world(
+        world,
+        units,
+        state,
+        &paths.pathfinder.tiles,
+        now_ms,
+        Some(Duration::from_millis(12)),
+    );
     runtime
         .controllers
         .retain(|id, _| units.units.contains_key(id));
@@ -348,9 +492,18 @@ pub fn update_unit_ai(
         .values()
         .filter(|unit| {
             unit.is_valid()
+                && unit.parent_segment.is_none()
                 && matches!(
                     unit.controller,
-                    UnitControllerKind::Ai | UnitControllerKind::Ground
+                    UnitControllerKind::Ai
+                        | UnitControllerKind::Ground
+                        | UnitControllerKind::Factory(ControllerFactory::Flying)
+                        | UnitControllerKind::Missile { .. }
+                        | UnitControllerKind::Factory(
+                            ControllerFactory::Hug | ControllerFactory::Suicide
+                        )
+                        | UnitControllerKind::Logic(_)
+                        | UnitControllerKind::Factory(ControllerFactory::None)
                 )
         })
         .map(|unit| unit.id)
@@ -359,7 +512,8 @@ pub fn update_unit_ai(
         .iter()
         .filter_map(|id| {
             let unit = &units.units[id];
-            matches!(unit.controller, UnitControllerKind::Ground).then_some((
+            (matches!(unit.controller, UnitControllerKind::Ground|UnitControllerKind::Factory(ControllerFactory::Hug|ControllerFactory::Suicide)) ||
+                matches!(runtime.controllers.get(id),Some(ControllerState::Logic(logic)) if logic.control==crate::logic::LUnitControl::AutoPathfind&&!unit.is_flying())).then_some((
                 unit.team,
                 path_cost(units.unit_type(unit.type_id).flowfield_path_type),
             ))
@@ -374,10 +528,6 @@ pub fn update_unit_ai(
             status_damage: &status_damage,
             building_solid: &building_solid,
         };
-        let now_ms = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_millis() as u64;
         paths
             .pathfinder
             .refresh_targets(now_ms, |team, cost, _field_type| {
@@ -407,19 +557,51 @@ pub fn update_unit_ai(
         }
     }
     for &id in &ids {
-        let ground = matches!(units.units[&id].controller, UnitControllerKind::Ground);
+        let kind = units.units[&id].controller;
         let matches = runtime
             .controllers
             .get(&id)
-            .is_some_and(|controller| matches!(controller, ControllerState::Ground(_)) == ground);
+            .is_some_and(|controller| controller.matches_kind(kind));
         if !matches {
-            let base = AIController::new(id, world.time, &mut world.rng);
             runtime.controllers.insert(
                 id,
-                if ground {
-                    ControllerState::Ground(GroundAI::new(base))
-                } else {
-                    ControllerState::Base(base)
+                match kind {
+                    UnitControllerKind::Ground => ControllerState::Ground(GroundAI::new(
+                        AIController::new(id, world.time, &mut world.rng),
+                    )),
+                    UnitControllerKind::Factory(ControllerFactory::Flying) => {
+                        ControllerState::Flying(FlyingAI::new(AIController::new(
+                            id,
+                            world.time,
+                            &mut world.rng,
+                        )))
+                    }
+                    UnitControllerKind::Missile { .. } => {
+                        ControllerState::Missile(MissileAI::new(id, world.time))
+                    }
+                    UnitControllerKind::Factory(ControllerFactory::Hug) => ControllerState::Hug(
+                        HugAI::new(AIController::new(id, world.time, &mut world.rng)),
+                    ),
+                    UnitControllerKind::Factory(ControllerFactory::Suicide) => {
+                        ControllerState::Suicide(SuicideAI::new(AIController::new(
+                            id,
+                            world.time,
+                            &mut world.rng,
+                        )))
+                    }
+                    UnitControllerKind::Logic(owner) => {
+                        let mut logic =
+                            LogicAI::new(AIController::new(id, world.time, &mut world.rng));
+                        logic.controller = owner;
+                        ControllerState::Logic(logic)
+                    }
+                    UnitControllerKind::Factory(ControllerFactory::None) => {
+                        ControllerState::NoAI(NoAI::new(id))
+                    }
+                    UnitControllerKind::Ai => {
+                        ControllerState::Base(AIController::new(id, world.time, &mut world.rng))
+                    }
+                    _ => unreachable!("controller list contains only implemented kinds"),
                 },
             );
         }
@@ -428,6 +610,39 @@ pub fn update_unit_ai(
         let mut unit = units.units.remove(&id).unwrap();
         let definition = units.unit_type(unit.type_id);
         let controller = runtime.controllers.get_mut(&id).unwrap();
+        let logic_path = if let ControllerState::Logic(logic) = controller {
+            logic.requested_path(&unit).map(|destination| {
+                let grid = ControlPathGrid::for_unit(
+                    world,
+                    &state.rules,
+                    &paths.pathfinder.tiles,
+                    &unit,
+                    definition,
+                );
+                let status_damage = |id: ContentId| units.status_effects[id as usize].damage;
+                let building_solid = |building: &Building| world.block(building.block).solid;
+                let adapter = WorldPathAdapter {
+                    world,
+                    rules: &state.rules,
+                    status_damage: &status_damage,
+                    building_solid: &building_solid,
+                };
+                runtime.control_pathfinder.get_path_position(
+                    &unit,
+                    definition,
+                    world,
+                    &state.rules,
+                    &grid,
+                    destination,
+                    destination,
+                    state.update_id,
+                    now_ms,
+                    |x, y| adapter.dangerous(x, y),
+                )
+            })
+        } else {
+            None
+        };
         let requested_avoidance = matches!(controller,ControllerState::Ground(ground) if ground.stuck_time >= (ground_ai::STUCK_RANGE*2.0/definition.speed).max(1.0));
         let avoidance = if requested_avoidance {
             runtime.avoidance.get_avoidance()
@@ -458,6 +673,44 @@ pub fn update_unit_ai(
                     .base
                     .update_targeting(&mut unit, definition, &context);
                 ground.update_movement(&mut unit, definition, &context)
+            }
+            ControllerState::Flying(flying) => {
+                flying.base.update_visuals(&mut unit, definition, &context);
+                flying.update_targeting(&mut unit, definition, &context);
+                flying.update_movement(&mut unit, definition, &context);
+                None
+            }
+            ControllerState::Missile(missile) => {
+                missile.base.update_visuals(&mut unit, definition, &context);
+                missile.update_targeting(&mut unit, definition, &context);
+                missile.update_movement(&mut unit, definition, &context);
+                None
+            }
+            ControllerState::Hug(hug) => {
+                hug.base.update_visuals(&mut unit, definition, &context);
+                hug.base.update_targeting(&mut unit, definition, &context);
+                hug.update_movement(&mut unit, definition, &context);
+                None
+            }
+            ControllerState::Suicide(suicide) => {
+                suicide.update_unit(&mut unit, definition, &context);
+                None
+            }
+            ControllerState::Logic(logic) => {
+                logic.base.update_visuals(&mut unit, definition, &context);
+                logic.update_targeting(&mut unit, definition, &context);
+                if !logic.update_movement(&mut unit, definition, &context, logic_path) {
+                    unit.controller = crate::entities::units::unit_controller::assign_kind(
+                        definition,
+                        unit.team,
+                        &state.rules,
+                    );
+                }
+                None
+            }
+            ControllerState::NoAI(controller) => {
+                controller.update_unit();
+                None
             }
         };
         if let Some(radius) = radius {

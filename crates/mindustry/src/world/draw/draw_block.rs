@@ -1,8 +1,11 @@
 // Source: core/src/mindustry/world/draw/DrawBlock.java
 use super::{
-    DrawBehavior, DrawBlurSpin, DrawDefault, DrawFade, DrawFrames, DrawGlowRegion, DrawHeatInput,
-    DrawHeatOutput, DrawHeatRegion, DrawLiquidOutputs, DrawLiquidRegion, DrawLiquidTile, DrawMulti,
-    DrawPistons, DrawPower, DrawPumpLiquid, DrawRegion, DrawSideRegion, DrawWarmupRegion,
+    DrawArcSmelt, DrawBehavior, DrawBlockParts, DrawBlurSpin, DrawBubbles, DrawCells, DrawCircles,
+    DrawCrucibleFlame, DrawCultivator, DrawDefault, DrawFade, DrawFlame, DrawFrames,
+    DrawGlowRegion, DrawHeatInput, DrawHeatOutput, DrawHeatRegion, DrawLiquidOutputs,
+    DrawLiquidRegion, DrawLiquidTile, DrawMulti, DrawMultiWeave, DrawParticles, DrawPistons,
+    DrawPlasma, DrawPower, DrawPulseShape, DrawPumpLiquid, DrawRegion, DrawShape, DrawSideRegion,
+    DrawSoftParticles, DrawSpikes, DrawTurret, DrawWarmupRegion, DrawWeave,
 };
 use crate::{
     ContentId,
@@ -50,6 +53,8 @@ pub struct PlanContext<'a> {
     pub x: f32,
     pub y: f32,
     pub rotation: i32,
+    /// Player team when plan.worldContext is true; no team pass for UI previews.
+    pub plan_team: Option<crate::TeamId>,
     pub output_liquids: &'a [LiquidStack],
     pub liquid_output_directions: &'a [i32],
 }
@@ -63,9 +68,17 @@ impl DrawBehavior for DrawBlock {
 #[derive(Clone, Debug)]
 pub enum DrawerKind {
     Block(DrawBlock),
+    ArcSmelt(DrawArcSmelt),
+    BlockParts(DrawBlockParts),
     BlurSpin(DrawBlurSpin),
+    Bubbles(DrawBubbles),
+    Cells(DrawCells),
+    Circles(DrawCircles),
+    CrucibleFlame(DrawCrucibleFlame),
+    Cultivator(DrawCultivator),
     Default(DrawDefault),
     Fade(DrawFade),
+    Flame(DrawFlame),
     Frames(DrawFrames),
     GlowRegion(DrawGlowRegion),
     HeatInput(DrawHeatInput),
@@ -75,12 +88,21 @@ pub enum DrawerKind {
     LiquidRegion(DrawLiquidRegion),
     LiquidTile(DrawLiquidTile),
     Multi(DrawMulti),
+    MultiWeave(DrawMultiWeave),
+    Particles(DrawParticles),
     Pistons(DrawPistons),
+    Plasma(DrawPlasma),
     Power(DrawPower),
+    PulseShape(DrawPulseShape),
     PumpLiquid(DrawPumpLiquid),
     Region(DrawRegion),
+    Shape(DrawShape),
     SideRegion(DrawSideRegion),
+    SoftParticles(DrawSoftParticles),
+    Spikes(DrawSpikes),
+    Turret(DrawTurret),
     WarmupRegion(DrawWarmupRegion),
+    Weave(DrawWeave),
 }
 #[derive(Clone, Debug)]
 pub struct Drawer {
@@ -108,9 +130,17 @@ impl Drawer {
     fn behavior(&self) -> &dyn DrawBehavior {
         match &self.kind {
             DrawerKind::Block(d) => d,
+            DrawerKind::ArcSmelt(d) => d,
+            DrawerKind::BlockParts(d) => d,
             DrawerKind::BlurSpin(d) => d,
+            DrawerKind::Bubbles(d) => d,
+            DrawerKind::Cells(d) => d,
+            DrawerKind::Circles(d) => d,
+            DrawerKind::CrucibleFlame(d) => d,
+            DrawerKind::Cultivator(d) => d,
             DrawerKind::Default(d) => d,
             DrawerKind::Fade(d) => d,
+            DrawerKind::Flame(d) => d,
             DrawerKind::Frames(d) => d,
             DrawerKind::GlowRegion(d) => d,
             DrawerKind::HeatInput(d) => d,
@@ -120,20 +150,37 @@ impl Drawer {
             DrawerKind::LiquidRegion(d) => d,
             DrawerKind::LiquidTile(d) => d,
             DrawerKind::Multi(d) => d,
+            DrawerKind::MultiWeave(d) => d,
+            DrawerKind::Particles(d) => d,
             DrawerKind::Pistons(d) => d,
+            DrawerKind::Plasma(d) => d,
             DrawerKind::Power(d) => d,
+            DrawerKind::PulseShape(d) => d,
             DrawerKind::PumpLiquid(d) => d,
             DrawerKind::Region(d) => d,
+            DrawerKind::Shape(d) => d,
             DrawerKind::SideRegion(d) => d,
+            DrawerKind::SoftParticles(d) => d,
+            DrawerKind::Spikes(d) => d,
+            DrawerKind::Turret(d) => d,
             DrawerKind::WarmupRegion(d) => d,
+            DrawerKind::Weave(d) => d,
         }
     }
     fn behavior_mut(&mut self) -> &mut dyn DrawBehavior {
         match &mut self.kind {
             DrawerKind::Block(d) => d,
+            DrawerKind::ArcSmelt(d) => d,
+            DrawerKind::BlockParts(d) => d,
             DrawerKind::BlurSpin(d) => d,
+            DrawerKind::Bubbles(d) => d,
+            DrawerKind::Cells(d) => d,
+            DrawerKind::Circles(d) => d,
+            DrawerKind::CrucibleFlame(d) => d,
+            DrawerKind::Cultivator(d) => d,
             DrawerKind::Default(d) => d,
             DrawerKind::Fade(d) => d,
+            DrawerKind::Flame(d) => d,
             DrawerKind::Frames(d) => d,
             DrawerKind::GlowRegion(d) => d,
             DrawerKind::HeatInput(d) => d,
@@ -143,19 +190,35 @@ impl Drawer {
             DrawerKind::LiquidRegion(d) => d,
             DrawerKind::LiquidTile(d) => d,
             DrawerKind::Multi(d) => d,
+            DrawerKind::MultiWeave(d) => d,
+            DrawerKind::Particles(d) => d,
             DrawerKind::Pistons(d) => d,
+            DrawerKind::Plasma(d) => d,
             DrawerKind::Power(d) => d,
+            DrawerKind::PulseShape(d) => d,
             DrawerKind::PumpLiquid(d) => d,
             DrawerKind::Region(d) => d,
+            DrawerKind::Shape(d) => d,
             DrawerKind::SideRegion(d) => d,
+            DrawerKind::SoftParticles(d) => d,
+            DrawerKind::Spikes(d) => d,
+            DrawerKind::Turret(d) => d,
             DrawerKind::WarmupRegion(d) => d,
+            DrawerKind::Weave(d) => d,
         }
     }
     pub fn prepare(&mut self) {
         self.behavior_mut().prepare();
     }
+    pub fn spawn_effects(
+        &self,
+        context: &DrawContext<'_>,
+        effects: &mut crate::entities::part::PartEffectContext<'_>,
+    ) {
+        self.behavior().spawn_effects(context, effects);
+    }
     pub fn load(&mut self, block: &mut Block, regions: &dyn RegionSource) {
-        self.behavior_mut().load(block,regions);
+        self.behavior_mut().load(block, regions);
     }
     pub fn draw(
         &self,
@@ -208,4 +271,4 @@ impl Drawer {
 macro_rules! drawer_from {
     ($($kind:ident:$ty:ty),+ $(,)?) => {$ (impl From<$ty> for Drawer { fn from(value:$ty)->Self { Self::new(DrawerKind::$kind(value)) } })+};
 }
-drawer_from!(Block:DrawBlock,BlurSpin:DrawBlurSpin,Default:DrawDefault,Fade:DrawFade,Frames:DrawFrames,GlowRegion:DrawGlowRegion,HeatInput:DrawHeatInput,HeatOutput:DrawHeatOutput,HeatRegion:DrawHeatRegion,LiquidOutputs:DrawLiquidOutputs,LiquidRegion:DrawLiquidRegion,LiquidTile:DrawLiquidTile,Multi:DrawMulti,Pistons:DrawPistons,Power:DrawPower,PumpLiquid:DrawPumpLiquid,Region:DrawRegion,SideRegion:DrawSideRegion,WarmupRegion:DrawWarmupRegion);
+drawer_from!(Block:DrawBlock,ArcSmelt:DrawArcSmelt,BlockParts:DrawBlockParts,BlurSpin:DrawBlurSpin,Bubbles:DrawBubbles,Cells:DrawCells,Circles:DrawCircles,CrucibleFlame:DrawCrucibleFlame,Cultivator:DrawCultivator,Default:DrawDefault,Fade:DrawFade,Flame:DrawFlame,Frames:DrawFrames,GlowRegion:DrawGlowRegion,HeatInput:DrawHeatInput,HeatOutput:DrawHeatOutput,HeatRegion:DrawHeatRegion,LiquidOutputs:DrawLiquidOutputs,LiquidRegion:DrawLiquidRegion,LiquidTile:DrawLiquidTile,Multi:DrawMulti,MultiWeave:DrawMultiWeave,Particles:DrawParticles,Pistons:DrawPistons,Plasma:DrawPlasma,Power:DrawPower,PulseShape:DrawPulseShape,PumpLiquid:DrawPumpLiquid,Region:DrawRegion,Shape:DrawShape,SideRegion:DrawSideRegion,SoftParticles:DrawSoftParticles,Spikes:DrawSpikes,Turret:DrawTurret,WarmupRegion:DrawWarmupRegion,Weave:DrawWeave);

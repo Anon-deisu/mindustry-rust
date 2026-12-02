@@ -1,5 +1,6 @@
 pub mod block;
 pub mod building;
+pub mod build;
 pub mod consumers;
 pub mod edges;
 pub mod meta;

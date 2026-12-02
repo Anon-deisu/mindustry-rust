@@ -35,6 +35,22 @@ python tools/port_inventory.py --fetch-arc arc-core/src/arc/Settings.java
 
 `curl.exe` 不自动读取 Windows 注册表中的系统代理。需要使用系统代理时显式传入 `--proxy <代理URL>`；不修改 Git 或系统的全局网络配置。
 
+发布快照有未提交的后续工作时，使用显式构建快照限制来源关联：
+
+```powershell
+python tools/port_inventory.py --source-snapshot target/verification/second-rust-source-snapshot.json
+```
+
+`--source-snapshot` 读取 JSON 的 `files`（路径 → SHA256），先逐项核对工作树内容，再只扫描这些路径中的 Rust 文件。清单内保留完整路径/哈希 allowlist 和快照标识；不会删除、修改或统计其他代理尚未提交的新文件。默认不传该参数时盘点当前工作树。
+
+若当前工作树已有编译后续改动，使用仓库负责人保存并逐项核对的源码快照目录：
+
+```powershell
+python tools/port_inventory.py --source-snapshot target/verification/second-rust-source-snapshot.json --source-root target/verification/snapshot02-src
+```
+
+`--source-root` 只改变 Rust/Cargo 内容和验收哈希的读取位置；官方来源、锁定文件、验收记录及输出仍位于当前仓库。扫描不覆盖或回滚当前工作树。
+
 ## 状态
 
 - `unported`：没有关联的 Rust 实现。

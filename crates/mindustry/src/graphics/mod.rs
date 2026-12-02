@@ -15,6 +15,7 @@ pub mod menu_renderer;
 pub mod pal;
 pub mod trail;
 pub mod unit_renderer;
+pub mod unit_icons;
 
 pub use block_renderer::BlockRenderer;
 pub use draw::{BlendMode, DrawCommand, DrawList, FontKind, Primitive, TextureRegion};

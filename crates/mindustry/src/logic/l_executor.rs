@@ -13,6 +13,11 @@ use std::{
 
 #[derive(Clone, Debug)]
 pub enum LInstruction {
+    Control {
+        access: LAccess,
+        target: VarRef,
+        params: [VarRef; 4],
+    },
     GetBlock {
         layer: super::TileLayer,
         dest: VarRef,
@@ -121,6 +126,7 @@ pub struct LogicAccess {
 /// Implemented by the live world. Permission checks here correspond to
 /// LReadable/LWritable/LPrintable/Senseable, not a second simulation model.
 pub trait LogicHost {
+    fn control(&mut self, target: EntityId, kind: LAccess, params: &[LVar; 4], access: LogicAccess);
     fn get_block(&self, x: i32, y: i32, layer: super::TileLayer) -> Option<LogicObject>;
     fn set_block(
         &mut self,
@@ -284,6 +290,17 @@ impl LExecutor {
     }
     pub fn execute(&mut self, instruction: LInstruction, host: &mut dyn LogicHost, delta: f32) {
         match instruction {
+            LInstruction::Control {
+                access,
+                target,
+                params,
+            } => {
+                let target = target.borrow().building();
+                if let Some(target) = target {
+                    let params = params.each_ref().map(|p| p.borrow().clone());
+                    host.control(target, access, &params, self.access());
+                }
+            }
             LInstruction::GetBlock { layer, dest, x, y } => {
                 let x = crate::arc::math::Mathf::round(x.borrow().numf());
                 let y = crate::arc::math::Mathf::round(y.borrow().numf());

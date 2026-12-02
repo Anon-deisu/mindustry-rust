@@ -89,3 +89,159 @@ impl LegsComp {
         self.total_length = random.random_max(100.0);
     }
 }
+
+#[derive(Clone, Copy, Debug)]
+pub struct LegStep {
+    pub x: f32,
+    pub y: f32,
+}
+impl LegsComp {
+    pub fn update(
+        &mut self,
+        unit: &super::unit_comp::Unit,
+        def: &UnitType,
+        world: &mut crate::core::World,
+        delta: f32,
+    ) -> Vec<LegStep> {
+        let distance = Mathf::len(unit.delta_x, unit.delta_y);
+        if distance > 0.001 {
+            self.base_rotation = Angles::move_toward(
+                self.base_rotation,
+                Mathf::angle(unit.delta_x, unit.delta_y),
+                def.rotate_speed,
+            );
+        }
+        if def.lock_leg_base {
+            self.base_rotation = unit.rotation;
+        }
+        let length = def.leg_length;
+        if self.legs.len() != def.leg_count as usize {
+            self.reset(unit.x, unit.y, unit.rotation, def, length, &mut world.rng);
+        }
+        let div = (self.legs.len() as i32 / def.leg_group_size).max(2);
+        self.move_space = length / 1.6 / (div as f32 / 2.0) * def.leg_move_space;
+        self.total_length += if def.leg_continuous_move {
+            def.speed * unit.speed_multiplier * delta
+        } else {
+            distance
+        };
+        let trns = self.move_space * 0.85 * def.leg_forward_scl;
+        let moving = unit.moving();
+        let movement = if moving {
+            Vec2::new(
+                Angles::trnsx(Mathf::angle(unit.delta_x, unit.delta_y), trns),
+                Angles::trnsy(Mathf::angle(unit.delta_x, unit.delta_y), trns),
+            )
+        } else {
+            Vec2::ZERO
+        };
+        self.cur_move_offset.lerp_delta(movement, 0.1, delta);
+        self.last_deep_floor = None;
+        let mut deeps = 0;
+        let mut steps = Vec::new();
+        for index in 0..self.legs.len() {
+            let angle = self.leg_angle(index, def);
+            let offset = self.leg_offset(index, def);
+            let base = Vec2::new(offset.x + unit.x, offset.y + unit.y);
+            let len = self.legs.len();
+            let leg = &mut self.legs[index];
+            clamp_around(
+                &mut leg.joint,
+                base,
+                def.leg_min_length * length / 2.0,
+                def.leg_max_length * length / 2.0,
+            );
+            clamp_around(
+                &mut leg.base,
+                base,
+                def.leg_min_length * length,
+                def.leg_max_length * length,
+            );
+            let stage_f =
+                (self.total_length + index as f32 * def.leg_pair_offset) / self.move_space;
+            let stage = stage_f as i32;
+            let group = stage % div;
+            let move_leg = index as i32 % div == group;
+            let mut side = index < len / 2;
+            let back = ((index as f32 + 0.5) - len as f32 / 2.0).abs() <= 0.501;
+            if back && def.flip_back_legs {
+                side = !side;
+            }
+            if def.flip_leg_side {
+                side = !side;
+            }
+            leg.moving = move_leg;
+            leg.stage = if moving {
+                stage_f % 1.0
+            } else {
+                Mathf::lerp_delta(leg.stage, 0.0, 0.1, delta)
+            };
+            if let Some(tile) = world.tile_world(leg.base.x, leg.base.y) {
+                let floor = &world.floors[&tile.floor];
+                if floor.is_deep() {
+                    deeps += 1;
+                    self.last_deep_floor = Some(tile.floor);
+                }
+            }
+            if leg.group != group {
+                if !move_leg
+                    && (moving || !def.leg_continuous_move)
+                    && index as i32 % div == leg.group
+                {
+                    steps.push(LegStep {
+                        x: leg.base.x,
+                        y: leg.base.y,
+                    });
+                }
+                leg.group = group;
+            }
+            let destination = Vec2::new(
+                Angles::trnsx(angle, length * def.leg_length_scl) + base.x + self.cur_move_offset.x,
+                Angles::trnsy(angle, length * def.leg_length_scl) + base.y + self.cur_move_offset.y,
+            );
+            let mut joint = Vec2::ZERO;
+            crate::graphics::inverse_kinematics::InverseKinematics::solve(
+                length / 2.0,
+                length / 2.0,
+                Vec2::new(leg.base.x - base.x, leg.base.y - base.y),
+                side,
+                &mut joint,
+            );
+            joint.x += base.x;
+            joint.y += base.y;
+            if move_leg {
+                let fraction = stage_f % 1.0;
+                leg.base.lerp_delta(destination, fraction, delta);
+                leg.joint.lerp_delta(joint, fraction / 2.0, delta);
+            }
+            leg.joint.lerp_delta(joint, def.leg_speed / 4.0, delta);
+            clamp_around(
+                &mut leg.joint,
+                base,
+                def.leg_min_length * length / 2.0,
+                def.leg_max_length * length / 2.0,
+            );
+            clamp_around(
+                &mut leg.base,
+                base,
+                def.leg_min_length * length,
+                def.leg_max_length * length,
+            );
+        }
+        if deeps != self.legs.len()
+            || !world
+                .tile_world(unit.x, unit.y)
+                .is_some_and(|tile| world.floors[&tile.floor].is_deep())
+        {
+            self.last_deep_floor = None;
+        }
+        steps
+    }
+}
+fn clamp_around(vector: &mut Vec2, base: Vec2, min: f32, max: f32) {
+    vector.x -= base.x;
+    vector.y -= base.y;
+    vector.clamp_length(min, max);
+    vector.x += base.x;
+    vector.y += base.y;
+}

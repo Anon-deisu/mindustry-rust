@@ -186,6 +186,25 @@ impl LAssembler {
     fn build(&mut self, s: &LStatement) -> Result<LInstruction, AssembleError> {
         let f = &s.fields;
         Ok(match s.opcode.as_str() {
+            "control" => {
+                let access = super::LAccess::from_name(&f[0]).unwrap();
+                if matches!(access, super::LAccess::Shootp | super::LAccess::Color) {
+                    return Err(AssembleError::UnimplementedInstruction(format!(
+                        "control {}",
+                        f[0]
+                    )));
+                }
+                LInstruction::Control {
+                    access,
+                    target: self.var(&f[1]),
+                    params: [
+                        self.var(&f[2]),
+                        self.var(&f[3]),
+                        self.var(&f[4]),
+                        self.var(&f[5]),
+                    ],
+                }
+            }
             "getblock" => LInstruction::GetBlock {
                 layer: super::TileLayer::from_name(&f[0]).unwrap(),
                 dest: self.var(&f[1]),

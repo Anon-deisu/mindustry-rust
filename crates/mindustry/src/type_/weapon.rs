@@ -7,7 +7,7 @@ use crate::{
     },
     core::World,
     entities::{
-        BulletSpawn, CombatWorld,
+        BulletSpawn, CombatWorld, UnitCombatAccess,
         bullet::{BulletDefinition, BulletType},
         comp::unit_comp::Unit,
         pattern::{Pattern, Shot},
@@ -20,6 +20,7 @@ use crate::{
 
 #[derive(Clone)]
 pub struct Weapon {
+    pub parts:Vec<crate::entities::part::DrawPart>,
     pub name: String,
     pub bullet: ContentId,
     pub eject_effect: String,
@@ -98,6 +99,7 @@ impl Default for Weapon {
 impl Weapon {
     pub fn new(name: impl Into<String>) -> Self {
         Self {
+            parts:Vec::new(),
             name: name.into(),
             bullet: 0,
             eject_effect: "none".into(),
@@ -186,6 +188,7 @@ impl Weapon {
             self.continuous = true;
         }
     }
+    pub fn load_parts(&mut self){for part in &mut self.parts{part.turret_shading=false;part.load(&self.name);}}
     pub fn flip(&mut self) {
         self.x = -self.x;
         self.shoot_x = -self.shoot_x;
@@ -316,6 +319,7 @@ impl Weapon {
         rules: &Rules,
         statuses: &[StatusEffect],
         delta: f32,
+        units: &mut UnitCombatAccess<'_>,
     ) {
         let mut mounts = std::mem::take(&mut unit.mounts);
         let count = mounts.len();
@@ -336,6 +340,7 @@ impl Weapon {
         };
         self.update_mount(
             unit, mount, other, count, unit_type, world, combat, targets, rules, statuses, delta,
+            units,
         );
         unit.mounts = mounts;
     }
@@ -353,13 +358,23 @@ impl Weapon {
         rules: &Rules,
         statuses: &[StatusEffect],
         delta: f32,
+        units: &mut UnitCombatAccess<'_>,
     ) {
         let pending = std::mem::take(&mut mount.pending_shots);
         for queued in pending {
             if queued.execute_at <= world.time {
                 let previous = mount.barrel_counter;
                 mount.barrel_counter = queued.barrel;
-                self.fire_bullet(unit, mount, unit_type, world, combat, rules, &queued.shot);
+                self.fire_bullet(
+                    unit,
+                    mount,
+                    unit_type,
+                    world,
+                    combat,
+                    rules,
+                    &queued.shot,
+                    units,
+                );
                 mount.barrel_counter = previous;
             } else {
                 mount.pending_shots.push(queued);
@@ -639,6 +654,7 @@ impl Weapon {
                 bullet_x,
                 bullet_y,
                 shoot_angle,
+                units,
             );
             mount.reload = self.reload;
         }
@@ -656,6 +672,7 @@ impl Weapon {
         shoot_x: f32,
         shoot_y: f32,
         rotation: f32,
+        units: &mut UnitCombatAccess<'_>,
     ) {
         unit.apply_status(
             self.shoot_status,
@@ -705,7 +722,7 @@ impl Weapon {
                     });
                 } else {
                     std::mem::swap(&mut world.rng, random);
-                    self.fire_bullet(unit, mount, unit_type, world, combat, rules, &shot);
+                    self.fire_bullet(unit, mount, unit_type, world, combat, rules, &shot, units);
                     std::mem::swap(&mut world.rng, random);
                 }
             },
@@ -724,6 +741,7 @@ impl Weapon {
         combat: &mut CombatWorld,
         rules: &Rules,
         shot: &Shot,
+        units: &mut UnitCombatAccess<'_>,
     ) {
         if !unit.added {
             return;
@@ -776,7 +794,7 @@ impl Weapon {
         spawn.lifetime_scale = life_scale;
         spawn.mover = shot.mover.clone();
         spawn.aim = Vec2::new(mount.aim_x, mount.aim_y);
-        mount.bullet = combat.create(world, spawn);
+        mount.bullet = combat.create_with_units(world, spawn, units);
         if bullet.kill_shooter {
             unit.kill(unit_type);
         }

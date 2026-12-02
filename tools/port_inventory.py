@@ -73,22 +73,26 @@ def module(path: str) -> str:
     return path.split("/")[0]
 
 
-def rust_mappings(pattern: re.Pattern = JAVA_REFERENCE) -> tuple[dict[str, list[str]], int]:
+def rust_mappings(pattern: re.Pattern = JAVA_REFERENCE, source_files: dict[str, str] | None = None,
+                  source_root: Path = ROOT) -> tuple[dict[str, list[str]], int]:
     mapped: dict[str, list[str]] = defaultdict(list)
-    rust_files = sorted((ROOT / "crates").rglob("*.rs"))
+    rust_files = sorted((source_root / "crates").rglob("*.rs")) if source_files is None else [
+        source_root / path for path in sorted(source_files) if path.endswith(".rs")
+    ]
     for rust_file in rust_files:
         contents = rust_file.read_text(encoding="utf-8-sig")
         for comment in SOURCE_COMMENT.findall(contents):
             for source in pattern.findall(comment):
-                mapped[source].append(rust_file.relative_to(ROOT).as_posix())
+                mapped[source].append(rust_file.relative_to(source_root).as_posix())
     return {source: sorted(set(paths)) for source, paths in mapped.items()}, len(rust_files)
 
 
-def write_arc_manifest(tree: dict, upstream: dict) -> None:
+def write_arc_manifest(tree: dict, upstream: dict, source_files: dict[str, str] | None,
+                       source_scope: dict, source_root: Path) -> None:
     if tree["truncated"] or tree["sha"] != upstream["commit"]:
         raise ValueError("Arc Git tree is truncated or differs from the pinned revision")
     blobs = sorted((entry for entry in tree["tree"] if entry["type"] == "blob"), key=lambda entry: entry["path"])
-    mappings, _ = rust_mappings(ARC_REFERENCE)
+    mappings, _ = rust_mappings(ARC_REFERENCE, source_files, source_root)
     unknown = sorted(set(mappings) - {entry["path"] for entry in blobs})
     if unknown:
         raise ValueError(f"Arc Source comments refer to absent files: {unknown}")
@@ -115,7 +119,7 @@ def write_arc_manifest(tree: dict, upstream: dict) -> None:
         if source_state == "mismatch":
             entry["observed_git_blob_sha1"] = observed
         files.append(entry)
-    manifest = {"schema_version": 1, "upstream": upstream, "files": files}
+    manifest = {"schema_version": 1, "upstream": upstream, "rust_source_scope": source_scope, "files": files}
     (ROOT / "docs" / "arc-manifest.json").write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
@@ -180,6 +184,10 @@ def render_summary(manifest: dict) -> str:
         f"- 本地源码状态：{dict(sorted(Counter(item['source_state'] for item in manifest['files']).items()))}",
         f"- Java 源文件：{len(java)}（包括平台入口、工具和上游测试源码）",
         f"- Rust 源文件：{manifest['rust_source_files']}",
+        f"- Rust 盘点范围：`{manifest['rust_source_scope']['mode']}`" + (
+            f"（`{manifest['rust_source_scope']['snapshot']}`）"
+            if manifest['rust_source_scope']['mode'] == 'explicit_snapshot' else ""
+        ),
         f"- 未移植：{totals['unported']}；部分移植：{totals['partial']}；逐文件验收通过：{totals['ported']}",
         "",
         "`partial` 仅表示 Rust 文件通过 `// Source: ...` 声明了对应实现，不代表完整功能或编译通过。",
@@ -252,9 +260,12 @@ def main() -> None:
     parser.add_argument("--arc-tree", type=Path, default=ROOT / "reference" / "arc-tree.json")
     parser.add_argument("--fetch-arc", action="append", metavar="SOURCE_PATH")
     parser.add_argument("--proxy", metavar="URL", help="Explicit curl proxy for --fetch-arc")
+    parser.add_argument("--source-snapshot", type=Path, help="Only inventory Rust files listed in this build snapshot JSON")
+    parser.add_argument("--source-root", type=Path, default=ROOT, help="Read Rust/Cargo implementation files from this snapshot directory")
     parser.add_argument("--stage-assets", type=Path, metavar="DIRECTORY")
     parser.add_argument("--asset-platform", choices=["all", "windows"], default="all")
     args = parser.parse_args()
+    source_root = args.source_root.resolve()
     upstream = args.upstream.resolve()
     tree = json.loads(args.tree.read_text(encoding="utf-8-sig"))
     head = json.loads(args.head.read_text(encoding="utf-8-sig"))
@@ -292,8 +303,24 @@ def main() -> None:
         raise ValueError("Arc Git tree is truncated or differs from the pinned revision")
     if args.fetch_arc:
         fetch_arc_sources(args.fetch_arc, arc_tree, lock["dependencies"]["arc"], args.proxy)
+    source_files = None
+    source_scope = {"mode": "worktree"}
+    if args.source_snapshot is not None:
+        snapshot_path = args.source_snapshot.resolve()
+        snapshot = json.loads(snapshot_path.read_text(encoding="utf-8-sig"))
+        source_files = snapshot["files"]
+        for source_path, expected in source_files.items():
+            if sha256(source_root / source_path) != expected:
+                raise ValueError(f"Current source differs from the selected build snapshot: {source_path}")
+        source_scope = {
+            "mode": "explicit_snapshot",
+            "snapshot": snapshot_path.relative_to(ROOT).as_posix(),
+            "sha256": sha256(snapshot_path),
+            "files": source_files,
+            "source_root": str(source_root),
+        }
     reviews = json.loads((ROOT / "docs" / "port-reviews.json").read_text(encoding="utf-8"))
-    mappings, rust_count = rust_mappings()
+    mappings, rust_count = rust_mappings(source_files=source_files, source_root=source_root)
     tracked_set = set(tracked)
     unknown = sorted(set(mappings) - tracked_set)
     if unknown:
@@ -331,14 +358,14 @@ def main() -> None:
                 if not review["reviewed_by"] or not review["evidence"]:
                     raise ValueError(f"Review lacks reviewer or evidence: {path}")
                 for module_path, expected in review["module_tree_sha256"].items():
-                    if sha256(ROOT / module_path) != expected:
+                    if sha256(source_root / module_path) != expected:
                         raise ValueError(f"Module inclusion changed since review: {module_path}")
                 if set(review["rust_sha256"]) != set(entry["rust_sources"]):
                     raise ValueError(f"Review does not cover actual Rust sources: {path}")
                 if not review["rust_sha256"]:
                     raise ValueError(f"Review has no Rust implementation: {path}")
                 for rust_path, expected in review["rust_sha256"].items():
-                    if sha256(ROOT / rust_path) != expected:
+                    if sha256(source_root / rust_path) != expected:
                         raise ValueError(f"Outdated Rust review: {rust_path}")
                 entry["status"] = "ported"
                 entry["review"] = review
@@ -350,6 +377,7 @@ def main() -> None:
         "schema_version": 1,
         "upstream": lock,
         "rust_source_files": rust_count,
+        "rust_source_scope": source_scope,
         "files": files,
     }
     output = ROOT / "docs" / "port-manifest.json"
@@ -357,7 +385,7 @@ def main() -> None:
     (ROOT / "docs" / "PORT_STATUS.md").write_text(render_summary(manifest), encoding="utf-8")
     java_status = Counter(entry["status"] for entry in files if entry["kind"] == "java")
     print(f"Pinned {commit}; inventoried {len(files)} files; Java: {dict(sorted(java_status.items()))}")
-    write_arc_manifest(arc_tree, lock["dependencies"]["arc"])
+    write_arc_manifest(arc_tree, lock["dependencies"]["arc"], source_files, source_scope, source_root)
     if args.stage_assets is not None:
         stage_assets(manifest, upstream, args.stage_assets.resolve(), args.asset_platform)
 

@@ -188,30 +188,27 @@ impl LightRenderer {
         let radians = rotation * Mathf::DEG_RAD;
         let dx = (radians as f64).cos() as f32 * stroke;
         let dy = (radians as f64).sin() as f32 * stroke;
-        self.lights.color = Color { a: alpha, ..tint };
-        self.lights.sprite(
-            "circle-mid",
-            (x + x2) / 2.0,
-            (y + y2) / 2.0,
-            ((x2 - x) * (x2 - x) + (y2 - y) * (y2 - y)).sqrt(),
-            stroke * 2.0,
-            rotation,
-        );
-        self.lights.sprite(
+        let perpendicular = (rotation + 90.0) * Mathf::DEG_RAD;
+        let px = (perpendicular as f64).cos() as f32 * stroke;
+        let py = (perpendicular as f64).sin() as f32 * stroke;
+        let a = [x - px, y - py];
+        let b = [x + px, y + py];
+        let c = [x2 + px, y2 + py];
+        let d = [x2 - px, y2 - py];
+        let colors = [Color { a: alpha, ..tint }; 4];
+        // Explicit vertices retain the original orientation even for a zero-
+        // length line; sprite length/rotation reconstruction would lose it.
+        self.lights
+            .textured_quad("circle-mid", [a, d, c, b], colors);
+        self.lights.textured_quad(
             "circle-end",
-            x2 + dx / 2.0,
-            y2 + dy / 2.0,
-            stroke,
-            stroke * 2.0,
-            rotation,
+            [d, [d[0] + dx, d[1] + dy], [c[0] + dx, c[1] + dy], c],
+            colors,
         );
-        self.lights.sprite(
+        self.lights.textured_quad(
             "circle-end",
-            x - dx / 2.0,
-            y - dy / 2.0,
-            stroke,
-            stroke * 2.0,
-            rotation + 180.0,
+            [b, [b[0] - dx, b[1] - dy], [a[0] - dx, a[1] - dy], a],
+            colors,
         );
     }
     pub fn draw(
@@ -244,6 +241,28 @@ impl LightRenderer {
         backend.restore_blend_add_alpha();
         backend.blit_light_buffer(settings.ambient_light);
         self.clear();
+    }
+    /// Collect the original insertion order without borrowing the GPU backend
+    /// as an atlas source. All coordinates remain in world units.
+    pub fn take_frame(&mut self, settings: &Lighting) -> Option<DrawList> {
+        if !settings.enable_light {
+            self.clear();
+            return None;
+        }
+        for light in self.circles.iter().take(self.circle_index) {
+            self.lights.color = light.color;
+            self.lights.sprite(
+                "circle-shadow",
+                light.x,
+                light.y,
+                light.radius * 2.0,
+                light.radius * 2.0,
+                0.0,
+            );
+        }
+        self.lights.reset();
+        self.circle_index = 0;
+        Some(std::mem::take(&mut self.lights))
     }
     pub fn clear(&mut self) {
         self.lights.commands.clear();

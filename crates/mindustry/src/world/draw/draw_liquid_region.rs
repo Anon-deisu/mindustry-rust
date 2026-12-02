@@ -32,7 +32,13 @@ impl DrawLiquidRegion {
     }
 }
 impl DrawBehavior for DrawLiquidRegion {
-    fn load(&mut self,block:&mut crate::world::Block,_:&dyn RegionSource){assert!(block.has_liquids,"Block '{}' has a DrawLiquidRegion but has_liquids is false",block.name);}
+    fn load(&mut self, block: &mut crate::world::Block, _: &dyn RegionSource) {
+        assert!(
+            block.has_liquids,
+            "Block '{}' has a DrawLiquidRegion but has_liquids is false",
+            block.name
+        );
+    }
     fn draw(&self, c: &DrawContext<'_>, r: &dyn RegionSource, d: &mut DrawList, _: &mut Rand) {
         let liquids = c.building.liquids.as_ref().unwrap();
         let id = self.draw_liquid.unwrap_or_else(|| liquids.current());

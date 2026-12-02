@@ -39,6 +39,7 @@ pub struct Building {
     pub last_heal_time: f32,
     pub last_damage_time: f32,
     pub sleeping: bool,
+    pub update_group: Option<crate::entities::entity_group::EntityIdGroup>,
     pub sleep_time: f32,
     pub dump_accum: f32,
     pub timers: Vec<f32>,
@@ -78,6 +79,7 @@ impl Building {
             last_heal_time: -1200.0,
             last_damage_time: -300.0,
             sleeping: false,
+            update_group: None,
             sleep_time: 0.0,
             dump_accum: 0.0,
             timers: vec![0.0; block.timers as usize],
@@ -159,12 +161,20 @@ impl Building {
     }
     pub fn no_sleep(&mut self) {
         self.sleep_time = 0.0;
-        self.sleeping = false;
+        if self.sleeping {
+            self.sleeping = false;
+            if let Some(group) = &self.update_group {
+                group.add(self.id);
+            }
+        }
     }
     pub fn sleep(&mut self, delta: f32) {
         self.sleep_time += delta;
-        if self.sleep_time >= 60.0 {
+        if self.sleep_time >= 60.0 && !self.sleeping {
             self.sleeping = true;
+            if let Some(group) = &self.update_group {
+                group.remove(self.id);
+            }
         }
     }
     pub fn timer(&mut self, index: usize, interval: f32, time: f32) -> bool {
@@ -236,7 +246,33 @@ impl Building {
         state: ConsumptionState,
         content: ConsumerContext<'_>,
     ) {
-        if !block.has_consumers || state.cheating {
+        self.update_consumption_internal(
+            block,
+            delta,
+            state,
+            content,
+            None::<fn(&Building) -> f32>,
+        );
+    }
+    pub fn update_consumption_with_extra(
+        &mut self,
+        block: &Block,
+        delta: f32,
+        state: ConsumptionState,
+        content: ConsumerContext<'_>,
+        extra: impl FnOnce(&Building) -> f32,
+    ) {
+        self.update_consumption_internal(block, delta, state, content, Some(extra));
+    }
+    fn update_consumption_internal(
+        &mut self,
+        block: &Block,
+        delta: f32,
+        state: ConsumptionState,
+        content: ConsumerContext<'_>,
+        extra: Option<impl FnOnce(&Building) -> f32>,
+    ) {
+        if (!block.has_consumers && extra.is_none()) || state.cheating {
             self.potential_efficiency = if self.enabled && state.production_valid {
                 1.0
             } else {
@@ -265,6 +301,13 @@ impl Building {
         self.optional_efficiency = 1.0;
         self.should_consume_power = true;
         let mut min_efficiency: f32 = 1.0;
+        if let Some(extra) = extra {
+            let result = extra(self);
+            if result <= 0.0000001 {
+                self.should_consume_power = false;
+            }
+            min_efficiency = min_efficiency.min(result);
+        }
         for consumer in block
             .consumers
             .iter()

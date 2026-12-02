@@ -210,7 +210,23 @@ impl FloorRenderer {
         regions: &impl RegionSource,
         draw: &mut DrawList,
     ) {
+        if world
+            .environment
+            .draw(world, tile, floor.block.id, regions, draw)
+        {
+            return;
+        }
         if floor.block.id == 0 {
+            return;
+        }
+        if floor.block.subclass.as_deref() == Some("SpawnBlock") {
+            return;
+        }
+        if floor.block.subclass.as_deref() == Some("EmptyFloor") {
+            Self::draw_edges(world, floor, tile, regions, draw);
+            if tile.overlay != 0 && tile.overlay != floor.block.id {
+                Self::draw_base(world, &world.floors[&tile.overlay], tile, regions, draw);
+            }
             return;
         }
         Self::draw_main(world, floor, tile, regions, draw);

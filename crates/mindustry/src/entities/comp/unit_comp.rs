@@ -87,7 +87,12 @@ pub struct Unit {
     pub last_fog_pos: i32,
     pub shadow_alpha: f32,
     pub mine_tile: Option<crate::TilePosition>,
-    pub build_plan: Option<Vec2>,
+    pub plans: std::collections::VecDeque<crate::entities::units::BuildPlan>,
+    pub update_building: bool,
+    pub build_counter: f32,
+    pub last_active_plan: Option<crate::entities::units::BuildPlan>,
+    pub last_build_size: i32,
+    pub build_alpha: f32,
     pub added: bool,
     pub pending_destroy: bool,
     pub spawned_by_core: bool,
@@ -155,7 +160,9 @@ impl Unit {
                 armor: def.armor,
                 ..ShieldComp::default()
             },
-            shield_color: def.shield_color.unwrap_or(crate::game::Team::get(team as i32).color),
+            shield_color: def
+                .shield_color
+                .unwrap_or(crate::game::Team::get(team as i32).color),
             physics: PhysicsComp::default(),
             hitbox: HitboxComp {
                 hit_size: def.hit_size,
@@ -166,7 +173,12 @@ impl Unit {
             last_fog_pos: 0,
             shadow_alpha: -1.0,
             mine_tile: None,
-            build_plan: None,
+            plans: std::collections::VecDeque::new(),
+            update_building: true,
+            build_counter: 0.0,
+            last_active_plan: None,
+            last_build_size: 0,
+            build_alpha: 0.0,
             added: false,
             pending_destroy: false,
             spawned_by_core: false,
@@ -225,7 +237,9 @@ impl Unit {
         self.max_health = def.health;
         self.drag = def.drag;
         self.shield_comp.armor = def.armor;
-        self.shield_color = def.shield_color.unwrap_or(crate::game::Team::get(self.team as i32).color);
+        self.shield_color = def
+            .shield_color
+            .unwrap_or(crate::game::Team::get(self.team as i32).color);
         self.hit_size = def.hit_size;
         self.hitbox.hit_size = def.hit_size;
         if self.abilities.len() != def.abilities.len() {
@@ -474,10 +488,10 @@ impl Unit {
         self.x += Mathf::sin(phase / 25.0) * 0.05 * delta * self.elevation;
         self.y += Mathf::cos(phase / 25.0) * 0.05 * delta * self.elevation;
     }
-    pub fn pref_rotation(&self, def: &UnitType) -> f32 {
+    pub fn pref_rotation(&self, def: &UnitType, world: &crate::core::World) -> f32 {
         if def.rotate_to_building {
-            if let Some(plan) = self.build_plan {
-                return Angles::angle(plan.x - self.x, plan.y - self.y);
+            if let Some(plan) = self.plans.front() {
+                return Angles::angle(plan.draw_x(world) - self.x, plan.draw_y(world) - self.y);
             }
         }
         if let Some(tile) = self.mine_tile {

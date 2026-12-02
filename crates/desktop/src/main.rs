@@ -3,7 +3,9 @@
 mod audio_backend;
 mod camera;
 mod desktop_launcher;
+mod fog_gpu;
 mod font;
+mod light_gpu;
 mod renderer;
 
 use audio_backend::NativeAudio;
@@ -26,7 +28,7 @@ use mindustry::{
     core::{ContentLoader, Logic, State, Version},
     game::{Gamemode, Team, Waves},
     graphics::{
-        BlockRenderer, MenuRenderer,
+        BlockRenderer, MenuRenderer, UnitRenderer,
         draw::{DrawList, RegionSource},
     },
     input::{InputState, Key},
@@ -80,6 +82,8 @@ struct Application {
     fps_cap: i32,
     next_frame: Instant,
     menu_renderer: MenuRenderer,
+    fog_renderer: mindustry::graphics::fog_renderer::FogRenderer,
+    lights: mindustry::graphics::light_renderer::LightRenderer,
 }
 
 impl Application {
@@ -93,20 +97,47 @@ impl Application {
             ui.settings.settings.set_data_directory(directory);
         }
         ui.settings.settings.load()?;
-        let system_locale=system_locale();
-        let locale=config.locale.clone().or_else(||ui.settings.settings.get_string("locale").filter(|locale|*locale!="default").map(str::to_owned)).unwrap_or_else(||system_locale.clone());
-        let settings=ui.settings.settings;
-        let mut bundle=ui.bundle;
-        let language=locale.split('_').next().unwrap();
-        for variant in if language==locale{vec![locale.as_str()]}else{vec![language,locale.as_str()]}{
-            let path=config.assets.join(format!("bundles/bundle_{variant}.properties"));
-            if path.is_file(){bundle.overlay(&fs::read_to_string(path)?)?;}
+        let system_locale = system_locale();
+        let locale = config
+            .locale
+            .clone()
+            .or_else(|| {
+                ui.settings
+                    .settings
+                    .get_string("locale")
+                    .filter(|locale| *locale != "default")
+                    .map(str::to_owned)
+            })
+            .unwrap_or_else(|| system_locale.clone());
+        let settings = ui.settings.settings;
+        let mut bundle = ui.bundle;
+        let language = locale.split('_').next().unwrap();
+        for variant in if language == locale {
+            vec![locale.as_str()]
+        } else {
+            vec![language, locale.as_str()]
+        } {
+            let path = config
+                .assets
+                .join(format!("bundles/bundle_{variant}.properties"));
+            if path.is_file() {
+                bundle.overlay(&fs::read_to_string(path)?)?;
+            }
         }
-        let mut ui=Ui::new(bundle,Version::custom().combined());
-        ui.settings.settings=settings;
-        ui.system_locale=system_locale;
-        let mut locales=vec!["en".into()];
-        for entry in fs::read_dir(config.assets.join("bundles"))?{let name=entry?.file_name();let name=name.to_string_lossy();if let Some(locale)=name.strip_prefix("bundle_").and_then(|s|s.strip_suffix(".properties")){locales.push(locale.to_owned());}}
+        let mut ui = Ui::new(bundle, Version::custom().combined());
+        ui.settings.settings = settings;
+        ui.system_locale = system_locale;
+        let mut locales = vec!["en".into()];
+        for entry in fs::read_dir(config.assets.join("bundles"))? {
+            let name = entry?.file_name();
+            let name = name.to_string_lossy();
+            if let Some(locale) = name
+                .strip_prefix("bundle_")
+                .and_then(|s| s.strip_suffix(".properties"))
+            {
+                locales.push(locale.to_owned());
+            }
+        }
         ui.language.set_locales(locales);
         ui.settings.loaded();
         let ui_scale = ui.settings.settings.get_int("uiscale") as f32 / 100.0;
@@ -138,9 +169,16 @@ impl Application {
         if let Some(audio) = &audio {
             sound.reload(|name| audio.music_id(name));
         }
-        let mut logic=Logic::new(world,statuses);
-        let units=mindustry::content::UnitTypes::load(&loader.registry,&mut logic.combat);
-        logic.units.unit_types=units.all.into_iter().map(|unit|(unit.id,unit)).collect();
+        let mut logic = Logic::new(world, statuses);
+        logic.weather.definitions = loader.weather_defs;
+        mindustry::content::Bullets::load(&mut logic.combat);
+        let units = mindustry::content::UnitTypes::load(&loader.registry, &mut logic.combat);
+        mindustry::content::Blocks::load_turrets(&mut logic.world, &mut logic.combat);
+        logic.units.unit_types = units
+            .all
+            .into_iter()
+            .map(|unit| (unit.id, std::sync::Arc::new(unit)))
+            .collect();
         let application = Self {
             config,
             ui,
@@ -164,6 +202,8 @@ impl Application {
             fps_cap,
             next_frame: Instant::now(),
             menu_renderer,
+            fog_renderer: mindustry::graphics::fog_renderer::FogRenderer::new(),
+            lights: mindustry::graphics::light_renderer::LightRenderer::new(),
         };
         Ok(application)
     }
@@ -224,6 +264,19 @@ impl Application {
             })
         };
         let mut renderer = Renderer::new(gl, &self.config.assets)?;
+        renderer.prepare_units(&mut self.logic.units.unit_types)?;
+        for item in &mut self.logic.world.items {
+            item.load_icon(&renderer);
+        }
+        mindustry::world::blocks::production::runtime::ProductionRuntime::load(
+            &mut self.logic.world,
+            &renderer,
+        );
+        let (advance, line_height, glyphs) = renderer.logic_font_metrics();
+        self.logic
+            .world
+            .processors
+            .set_logic_font(advance, line_height, glyphs);
         renderer.prepare_world(&self.logic.world)?;
         renderer.register_rgba(
             MenuRenderer::SHADOW_REGION,
@@ -243,6 +296,10 @@ impl Application {
             surface,
             window,
         });
+        eprintln!(
+            "[Desktop] OpenGL window, original fonts, sprites and menu cache initialized; visible={}",
+            self.config.visible
+        );
         self.apply_setting("fullscreen")?;
         self.apply_setting("linear")?;
         self.apply_setting("uiEdgePadding")?;
@@ -257,13 +314,13 @@ impl Application {
         event_loop.exit();
     }
     fn ui_input(&mut self, event: UiInput, event_loop: &ActiveEventLoop) {
-        for action in self.ui.input_game(event,&self.logic) {
+        for action in self.ui.input_game(event, &self.logic) {
             if let Some(audio) = &mut self.audio {
                 audio.play_ui("uiButton");
             }
             match action {
                 UiAction::Quit => event_loop.exit(),
-                UiAction::SkipWave=>self.logic.skip_wave(),
+                UiAction::SkipWave => self.logic.skip_wave(),
                 UiAction::OpenUri(ref uri) => {
                     if open_url(uri).is_err() {
                         self.ui.show_error_message("@linkfail");
@@ -366,25 +423,55 @@ impl Application {
         Ok(())
     }
     fn play_map(&mut self, path: &Path, mode: Gamemode) -> Result<(), Box<dyn Error>> {
-        let info=mindustry::io::map_io::read_map_info(path,&self.logic.world,&self.content)?;
-        let rules=info.apply_rules(mode,&self.content,&mut self.waves)?;
+        let info = mindustry::io::map_io::read_map_info(path, &self.logic.world, &self.content)?;
+        let rules = info.apply_rules(mode, &self.content, &mut self.waves)?;
         self.logic.reset();
-        let registry=&self.content;
-        let units=&self.logic.units;
-        let mut filter_map=|map:&mindustry::maps::Map,world:&mut mindustry::core::World|->std::io::Result<()>{
-            map.apply_filters(world,registry,rules.default_team,rules.wave_team,|filter,world|{
-                let mut runtime=std::mem::take(&mut world.processors);
-                runtime.globals.update_time(0.0,1,0.0,world.width(),world.height());
-                let globals=runtime.globals.clone();
-                let result={let mut host=mindustry::world::blocks::logic::runtime::WorldLogicHost{world,units,runtime:&mut runtime,globals:&globals,current:None};filter.apply(&globals,&mut host,1.0).map(|_|()).map_err(|error|error.to_string())};
-                world.processors=runtime;result
-            }).map_err(|error|std::io::Error::new(std::io::ErrorKind::InvalidData,error))
+        let registry = &self.content;
+        let units = &self.logic.units;
+        let mut filter_map = |map: &mindustry::maps::Map,
+                              world: &mut mindustry::core::World|
+         -> std::io::Result<()> {
+            map.apply_filters(
+                world,
+                registry,
+                rules.default_team,
+                rules.wave_team,
+                |filter, world| {
+                    let mut runtime = std::mem::take(&mut world.processors);
+                    runtime
+                        .globals
+                        .update_time(0.0, 1, 0.0, world.width(), world.height());
+                    let globals = runtime.globals.clone();
+                    let result = {
+                        let mut host = mindustry::world::blocks::logic::runtime::WorldLogicHost {
+                            world,
+                            units,
+                            runtime: &mut runtime,
+                            globals: &globals,
+                            current: None,
+                        };
+                        filter
+                            .apply(&globals, &mut host, 1.0)
+                            .map(|_| ())
+                            .map_err(|error| error.to_string())
+                    };
+                    world.processors = runtime;
+                    result
+                },
+            )
+            .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))
         };
-        let map=mindustry::io::map_io::load_map_with(path,&mut self.logic.world,&self.content,Some(&mut filter_map))?;
+        let map = mindustry::io::map_io::load_map_with(
+            path,
+            &mut self.logic.world,
+            &self.content,
+            Some(&mut filter_map),
+        )?;
         self.logic.state.rules = rules;
         self.logic.state.map = map;
         self.logic.world.default_team = self.logic.state.rules.default_team;
         self.logic.on_world_load();
+        self.fog_renderer.world_loaded();
         self.logic.play();
         self.camera.x = self.logic.world.unit_width() * 0.5;
         self.camera.y = self.logic.world.unit_height() * 0.5;
@@ -490,6 +577,9 @@ impl Application {
             now + std::time::Duration::from_secs_f64(1.0 / self.fps_cap as f64)
         };
         self.logic.update(delta);
+        for event in self.logic.fog_render_events.drain(..) {
+            self.fog_renderer.handle_event(event);
+        }
         self.ui.sync_game(&self.logic.state);
         self.update_audio(delta);
         self.ui.update(delta);
@@ -500,9 +590,48 @@ impl Application {
         if size.width == 0 || size.height == 0 {
             return Ok(());
         }
+        let lighting = mindustry::graphics::light_renderer::Lighting {
+            lighting: self.logic.state.is_game() && self.logic.state.rules.lighting,
+            ambient_light: self.logic.state.rules.ambient_light,
+            draw_light: self.ui.settings.settings.get_bool("drawlight"),
+            enable_light: self.logic.state.is_game() && self.logic.state.rules.lighting,
+            screen_width: size.width,
+            screen_height: size.height,
+        };
         if self.logic.state.is_menu() {
             self.menu_renderer
                 .draw_background(delta * 60.0, &mut self.draw_list);
+            let def = self
+                .logic
+                .units
+                .unit_types
+                .values()
+                .find(|unit| unit.name == self.menu_renderer.flyer_type)
+                .expect("Original menu flyer content loaded");
+            let mut flyer = mindustry::entities::comp::unit_comp::Unit::new(-1, def, 1);
+            flyer.added = false;
+            flyer.elevation = 1.0;
+            flyer.rotation = self.menu_renderer.flyer_rotation;
+            for position in self.menu_renderer.flyer_positions(def.speed) {
+                flyer.x = position[0];
+                flyer.y = position[1];
+                UnitRenderer::draw_shadow(
+                    &mut flyer,
+                    def,
+                    &self.logic.world,
+                    &native.renderer,
+                    &mut self.draw_list,
+                    delta * 60.0,
+                );
+                UnitRenderer::draw_flying(
+                    &flyer,
+                    def,
+                    &native.renderer,
+                    &mut self.draw_list,
+                    self.menu_renderer.time,
+                    self.ui.settings.settings.get_bool("linear"),
+                );
+            }
             let view =
                 self.menu_renderer
                     .view(size.width as f32, size.height as f32, self.ui_scale);
@@ -528,11 +657,19 @@ impl Application {
                 self.blocks.reload(&self.logic.world, &native.renderer);
                 self.map_render_dirty = false;
             }
-            self.blocks.draw_world(
+            let view = self.camera.view(size.width, size.height);
+            self.blocks.lod.update(size.width as f32, view.width);
+            self.blocks.laser_opacity =
+                self.ui.settings.settings.get_int("lasersopacity") as f32 / 100.0;
+            self.blocks.draw_world_fog(
                 &self.logic.world,
                 &native.renderer,
-                self.camera.view(size.width, size.height),
+                view,
                 &mut self.draw_list,
+                &self.logic.fog,
+                &self.logic.state.rules,
+                self.logic.player_team,
+                self.logic.state.is_campaign(),
             );
             let mut defense = std::mem::take(&mut self.logic.world.defense);
             defense.draw(
@@ -545,15 +682,118 @@ impl Application {
                 &mut self.draw_list,
             );
             self.logic.world.defense = defense;
+            if !self.ui.settings.settings.get_bool("hidedisplays") {
+                native
+                    .renderer
+                    .process_displays(&mut self.logic.world, size.width, size.height)?;
+                native
+                    .renderer
+                    .draw_displays(&self.logic.world, &mut self.draw_list);
+            }
+            for puddle in self
+                .logic
+                .world
+                .puddles
+                .by_id
+                .values()
+                .filter(|puddle| puddle.added)
+            {
+                puddle.draw(&self.logic.world, &mut self.draw_list);
+            }
+            for fire in self
+                .logic
+                .world
+                .fires
+                .by_id
+                .values()
+                .filter(|fire| fire.added)
+            {
+                fire.draw(&mut self.draw_list, self.logic.world.time, |name| {
+                    let region = RegionSource::region(&native.renderer, name);
+                    [region.width, region.height]
+                });
+            }
+            for unit in self.logic.units.units.values_mut() {
+                let def = &self.logic.units.unit_types[&unit.type_id];
+                UnitRenderer::draw_shadow(
+                    unit,
+                    def,
+                    &self.logic.world,
+                    &native.renderer,
+                    &mut self.draw_list,
+                    delta * 60.0,
+                );
+                UnitRenderer::draw_flying(
+                    unit,
+                    def,
+                    &native.renderer,
+                    &mut self.draw_list,
+                    self.logic.world.time,
+                    self.ui.settings.settings.get_bool("linear"),
+                );
+            }
+            self.logic.combat.draw(
+                &mut self.draw_list,
+                |name| native.renderer.has_region(name),
+                &self.logic.world.liquids,
+            );
             self.camera
                 .project(&mut self.draw_list, size.width, size.height);
         }
-        self.ui.draw_hud(&mut self.draw_list,&self.logic,&[],None);
+        for request in &self.draw_list.lights {
+            self.lights.enqueue(&lighting, request);
+        }
+        for building in self.logic.world.buildings.values() {
+            self.logic.world.production.draw_light(
+                &self.logic.world,
+                building,
+                &native.renderer,
+                &mut self.lights,
+                &lighting,
+                &self.blocks.lod,
+            );
+        }
+        let light_frame = if lighting.enabled() {
+            self.lights.take_frame(&lighting)
+        } else {
+            self.lights.clear();
+            None
+        };
+        native.renderer.prepare_light(
+            light_frame,
+            &self.camera,
+            size.width,
+            size.height,
+            lighting.ambient_light,
+        )?;
+        self.ui
+            .draw_hud(&mut self.draw_list, &self.logic, &[], None);
         self.ui.draw(&mut self.draw_list);
-        native
-            .renderer
-            .draw(&mut self.draw_list, size.width, size.height)?;
+        let fog = if self.logic.state.is_game() && self.logic.state.rules.fog {
+            self.fog_renderer.prepare(
+                &self.logic.world,
+                &self.logic.units,
+                &self.logic.fog,
+                &self.logic.state.rules,
+                self.logic.player_team,
+            )
+        } else {
+            None
+        };
+        native.renderer.draw_with_fog(
+            &mut self.draw_list,
+            size.width,
+            size.height,
+            fog.as_ref()
+                .map(|frame| (frame, self.camera.view(size.width, size.height))),
+        )?;
         self.frames += 1;
+        if self.frames == 1 {
+            eprintln!(
+                "[Desktop] First native frame rendered: {}x{}",
+                size.width, size.height
+            );
+        }
         if self.config.frame_limit == Some(self.frames) {
             if let Some(path) = &self.config.capture {
                 native.renderer.capture(path, size.width, size.height)?;
@@ -709,6 +949,14 @@ impl ApplicationHandler for Application {
         }
     }
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        // Windows does not dispatch WM_PAINT for an invisible window. Inspection
+        // uses the same render path explicitly, without changing visible-window timing.
+        if !self.config.visible && self.native.is_some() && Instant::now() >= self.next_frame {
+            if let Err(error) = self.redraw(event_loop) {
+                self.fail(event_loop, error);
+                return;
+            }
+        }
         if let Some(native) = &self.native {
             if Instant::now() >= self.next_frame {
                 native.window.request_redraw();
@@ -826,13 +1074,28 @@ fn map_files(directory: &Path) -> std::io::Result<Vec<PathBuf>> {
     Ok(files)
 }
 
-fn system_locale()->String{
-    #[cfg(target_os="windows")]{
-        #[link(name="kernel32")] unsafe extern "system" {fn GetUserDefaultLocaleName(name:*mut u16,length:i32)->i32;}
-        let mut name=[0u16;85];let length=unsafe{GetUserDefaultLocaleName(name.as_mut_ptr(),name.len() as i32)};
-        String::from_utf16(&name[..(length-1) as usize]).unwrap().replace('-',"_")
+fn system_locale() -> String {
+    #[cfg(target_os = "windows")]
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetUserDefaultLocaleName(name: *mut u16, length: i32) -> i32;
+        }
+        let mut name = [0u16; 85];
+        let length = unsafe { GetUserDefaultLocaleName(name.as_mut_ptr(), name.len() as i32) };
+        String::from_utf16(&name[..(length - 1) as usize])
+            .unwrap()
+            .replace('-', "_")
     }
-    #[cfg(not(target_os="windows"))]{std::env::var("LANG").unwrap_or_else(|_|"en".into()).split('.').next().unwrap().replace('-',"_")}
+    #[cfg(not(target_os = "windows"))]
+    {
+        std::env::var("LANG")
+            .unwrap_or_else(|_| "en".into())
+            .split('.')
+            .next()
+            .unwrap()
+            .replace('-', "_")
+    }
 }
 
 fn main() -> Result<(), Box<dyn Error>> {

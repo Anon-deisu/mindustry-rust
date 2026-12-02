@@ -5,6 +5,7 @@ pub mod pathfind_queue;
 pub mod pathfinder;
 pub mod types;
 pub mod unit_command;
+pub mod unit_group;
 pub mod unit_stance;
 pub mod unit_wave_spawn_host;
 pub mod wave_spawner;
@@ -20,6 +21,7 @@ pub use pathfinder::{
 };
 pub use unit_wave_spawn_host::{UnitWaveSpawnHost, WaveSpawnEvent};
 pub use unit_command::UnitCommand;
+pub use unit_group::UnitGroup;
 pub use unit_stance::{StanceBits, UnitStance, UnitStanceEntry, UnitStances};
 pub use wave_spawner::{WaveSpawnHost, WaveSpawnUnit, WaveSpawner};
 pub use world_adapter::{WorldPathAdapter, WorldPathfinder};

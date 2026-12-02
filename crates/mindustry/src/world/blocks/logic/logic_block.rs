@@ -173,6 +173,11 @@ pub struct LogicBuild {
     pub tag: Option<String>,
     pub icon_tag: u16,
     pub links_var: Option<VarRef>,
+    pub pending_load: Option<LogicSavedState>,
+}
+pub struct LogicSavedState {
+    pub variables: Vec<(String, crate::logic::value_io::SavedValue)>,
+    pub waits: Vec<(usize, f32)>,
 }
 impl LogicBuild {
     pub fn new(definition: &LogicBlock, privileged: bool, globals: &GlobalVars) -> Self {
@@ -189,6 +194,7 @@ impl LogicBuild {
             tag: None,
             icon_tag: 0,
             links_var: None,
+            pending_load: None,
         }
     }
     pub fn find_link_name(&self, block: &Block) -> String {
@@ -436,5 +442,188 @@ impl LogicBuild {
     }
     pub fn config(&self, base: &Building) -> io::Result<Vec<u8>> {
         LogicBlock::compress(self.code.as_bytes(), &self.relative_connections(base))
+    }
+    pub const VERSION: u8 = 5;
+    pub fn read_saved<R: io::Read>(
+        &mut self,
+        input: &mut crate::io::data::Reads<R>,
+        revision: u8,
+        definition: &LogicBlock,
+        privileged: bool,
+    ) -> io::Result<()> {
+        use crate::io::type_io;
+        if revision >= 1 {
+            let length = type_io::array_length(input.read_i32()?)?;
+            let bytes = input.read_bytes(length)?;
+            (self.code, self.links) = LogicBlock::decompress(&bytes)?;
+        } else {
+            self.code = input.read_utf()?;
+            self.links.clear();
+            for _ in 0..input.read_i16()? {
+                input.read_i32()?;
+            }
+        }
+        let var_count = type_io::array_length(input.read_i32()?)?;
+        let mut variables = Vec::with_capacity(var_count);
+        for _ in 0..var_count {
+            variables.push((
+                input.read_utf()?,
+                crate::logic::value_io::SavedValue::read(input)?,
+            ));
+        }
+        let memory = input.read_i32()?;
+        input.skip_bytes(memory.wrapping_mul(8) as usize)?;
+        if privileged && revision >= 2 {
+            self.ipt = (input.read_i16()? as i32).clamp(1, definition.max_instructions_per_tick);
+        }
+        if !privileged && revision >= 5 {
+            let value = input.read_i16()?;
+            if value != 0 {
+                self.ipt = (value as i32).clamp(1, definition.instructions_per_tick);
+            }
+        }
+        if revision >= 3 {
+            self.tag = type_io::read_string(input)?;
+            self.icon_tag = input.read_u16()?;
+        }
+        let mut waits = Vec::new();
+        if revision >= 4 {
+            for _ in 0..input.read_u16()? {
+                waits.push((input.read_u16()? as usize, input.read_f32()?));
+            }
+            self.accumulator = input.read_f32()?;
+        }
+        self.pending_load = Some(LogicSavedState { variables, waits });
+        Ok(())
+    }
+    pub fn write_saved<W: io::Write>(
+        &self,
+        output: &mut crate::io::data::Writes<W>,
+        definition: &LogicBlock,
+        privileged: bool,
+        position: &impl Fn(EntityId) -> Option<crate::TilePosition>,
+    ) -> io::Result<()> {
+        use crate::io::type_io;
+        use crate::logic::value_io;
+        let compressed = LogicBlock::compress(self.code.as_bytes(), &self.links)?;
+        output.write_i32(compressed.len() as i32)?;
+        output.write_all(&compressed)?;
+        let write_unit = self.executor.unit.borrow().objval.is_some();
+        let vars: Vec<_> = self
+            .executor
+            .vars
+            .iter()
+            .filter(|v| {
+                let v = v.borrow();
+                !(v.isobj && v.objval.is_none())
+            })
+            .collect();
+        output.write_i32(vars.len() as i32 + i32::from(write_unit))?;
+        if write_unit {
+            output.write_utf("@unit")?;
+            value_io::write_object(
+                output,
+                self.executor.unit.borrow().objval.as_ref(),
+                position,
+            )?;
+        }
+        for var in vars {
+            let var = var.borrow();
+            output.write_utf(&var.name)?;
+            value_io::write_var(output, &var, position)?;
+        }
+        output.write_i32(0)?;
+        output.write_i16(if privileged {
+            self.ipt.clamp(1, definition.max_instructions_per_tick)
+        } else if self.ipt == definition.instructions_per_tick {
+            0
+        } else {
+            self.ipt.clamp(1, definition.instructions_per_tick)
+        } as i16)?;
+        type_io::write_string(output, self.tag.as_deref())?;
+        output.write_u16(self.icon_tag)?;
+        let waits: Vec<_> = self
+            .executor
+            .instructions
+            .iter()
+            .enumerate()
+            .filter_map(|(i, instruction)| match instruction {
+                crate::logic::LInstruction::Wait { cur_time, .. } => Some((i, cur_time.get())),
+                _ => None,
+            })
+            .collect();
+        output.write_u16(waits.len() as u16)?;
+        for (index, time) in waits {
+            output.write_u16(index as u16)?;
+            output.write_f32(time)?;
+        }
+        output.write_f32(self.accumulator)
+    }
+    pub fn finish_read(
+        &mut self,
+        definition: &LogicBlock,
+        base: &Building,
+        world: &World,
+        rules: &Rules,
+        globals: &GlobalVars,
+        content: &impl Fn(crate::ctype::ContentType, i16) -> Option<i16>,
+        unit_exists: &impl Fn(EntityId) -> bool,
+    ) -> Result<(), AssembleError> {
+        let Some(pending) = self.pending_load.take() else {
+            return Ok(());
+        };
+        let mut used = HashSet::new();
+        self.links.retain(|link| {
+            world
+                .build(link.x, link.y)
+                .is_none_or(|building| used.insert(building.id))
+        });
+        for index in 0..self.links.len() {
+            if let Some(building) = world.build(self.links[index].x, self.links[index].y) {
+                let block = world.block(building.block);
+                if !self.links[index]
+                    .name
+                    .starts_with(LogicBlock::link_name(block))
+                {
+                    self.links[index].name = self.find_link_name(block);
+                }
+            }
+        }
+        self.update_code(
+            &self.code.clone(),
+            false,
+            definition,
+            base,
+            world,
+            rules,
+            globals,
+        )?;
+        for (name, value) in pending.variables {
+            let var = if name == "@unit" {
+                Some(self.executor.unit.clone())
+            } else {
+                self.executor.optional_var_named(&name)
+            };
+            if let Some(var) = var {
+                let mut var = var.borrow_mut();
+                if !var.constant || name == "@unit" {
+                    value
+                        .resolve(
+                            content,
+                            &|position| world.build_at(position).map(|b| b.id),
+                            unit_exists,
+                        )
+                        .apply(&mut var);
+                }
+            }
+        }
+        for (index, time) in pending.waits {
+            if let Some(crate::logic::LInstruction::Wait { cur_time, .. }) =
+                self.executor.instructions.get(index)
+            {
+                cur_time.set(time);
+            }
+        }
+        Ok(())
     }
 }

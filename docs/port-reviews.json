@@ -6,7 +6,7 @@
     },
     "module_tree_sha256": {
       "crates/mindustry/src/lib.rs": "36237fc5cf637e165b359535ca146d45df15de80444df8f4f3dc50662d5a4133",
-      "crates/mindustry/src/graphics/mod.rs": "e72a72a510c4b031581a87f4dc4cea5c7d786417b5ca89d98cde90536116ada4"
+      "crates/mindustry/src/graphics/mod.rs": "451da417c84bf0715a2fc9562d670141c484ffb3fc870ddbb9eb33244dab09b1"
     },
     "reviewed_by": "/root",
     "evidence": {
@@ -14,16 +14,19 @@
       "review_record": "docs/REVIEWS.md",
       "module_inclusion": "lib.rs pub mod graphics -> graphics/mod.rs pub mod layer",
       "build_command": "cargo check --workspace --offline --locked",
-      "build_log": "target/verification/workspace-check-10.log",
-      "build_log_sha256": "80e467fe91f538338c2d66725176cb19f9562c4f43cfb479eb00e6410d5549c5",
+      "build_log": "target/verification/workspace-check-14.log",
+      "build_log_sha256": "9ca08c1792eaad01eac52835ab8ca7992431aa3755040452372d077730a3cd3b",
       "build_exit_code": 0,
       "scope": "Only this source file; no claim of complete rendering, UI, or gameplay.",
       "initial_approval_build_log": "target/verification/workspace-check-09.log",
       "initial_approval_build_log_sha256": "463d3edb2b0563d1dbec89fed1b7cce86da5263a91eefa33365cbe4686f25284",
       "executable_build_command": "cargo build --workspace --offline --locked",
-      "executable_build_log": "target/verification/workspace-build-02.log",
-      "executable_build_log_sha256": "9a237b62181baf5e503a1380f931974d31e924c526c7909ce4d793fc44bb8e46",
-      "executable_build_exit_code": 0
+      "executable_build_log": "target/verification/workspace-build-06.log",
+      "executable_build_log_sha256": "49542f3bf910d28328ea9565d30ff435fe2b541fc02fccba37b8336e5482abc8",
+      "executable_build_exit_code": 0,
+      "module_chain_reapproval": "Root rechecked pub mod graphics -> layer/lod; unrelated unit_icons addition does not alter inclusion.",
+      "compiled_snapshot": "target/verification/snapshot-02.sha256",
+      "compiled_snapshot_sha256": "8e2c563e37a004ffb0665b8a232a6c45e5afe809916d6f65d14257cc14de2cb0"
     }
   },
   "core/src/mindustry/graphics/Lod.java": {
@@ -33,7 +36,7 @@
     },
     "module_tree_sha256": {
       "crates/mindustry/src/lib.rs": "36237fc5cf637e165b359535ca146d45df15de80444df8f4f3dc50662d5a4133",
-      "crates/mindustry/src/graphics/mod.rs": "e72a72a510c4b031581a87f4dc4cea5c7d786417b5ca89d98cde90536116ada4"
+      "crates/mindustry/src/graphics/mod.rs": "451da417c84bf0715a2fc9562d670141c484ffb3fc870ddbb9eb33244dab09b1"
     },
     "reviewed_by": "/root",
     "evidence": {
@@ -41,16 +44,136 @@
       "review_record": "docs/REVIEWS.md",
       "module_inclusion": "lib.rs pub mod graphics -> graphics/mod.rs pub mod lod",
       "build_command": "cargo check --workspace --offline --locked",
-      "build_log": "target/verification/workspace-check-10.log",
-      "build_log_sha256": "80e467fe91f538338c2d66725176cb19f9562c4f43cfb479eb00e6410d5549c5",
+      "build_log": "target/verification/workspace-check-14.log",
+      "build_log_sha256": "9ca08c1792eaad01eac52835ab8ca7992431aa3755040452372d077730a3cd3b",
       "build_exit_code": 0,
       "scope": "Only this source file; no claim of complete rendering, UI, or gameplay.",
       "initial_approval_build_log": "target/verification/workspace-check-09.log",
       "initial_approval_build_log_sha256": "463d3edb2b0563d1dbec89fed1b7cce86da5263a91eefa33365cbe4686f25284",
       "executable_build_command": "cargo build --workspace --offline --locked",
-      "executable_build_log": "target/verification/workspace-build-02.log",
-      "executable_build_log_sha256": "9a237b62181baf5e503a1380f931974d31e924c526c7909ce4d793fc44bb8e46",
-      "executable_build_exit_code": 0
+      "executable_build_log": "target/verification/workspace-build-06.log",
+      "executable_build_log_sha256": "49542f3bf910d28328ea9565d30ff435fe2b541fc02fccba37b8336e5482abc8",
+      "executable_build_exit_code": 0,
+      "module_chain_reapproval": "Root rechecked pub mod graphics -> layer/lod; unrelated unit_icons addition does not alter inclusion.",
+      "compiled_snapshot": "target/verification/snapshot-02.sha256",
+      "compiled_snapshot_sha256": "8e2c563e37a004ffb0665b8a232a6c45e5afe809916d6f65d14257cc14de2cb0"
+    }
+  },
+  "core/src/mindustry/type/Category.java": {
+    "upstream_sha256": "866027c10da37b31aee37cfd1f089df2085f86f1f4ecc48f9baf652d7809b9f0",
+    "rust_sha256": {
+      "crates/mindustry/src/type_/category.rs": "ff58add7e7cab993060b2815dc2a75e9a605e917e6a88dbca50b411b1d694292"
+    },
+    "module_tree_sha256": {
+      "crates/mindustry/src/lib.rs": "36237fc5cf637e165b359535ca146d45df15de80444df8f4f3dc50662d5a4133",
+      "crates/mindustry/src/type_/mod.rs": "d15cd0b2744d4e5f2d7002f099a765d5bc301766eff2421f20dae96239e5d8cb"
+    },
+    "reviewed_by": "/root",
+    "evidence": {
+      "source_comparison": "All ten variants, source order, ALL, wrapping prev/next, names, and original-name serde representation reviewed.",
+      "review_record": "docs/REVIEWS.md",
+      "initial_approval_commit": "16051693ac722bc13ddb347aee82d1edf42668e7",
+      "initial_approval_build_log": "target/verification/workspace-check-10.log",
+      "initial_approval_build_log_sha256": "80e467fe91f538338c2d66725176cb19f9562c4f43cfb479eb00e6410d5549c5",
+      "source_identity": "Root verified git show 16051693 matches current Rust file byte-for-byte.",
+      "scope": "Only this enum file; no claim of complete input, construction, UI, or gameplay.",
+      "build_command": "cargo check --workspace --offline --locked",
+      "build_log": "target/verification/workspace-check-14.log",
+      "build_log_sha256": "9ca08c1792eaad01eac52835ab8ca7992431aa3755040452372d077730a3cd3b",
+      "build_exit_code": 0,
+      "executable_build_command": "cargo build --workspace --offline --locked",
+      "executable_build_log": "target/verification/workspace-build-06.log",
+      "executable_build_log_sha256": "49542f3bf910d28328ea9565d30ff435fe2b541fc02fccba37b8336e5482abc8",
+      "executable_build_exit_code": 0,
+      "compiled_snapshot": "target/verification/snapshot-02.sha256",
+      "compiled_snapshot_sha256": "8e2c563e37a004ffb0665b8a232a6c45e5afe809916d6f65d14257cc14de2cb0"
+    }
+  },
+  "core/src/mindustry/input/PlaceMode.java": {
+    "upstream_sha256": "f1a58788289f9956ca36373838f9a3952b7c0d4fd73ba2d14836d5d9af74a3a5",
+    "rust_sha256": {
+      "crates/mindustry/src/input/place_mode.rs": "6f243d7c49f051ed60c72fbde04b50e8a5866d285618eaf1deac5fbf311ec392"
+    },
+    "module_tree_sha256": {
+      "crates/mindustry/src/lib.rs": "36237fc5cf637e165b359535ca146d45df15de80444df8f4f3dc50662d5a4133",
+      "crates/mindustry/src/input/mod.rs": "0979f8477a9ccd878083bca8b959992de72968eee54a5305cf100cf2b91ebb86"
+    },
+    "reviewed_by": "/root",
+    "evidence": {
+      "source_comparison": "All five source variants and their original order and meaning reviewed.",
+      "review_record": "docs/REVIEWS.md",
+      "initial_approval_commit": "16051693ac722bc13ddb347aee82d1edf42668e7",
+      "initial_approval_build_log": "target/verification/workspace-check-10.log",
+      "initial_approval_build_log_sha256": "80e467fe91f538338c2d66725176cb19f9562c4f43cfb479eb00e6410d5549c5",
+      "source_identity": "Root verified git show 16051693 matches current Rust file byte-for-byte.",
+      "scope": "Only this enum file; no claim of complete input, construction, UI, or gameplay.",
+      "build_command": "cargo check --workspace --offline --locked",
+      "build_log": "target/verification/workspace-check-14.log",
+      "build_log_sha256": "9ca08c1792eaad01eac52835ab8ca7992431aa3755040452372d077730a3cd3b",
+      "build_exit_code": 0,
+      "executable_build_command": "cargo build --workspace --offline --locked",
+      "executable_build_log": "target/verification/workspace-build-06.log",
+      "executable_build_log_sha256": "49542f3bf910d28328ea9565d30ff435fe2b541fc02fccba37b8336e5482abc8",
+      "executable_build_exit_code": 0,
+      "compiled_snapshot": "target/verification/snapshot-02.sha256",
+      "compiled_snapshot_sha256": "8e2c563e37a004ffb0665b8a232a6c45e5afe809916d6f65d14257cc14de2cb0"
+    }
+  },
+  "core/src/mindustry/world/meta/BlockGroup.java": {
+    "upstream_sha256": "f2a5990150082bcb97f23a77523fd74161edc3a07e89b9fec3cf3d92f1c96126",
+    "rust_sha256": {
+      "crates/mindustry/src/world/meta/block_group.rs": "d85628e8d36f73d4c5e28d34ac536bd3ddbf84b66d813b0708f74eb44d439975"
+    },
+    "module_tree_sha256": {
+      "crates/mindustry/src/lib.rs": "36237fc5cf637e165b359535ca146d45df15de80444df8f4f3dc50662d5a4133",
+      "crates/mindustry/src/world/mod.rs": "ffb3cda90f70225d69bab2247d799400784d984ce0196e06d6f2e3de13d11de7",
+      "crates/mindustry/src/world/meta/mod.rs": "2b78b65d2ad31957edd1566c858eaf0e8c8b6e3a38537cb0058316d5a7934af4"
+    },
+    "reviewed_by": "/root",
+    "evidence": {
+      "source_comparison": "All twelve source variants, original order, and exactly eight true anyReplace cases reviewed.",
+      "review_record": "docs/REVIEWS.md",
+      "initial_approval_commit": "16051693ac722bc13ddb347aee82d1edf42668e7",
+      "initial_approval_build_log": "target/verification/workspace-check-10.log",
+      "initial_approval_build_log_sha256": "80e467fe91f538338c2d66725176cb19f9562c4f43cfb479eb00e6410d5549c5",
+      "source_identity": "Root verified git show 16051693 matches current Rust file byte-for-byte.",
+      "scope": "Only this enum file; no claim of complete input, construction, UI, or gameplay.",
+      "build_command": "cargo check --workspace --offline --locked",
+      "build_log": "target/verification/workspace-check-14.log",
+      "build_log_sha256": "9ca08c1792eaad01eac52835ab8ca7992431aa3755040452372d077730a3cd3b",
+      "build_exit_code": 0,
+      "executable_build_command": "cargo build --workspace --offline --locked",
+      "executable_build_log": "target/verification/workspace-build-06.log",
+      "executable_build_log_sha256": "49542f3bf910d28328ea9565d30ff435fe2b541fc02fccba37b8336e5482abc8",
+      "executable_build_exit_code": 0,
+      "compiled_snapshot": "target/verification/snapshot-02.sha256",
+      "compiled_snapshot_sha256": "8e2c563e37a004ffb0665b8a232a6c45e5afe809916d6f65d14257cc14de2cb0"
+    }
+  },
+  "core/src/mindustry/type/SectorDifficulty.java": {
+    "upstream_sha256": "60a61b735730b6d53eca9cbf5a74154dbfd25d6c07679b7f28b038e1b3c22e0f",
+    "rust_sha256": {
+      "crates/mindustry/src/type_/sector_difficulty.rs": "7dd39107b22971fe76d5101cf2b6d0f569a077068fab32715a595529c544add9"
+    },
+    "module_tree_sha256": {
+      "crates/mindustry/src/lib.rs": "36237fc5cf637e165b359535ca146d45df15de80444df8f4f3dc50662d5a4133",
+      "crates/mindustry/src/type_/mod.rs": "d15cd0b2744d4e5f2d7002f099a765d5bc301766eff2421f20dae96239e5d8cb"
+    },
+    "reviewed_by": "/root",
+    "evidence": {
+      "source_comparison": "Root reviewed all six sector difficulty values and thresholds 0/3/5/8/10/13; public module inclusion confirmed.",
+      "review_record": "docs/REVIEWS.md",
+      "build_command": "cargo check --workspace --offline --locked",
+      "build_log": "target/verification/workspace-check-14.log",
+      "build_log_sha256": "9ca08c1792eaad01eac52835ab8ca7992431aa3755040452372d077730a3cd3b",
+      "build_exit_code": 0,
+      "executable_build_command": "cargo build --workspace --offline --locked",
+      "executable_build_log": "target/verification/workspace-build-06.log",
+      "executable_build_log_sha256": "49542f3bf910d28328ea9565d30ff435fe2b541fc02fccba37b8336e5482abc8",
+      "executable_build_exit_code": 0,
+      "compiled_snapshot": "target/verification/snapshot-02.sha256",
+      "compiled_snapshot_sha256": "8e2c563e37a004ffb0665b8a232a6c45e5afe809916d6f65d14257cc14de2cb0",
+      "scope": "Only this difficulty enum and its thresholds; no claim of complete campaign behavior."
     }
   }
 }

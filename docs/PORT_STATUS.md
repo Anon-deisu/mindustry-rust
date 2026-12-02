@@ -7,8 +7,9 @@
 - 上游跟踪文件：4265
 - 本地源码状态：{'matching': 4265}
 - Java 源文件：871（包括平台入口、工具和上游测试源码）
-- Rust 源文件：502
-- 未移植：472；部分移植：397；逐文件验收通过：2
+- Rust 源文件：575
+- Rust 盘点范围：`explicit_snapshot`（`target/verification/second-rust-source-snapshot.json`）
+- 未移植：413；部分移植：452；逐文件验收通过：6
 
 `partial` 仅表示 Rust 文件通过 `// Source: ...` 声明了对应实现，不代表完整功能或编译通过。
 Rust 文件来源关联不等于被 Cargo 编译：未接入 `mod` 树的文件也只记录为 `partial`。
@@ -18,18 +19,18 @@ Rust 文件来源关联不等于被 Cargo 编译：未接入 `mod` 树的文件�
 | 上游模块 | Java 文件 | 未移植 | 部分移植 | 验收通过 |
 | --- | ---: | ---: | ---: | ---: |
 | android | 2 | 2 | 0 | 0 |
-| annotations | 18 | 17 | 1 | 0 |
-| core/ai | 30 | 21 | 9 | 0 |
+| annotations | 18 | 16 | 2 | 0 |
+| core/ai | 30 | 13 | 17 | 0 |
 | core/async | 4 | 0 | 4 | 0 |
 | core/audio | 5 | 0 | 5 | 0 |
-| core/content | 15 | 8 | 7 | 0 |
+| core/content | 15 | 5 | 10 | 0 |
 | core/core | 13 | 4 | 9 | 0 |
 | core/ctype | 4 | 0 | 4 | 0 |
 | core/editor | 28 | 24 | 4 | 0 |
-| core/entities | 139 | 84 | 55 | 0 |
+| core/entities | 139 | 61 | 78 | 0 |
 | core/game | 21 | 3 | 18 | 0 |
 | core/graphics | 40 | 26 | 12 | 2 |
-| core/input | 6 | 4 | 2 | 0 |
+| core/input | 6 | 4 | 1 | 1 |
 | core/io | 28 | 20 | 8 | 0 |
 | core/logic | 36 | 4 | 32 | 0 |
 | core/maps | 34 | 14 | 20 | 0 |
@@ -37,14 +38,14 @@ Rust 文件来源关联不等于被 Cargo 编译：未接入 `mod` 树的文件�
 | core/net | 15 | 8 | 7 | 0 |
 | core/root | 2 | 1 | 1 | 0 |
 | core/service | 3 | 0 | 3 | 0 |
-| core/type | 34 | 12 | 22 | 0 |
-| core/ui | 84 | 58 | 26 | 0 |
-| core/world | 258 | 122 | 136 | 0 |
+| core/type | 34 | 10 | 22 | 2 |
+| core/ui | 84 | 55 | 29 | 0 |
+| core/world | 258 | 105 | 152 | 1 |
 | desktop | 7 | 6 | 1 | 0 |
 | ios | 1 | 1 | 0 | 0 |
 | server | 2 | 2 | 0 | 0 |
 | tests | 10 | 10 | 0 | 0 |
-| tools | 8 | 8 | 0 | 0 |
+| tools | 8 | 6 | 2 | 0 |
 
 完整逐文件路径、内容哈希、建议目标与实际 Rust 关联见 `port-manifest.json`。
 建议目标只是分工导航，实际关联以源码注释为准。

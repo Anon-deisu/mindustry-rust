@@ -1,13 +1,74 @@
 // Source: core/src/mindustry/world/blocks/power/Battery.java
-use crate::{arc::graphics::Color,world::{Block,Building,draw::{Drawer,DrawDefault,DrawPower},meta::{BlockFlag,BlockStatus}}};
-#[derive(Clone,Debug)]
-pub struct Battery{pub drawer:Option<Drawer>,pub empty_light_color:Color,pub full_light_color:Color}
-impl Default for Battery{fn default()->Self{Self{drawer:None,empty_light_color:Color::rgba8888(0xf8c266ff),full_light_color:Color::rgba8888(0xfb9567ff)}}}
-impl Battery{
-    pub fn apply(&self,block:&mut Block){super::power_distributor::apply(block);block.outputs_power=true;block.consumes_power=true;block.can_overdrive=false;block.flags=vec![BlockFlag::Battery];block.env_enabled|=2;block.destructible=true;block.update=false;}
-    pub fn init(&mut self){if self.drawer.is_none(){let mut power=DrawPower::default();power.empty_light_color=self.empty_light_color;power.full_light_color=self.full_light_color;self.drawer=Some(Drawer::multi(vec![DrawDefault.into(),power.into(),Drawer::region("-top")]));}}
-    pub fn overwrite(build:&mut Building,block:&Block,previous:impl IntoIterator<Item=(Building,Block)>){
-        for (other,other_block) in previous {if let (Some(power),Some(cons))=(other.power,other_block.cons_power){if cons.buffered{let amount=cons.capacity*power.status;let status=&mut build.power.as_mut().unwrap().status;*status=(*status+amount/block.cons_power.as_ref().unwrap().capacity).clamp(0.0,1.0);}}}
+use crate::{
+    arc::graphics::Color,
+    world::{
+        Block, Building,
+        draw::{DrawDefault, DrawPower, Drawer},
+        meta::{BlockFlag, BlockStatus},
+    },
+};
+#[derive(Clone, Debug)]
+pub struct Battery {
+    pub drawer: Option<Drawer>,
+    pub empty_light_color: Color,
+    pub full_light_color: Color,
+}
+impl Default for Battery {
+    fn default() -> Self {
+        Self {
+            drawer: None,
+            empty_light_color: Color::rgba8888(0xf8c266ff),
+            full_light_color: Color::rgba8888(0xfb9567ff),
+        }
     }
-    pub fn status(build:&Building)->BlockStatus{let status=build.power.as_ref().unwrap().status;if status.abs()<=0.001{BlockStatus::NoInput}else if (status-1.0).abs()<=0.001{BlockStatus::Active}else{BlockStatus::NoOutput}}
+}
+impl Battery {
+    pub fn apply(&self, block: &mut Block) {
+        super::power_distributor::apply(block);
+        block.outputs_power = true;
+        block.consumes_power = true;
+        block.can_overdrive = false;
+        block.flags = vec![BlockFlag::Battery];
+        block.env_enabled |= 2;
+        block.destructible = true;
+        block.update = false;
+    }
+    pub fn init(&mut self) {
+        if self.drawer.is_none() {
+            let mut power = DrawPower::default();
+            power.empty_light_color = self.empty_light_color;
+            power.full_light_color = self.full_light_color;
+            self.drawer = Some(Drawer::multi(vec![
+                DrawDefault.into(),
+                power.into(),
+                Drawer::region("-top"),
+            ]));
+        }
+    }
+    pub fn overwrite(
+        build: &mut Building,
+        block: &Block,
+        previous: impl IntoIterator<Item = (Building, Block)>,
+    ) {
+        for (other, other_block) in previous {
+            if let (Some(power), Some(cons)) = (other.power, other_block.cons_power) {
+                if cons.buffered {
+                    let amount = cons.capacity * power.status;
+                    let status = &mut build.power.as_mut().unwrap().status;
+                    *status = (*status + amount / block.cons_power.as_ref().unwrap().capacity)
+                        .clamp(0.0, 1.0);
+                }
+            }
+        }
+    }
+    pub fn status(build: &Building) -> BlockStatus {
+        let status = build.power.as_ref().unwrap().status;
+        if status.abs() <= 0.001 {
+            BlockStatus::NoInput
+        } else if (status - 1.0).abs() <= 0.001 {
+            BlockStatus::Active
+        } else {
+            BlockStatus::NoOutput
+        }
+    }
 }

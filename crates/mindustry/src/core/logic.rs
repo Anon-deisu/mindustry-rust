@@ -9,13 +9,16 @@ use crate::{
     },
     asyncs::{PhysicsProcess, UnitPhysicsContext},
     content::StatusEffects,
-    entities::{CombatWorld, UnitWorld},
+    entities::{CombatWorld, FireContext, Fires, PuddleContext, Puddles, UnitWorld, WeatherWorld},
     game::{
         event_type::Trigger, FogControl, FogEvent, GameState, GameStats, State, StateChangeEvent,
     },
     type_::StatusEffect,
     world::{
-        blocks::{distribution::runtime::LogisticsState, production::runtime::ProductionRuntime},
+        blocks::{
+            defense::runtime::DefenseRuntime, distribution::runtime::LogisticsState,
+            production::runtime::ProductionRuntime,
+        },
         consumers::{ConsumerContext, ConsumptionState},
         meta::BlockFlag,
         Building,
@@ -53,6 +56,7 @@ pub struct Logic {
     pub units: UnitWorld,
     pub pathfinder: WorldPathfinder,
     pub spawner: WaveSpawner,
+    pub weather: WeatherWorld,
     pub fog: FogControl,
     pub fog_render_events: Vec<FogEvent>,
     pub fog_discovered_buildings: Vec<EntityId>,
@@ -90,6 +94,7 @@ impl Logic {
             units,
             pathfinder,
             spawner: WaveSpawner::new(),
+            weather: WeatherWorld::default(),
             fog: FogControl::default(),
             fog_render_events: Vec::new(),
             fog_discovered_buildings: Vec::new(),
@@ -112,6 +117,8 @@ impl Logic {
     /// Called after the save/map loader has populated World and GameState.
     pub fn on_world_load(&mut self) {
         self.world.default_team = self.state.rules.default_team;
+        self.world
+            .set_building_updates_enabled(!self.state.is_editor());
         let spawn_overlay = self
             .world
             .blocks
@@ -204,6 +211,7 @@ impl Logic {
 
     pub fn reset(&mut self) {
         self.physics.reset();
+        self.weather.clear(&mut self.world);
         self.combat.clear();
         self.units.units.clear();
         self.events.push(LogicEvent::Reset);
@@ -346,6 +354,9 @@ impl Logic {
             self.world.time += delta;
             self.spawner.update(delta);
             self.sync_runtime_rules();
+            if !self.network_client && !self.state.is_editor() {
+                self.update_weather(delta);
+            }
 
             if self.state.rules.waves
                 && self.state.rules.wave_timer
@@ -359,6 +370,20 @@ impl Logic {
             }
             self.state.env_attrs.clear();
             self.state.env_attrs.add(&self.state.rules.attributes);
+            self.weather
+                .add_environment_attributes(&mut self.state.env_attrs);
+            self.units.network_client = self.network_client;
+            self.units.environment_heat = self
+                .state
+                .env_attrs
+                .get(crate::world::meta::Attribute::HEAT);
+            self.combat
+                .set_environment(&self.state.rules, self.network_client);
+
+            self.weather.update_pooling();
+            if !self.state.is_editor() {
+                self.update_all_entities(delta);
+            }
 
             self.refresh_pathfinder();
             if !self.network_client {
@@ -376,15 +401,13 @@ impl Logic {
                 .update(&mut self.world, &mut self.combat, &self.state.rules, delta);
             if !self.state.is_editor() {
                 self.update_buildings(delta);
-                let mut processors = std::mem::take(&mut self.world.processors);
-                processors.update(&mut self.world, &self.units, &self.state, delta);
-                self.world.processors = processors;
                 self.combat.update_with_units(
                     &mut self.world,
                     &mut self.units,
                     &self.state.rules,
                     delta,
                 );
+                self.dispatch_environment_triggers();
             }
             self.events
                 .push(LogicEvent::Trigger(Trigger::AfterGameUpdate));
@@ -401,6 +424,104 @@ impl Logic {
         self.world.logistics.cheating_teams = (0..=255u8)
             .filter(|&team| self.state.rules.teams.get(team).cheat)
             .collect();
+    }
+
+    fn update_weather(&mut self, delta: f32) {
+        self.state
+            .rules
+            .weather
+            .retain(|entry| entry.weather.is_some());
+        for entry in &mut self.state.rules.weather {
+            entry.cooldown -= delta;
+            let weather = entry.weather.unwrap();
+            if (entry.cooldown < 0.0 || entry.always) && !self.weather.is_active(weather) {
+                let duration = if entry.always {
+                    f32::INFINITY
+                } else {
+                    self.world
+                        .rng
+                        .random(entry.min_duration, entry.max_duration)
+                };
+                entry.cooldown = duration
+                    + self
+                        .world
+                        .rng
+                        .random(entry.min_frequency, entry.max_frequency);
+                let mut wind = crate::arc::math::Vec2::ZERO;
+                wind.set_to_random_direction(&mut self.world.rng);
+                self.weather.create_weather(
+                    &mut self.world,
+                    weather,
+                    entry.intensity,
+                    duration,
+                    wind,
+                );
+            }
+        }
+    }
+
+    fn update_all_entities(&mut self, delta: f32) {
+        let group = self.world.all_entities.clone();
+        let headless = self.units.headless;
+        let puddle_context =
+            PuddleContext::from_state(&self.state, delta, self.network_client, self.units.headless);
+        let fire_context =
+            FireContext::from_state(&self.state, delta, self.network_client, self.units.headless);
+        group.begin_update();
+        while let Some(id) = group.next_update() {
+            if self.weather.states.contains_key(&id) {
+                self.weather.update_one(
+                    &mut self.world,
+                    &mut self.units,
+                    id,
+                    delta,
+                    self.state.rules.wave_team,
+                    headless,
+                );
+            } else if self.world.puddles.by_id.contains_key(&id) {
+                Puddles::update_one(
+                    &mut self.world,
+                    &mut self.combat,
+                    &mut self.units,
+                    id,
+                    puddle_context,
+                );
+            } else if self.world.fires.by_id.contains_key(&id) {
+                Fires::update_one(
+                    &mut self.world,
+                    &mut self.units,
+                    &mut self.combat,
+                    id,
+                    fire_context,
+                );
+            } else {
+                unreachable!("Groups.all entity must belong to a live canonical store");
+            }
+            self.dispatch_environment_triggers();
+        }
+    }
+
+    fn dispatch_environment_triggers(&mut self) {
+        let events = &mut self.events;
+        self.world.puddles.events.retain(|event| {
+            if matches!(event, crate::entities::PuddleEvent::NeoplasmReact) {
+                events.push(LogicEvent::Trigger(Trigger::NeoplasmReact));
+                false
+            } else {
+                true
+            }
+        });
+        self.world.fires.events.retain(|event| match event {
+            crate::entities::FireEvent::Created => {
+                events.push(LogicEvent::Trigger(Trigger::FireCreate));
+                false
+            }
+            crate::entities::FireEvent::Extinguished => {
+                events.push(LogicEvent::Trigger(Trigger::FireExtinguish));
+                false
+            }
+            _ => true,
+        });
     }
 
     fn refresh_building_teams(&mut self) {
@@ -478,35 +599,85 @@ impl Logic {
     }
 
     fn update_buildings(&mut self, delta: f32) {
+        let environment = &mut self.world.logistics.power_environment;
+        environment.solar_multiplier = self.state.rules.solar_multiplier;
+        environment.lighting = self.state.rules.lighting;
+        environment.ambient_alpha = self.state.rules.ambient_light.a;
+        environment.attributes = self.state.env_attrs.clone();
         self.world.update_power_graphs(delta);
-        for building in self.world.buildings.values_mut() {
-            if self.world.production.blocks.contains_key(&building.block)
-                || self.world.defense.handles(building.block)
-            {
-                continue;
-            }
-            let block = &self.world.blocks[building.block as usize];
-            if building.sleeping {
-                continue;
-            }
-            building.update_time_scale(delta);
-            let mut consumption = ConsumptionState::base(building);
-            consumption.cheating = self.state.rules.teams.get(building.team).cheat;
-            building.update_consumption(
-                block,
-                delta,
-                consumption,
-                ConsumerContext {
+        ProductionRuntime::begin_update(&mut self.world);
+        DefenseRuntime::begin_update(&mut self.world);
+        let mut processors = std::mem::take(&mut self.world.processors);
+        processors.begin_update(&self.world, &self.units, &self.state);
+        self.world.processors = processors;
+        let campaign = self.state.is_campaign();
+        let liquid_context =
+            PuddleContext::from_state(&self.state, delta, self.network_client, self.units.headless);
+        let group = self.world.building_group.clone();
+        group.begin_update();
+        while let Some(id) = group.next_update() {
+            let building = &self.world.buildings[&id];
+            let block_id = building.block;
+            let position = building.tile;
+            if self.world.production.blocks.contains_key(&block_id) {
+                ProductionRuntime::update_one(&mut self.world, id, delta);
+            } else if self.world.defense.handles(block_id) {
+                DefenseRuntime::update_one(
+                    &mut self.world,
+                    &mut self.combat,
+                    &mut self.units,
+                    &self.state.rules,
+                    &mut self.state.teams,
+                    &self.fog,
+                    campaign,
+                    id,
+                    delta,
+                );
+            } else {
+                let building = self.world.buildings.get_mut(&id).unwrap();
+                let block = &self.world.blocks[block_id as usize];
+                building.update_time_scale(delta);
+                let mut consumption = ConsumptionState::base(building);
+                consumption.cheating = self.state.rules.teams.get(building.team).cheat;
+                let content = ConsumerContext {
                     items: &self.world.items,
                     liquids: &self.world.liquids,
-                },
-            );
+                };
+                consumption = self.world.logistics.prepare_power_consumption(
+                    building,
+                    block,
+                    content,
+                    consumption,
+                );
+                building.update_consumption(block, delta, consumption, content);
+                if building.enabled || !block.no_update_disabled {
+                    if self.world.construction.states.contains_key(&id) {
+                        crate::world::blocks::construct_block::ConstructRuntime::update_one(
+                            &mut self.world,
+                            id,
+                            delta,
+                        );
+                    } else if self.world.processors.definitions.contains_key(&block_id) {
+                        let mut processors = std::mem::take(&mut self.world.processors);
+                        processors.update_one(
+                            &mut self.world,
+                            &mut self.units,
+                            &self.state,
+                            id,
+                            delta,
+                        );
+                        self.world.processors = processors;
+                    } else {
+                        self.world.update_logistics_building(position, delta);
+                    }
+                }
+            }
+            // Building leases have returned their canonical state before chemical
+            // reactions can destroy them or append new Groups.all entities.
+            self.world
+                .process_logistics_liquid_events(&mut self.combat, liquid_context);
+            self.dispatch_environment_triggers();
         }
-        self.world.update_logistics_buildings(delta);
-        ProductionRuntime::update_world(&mut self.world, delta);
-        let mut defense = std::mem::take(&mut self.world.defense);
-        defense.update(&mut self.world, &mut self.combat, delta);
-        self.world.defense = defense;
     }
 
     pub fn update_game_over(&mut self, winner: TeamId) {

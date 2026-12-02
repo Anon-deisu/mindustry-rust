@@ -23,7 +23,9 @@ cargo check --workspace
 
 编译通过只证明当前代码可编译，不代表游戏功能或 UI 已完成。运行与资源要求见 `docs/ASSETS.md`；实际完成范围以逐文件状态和验收记录为准。
 
-首次集成已通过 `cargo check --workspace --offline --locked` 和 `cargo build --workspace --offline --locked`，生成 Windows 原生桌面可执行文件；提交快照采用最新 check10 / build02 成功记录。仅 `Layer.java` / `Lod.java` 两个文件获逐文件验收；其余来源关联保持部分移植，且包含尚未接入编译模块树的文件。完整游戏与原版 UI 仍在实现和运行验收中。
+首批进度已同步到 `16051693ac722bc13ddb347aee82d1edf42668e7`（check10 / build02）。第二阶段已通过 check14 / build06，原生隐藏窗口的英文菜单、`fork.msav` 和 `maze.msav` 均完成 3 帧运行并生成截图；此前 build03 的英文、中文菜单也已运行并经主线程查看画面。完整游戏与全部原版 UI 仍在实现和验收中。
+
+仅 `Layer`、`Lod`、`Category`、`PlaceMode`、`BlockGroup`、`SectorDifficulty` 六个文件获逐文件验收；其他来源关联保持部分移植，且包含尚未接入编译模块树的文件。具体构建/运行结果见 `docs/FEATURE_MATRIX.md`，远端同步状态以 `docs/REPOSITORY.md` 和实际分支为准。
 
 新工作目录获取固定官方源码和资源的步骤见 `docs/BOOTSTRAP.md`。
 

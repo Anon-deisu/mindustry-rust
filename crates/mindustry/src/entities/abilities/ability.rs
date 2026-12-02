@@ -3,6 +3,7 @@ use super::{
     ForceFieldAbility, LiquidExplodeAbility, LiquidRegenAbility, RegenAbility, RepairFieldAbility,
     ShieldRegenFieldAbility,
 };
+use super::{SpawnDeathAbility, SpawnDeathWorld, MoveEffectAbility, MoveEffectUnit, MoveEffectWorld};
 use crate::{ContentId, EntityId, TeamId, TilePosition, arc::graphics::Color};
 
 #[derive(Clone, Debug)]
@@ -98,6 +99,8 @@ pub enum Ability {
     RepairField(RepairFieldAbility),
     ShieldRegenField(ShieldRegenFieldAbility),
     ForceField(ForceFieldAbility),
+    SpawnDeath(SpawnDeathAbility),
+    MoveEffect(MoveEffectAbility),
 }
 impl Ability {
     pub const DESCRIPTION_WIDTH: f32 = 350.0;
@@ -109,6 +112,8 @@ impl Ability {
             Self::RepairField(a) => &a.base,
             Self::ShieldRegenField(a) => &a.base,
             Self::ForceField(a) => &a.base,
+            Self::SpawnDeath(a) => &a.base,
+            Self::MoveEffect(a) => &a.base,
         }
     }
     pub fn data_mut(&mut self) -> &mut AbilityData {
@@ -119,6 +124,8 @@ impl Ability {
             Self::RepairField(a) => &mut a.base,
             Self::ShieldRegenField(a) => &mut a.base,
             Self::ForceField(a) => &mut a.base,
+            Self::SpawnDeath(a) => &mut a.base,
+            Self::MoveEffect(a) => &mut a.base,
         }
     }
     pub fn bundle(&self) -> &'static str {
@@ -129,12 +136,14 @@ impl Ability {
             Self::RepairField(_) => "ability.repairfield",
             Self::ShieldRegenField(_) => "ability.shieldregenfield",
             Self::ForceField(_) => "ability.forcefield",
+            Self::SpawnDeath(_) => "ability.spawndeath",
+            Self::MoveEffect(_) => "ability.moveeffect",
         }
     }
     pub fn update(
         &mut self,
-        unit: &mut impl AbilityUnit,
-        world: &mut impl AbilityWorld,
+        unit: &mut impl MoveEffectUnit,
+        world: &mut impl MoveEffectWorld,
         delta: f32,
     ) {
         match self {
@@ -143,16 +152,18 @@ impl Ability {
             Self::RepairField(a) => a.update(unit, world, delta),
             Self::ShieldRegenField(a) => a.update(unit, world, delta),
             Self::ForceField(a) => a.update(unit, world, delta),
-            Self::LiquidExplode(_) => {}
+            Self::MoveEffect(a) => a.update(unit, world, delta),
+            Self::LiquidExplode(_) | Self::SpawnDeath(_) => {}
         }
     }
-    pub fn death(&mut self, unit: &impl AbilityUnit, world: &mut impl AbilityWorld) {
+    pub fn death(&mut self, unit: &impl AbilityUnit, world: &mut (impl AbilityWorld + SpawnDeathWorld)) {
         if let Self::LiquidExplode(ability) = self {
             ability.death(unit, world);
         }
         if let Self::ForceField(ability) = self {
             ability.death(unit, world);
         }
+        if let Self::SpawnDeath(ability) = self { ability.death(unit, world); }
     }
     pub fn created(&mut self, unit: &mut impl AbilityUnit, world: &impl AbilityWorld) {
         if let Self::ForceField(ability) = self {

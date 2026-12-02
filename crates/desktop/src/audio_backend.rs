@@ -5,7 +5,7 @@
 // Source: Arc/arc-core/src/arc/audio/AudioBus.java
 //! Native CPAL output and Rust Ogg/MP3 decoding for the core audio controllers.
 use mindustry::{
-    arc::math::Rand,
+    arc::math::{Mathf, Rand},
     audio::{
         MusicAssets, MusicBackend, MusicId, SoundBackend, SoundId,
         sound_priority::{SoundPriority, SoundPriorityBackend},
@@ -465,6 +465,13 @@ impl NativeAudio {
     pub fn music_count(&self) -> usize {
         self.music.len()
     }
+    /// Arc Music.getPosition: actual mixer playback position, not elapsed UI time.
+    pub fn music_position(&self, music: MusicId) -> f32 {
+        self.music[music as usize]
+            .sink
+            .as_ref()
+            .map_or(0.0, |sink| sink.get_pos().as_secs_f32())
+    }
     pub fn sound_count(&self) -> usize {
         self.sounds.len()
     }
@@ -785,7 +792,7 @@ impl MusicBackend for NativeAudio {
         });
     }
     fn random_chance(&mut self, chance: f64) -> bool {
-        self.random.chance(chance)
+        Mathf::chance(&mut self.random, chance)
     }
     fn random_index(&mut self, length: usize) -> usize {
         self.random.next_int_bound(length as i32) as usize

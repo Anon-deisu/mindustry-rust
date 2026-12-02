@@ -30,6 +30,36 @@ use crate::{
 };
 
 impl ProductionRuntime {
+    /// Runs DrawBlock.load only after the atlas exists, and preserves its
+    /// mutations in both the concrete definition and the canonical block table.
+    pub fn load(world: &mut World, regions: &impl RegionSource) {
+        for definition in world.production.blocks.values_mut() {
+            let pair = match definition {
+                ProductionBlock::Crafter(block) => Some((&mut block.drawer, &mut block.block)),
+                ProductionBlock::AttributeCrafter(block) => {
+                    Some((&mut block.crafter.drawer, &mut block.crafter.block))
+                }
+                ProductionBlock::HeatCrafter(block) => {
+                    Some((&mut block.crafter.drawer, &mut block.crafter.block))
+                }
+                ProductionBlock::HeatProducer(block) => {
+                    Some((&mut block.crafter.drawer, &mut block.crafter.block))
+                }
+                ProductionBlock::Pump(block) => Some((&mut block.drawer, &mut block.block)),
+                ProductionBlock::Separator(block) => Some((&mut block.drawer, &mut block.block)),
+                ProductionBlock::HeatConductor(block) => {
+                    Some((&mut block.drawer, &mut block.block))
+                }
+                _ => None,
+            };
+            if let Some((drawer, block)) = pair {
+                drawer.load(block, regions);
+                let id = block.id as usize;
+                world.blocks[id] = block.clone();
+            }
+        }
+    }
+
     fn drawer_context<'a>(
         &'a self,
         world: &'a World,

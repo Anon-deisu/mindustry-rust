@@ -7,6 +7,7 @@ use crate::graphics::draw::FontKind;
 pub trait TextMetrics {
     fn width(&self, text: &str, font: FontKind, scale: f32) -> f32;
     fn line_height(&self, font: FontKind, scale: f32) -> f32;
+    fn wrapped_height(&self, text: &str, font: FontKind, scale: f32, width: f32) -> f32;
 }
 
 pub const WHITE: Color = Color {

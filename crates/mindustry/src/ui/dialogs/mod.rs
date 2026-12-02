@@ -1,4 +1,5 @@
 pub mod about_dialog;
+pub mod content_info_dialog;
 pub mod custom_game_dialog;
 pub mod discord_dialog;
 pub mod language_dialog;

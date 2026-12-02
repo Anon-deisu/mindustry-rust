@@ -1,11 +1,27 @@
 pub mod draw_block;
 pub use draw_block::{DrawBlock, DrawContext, Drawer, DrawerKind, PlanContext};
+pub mod draw_arc_smelt;
+pub use draw_arc_smelt::DrawArcSmelt;
+pub mod draw_block_parts;
+pub use draw_block_parts::DrawBlockParts;
 pub mod draw_blur_spin;
 pub use draw_blur_spin::DrawBlurSpin;
+pub mod draw_bubbles;
+pub use draw_bubbles::DrawBubbles;
+pub mod draw_cells;
+pub use draw_cells::DrawCells;
+pub mod draw_circles;
+pub use draw_circles::DrawCircles;
+pub mod draw_crucible_flame;
+pub use draw_crucible_flame::DrawCrucibleFlame;
+pub mod draw_cultivator;
+pub use draw_cultivator::DrawCultivator;
 pub mod draw_default;
 pub use draw_default::DrawDefault;
 pub mod draw_fade;
 pub use draw_fade::DrawFade;
+pub mod draw_flame;
+pub use draw_flame::DrawFlame;
 pub mod draw_frames;
 pub use draw_frames::DrawFrames;
 pub mod draw_glow_region;
@@ -24,18 +40,36 @@ pub mod draw_liquid_tile;
 pub use draw_liquid_tile::DrawLiquidTile;
 pub mod draw_multi;
 pub use draw_multi::DrawMulti;
+pub mod draw_multi_weave;
+pub use draw_multi_weave::DrawMultiWeave;
+pub mod draw_particles;
+pub use draw_particles::DrawParticles;
 pub mod draw_pistons;
 pub use draw_pistons::DrawPistons;
+pub mod draw_plasma;
+pub use draw_plasma::DrawPlasma;
 pub mod draw_power;
 pub use draw_power::DrawPower;
+pub mod draw_pulse_shape;
+pub use draw_pulse_shape::DrawPulseShape;
 pub mod draw_pump_liquid;
 pub use draw_pump_liquid::DrawPumpLiquid;
 pub mod draw_region;
 pub use draw_region::DrawRegion;
+pub mod draw_shape;
+pub use draw_shape::DrawShape;
 pub mod draw_side_region;
 pub use draw_side_region::DrawSideRegion;
+pub mod draw_soft_particles;
+pub use draw_soft_particles::DrawSoftParticles;
+pub mod draw_spikes;
+pub use draw_spikes::DrawSpikes;
+pub mod draw_turret;
+pub use draw_turret::DrawTurret;
 pub mod draw_warmup_region;
 pub use draw_warmup_region::DrawWarmupRegion;
+pub mod draw_weave;
+pub use draw_weave::DrawWeave;
 
 use crate::{
     arc::{graphics::Color, math::Rand},
@@ -77,7 +111,15 @@ pub trait DrawBehavior {
         Vec::new()
     }
     fn prepare(&mut self) {}
-    fn load(&mut self, _block:&mut Block, _regions:&dyn RegionSource) { self.prepare(); }
+    fn load(&mut self, _block: &mut Block, _regions: &dyn RegionSource) {
+        self.prepare();
+    }
+    fn spawn_effects(
+        &self,
+        _context: &DrawContext<'_>,
+        _effects: &mut crate::entities::part::PartEffectContext<'_>,
+    ) {
+    }
 }
 
 pub(crate) fn sprite(draw: &mut DrawList, region: &TextureRegion, x: f32, y: f32, rotation: f32) {
@@ -102,12 +144,71 @@ pub(crate) fn rgba(rgb: u32) -> Color {
     )
 }
 
-pub(crate) fn fill_circle(draw:&mut DrawList,x:f32,y:f32,radius:f32){draw.sprite("circle",x,y,radius*2.0,radius*2.0,0.0);}
-pub(crate) fn polygon(draw:&mut DrawList,x:f32,y:f32,sides:i32,radius:f32,rotation:f32,filled:bool){
-    let points=(0..sides).map(|i|{let angle=i as f32*360.0/sides as f32+rotation;[x+crate::arc::math::Mathf::cos_deg(angle)*radius,y+crate::arc::math::Mathf::sin_deg(angle)*radius]}).collect();
-    draw.push(if filled{crate::graphics::draw::Primitive::Polygon(points)}else{crate::graphics::draw::Primitive::Polyline{points,stroke:draw.stroke,closed:true}});
+pub(crate) fn fill_circle(draw: &mut DrawList, x: f32, y: f32, radius: f32) {
+    draw.sprite("circle", x, y, radius * 2.0, radius * 2.0, 0.0);
 }
-pub(crate) fn line_circle(draw:&mut DrawList,x:f32,y:f32,radius:f32){polygon(draw,x,y,11+(radius*0.4) as i32,radius,0.0,false);}
-#[derive(Clone,Copy,Debug)]
-pub enum DrawInterp{Linear,PowIn(f32),PowOut(f32),Slope}
-impl DrawInterp{pub fn apply(self,value:f32)->f32{match self{Self::Linear=>value,Self::PowIn(power)=>(value as f64).powf(power as f64) as f32,Self::PowOut(power)=>1.0-((1.0-value) as f64).powf(power as f64) as f32,Self::Slope=>crate::arc::math::Mathf::slope(value)}}}
+pub(crate) fn polygon(
+    draw: &mut DrawList,
+    x: f32,
+    y: f32,
+    sides: i32,
+    radius: f32,
+    rotation: f32,
+    filled: bool,
+) {
+    use crate::arc::math::Mathf;
+    let space = 360.0 / sides as f32;
+    if filled {
+        let points = (0..sides)
+            .map(|i| {
+                let angle = space * i as f32 + rotation;
+                [
+                    x + Mathf::cos_deg(angle) * radius,
+                    y + Mathf::sin_deg(angle) * radius,
+                ]
+            })
+            .collect();
+        draw.push(crate::graphics::draw::Primitive::Polygon(points));
+    } else {
+        let half_step = draw.stroke / 2.0 / Mathf::cos_deg(space / 2.0);
+        let inner = radius - half_step;
+        let outer = radius + half_step;
+        for i in 0..sides {
+            let angle = space * i as f32 + rotation;
+            let (cos, sin) = (Mathf::cos_deg(angle), Mathf::sin_deg(angle));
+            let (cos2, sin2) = (Mathf::cos_deg(angle + space), Mathf::sin_deg(angle + space));
+            draw.quad([
+                [x + inner * cos, y + inner * sin],
+                [x + inner * cos2, y + inner * sin2],
+                [x + outer * cos2, y + outer * sin2],
+                [x + outer * cos, y + outer * sin],
+            ]);
+        }
+    }
+}
+pub(crate) fn line_circle(draw: &mut DrawList, x: f32, y: f32, radius: f32) {
+    polygon(draw, x, y, 11 + (radius * 0.4) as i32, radius, 0.0, false);
+}
+#[derive(Clone, Copy, Debug)]
+pub enum DrawInterp {
+    Linear,
+    One,
+    Zero,
+    Arc(crate::arc::math::interp::Interp),
+    PowIn(f32),
+    PowOut(f32),
+    Slope,
+}
+impl DrawInterp {
+    pub fn apply(self, value: f32) -> f32 {
+        match self {
+            Self::Linear => value,
+            Self::One => 1.0,
+            Self::Zero => 0.0,
+            Self::Arc(interp) => crate::arc::math::interp::Interpolation::apply(&interp, value),
+            Self::PowIn(power) => (value as f64).powf(power as f64) as f32,
+            Self::PowOut(power) => 1.0 - ((1.0 - value) as f64).powf(power as f64) as f32,
+            Self::Slope => crate::arc::math::Mathf::slope(value),
+        }
+    }
+}

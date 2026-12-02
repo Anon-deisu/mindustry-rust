@@ -5,17 +5,18 @@ use crate::{
     arc::graphics::Color,
     ctype::ContentType,
     entities::{
-        abilities::{Ability, RepairFieldAbility, ForceFieldAbility, ShieldRegenFieldAbility},
+        abilities::{Ability, ForceFieldAbility, RepairFieldAbility, ShieldRegenFieldAbility},
         bullet::{
-            BasicBulletType, BombBulletType, BulletType, LaserBoltBulletType, MissileBulletType, ArtilleryBulletType,
+            ArtilleryBulletType, BasicBulletType, BombBulletType, BulletType, LaserBoltBulletType,
+            LightningBulletType, MissileBulletType,
         },
         combat_world::CombatWorld,
-        pattern::{Pattern, ShootPattern, ShootSpread},
+        pattern::{Pattern, ShootHelix, ShootPattern, ShootSpread},
     },
     graphics::Pal,
     type_::{
         ControllerFactory, ControllerSelection, UnitEngine, UnitEntityKind, UnitType, Weapon,
-        unit::{ErekirUnitType, TankUnitType, NeoplasmUnitType},
+        unit::{ErekirUnitType, NeoplasmUnitType, TankUnitType},
     },
     world::{
         TILE_SIZE,
@@ -175,8 +176,10 @@ impl UnitTypes {
             Self::dagger(combat),
             Self::mace(registry, combat),
             Self::fortress(combat),
+            Self::scepter(combat),
             Self::reign(combat),
             Self::nova(combat),
+            Self::pulsar(registry, combat),
             Self::crawler(combat),
             Self::flare(combat),
             Self::horizon(registry, combat),
@@ -195,6 +198,8 @@ impl UnitTypes {
             Self::stell(combat),
             Self::precept(registry, combat),
             Self::vanquish(registry, combat),
+            Self::merui(combat),
+            Self::avert(combat),
             Self::renale(),
             Self::block(),
             Self::manifold(),
@@ -204,6 +209,38 @@ impl UnitTypes {
             unit.init_gameplay(&combat.bullet_types);
         }
         Self { all }
+    }
+
+    /// Anonymous effects declared by UnitTypes; invoke after canonical Fx registration.
+    pub fn load_effects(effects: &mut crate::entities::effect::EffectSystem) {
+        use crate::entities::effect::Effect;
+        let hit_squares = effects
+            .find("hitSquaresColor")
+            .expect("Fx loads before UnitTypes effects")
+            .id;
+        let square_wave = effects
+            .find("squareWaveEffect")
+            .expect("Fx loads before UnitTypes effects")
+            .id;
+        effects.register_multi("unit-avert-hit", vec![hit_squares, square_wave]);
+        let shoot_small = effects
+            .find("shootSmallColor")
+            .expect("Fx loads before UnitTypes effects")
+            .id;
+        let shoot_square = effects.register(Effect::new(
+            "unit-merui-shoot-square",
+            9.0,
+            50.0,
+            merui_shoot_square,
+        ));
+        effects.register_multi("unit-merui-shoot", vec![shoot_small, shoot_square]);
+        let wave = effects.register(Effect::new(
+            "unit-merui-hit-wave",
+            9.0,
+            23.0,
+            merui_hit_wave,
+        ));
+        effects.register_multi("unit-merui-hit", vec![hit_squares, wave]);
     }
 
     fn dagger(combat: &mut CombatWorld) -> UnitType {
@@ -880,198 +917,479 @@ impl UnitTypes {
     fn stell(combat: &mut CombatWorld) -> UnitType {
         let mut unit = TankUnitType::new(Self::STELL, "stell");
         unit.constructor = UnitEntityKind::Tank;
-        unit.hit_size = 12.0; unit.tread_pull_offset = 3; unit.speed = 0.75; unit.rotate_speed = 3.5;
-        unit.health = 850.0; unit.armor = 6.0; unit.item_capacity = 0; unit.floor_multiplier = 0.95;
-        unit.tread_rects = vec![crate::arc::math::geom::Rect::new(12.0 - 32.0, 7.0 - 32.0, 14.0, 51.0)];
-        unit.research_cost_multiplier = 0.0; unit.tank_move_volume *= 0.32; unit.tank_move_sound = "tankMoveSmall".into();
+        unit.hit_size = 12.0;
+        unit.tread_pull_offset = 3;
+        unit.speed = 0.75;
+        unit.rotate_speed = 3.5;
+        unit.health = 850.0;
+        unit.armor = 6.0;
+        unit.item_capacity = 0;
+        unit.floor_multiplier = 0.95;
+        unit.tread_rects = vec![crate::arc::math::geom::Rect::new(
+            12.0 - 32.0,
+            7.0 - 32.0,
+            14.0,
+            51.0,
+        )];
+        unit.research_cost_multiplier = 0.0;
+        unit.tank_move_volume *= 0.32;
+        unit.tank_move_sound = "tankMoveSmall".into();
         let mut weapon = Weapon::new("stell-weapon");
-        weapon.shoot_sound = "shootStell".into(); weapon.layer_offset = 0.0001;
-        weapon.reload = 50.0; weapon.shoot_y = 4.5; weapon.recoil = 1.0;
-        weapon.rotate = true; weapon.rotate_speed = 2.2; weapon.mirror = false;
-        weapon.x = 0.0; weapon.y = -0.75; weapon.heat_color = Color::rgba8888(0xf9350fff); weapon.cooldown_time = 30.0;
+        weapon.shoot_sound = "shootStell".into();
+        weapon.layer_offset = 0.0001;
+        weapon.reload = 50.0;
+        weapon.shoot_y = 4.5;
+        weapon.recoil = 1.0;
+        weapon.rotate = true;
+        weapon.rotate_speed = 2.2;
+        weapon.mirror = false;
+        weapon.x = 0.0;
+        weapon.y = -0.75;
+        weapon.heat_color = Color::rgba8888(0xf9350fff);
+        weapon.cooldown_time = 30.0;
         let mut bullet = BasicBulletType::with_sprite(4.0, 40.0, "missile-large");
-        bullet.base.smoke_effect = "shootBigSmoke".into(); bullet.base.shoot_effect = "shootBigColor".into();
-        bullet.width = 5.0; bullet.height = 7.0; bullet.base.lifetime = 40.0; bullet.base.hit_size = 4.0;
-        bullet.base.hit_color = Color::rgba8888(0xfeb380ff); bullet.back_color = bullet.base.hit_color; bullet.base.trail_color = bullet.base.hit_color;
-        bullet.front_color = Color::WHITE; bullet.base.trail_width = 1.7; bullet.base.trail_length = 5;
-        bullet.base.despawn_effect = "hitBulletColor".into(); bullet.base.hit_effect = "hitBulletColor".into();
-        weapon.bullet = combat.register_basic(bullet); unit.weapons.push(weapon);
+        bullet.base.smoke_effect = "shootBigSmoke".into();
+        bullet.base.shoot_effect = "shootBigColor".into();
+        bullet.width = 5.0;
+        bullet.height = 7.0;
+        bullet.base.lifetime = 40.0;
+        bullet.base.hit_size = 4.0;
+        bullet.base.hit_color = Color::rgba8888(0xfeb380ff);
+        bullet.back_color = bullet.base.hit_color;
+        bullet.base.trail_color = bullet.base.hit_color;
+        bullet.front_color = Color::WHITE;
+        bullet.base.trail_width = 1.7;
+        bullet.base.trail_length = 5;
+        bullet.base.despawn_effect = "hitBulletColor".into();
+        bullet.base.hit_effect = "hitBulletColor".into();
+        weapon.bullet = combat.register_basic(bullet);
+        unit.weapons.push(weapon);
         unit
     }
 
     fn renale() -> UnitType {
         let mut unit = NeoplasmUnitType::new(Self::RENALE, "renale");
         unit.constructor = UnitEntityKind::Crawl;
-        unit.health = 500.0; unit.armor = 2.0; unit.hit_size = 9.0; unit.omni_movement = false;
-        unit.rotate_speed = 2.5; unit.drown_time_multiplier = 1.75; unit.segments = 3;
-        unit.draw_body = false; unit.hidden = true; unit.crush_damage = 0.5;
-        unit.ai_controller = Some(ControllerFactory::Hug); unit.target_air = false;
-        unit.segment_scl = 3.0; unit.segment_phase = 5.0; unit.segment_mag = 0.5; unit.speed = 1.2;
+        unit.health = 500.0;
+        unit.armor = 2.0;
+        unit.hit_size = 9.0;
+        unit.omni_movement = false;
+        unit.rotate_speed = 2.5;
+        unit.drown_time_multiplier = 1.75;
+        unit.segments = 3;
+        unit.draw_body = false;
+        unit.hidden = true;
+        unit.crush_damage = 0.5;
+        unit.ai_controller = Some(ControllerFactory::Hug);
+        unit.target_air = false;
+        unit.segment_scl = 3.0;
+        unit.segment_phase = 5.0;
+        unit.segment_mag = 0.5;
+        unit.speed = 1.2;
         unit
     }
 
     fn quad(combat: &mut CombatWorld) -> UnitType {
         let mut unit = UnitType::new(Self::QUAD, "quad");
         unit.constructor = UnitEntityKind::Payload;
-        unit.armor = 10.0; unit.health = 6000.0; unit.speed = 1.2; unit.rotate_speed = 2.0;
-        unit.accel = 0.05; unit.drag = 0.017; unit.low_altitude = false; unit.flying = true;
-        unit.auto_drop_bombs = true; unit.circle_target = true; unit.engine_offset = 13.0; unit.engine_size = 7.0;
-        unit.face_target = false; unit.hit_size = 36.0; unit.payload_capacity = 9.0 * TILE_SIZE * TILE_SIZE;
-        unit.build_speed = 2.5; unit.build_beam_offset = 23.0; unit.range = 140.0; unit.target_air = false;
-        unit.target_flags = vec![Some(BlockFlag::Battery), Some(BlockFlag::Factory), None]; unit.loop_sound = "loopHover".into();
+        unit.armor = 10.0;
+        unit.health = 6000.0;
+        unit.speed = 1.2;
+        unit.rotate_speed = 2.0;
+        unit.accel = 0.05;
+        unit.drag = 0.017;
+        unit.low_altitude = false;
+        unit.flying = true;
+        unit.auto_drop_bombs = true;
+        unit.circle_target = true;
+        unit.engine_offset = 13.0;
+        unit.engine_size = 7.0;
+        unit.face_target = false;
+        unit.hit_size = 36.0;
+        unit.payload_capacity = 9.0 * TILE_SIZE * TILE_SIZE;
+        unit.build_speed = 2.5;
+        unit.build_beam_offset = 23.0;
+        unit.range = 140.0;
+        unit.target_air = false;
+        unit.target_flags = vec![Some(BlockFlag::Battery), Some(BlockFlag::Factory), None];
+        unit.loop_sound = "loopHover".into();
         let mut weapon = Weapon::new("");
-        weapon.x = 0.0; weapon.y = 0.0; weapon.mirror = false; weapon.reload = 55.0;
-        weapon.min_shoot_velocity = 0.01; weapon.sound_pitch_min = 1.0; weapon.shoot_sound = "shootQuad".into();
+        weapon.x = 0.0;
+        weapon.y = 0.0;
+        weapon.mirror = false;
+        weapon.reload = 55.0;
+        weapon.min_shoot_velocity = 0.01;
+        weapon.sound_pitch_min = 1.0;
+        weapon.shoot_sound = "shootQuad".into();
         // These assignments in the anonymous bullet initializer bind to the enclosing Weapon.
-        weapon.ignore_rotation = true; weapon.shoot_cone = 180.0; weapon.eject_effect = "none".into();
+        weapon.ignore_rotation = true;
+        weapon.shoot_cone = 180.0;
+        weapon.eject_effect = "none".into();
         let mut bullet = BasicBulletType::default();
-        bullet.sprite = "large-bomb".into(); bullet.width = 120.0 / 4.0; bullet.height = 120.0 / 4.0;
-        bullet.base.max_range = 30.0; bullet.back_color = Pal::HEAL; bullet.front_color = Color::WHITE; bullet.mix_color_to = Color::WHITE;
-        bullet.base.hit_sound = "explosionQuad".into(); bullet.base.hit_sound_volume = 0.9; bullet.base.hit_shake = 4.0;
-        bullet.base.collides_air = false; bullet.base.lifetime = 70.0; bullet.base.despawn_effect = "greenBomb".into();
-        bullet.base.hit_effect = "massiveExplosion".into(); bullet.base.keep_velocity = false; bullet.spin = 2.0;
-        bullet.shrink_x = 0.7; bullet.shrink_y = 0.7; bullet.base.speed = 0.0; bullet.base.collides = false;
-        bullet.base.heal_percent = 15.0; bullet.base.splash_damage = 220.0; bullet.base.splash_damage_radius = 80.0;
+        bullet.sprite = "large-bomb".into();
+        bullet.width = 120.0 / 4.0;
+        bullet.height = 120.0 / 4.0;
+        bullet.base.max_range = 30.0;
+        bullet.back_color = Pal::HEAL;
+        bullet.front_color = Color::WHITE;
+        bullet.mix_color_to = Color::WHITE;
+        bullet.base.hit_sound = "explosionQuad".into();
+        bullet.base.hit_sound_volume = 0.9;
+        bullet.base.hit_shake = 4.0;
+        bullet.base.collides_air = false;
+        bullet.base.lifetime = 70.0;
+        bullet.base.despawn_effect = "greenBomb".into();
+        bullet.base.hit_effect = "massiveExplosion".into();
+        bullet.base.keep_velocity = false;
+        bullet.spin = 2.0;
+        bullet.shrink_x = 0.7;
+        bullet.shrink_y = 0.7;
+        bullet.base.speed = 0.0;
+        bullet.base.collides = false;
+        bullet.base.heal_percent = 15.0;
+        bullet.base.splash_damage = 220.0;
+        bullet.base.splash_damage_radius = 80.0;
         bullet.base.damage = bullet.base.splash_damage * 0.7;
-        weapon.bullet = combat.register_basic(bullet); unit.weapons.push(weapon);
+        weapon.bullet = combat.register_basic(bullet);
+        unit.weapons.push(weapon);
         unit
     }
     fn oct() -> UnitType {
         let mut unit = UnitType::new(Self::OCT, "oct");
-        unit.constructor = UnitEntityKind::Payload; unit.ai_controller = Some(ControllerFactory::Defender);
-        unit.armor = 20.0; unit.health = 24000.0; unit.speed = 0.8; unit.rotate_speed = 1.0;
-        unit.accel = 0.04; unit.drag = 0.018; unit.flying = true; unit.engine_offset = 46.0; unit.engine_size = 7.8;
-        unit.face_target = false; unit.hit_size = 66.0; unit.payload_capacity = (5.5 * 5.5) * TILE_SIZE * TILE_SIZE;
-        unit.build_speed = 4.0; unit.draw_shields = false; unit.low_altitude = true; unit.build_beam_offset = 43.0;
+        unit.constructor = UnitEntityKind::Payload;
+        unit.ai_controller = Some(ControllerFactory::Defender);
+        unit.armor = 20.0;
+        unit.health = 24000.0;
+        unit.speed = 0.8;
+        unit.rotate_speed = 1.0;
+        unit.accel = 0.04;
+        unit.drag = 0.018;
+        unit.flying = true;
+        unit.engine_offset = 46.0;
+        unit.engine_size = 7.8;
+        unit.face_target = false;
+        unit.hit_size = 66.0;
+        unit.payload_capacity = (5.5 * 5.5) * TILE_SIZE * TILE_SIZE;
+        unit.build_speed = 4.0;
+        unit.draw_shields = false;
+        unit.low_altitude = true;
+        unit.build_beam_offset = 43.0;
         unit.loop_sound = "loopHover".into();
         let mut force = ForceFieldAbility::with_polygon(140.0, 4.0, 7000.0, 60.0 * 8.0, 8, 0.0);
         force.break_sound = "shieldBreak".into();
         unit.abilities.push(Ability::ForceField(force));
-        unit.abilities.push(Ability::RepairField(RepairFieldAbility::new(130.0, 60.0 * 2.0, 140.0)));
+        unit.abilities
+            .push(Ability::RepairField(RepairFieldAbility::new(
+                130.0,
+                60.0 * 2.0,
+                140.0,
+            )));
         unit
     }
 
     fn fortress(combat: &mut CombatWorld) -> UnitType {
         let mut unit = UnitType::new(Self::FORTRESS, "fortress");
         unit.constructor = UnitEntityKind::Mech;
-        unit.speed = 0.43; unit.hit_size = 13.0; unit.rotate_speed = 3.0; unit.target_air = false;
-        unit.health = 900.0; unit.armor = 9.0; unit.mech_front_sway = 0.55;
-        unit.step_sound = "mechStepSmall".into(); unit.step_sound_pitch = 0.8; unit.step_sound_volume = 0.65;
+        unit.speed = 0.43;
+        unit.hit_size = 13.0;
+        unit.rotate_speed = 3.0;
+        unit.target_air = false;
+        unit.health = 900.0;
+        unit.armor = 9.0;
+        unit.mech_front_sway = 0.55;
+        unit.step_sound = "mechStepSmall".into();
+        unit.step_sound_pitch = 0.8;
+        unit.step_sound_volume = 0.65;
         let mut weapon = Weapon::new("artillery");
-        weapon.top = false; weapon.y = 1.0; weapon.x = 9.0; weapon.reload = 60.0; weapon.recoil = 4.0;
-        weapon.shake = 2.0; weapon.eject_effect = "casing2".into(); weapon.shoot_sound = "shootArtillery".into();
+        weapon.top = false;
+        weapon.y = 1.0;
+        weapon.x = 9.0;
+        weapon.reload = 60.0;
+        weapon.recoil = 4.0;
+        weapon.shake = 2.0;
+        weapon.eject_effect = "casing2".into();
+        weapon.shoot_sound = "shootArtillery".into();
         let mut bullet = ArtilleryBulletType::with_sprite(2.0, 20.0, "shell");
-        bullet.basic.base.hit_effect = "blastExplosion".into(); bullet.basic.base.knockback = 0.8;
-        bullet.basic.base.lifetime = 120.0 - (35.0 - 8.0) / 2.0; bullet.basic.base.max_range = 240.0;
-        bullet.basic.width = 14.0; bullet.basic.height = 14.0; bullet.basic.base.collides = true; bullet.basic.base.collides_tiles = true;
-        bullet.basic.base.splash_damage_radius = 35.0; bullet.basic.base.splash_damage = 80.0;
-        bullet.basic.back_color = Pal::BULLET_YELLOW_BACK; bullet.basic.front_color = Pal::BULLET_YELLOW;
-        weapon.bullet = combat.register_artillery(bullet); unit.weapons.push(weapon);
+        bullet.basic.base.hit_effect = "blastExplosion".into();
+        bullet.basic.base.knockback = 0.8;
+        bullet.basic.base.lifetime = 120.0 - (35.0 - 8.0) / 2.0;
+        bullet.basic.base.max_range = 240.0;
+        bullet.basic.width = 14.0;
+        bullet.basic.height = 14.0;
+        bullet.basic.base.collides = true;
+        bullet.basic.base.collides_tiles = true;
+        bullet.basic.base.splash_damage_radius = 35.0;
+        bullet.basic.base.splash_damage = 80.0;
+        bullet.basic.back_color = Pal::BULLET_YELLOW_BACK;
+        bullet.basic.front_color = Pal::BULLET_YELLOW;
+        weapon.bullet = combat.register_artillery(bullet);
+        unit.weapons.push(weapon);
         unit
     }
 
     fn precept(registry: &ContentRegistry, combat: &mut CombatWorld) -> UnitType {
         let mut unit = TankUnitType::new(Self::PRECEPT, "precept");
         unit.constructor = UnitEntityKind::Tank;
-        unit.hit_size = 24.0; unit.tread_pull_offset = 5; unit.speed = 0.64; unit.rotate_speed = 1.5;
-        unit.health = 5000.0; unit.armor = 11.0; unit.item_capacity = 0; unit.floor_multiplier = 0.65;
-        unit.drown_time_multiplier = 1.2; unit.immunities.extend(["burning", "melting"].map(|name| registry.id(ContentType::Status, name).expect("status effects load before units")));
-        unit.tread_rects = vec![crate::arc::math::geom::Rect::new(16.0 - 60.0, 48.0 - 70.0, 30.0, 75.0), crate::arc::math::geom::Rect::new(44.0 - 60.0, 17.0 - 70.0, 17.0, 60.0)];
-        unit.crush_fragile = true; unit.research_cost_multiplier = 0.0;
+        unit.hit_size = 24.0;
+        unit.tread_pull_offset = 5;
+        unit.speed = 0.64;
+        unit.rotate_speed = 1.5;
+        unit.health = 5000.0;
+        unit.armor = 11.0;
+        unit.item_capacity = 0;
+        unit.floor_multiplier = 0.65;
+        unit.drown_time_multiplier = 1.2;
+        unit.immunities.extend(["burning", "melting"].map(|name| {
+            registry
+                .id(ContentType::Status, name)
+                .expect("status effects load before units")
+        }));
+        unit.tread_rects = vec![
+            crate::arc::math::geom::Rect::new(16.0 - 60.0, 48.0 - 70.0, 30.0, 75.0),
+            crate::arc::math::geom::Rect::new(44.0 - 60.0, 17.0 - 70.0, 17.0, 60.0),
+        ];
+        unit.crush_fragile = true;
+        unit.research_cost_multiplier = 0.0;
         let mut weapon = Weapon::new("precept-weapon");
-        weapon.shoot_sound = "explosionDull".into(); weapon.layer_offset = 0.0001; weapon.reload = 80.0;
-        weapon.shoot_y = 16.0; weapon.recoil = 3.0; weapon.rotate = true; weapon.rotate_speed = 1.625;
-        weapon.mirror = false; weapon.shoot_cone = 2.0; weapon.x = 0.0; weapon.y = -1.0;
-        weapon.heat_color = Color::rgba8888(0xf9350fff); weapon.cooldown_time = 30.0;
+        weapon.shoot_sound = "explosionDull".into();
+        weapon.layer_offset = 0.0001;
+        weapon.reload = 80.0;
+        weapon.shoot_y = 16.0;
+        weapon.recoil = 3.0;
+        weapon.rotate = true;
+        weapon.rotate_speed = 1.625;
+        weapon.mirror = false;
+        weapon.shoot_cone = 2.0;
+        weapon.x = 0.0;
+        weapon.y = -1.0;
+        weapon.heat_color = Color::rgba8888(0xf9350fff);
+        weapon.cooldown_time = 30.0;
         let mut bullet = BasicBulletType::with_sprite(7.0, 120.0, "missile-large");
-        bullet.width = 7.5; bullet.height = 13.0; bullet.base.lifetime = 28.0; bullet.base.hit_size = 6.0;
-        bullet.base.pierce_cap = 2; bullet.base.pierce = true; bullet.base.pierce_building = true;
-        bullet.base.hit_color = Color::rgba8888(0xfeb380ff); bullet.back_color = bullet.base.hit_color; bullet.base.trail_color = bullet.base.hit_color;
-        bullet.front_color = Color::WHITE; bullet.base.trail_width = 2.8; bullet.base.trail_length = 8;
-        bullet.base.hit_effect = "blastExplosion".into(); bullet.base.despawn_effect = "blastExplosion".into();
-        bullet.base.shoot_effect = "shootTitan".into(); bullet.base.smoke_effect = "shootSmokeTitan".into();
-        bullet.base.splash_damage_radius = 20.0; bullet.base.splash_damage = 50.0;
-        bullet.base.trail_effect = "hitSquaresColor".into(); bullet.base.trail_rotation = true; bullet.base.trail_interval = 3.0;
+        bullet.width = 7.5;
+        bullet.height = 13.0;
+        bullet.base.lifetime = 28.0;
+        bullet.base.hit_size = 6.0;
+        bullet.base.pierce_cap = 2;
+        bullet.base.pierce = true;
+        bullet.base.pierce_building = true;
+        bullet.base.hit_color = Color::rgba8888(0xfeb380ff);
+        bullet.back_color = bullet.base.hit_color;
+        bullet.base.trail_color = bullet.base.hit_color;
+        bullet.front_color = Color::WHITE;
+        bullet.base.trail_width = 2.8;
+        bullet.base.trail_length = 8;
+        bullet.base.hit_effect = "blastExplosion".into();
+        bullet.base.despawn_effect = "blastExplosion".into();
+        bullet.base.shoot_effect = "shootTitan".into();
+        bullet.base.smoke_effect = "shootSmokeTitan".into();
+        bullet.base.splash_damage_radius = 20.0;
+        bullet.base.splash_damage = 50.0;
+        bullet.base.trail_effect = "hitSquaresColor".into();
+        bullet.base.trail_rotation = true;
+        bullet.base.trail_interval = 3.0;
         bullet.base.frag_bullets = 4;
         let parent_id = combat.bullet_types.len() as ContentId;
         bullet.base.frag_bullet = Some(parent_id + 1);
         let mut fragment = BasicBulletType::with_sprite(5.0, 35.0, "missile-large");
-        fragment.width = 5.0; fragment.height = 7.0; fragment.base.lifetime = 15.0; fragment.base.hit_size = 4.0;
-        fragment.base.pierce_cap = 3; fragment.base.pierce = true; fragment.base.pierce_building = true;
-        fragment.base.hit_color = Color::rgba8888(0xfeb380ff); fragment.back_color = fragment.base.hit_color; fragment.base.trail_color = fragment.base.hit_color;
-        fragment.front_color = Color::WHITE; fragment.base.trail_width = 1.7; fragment.base.trail_length = 3;
-        fragment.base.drag = 0.01; fragment.base.despawn_effect = "hitBulletColor".into(); fragment.base.hit_effect = "hitBulletColor".into();
+        fragment.width = 5.0;
+        fragment.height = 7.0;
+        fragment.base.lifetime = 15.0;
+        fragment.base.hit_size = 4.0;
+        fragment.base.pierce_cap = 3;
+        fragment.base.pierce = true;
+        fragment.base.pierce_building = true;
+        fragment.base.hit_color = Color::rgba8888(0xfeb380ff);
+        fragment.back_color = fragment.base.hit_color;
+        fragment.base.trail_color = fragment.base.hit_color;
+        fragment.front_color = Color::WHITE;
+        fragment.base.trail_width = 1.7;
+        fragment.base.trail_length = 3;
+        fragment.base.drag = 0.01;
+        fragment.base.despawn_effect = "hitBulletColor".into();
+        fragment.base.hit_effect = "hitBulletColor".into();
         combat.register_definitions(vec![bullet.into(), fragment.into()]);
-        weapon.bullet = parent_id; unit.weapons.push(weapon);
+        weapon.bullet = parent_id;
+        unit.weapons.push(weapon);
         unit
     }
 
     fn reign(combat: &mut CombatWorld) -> UnitType {
         let mut unit = UnitType::new(Self::REIGN, "reign");
         unit.constructor = UnitEntityKind::Mech;
-        unit.speed = 0.4; unit.hit_size = 30.0; unit.rotate_speed = 1.65; unit.health = 24000.0; unit.armor = 30.0;
-        unit.mech_step_particles = true; unit.step_shake = 0.75; unit.drown_time_multiplier = 1.6;
-        unit.mech_front_sway = 1.9; unit.mech_side_sway = 0.6; unit.step_sound = "mechStepHeavy".into();
-        unit.step_sound_pitch = 0.9; unit.step_sound_volume = 0.45;
+        unit.speed = 0.4;
+        unit.hit_size = 30.0;
+        unit.rotate_speed = 1.65;
+        unit.health = 24000.0;
+        unit.armor = 30.0;
+        unit.mech_step_particles = true;
+        unit.step_shake = 0.75;
+        unit.drown_time_multiplier = 1.6;
+        unit.mech_front_sway = 1.9;
+        unit.mech_side_sway = 0.6;
+        unit.step_sound = "mechStepHeavy".into();
+        unit.step_sound_pitch = 0.9;
+        unit.step_sound_volume = 0.45;
         let mut weapon = Weapon::new("reign-weapon");
-        weapon.top = false; weapon.y = 1.0; weapon.x = 21.5; weapon.shoot_y = 11.0;
-        weapon.reload = 9.0; weapon.recoil = 5.0; weapon.shake = 2.0;
-        weapon.eject_effect = "casing4".into(); weapon.shoot_sound = "shootReign".into();
+        weapon.top = false;
+        weapon.y = 1.0;
+        weapon.x = 21.5;
+        weapon.shoot_y = 11.0;
+        weapon.reload = 9.0;
+        weapon.recoil = 5.0;
+        weapon.shake = 2.0;
+        weapon.eject_effect = "casing4".into();
+        weapon.shoot_sound = "shootReign".into();
         let mut bullet = BasicBulletType::new(13.0, 80.0);
-        bullet.base.pierce = true; bullet.base.pierce_cap = 10; bullet.width = 14.0; bullet.height = 33.0;
-        bullet.base.lifetime = 15.0; bullet.base.shoot_effect = "shootBig".into(); bullet.base.frag_velocity_min = 0.4;
-        bullet.base.hit_effect = "blastExplosion".into(); bullet.base.splash_damage = 18.0; bullet.base.splash_damage_radius = 13.0;
-        bullet.base.frag_bullets = 3; bullet.base.frag_life_min = 0.0; bullet.base.frag_random_spread = 30.0; bullet.base.despawn_sound = "explosion".into();
-        let parent_id = combat.bullet_types.len() as ContentId; bullet.base.frag_bullet = Some(parent_id + 1);
+        bullet.base.pierce = true;
+        bullet.base.pierce_cap = 10;
+        bullet.width = 14.0;
+        bullet.height = 33.0;
+        bullet.base.lifetime = 15.0;
+        bullet.base.shoot_effect = "shootBig".into();
+        bullet.base.frag_velocity_min = 0.4;
+        bullet.base.hit_effect = "blastExplosion".into();
+        bullet.base.splash_damage = 18.0;
+        bullet.base.splash_damage_radius = 13.0;
+        bullet.base.frag_bullets = 3;
+        bullet.base.frag_life_min = 0.0;
+        bullet.base.frag_random_spread = 30.0;
+        bullet.base.despawn_sound = "explosion".into();
+        let parent_id = combat.bullet_types.len() as ContentId;
+        bullet.base.frag_bullet = Some(parent_id + 1);
         let mut fragment = BasicBulletType::new(9.0, 20.0);
-        fragment.width = 10.0; fragment.height = 10.0; fragment.base.pierce = true; fragment.base.pierce_building = true;
-        fragment.base.pierce_cap = 3; fragment.base.lifetime = 20.0; fragment.base.hit_effect = "flakExplosion".into();
-        fragment.base.splash_damage = 15.0; fragment.base.splash_damage_radius = 10.0;
-        combat.register_definitions(vec![bullet.into(), fragment.into()]); weapon.bullet = parent_id; unit.weapons.push(weapon);
+        fragment.width = 10.0;
+        fragment.height = 10.0;
+        fragment.base.pierce = true;
+        fragment.base.pierce_building = true;
+        fragment.base.pierce_cap = 3;
+        fragment.base.lifetime = 20.0;
+        fragment.base.hit_effect = "flakExplosion".into();
+        fragment.base.splash_damage = 15.0;
+        fragment.base.splash_damage_radius = 10.0;
+        combat.register_definitions(vec![bullet.into(), fragment.into()]);
+        weapon.bullet = parent_id;
+        unit.weapons.push(weapon);
         unit
     }
 
     fn vanquish(registry: &ContentRegistry, combat: &mut CombatWorld) -> UnitType {
         let mut unit = TankUnitType::new(Self::VANQUISH, "vanquish");
         unit.constructor = UnitEntityKind::Tank;
-        unit.hit_size = 28.0; unit.tread_pull_offset = 4; unit.speed = 0.63; unit.health = 11000.0;
-        unit.armor = 20.0; unit.item_capacity = 0; unit.crush_damage = 13.0 / 5.0; unit.floor_multiplier = 0.5;
-        unit.drown_time_multiplier = 1.25; unit.immunities.extend(["burning", "melting"].map(|name| registry.id(ContentType::Status, name).expect("status effects load before units")));
-        unit.crush_fragile = true; unit.tread_rects = vec![crate::arc::math::geom::Rect::new(22.0 - 154.0 / 2.0, 16.0 - 154.0 / 2.0, 28.0, 130.0)];
-        unit.tank_move_volume *= 1.25; unit.tank_move_sound = "tankMoveHeavy".into();
+        unit.hit_size = 28.0;
+        unit.tread_pull_offset = 4;
+        unit.speed = 0.63;
+        unit.health = 11000.0;
+        unit.armor = 20.0;
+        unit.item_capacity = 0;
+        unit.crush_damage = 13.0 / 5.0;
+        unit.floor_multiplier = 0.5;
+        unit.drown_time_multiplier = 1.25;
+        unit.immunities.extend(["burning", "melting"].map(|name| {
+            registry
+                .id(ContentType::Status, name)
+                .expect("status effects load before units")
+        }));
+        unit.crush_fragile = true;
+        unit.tread_rects = vec![crate::arc::math::geom::Rect::new(
+            22.0 - 154.0 / 2.0,
+            16.0 - 154.0 / 2.0,
+            28.0,
+            130.0,
+        )];
+        unit.tank_move_volume *= 1.25;
+        unit.tank_move_sound = "tankMoveHeavy".into();
         let color = Color::rgba8888(0xfeb380ff);
         let mut weapon = Weapon::new("vanquish-weapon");
-        weapon.shoot_sound = "shootTank".into(); weapon.layer_offset = 0.0001; weapon.reload = 80.0;
-        weapon.shoot_y = 71.0 / 4.0; weapon.shake = 5.0; weapon.recoil = 4.0; weapon.rotate = true;
-        weapon.rotate_speed = 1.0; weapon.mirror = false; weapon.x = 0.0; weapon.y = 0.0; weapon.shadow = 28.0;
-        weapon.heat_color = Color::rgba8888(0xf9350fff); weapon.cooldown_time = 80.0;
+        weapon.shoot_sound = "shootTank".into();
+        weapon.layer_offset = 0.0001;
+        weapon.reload = 80.0;
+        weapon.shoot_y = 71.0 / 4.0;
+        weapon.shake = 5.0;
+        weapon.recoil = 4.0;
+        weapon.rotate = true;
+        weapon.rotate_speed = 1.0;
+        weapon.mirror = false;
+        weapon.x = 0.0;
+        weapon.y = 0.0;
+        weapon.shadow = 28.0;
+        weapon.heat_color = Color::rgba8888(0xf9350fff);
+        weapon.cooldown_time = 80.0;
         let mut bullet = BasicBulletType::with_sprite(8.0, 150.0, "missile-large");
-        bullet.width = 9.5; bullet.height = 18.0; bullet.base.lifetime = 16.0; bullet.base.hit_size = 6.0;
-        bullet.base.shoot_effect = "shootTitan".into(); bullet.base.smoke_effect = "shootSmokeTitan".into();
-        bullet.base.pierce_cap = 2; bullet.base.pierce = true; bullet.base.pierce_building = true;
-        bullet.base.hit_color = color; bullet.back_color = color; bullet.base.trail_color = color; bullet.front_color = Color::WHITE;
-        bullet.base.trail_width = 3.1; bullet.base.trail_length = 8; bullet.base.hit_effect = "blastExplosion".into(); bullet.base.despawn_effect = "blastExplosion".into();
-        bullet.base.splash_damage_radius = 20.0; bullet.base.splash_damage = 50.0; bullet.base.max_range = 190.0;
-        bullet.base.frag_on_hit = false; bullet.base.pierce_frag_cap = 1; bullet.base.frag_random_spread = 0.0;
-        bullet.base.frag_spread = 10.0; bullet.base.frag_bullets = 5; bullet.base.frag_velocity_min = 1.0; bullet.base.despawn_sound = "explosionDull".into();
-        let parent_id = combat.bullet_types.len() as ContentId; bullet.base.frag_bullet = Some(parent_id + 1);
+        bullet.width = 9.5;
+        bullet.height = 18.0;
+        bullet.base.lifetime = 16.0;
+        bullet.base.hit_size = 6.0;
+        bullet.base.shoot_effect = "shootTitan".into();
+        bullet.base.smoke_effect = "shootSmokeTitan".into();
+        bullet.base.pierce_cap = 2;
+        bullet.base.pierce = true;
+        bullet.base.pierce_building = true;
+        bullet.base.hit_color = color;
+        bullet.back_color = color;
+        bullet.base.trail_color = color;
+        bullet.front_color = Color::WHITE;
+        bullet.base.trail_width = 3.1;
+        bullet.base.trail_length = 8;
+        bullet.base.hit_effect = "blastExplosion".into();
+        bullet.base.despawn_effect = "blastExplosion".into();
+        bullet.base.splash_damage_radius = 20.0;
+        bullet.base.splash_damage = 50.0;
+        bullet.base.max_range = 190.0;
+        bullet.base.frag_on_hit = false;
+        bullet.base.pierce_frag_cap = 1;
+        bullet.base.frag_random_spread = 0.0;
+        bullet.base.frag_spread = 10.0;
+        bullet.base.frag_bullets = 5;
+        bullet.base.frag_velocity_min = 1.0;
+        bullet.base.despawn_sound = "explosionDull".into();
+        let parent_id = combat.bullet_types.len() as ContentId;
+        bullet.base.frag_bullet = Some(parent_id + 1);
         let mut fragment = BasicBulletType::with_sprite(8.0, 35.0, "missile-large");
-        fragment.width = 8.0; fragment.height = 16.0; fragment.base.lifetime = 10.0; fragment.base.hit_size = 4.0;
-        fragment.base.hit_color = color; fragment.back_color = color; fragment.base.trail_color = color; fragment.front_color = Color::WHITE;
-        fragment.base.trail_width = 2.8; fragment.base.trail_length = 6; fragment.base.hit_effect = "blastExplosion".into(); fragment.base.despawn_effect = "blastExplosion".into();
-        fragment.base.splash_damage_radius = 10.0; fragment.base.splash_damage = 20.0;
-        combat.register_definitions(vec![bullet.into(), fragment.into()]); weapon.bullet = parent_id; unit.weapons.push(weapon);
+        fragment.width = 8.0;
+        fragment.height = 16.0;
+        fragment.base.lifetime = 10.0;
+        fragment.base.hit_size = 4.0;
+        fragment.base.hit_color = color;
+        fragment.back_color = color;
+        fragment.base.trail_color = color;
+        fragment.front_color = Color::WHITE;
+        fragment.base.trail_width = 2.8;
+        fragment.base.trail_length = 6;
+        fragment.base.hit_effect = "blastExplosion".into();
+        fragment.base.despawn_effect = "blastExplosion".into();
+        fragment.base.splash_damage_radius = 10.0;
+        fragment.base.splash_damage = 20.0;
+        combat.register_definitions(vec![bullet.into(), fragment.into()]);
+        weapon.bullet = parent_id;
+        unit.weapons.push(weapon);
         for (index, y) in [34.0 / 4.0, -36.0 / 4.0].into_iter().enumerate() {
             let mut weapon = Weapon::new("vanquish-point-weapon");
-            weapon.reload = 22.0 + index as f32 * 5.0; weapon.x = 48.0 / 4.0; weapon.y = y; weapon.shoot_y = 5.5;
-            weapon.recoil = 2.0; weapon.rotate = true; weapon.rotate_speed = 2.0; weapon.shoot_sound = "shootStell".into();
+            weapon.reload = 22.0 + index as f32 * 5.0;
+            weapon.x = 48.0 / 4.0;
+            weapon.y = y;
+            weapon.shoot_y = 5.5;
+            weapon.recoil = 2.0;
+            weapon.rotate = true;
+            weapon.rotate_speed = 2.0;
+            weapon.shoot_sound = "shootStell".into();
             let mut bullet = BasicBulletType::with_sprite(12.0, 50.0, "missile-large");
-            bullet.width = 6.5; bullet.height = 11.0; bullet.shrink_y = 0.0; bullet.shrink_x = 0.2;
-            bullet.base.lifetime = 15.0; bullet.base.shoot_effect = "sparkShoot".into(); bullet.base.smoke_effect = "shootBigSmoke".into();
-            bullet.base.hit_color = color; bullet.back_color = color; bullet.base.trail_color = color; bullet.front_color = Color::WHITE;
-            bullet.base.trail_width = 2.5; bullet.base.trail_length = 5;
-            bullet.base.hit_effect = "blastExplosion".into(); bullet.base.despawn_effect = "hitBulletColor".into();
-            weapon.bullet = combat.register_basic(bullet); unit.weapons.push(weapon);
+            bullet.width = 6.5;
+            bullet.height = 11.0;
+            bullet.shrink_y = 0.0;
+            bullet.shrink_x = 0.2;
+            bullet.base.lifetime = 15.0;
+            bullet.base.shoot_effect = "sparkShoot".into();
+            bullet.base.smoke_effect = "shootBigSmoke".into();
+            bullet.base.hit_color = color;
+            bullet.back_color = color;
+            bullet.base.trail_color = color;
+            bullet.front_color = Color::WHITE;
+            bullet.base.trail_width = 2.5;
+            bullet.base.trail_length = 5;
+            bullet.base.hit_effect = "blastExplosion".into();
+            bullet.base.despawn_effect = "hitBulletColor".into();
+            weapon.bullet = combat.register_basic(bullet);
+            unit.weapons.push(weapon);
         }
         unit
     }
@@ -1079,66 +1397,512 @@ impl UnitTypes {
     fn antumbra(registry: &ContentRegistry, combat: &mut CombatWorld) -> UnitType {
         let mut unit = UnitType::new(Self::ANTUMBRA, "antumbra");
         unit.constructor = UnitEntityKind::Unit;
-        unit.speed = 0.8; unit.accel = 0.04; unit.drag = 0.04; unit.rotate_speed = 1.9;
-        unit.flying = true; unit.low_altitude = true; unit.health = 7200.0; unit.armor = 17.0;
-        unit.engine_offset = 21.0; unit.engine_size = 5.3; unit.hit_size = 46.0;
-        unit.target_flags = vec![Some(BlockFlag::Generator), Some(BlockFlag::Core), None]; unit.loop_sound = "loopHover".into();
+        unit.speed = 0.8;
+        unit.accel = 0.04;
+        unit.drag = 0.04;
+        unit.rotate_speed = 1.9;
+        unit.flying = true;
+        unit.low_altitude = true;
+        unit.health = 7200.0;
+        unit.armor = 17.0;
+        unit.engine_offset = 21.0;
+        unit.engine_size = 5.3;
+        unit.hit_size = 46.0;
+        unit.target_flags = vec![Some(BlockFlag::Generator), Some(BlockFlag::Core), None];
+        unit.loop_sound = "loopHover".into();
         let mut missile = MissileBulletType::new(2.7, 18.0);
-        missile.basic.width = 8.0; missile.basic.height = 8.0; missile.basic.shrink_y = 0.0;
-        missile.basic.base.drag = -0.01; missile.basic.base.splash_damage_radius = 20.0; missile.basic.base.splash_damage = 37.0;
-        missile.basic.base.ammo_multiplier = 4.0; missile.basic.base.lifetime = 50.0;
-        missile.basic.base.hit_effect = "blastExplosion".into(); missile.basic.base.despawn_effect = "blastExplosion".into();
-        missile.basic.base.status = registry.id(ContentType::Status, "blasted").expect("status effects load before units"); missile.basic.base.status_duration = 60.0;
+        missile.basic.width = 8.0;
+        missile.basic.height = 8.0;
+        missile.basic.shrink_y = 0.0;
+        missile.basic.base.drag = -0.01;
+        missile.basic.base.splash_damage_radius = 20.0;
+        missile.basic.base.splash_damage = 37.0;
+        missile.basic.base.ammo_multiplier = 4.0;
+        missile.basic.base.lifetime = 50.0;
+        missile.basic.base.hit_effect = "blastExplosion".into();
+        missile.basic.base.despawn_effect = "blastExplosion".into();
+        missile.basic.base.status = registry
+            .id(ContentType::Status, "blasted")
+            .expect("status effects load before units");
+        missile.basic.base.status_duration = 60.0;
         let missile_id = combat.register_missile(missile);
         for (y, reload) in [(8.0, 20.0), (-8.0, 35.0)] {
             let mut weapon = Weapon::new("missiles-mount");
-            weapon.y = y; weapon.x = 17.0; weapon.reload = reload; weapon.eject_effect = "casing1".into();
-            weapon.rotate_speed = 8.0; weapon.bullet = missile_id; weapon.shoot_sound = "shootMissile".into();
-            weapon.rotate = true; weapon.shadow = 6.0; unit.weapons.push(weapon);
+            weapon.y = y;
+            weapon.x = 17.0;
+            weapon.reload = reload;
+            weapon.eject_effect = "casing1".into();
+            weapon.rotate_speed = 8.0;
+            weapon.bullet = missile_id;
+            weapon.shoot_sound = "shootMissile".into();
+            weapon.rotate = true;
+            weapon.shadow = 6.0;
+            unit.weapons.push(weapon);
         }
         let mut weapon = Weapon::new("large-bullet-mount");
-        weapon.y = 2.0; weapon.x = 10.0; weapon.shoot_y = 10.0; weapon.reload = 12.0; weapon.shake = 1.0;
-        weapon.rotate_speed = 2.0; weapon.eject_effect = "casing1".into(); weapon.shoot_sound = "shootSpectre".into();
-        weapon.rotate = true; weapon.shadow = 8.0;
+        weapon.y = 2.0;
+        weapon.x = 10.0;
+        weapon.shoot_y = 10.0;
+        weapon.reload = 12.0;
+        weapon.shake = 1.0;
+        weapon.rotate_speed = 2.0;
+        weapon.eject_effect = "casing1".into();
+        weapon.shoot_sound = "shootSpectre".into();
+        weapon.rotate = true;
+        weapon.shadow = 8.0;
         let mut bullet = BasicBulletType::new(7.0, 55.0);
-        bullet.width = 12.0; bullet.height = 18.0; bullet.base.lifetime = 25.0; bullet.base.shoot_effect = "shootBig".into();
-        weapon.bullet = combat.register_basic(bullet); unit.weapons.push(weapon);
+        bullet.width = 12.0;
+        bullet.height = 18.0;
+        bullet.base.lifetime = 25.0;
+        bullet.base.shoot_effect = "shootBig".into();
+        weapon.bullet = combat.register_basic(bullet);
+        unit.weapons.push(weapon);
         unit
     }
 
     fn bryde(registry: &ContentRegistry, combat: &mut CombatWorld) -> UnitType {
         let mut unit = UnitType::new(Self::BRYDE, "bryde");
         unit.constructor = UnitEntityKind::WaterMove;
-        unit.health = 910.0; unit.speed = 0.85; unit.accel = 0.2; unit.rotate_speed = 1.8;
-        unit.drag = 0.17; unit.hit_size = 20.0; unit.armor = 7.0; unit.face_target = false;
-        unit.move_sound_volume = 0.7; unit.move_sound_pitch_min = 0.77; unit.move_sound_pitch_max = 0.77; unit.move_sound = "shipMove".into();
-        unit.trail_length = 22; unit.wave_trail_x = 7.0; unit.wave_trail_y = -9.0; unit.trail_scl = 1.5;
-        unit.abilities.push(Ability::ShieldRegenField(ShieldRegenFieldAbility::new(20.0, 40.0, 60.0 * 4.0, 60.0)));
+        unit.health = 910.0;
+        unit.speed = 0.85;
+        unit.accel = 0.2;
+        unit.rotate_speed = 1.8;
+        unit.drag = 0.17;
+        unit.hit_size = 20.0;
+        unit.armor = 7.0;
+        unit.face_target = false;
+        unit.move_sound_volume = 0.7;
+        unit.move_sound_pitch_min = 0.77;
+        unit.move_sound_pitch_max = 0.77;
+        unit.move_sound = "shipMove".into();
+        unit.trail_length = 22;
+        unit.wave_trail_x = 7.0;
+        unit.wave_trail_y = -9.0;
+        unit.trail_scl = 1.5;
+        unit.abilities
+            .push(Ability::ShieldRegenField(ShieldRegenFieldAbility::new(
+                20.0,
+                40.0,
+                60.0 * 4.0,
+                60.0,
+            )));
         let mut weapon = Weapon::new("large-artillery");
-        weapon.reload = 65.0; weapon.mirror = false; weapon.x = 0.0; weapon.y = -3.5; weapon.rotate_speed = 1.7;
-        weapon.rotate = true; weapon.shoot_y = 7.0; weapon.shake = 5.0; weapon.recoil = 4.0; weapon.shadow = 12.0;
-        weapon.inaccuracy = 3.0; weapon.eject_effect = "casing3".into(); weapon.shoot_sound = "shootArtillery".into();
+        weapon.reload = 65.0;
+        weapon.mirror = false;
+        weapon.x = 0.0;
+        weapon.y = -3.5;
+        weapon.rotate_speed = 1.7;
+        weapon.rotate = true;
+        weapon.shoot_y = 7.0;
+        weapon.shake = 5.0;
+        weapon.recoil = 4.0;
+        weapon.shadow = 12.0;
+        weapon.inaccuracy = 3.0;
+        weapon.eject_effect = "casing3".into();
+        weapon.shoot_sound = "shootArtillery".into();
         let mut bullet = ArtilleryBulletType::new(3.2, 15.0);
-        bullet.trail_mult = 0.8; bullet.basic.base.hit_effect = "massiveExplosion".into(); bullet.basic.base.knockback = 1.5;
-        bullet.basic.base.lifetime = 84.0; bullet.basic.height = 15.5; bullet.basic.width = 15.0; bullet.basic.base.collides_tiles = false;
-        bullet.basic.base.splash_damage_radius = 40.0; bullet.basic.base.splash_damage = 70.0;
-        bullet.basic.back_color = Pal::MISSILE_YELLOW_BACK; bullet.basic.front_color = Pal::MISSILE_YELLOW;
-        bullet.basic.base.trail_effect = "artilleryTrail".into(); bullet.trail_size = 6.0; bullet.basic.base.hit_shake = 4.0;
-        bullet.basic.base.shoot_effect = "shootBig2".into(); bullet.basic.base.status = registry.id(ContentType::Status, "blasted").expect("status effects load before units");
+        bullet.trail_mult = 0.8;
+        bullet.basic.base.hit_effect = "massiveExplosion".into();
+        bullet.basic.base.knockback = 1.5;
+        bullet.basic.base.lifetime = 84.0;
+        bullet.basic.height = 15.5;
+        bullet.basic.width = 15.0;
+        bullet.basic.base.collides_tiles = false;
+        bullet.basic.base.splash_damage_radius = 40.0;
+        bullet.basic.base.splash_damage = 70.0;
+        bullet.basic.back_color = Pal::MISSILE_YELLOW_BACK;
+        bullet.basic.front_color = Pal::MISSILE_YELLOW;
+        bullet.basic.base.trail_effect = "artilleryTrail".into();
+        bullet.trail_size = 6.0;
+        bullet.basic.base.hit_shake = 4.0;
+        bullet.basic.base.shoot_effect = "shootBig2".into();
+        bullet.basic.base.status = registry
+            .id(ContentType::Status, "blasted")
+            .expect("status effects load before units");
         bullet.basic.base.status_duration = 60.0;
-        weapon.bullet = combat.register_artillery(bullet); unit.weapons.push(weapon);
+        weapon.bullet = combat.register_artillery(bullet);
+        unit.weapons.push(weapon);
         let mut weapon = Weapon::new("missiles-mount");
-        weapon.reload = 20.0; weapon.x = 8.5; weapon.y = -9.0; weapon.shadow = 6.0; weapon.rotate_speed = 4.0; weapon.rotate = true;
-        weapon.shoot = Pattern::Single(ShootPattern { shots: 2, shot_delay: 3.0, ..ShootPattern::default() });
-        weapon.inaccuracy = 5.0; weapon.velocity_rnd = 0.1; weapon.shoot_sound = "shootMissileShort".into(); weapon.eject_effect = "none".into();
+        weapon.reload = 20.0;
+        weapon.x = 8.5;
+        weapon.y = -9.0;
+        weapon.shadow = 6.0;
+        weapon.rotate_speed = 4.0;
+        weapon.rotate = true;
+        weapon.shoot = Pattern::Single(ShootPattern {
+            shots: 2,
+            shot_delay: 3.0,
+            ..ShootPattern::default()
+        });
+        weapon.inaccuracy = 5.0;
+        weapon.velocity_rnd = 0.1;
+        weapon.shoot_sound = "shootMissileShort".into();
+        weapon.eject_effect = "none".into();
         let mut bullet = MissileBulletType::new(2.7, 12.0);
-        bullet.basic.width = 8.0; bullet.basic.height = 8.0; bullet.basic.shrink_y = 0.0; bullet.basic.base.drag = -0.003;
-        bullet.basic.base.homing_range = 60.0; bullet.basic.base.keep_velocity = false;
-        bullet.basic.base.splash_damage_radius = 25.0; bullet.basic.base.splash_damage = 10.0; bullet.basic.base.lifetime = 70.0;
-        bullet.basic.base.trail_color = Color::GRAY; bullet.basic.back_color = Pal::BULLET_YELLOW_BACK; bullet.basic.front_color = Pal::BULLET_YELLOW;
-        bullet.basic.base.hit_effect = "blastExplosion".into(); bullet.basic.base.despawn_effect = "blastExplosion".into();
-        bullet.basic.base.weave_scale = 8.0; bullet.basic.base.weave_mag = 1.0;
-        weapon.bullet = combat.register_missile(bullet); unit.weapons.push(weapon);
+        bullet.basic.width = 8.0;
+        bullet.basic.height = 8.0;
+        bullet.basic.shrink_y = 0.0;
+        bullet.basic.base.drag = -0.003;
+        bullet.basic.base.homing_range = 60.0;
+        bullet.basic.base.keep_velocity = false;
+        bullet.basic.base.splash_damage_radius = 25.0;
+        bullet.basic.base.splash_damage = 10.0;
+        bullet.basic.base.lifetime = 70.0;
+        bullet.basic.base.trail_color = Color::GRAY;
+        bullet.basic.back_color = Pal::BULLET_YELLOW_BACK;
+        bullet.basic.front_color = Pal::BULLET_YELLOW;
+        bullet.basic.base.hit_effect = "blastExplosion".into();
+        bullet.basic.base.despawn_effect = "blastExplosion".into();
+        bullet.basic.base.weave_scale = 8.0;
+        bullet.basic.base.weave_mag = 1.0;
+        weapon.bullet = combat.register_missile(bullet);
+        unit.weapons.push(weapon);
         unit
     }
+
+    fn avert(combat: &mut CombatWorld) -> UnitType {
+        let mut unit = ErekirUnitType::new(Self::AVERT, "avert");
+        unit.constructor = UnitEntityKind::Unit;
+        unit.low_altitude = false;
+        unit.flying = true;
+        unit.drag = 0.08;
+        unit.speed = 2.0;
+        unit.rotate_speed = 8.0;
+        unit.accel = 0.09;
+        unit.health = 1100.0;
+        unit.armor = 3.0;
+        unit.hit_size = 12.0;
+        unit.engine_size = 0.0;
+        unit.fog_radius = 25.0;
+        unit.item_capacity = 0;
+        unit.set_engines_mirror(&[
+            UnitEngine::new(35.0 / 4.0, -38.0 / 4.0, 3.0, 315.0),
+            UnitEngine::new(39.0 / 4.0, -16.0 / 4.0, 3.0, 315.0),
+        ]);
+        let mut weapon = Weapon::new("avert-weapon");
+        weapon.shoot_sound = "shootAvert".into();
+        weapon.reload = 35.0;
+        weapon.x = 0.0;
+        weapon.y = 6.5;
+        weapon.shoot_y = 5.0;
+        weapon.recoil = 1.0;
+        weapon.top = false;
+        weapon.layer_offset = -0.01;
+        weapon.rotate = false;
+        weapon.mirror = false;
+        weapon.shoot = Pattern::Helix(ShootHelix::default());
+        let mut bullet = BasicBulletType::new(5.0, 22.0 / 0.75);
+        bullet.width = 7.0;
+        bullet.height = 12.0;
+        bullet.base.lifetime = 18.0;
+        bullet.base.building_damage_multiplier = 0.599999;
+        bullet.base.block_armor_multiplier = 0.5;
+        bullet.base.shoot_effect = "sparkShoot".into();
+        bullet.base.smoke_effect = "shootBigSmoke".into();
+        bullet.base.hit_color = Pal::SUPPRESS;
+        bullet.back_color = Pal::SUPPRESS;
+        bullet.base.trail_color = Pal::SUPPRESS;
+        bullet.front_color = Color::WHITE;
+        bullet.base.trail_width = 1.5;
+        bullet.base.trail_length = 5;
+        bullet.base.hit_effect = "unit-avert-hit".into();
+        bullet.base.despawn_effect = "unit-avert-hit".into();
+        bullet.base.frag_on_despawn = false;
+        bullet.base.frag_bullets = 2;
+        let parent_id = combat.bullet_types.len() as ContentId;
+        bullet.base.frag_bullet = Some(parent_id + 1);
+        let mut fragment = BasicBulletType::new(3.0, 10.0);
+        fragment.width = 5.0;
+        fragment.height = 8.0;
+        fragment.base.lifetime = 14.0;
+        fragment.base.frag_velocity_max = 1.0;
+        fragment.base.frag_velocity_min = 0.7;
+        fragment.base.hit_color = Pal::SUPPRESS;
+        fragment.back_color = Pal::SUPPRESS;
+        fragment.base.trail_color = Pal::SUPPRESS;
+        fragment.front_color = Color::WHITE;
+        fragment.base.trail_width = 1.2;
+        fragment.base.trail_length = 4;
+        fragment.base.hit_effect = "hitBulletColor".into();
+        fragment.base.despawn_effect = "hitBulletColor".into();
+        combat.register_definitions(vec![bullet.into(), fragment.into()]);
+        weapon.bullet = parent_id;
+        unit.weapons.push(weapon);
+        unit
+    }
+
+    fn pulsar(registry: &ContentRegistry, combat: &mut CombatWorld) -> UnitType {
+        let mut unit = UnitType::new(Self::PULSAR, "pulsar");
+        unit.constructor = UnitEntityKind::Mech;
+        unit.can_boost = true;
+        unit.boost_multiplier = 1.6;
+        unit.speed = 0.7;
+        unit.hit_size = 11.0;
+        unit.health = 320.0;
+        unit.build_speed = 0.5;
+        unit.armor = 4.0;
+        unit.rise_speed = 0.07;
+        unit.descent_speed = 0.07;
+        unit.mine_tier = 2;
+        unit.mine_speed = 3.0;
+        unit.abilities
+            .push(Ability::ShieldRegenField(ShieldRegenFieldAbility::new(
+                20.0,
+                40.0,
+                60.0 * 5.0,
+                60.0,
+            )));
+        let mut weapon = Weapon::new("heal-shotgun-weapon");
+        weapon.top = false;
+        weapon.x = 5.0;
+        weapon.shake = 2.2;
+        weapon.y = 0.5;
+        weapon.shoot_y = 2.5;
+        weapon.reload = 36.0;
+        weapon.inaccuracy = 35.0;
+        weapon.shoot = Pattern::Single(ShootPattern {
+            shots: 3,
+            shot_delay: 0.5,
+            ..ShootPattern::default()
+        });
+        weapon.eject_effect = "none".into();
+        weapon.recoil = 2.5;
+        weapon.shoot_sound = "shootPulsar".into();
+        let mut bullet = LightningBulletType::new();
+        bullet.base.lightning_color = Pal::HEAL;
+        bullet.base.hit_color = Pal::HEAL;
+        bullet.base.damage = 15.0;
+        bullet.base.lightning_length = 8;
+        bullet.base.lightning_length_rand = 7;
+        bullet.base.shoot_effect = "shootHeal".into();
+        bullet.base.heal_percent = 2.0;
+        let parent_id = combat.bullet_types.len() as ContentId;
+        bullet.base.lightning_type = Some(parent_id + 1);
+        let mut lightning = BulletType::new(0.0001, 0.0);
+        lightning.lifetime = 10.0; // Fx.lightning.lifetime in the pinned source.
+        lightning.hit_effect = "hitLancer".into();
+        lightning.despawn_effect = "none".into();
+        lightning.status = registry
+            .id(ContentType::Status, "shocked")
+            .expect("status effects load before units");
+        lightning.status_duration = 10.0;
+        lightning.hittable = false;
+        lightning.heal_percent = 1.6;
+        lightning.collides_team = true;
+        combat.register_definitions(vec![bullet.into(), lightning.into()]);
+        weapon.bullet = parent_id;
+        unit.weapons.push(weapon);
+        unit
+    }
+
+    fn scepter(combat: &mut CombatWorld) -> UnitType {
+        let mut unit = UnitType::new(Self::SCEPTER, "scepter");
+        unit.constructor = UnitEntityKind::Mech;
+        unit.speed = 0.36;
+        unit.hit_size = 22.0;
+        unit.rotate_speed = 2.1;
+        unit.health = 9000.0;
+        unit.armor = 20.0;
+        unit.mech_front_sway = 1.0;
+        unit.mech_step_particles = true;
+        unit.step_shake = 0.15;
+        unit.single_target = true;
+        unit.drown_time_multiplier = 1.5;
+        unit.step_sound = "mechStep".into();
+        unit.step_sound_pitch = 0.9;
+        unit.step_sound_volume = 0.35;
+        unit.abilities
+            .push(Ability::ShieldRegenField(ShieldRegenFieldAbility::new(
+                25.0, 250.0, 60.0, 60.0,
+            )));
+        let mut small = BasicBulletType::new(12.0, 20.0);
+        small.width = 4.5;
+        small.height = 35.0;
+        small.base.lifetime = 26.0 * TILE_SIZE / 12.0;
+        small.shrink_x = 0.6;
+        small.shrink_y = 0.0;
+        small.shrink_interp = |a| (0.5 - (a - 0.5).abs()) * 2.0;
+        small.base.trail_chance = 10.0 / 60.0;
+        small.base.trail_color = Pal::BULLET_YELLOW_BACK;
+        small.base.trail_effect = "bulletSparkSmokeTrailSmall".into();
+        small.base.trail_spread = 12.0;
+        small.base.shoot_effect = "shootScepterSecondary".into();
+        small.base.hit_effect = "hitScepterSecondary".into();
+        let small_id = combat.register_basic(small);
+        let mut weapon = Weapon::new("scepter-weapon");
+        weapon.top = false;
+        weapon.y = 1.0;
+        weapon.x = 16.0;
+        weapon.shoot_y = 8.0;
+        weapon.reload = 45.0;
+        weapon.recoil = 5.0;
+        weapon.shake = 2.0;
+        weapon.eject_effect = "casing3".into();
+        weapon.shoot_sound = "shootScepter".into();
+        weapon.shoot_sound_volume = 0.95;
+        weapon.inaccuracy = 3.0;
+        weapon.shoot = Pattern::Single(ShootPattern {
+            shots: 3,
+            shot_delay: 4.0,
+            ..ShootPattern::default()
+        });
+        let mut bullet = BasicBulletType::new(8.0, 70.0);
+        bullet.width = 11.0;
+        bullet.height = 20.0;
+        bullet.base.lifetime = 27.0;
+        bullet.shrink_x = 0.4;
+        bullet.shrink_y = 0.0;
+        bullet.base.shoot_effect = "shootBig".into();
+        bullet.base.hit_effect = "blastExplosion".into();
+        bullet.base.trail_param = 0.5;
+        bullet.base.lightning = 2;
+        bullet.base.lightning_length = 6;
+        bullet.base.lightning_color = Pal::SURGE;
+        bullet.base.lightning_damage = 20.0;
+        bullet.base.despawn_sound = "shockBullet".into();
+        bullet.base.bullet_interval = 4.0;
+        let parent_id = combat.bullet_types.len() as ContentId;
+        bullet.base.interval_bullet = Some(parent_id + 1);
+        let mut interval = LightningBulletType::new();
+        interval.base.damage = 5.0;
+        interval.base.lightning_length = 3;
+        interval.base.lightning_length_rand = 4;
+        interval.base.lightning_color = Pal::SURGE;
+        interval.base.hit_effect = "hitLancerLow".into();
+        combat.register_definitions(vec![bullet.into(), interval.into()]);
+        weapon.bullet = parent_id;
+        unit.weapons.push(weapon);
+        for (reload, y) in [(12.0, 6.0), (15.0, -7.0)] {
+            let mut weapon = Weapon::new("scepter-mount");
+            weapon.reload = reload;
+            weapon.x = 8.5;
+            weapon.y = y;
+            weapon.rotate = true;
+            weapon.eject_effect = "casing1".into();
+            weapon.bullet = small_id;
+            weapon.shoot_sound = "shootScepterSecondary".into();
+            weapon.rotate_speed = 3.0;
+            unit.weapons.push(weapon);
+        }
+        unit
+    }
+
+    fn merui(combat: &mut CombatWorld) -> UnitType {
+        let mut unit = ErekirUnitType::new(Self::MERUI, "merui");
+        unit.constructor = UnitEntityKind::Legs;
+        unit.speed = 0.72;
+        unit.drag = 0.11;
+        unit.hit_size = 9.0;
+        unit.rotate_speed = 3.0;
+        unit.health = 680.0;
+        unit.armor = 4.0;
+        unit.leg_straightness = 0.3;
+        unit.step_shake = 0.0;
+        unit.step_sound = "walkerStepTiny".into();
+        unit.step_sound_volume = 0.4;
+        unit.leg_count = 6;
+        unit.leg_length = 8.0;
+        unit.lock_leg_base = true;
+        unit.leg_continuous_move = true;
+        unit.leg_extension = -2.0;
+        unit.leg_base_offset = 3.0;
+        unit.leg_max_length = 1.1;
+        unit.leg_min_length = 0.2;
+        unit.leg_length_scl = 0.96;
+        unit.leg_forward_scl = 1.1;
+        unit.leg_group_size = 3;
+        unit.ripple_scale = 0.2;
+        unit.leg_move_space = 1.0;
+        unit.allow_leg_step = true;
+        unit.hovering = true;
+        unit.leg_physics_layer = false;
+        unit.shadow_elevation = 0.1;
+        unit.ground_layer = crate::graphics::layer::Layer::LEG_UNIT - 1.0;
+        unit.target_air = false;
+        unit.research_cost_multiplier = 0.0;
+        let mut weapon = Weapon::new("merui-weapon");
+        weapon.shoot_sound = "shootMerui".into();
+        weapon.mirror = false;
+        weapon.show_stat_sprite = false;
+        weapon.x = 0.0;
+        weapon.y = 1.0;
+        weapon.shoot_y = 4.0;
+        weapon.reload = 63.0;
+        weapon.cooldown_time = 42.0;
+        weapon.heat_color = Pal::TURRET_HEAT;
+        let mut bullet = ArtilleryBulletType::new(3.0, 40.0);
+        bullet.basic.base.shoot_effect = "unit-merui-shoot".into();
+        bullet.basic.base.collides_tiles = true;
+        bullet.basic.back_color = Pal::TECH_BLUE;
+        bullet.basic.base.hit_color = Pal::TECH_BLUE;
+        bullet.basic.front_color = Color::WHITE;
+        bullet.basic.base.knockback = 0.8;
+        bullet.basic.base.lifetime = 46.0;
+        bullet.basic.width = 9.0;
+        bullet.basic.height = 9.0;
+        bullet.basic.base.splash_damage_radius = 19.0;
+        bullet.basic.base.splash_damage = 30.0;
+        bullet.basic.base.trail_length = 27;
+        bullet.basic.base.trail_width = 2.5;
+        bullet.basic.base.trail_effect = "none".into();
+        bullet.basic.base.trail_color = Pal::TECH_BLUE;
+        bullet.basic.base.trail_interp = |a| (0.5 - (a - 0.5).abs()) * 2.0;
+        bullet.basic.shrink_x = 0.6;
+        bullet.basic.shrink_y = 0.2;
+        bullet.basic.base.hit_effect = "unit-merui-hit".into();
+        bullet.basic.base.despawn_effect = "unit-merui-hit".into();
+        weapon.bullet = combat.register_artillery(bullet);
+        unit.weapons.push(weapon);
+        unit
+    }
+}
+
+fn merui_shoot_square(
+    e: &mut crate::entities::effect::EffectContainer,
+    draw: &mut crate::graphics::DrawList,
+    lights: &mut crate::graphics::light_renderer::LightRenderer,
+    lighting: &crate::graphics::light_renderer::Lighting,
+) {
+    draw.color = Color::WHITE;
+    draw.color.lerp(e.color, e.fin());
+    draw.stroke = 0.7 + e.fout();
+    let radius = e.fin() * 5.0;
+    let angle = e.rotation + 45.0;
+    let cos = crate::arc::math::Mathf::cos_deg(angle);
+    let sin = crate::arc::math::Mathf::sin_deg(angle);
+    let points = [
+        [-radius, -radius],
+        [radius, -radius],
+        [radius, radius],
+        [-radius, radius],
+    ]
+    .map(|[dx, dy]| [e.x + dx * cos - dy * sin, e.y + dx * sin + dy * cos]);
+    draw.push(crate::graphics::draw::Primitive::Polyline {
+        points: points.to_vec(),
+        stroke: draw.stroke,
+        closed: true,
+    });
+    lights.add(lighting, e.x, e.y, 23.0, e.color, e.fout() * 0.7);
+}
+
+// Source: core/src/mindustry/entities/effect/WaveEffect.java (Merui's configured instance)
+fn merui_hit_wave(
+    e: &mut crate::entities::effect::EffectContainer,
+    draw: &mut crate::graphics::DrawList,
+    lights: &mut crate::graphics::light_renderer::LightRenderer,
+    lighting: &crate::graphics::light_renderer::Lighting,
+) {
+    draw.color = Pal::TECH_BLUE;
+    draw.stroke = 2.0 + (0.0 - 2.0) * e.fin();
+    let radius = 21.0 * e.fin();
+    crate::world::draw::polygon(
+        draw,
+        e.x,
+        e.y,
+        11 + (radius * 0.4) as i32,
+        radius,
+        e.rotation,
+        false,
+    );
+    lights.add(lighting, e.x, e.y, radius * 3.0, draw.color, 0.8 * e.fout());
 }

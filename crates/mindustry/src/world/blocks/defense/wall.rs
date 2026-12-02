@@ -6,6 +6,7 @@ use crate::{
     world::{Block, Building, meta::BlockGroup},
 };
 
+#[derive(Clone, Debug)]
 pub struct Wall {
     pub block: Block,
     pub lightning_chance: f32,

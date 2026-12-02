@@ -147,6 +147,18 @@ pub struct EffectSpawn {
     pub parent: Option<EntityId>,
 }
 
+// Source: core/src/mindustry/entities/effect/MultiEffect.java
+// Source: core/src/mindustry/entities/effect/WrapEffect.java
+#[derive(Clone)]
+enum EffectCreation {
+    Multi(Vec<i32>),
+    Wrap {
+        effect: i32,
+        color: Color,
+        rotation: f32,
+    },
+}
+
 #[derive(Default)]
 pub struct EffectSystem {
     pub definitions: BTreeMap<i32, Effect>,
@@ -154,6 +166,7 @@ pub struct EffectSystem {
     pub states: Vec<EffectState>,
     delayed: Vec<(f32, EffectSpawn)>,
     next_effect: i32,
+    creation: BTreeMap<i32, EffectCreation>,
 }
 
 impl EffectSystem {
@@ -164,6 +177,35 @@ impl EffectSystem {
         let id = self.next_effect;
         effect.id = id;
         self.register_at(id, effect);
+        id
+    }
+    pub fn register_multi(&mut self, name: impl Into<String>, effects: Vec<i32>) -> i32 {
+        let id = self.register(Effect::new(name, 50.0, 0.0, wrapper_renderer));
+        self.creation.insert(id, EffectCreation::Multi(effects));
+        id
+    }
+    pub fn register_wrap(
+        &mut self,
+        name: impl Into<String>,
+        effect: i32,
+        color: Color,
+        rotation: f32,
+    ) -> i32 {
+        let child = &self.definitions[&effect];
+        let id = self.register(Effect::new(
+            name,
+            child.lifetime,
+            child.clip,
+            wrapper_renderer,
+        ));
+        self.creation.insert(
+            id,
+            EffectCreation::Wrap {
+                effect,
+                color,
+                rotation,
+            },
+        );
         id
     }
     /// Keep unported built-in IDs vacant rather than renumbering network effects.
@@ -190,9 +232,56 @@ impl EffectSystem {
         enable_effects: bool,
         parent: impl Fn(EntityId) -> Option<ParentTransform>,
     ) -> bool {
+        self.create_inner(spawn, camera, headless, enable_effects, &parent)
+    }
+    fn create_inner(
+        &mut self,
+        spawn: EffectSpawn,
+        camera: Viewport,
+        headless: bool,
+        enable_effects: bool,
+        parent: &dyn Fn(EntityId) -> Option<ParentTransform>,
+    ) -> bool {
         let effect = &self.definitions[&spawn.effect];
         if headless || !enable_effects || effect.is_none {
             return false;
+        }
+        match self.creation.get(&spawn.effect).cloned() {
+            Some(EffectCreation::Multi(effects)) => {
+                let mut created = false;
+                for effect in effects {
+                    created |= self.create_inner(
+                        EffectSpawn {
+                            effect,
+                            ..spawn.clone()
+                        },
+                        camera,
+                        headless,
+                        enable_effects,
+                        parent,
+                    );
+                }
+                return created;
+            }
+            Some(EffectCreation::Wrap {
+                effect,
+                color,
+                rotation,
+            }) => {
+                return self.create_inner(
+                    EffectSpawn {
+                        effect,
+                        color,
+                        rotation,
+                        ..spawn
+                    },
+                    camera,
+                    headless,
+                    enable_effects,
+                    parent,
+                );
+            }
+            None => {}
         }
         let half = effect.clip / 2.0;
         if spawn.x + half <= camera.x - camera.width / 2.0
@@ -203,13 +292,13 @@ impl EffectSystem {
             return false;
         }
         if effect.start_delay <= 0.0 {
-            self.add(spawn, &parent);
+            self.add(spawn, parent);
         } else {
             self.delayed.push((effect.start_delay, spawn));
         }
         true
     }
-    fn add(&mut self, spawn: EffectSpawn, parent: &impl Fn(EntityId) -> Option<ParentTransform>) {
+    fn add(&mut self, spawn: EffectSpawn, parent: &dyn Fn(EntityId) -> Option<ParentTransform>) {
         let effect = &self.definitions[&spawn.effect];
         let mut child = ChildComp {
             parent: if effect.follow_parent {
@@ -280,4 +369,13 @@ impl EffectSystem {
             );
         }
     }
+}
+
+// Wrapped effects override create instead of rendering an entity of their own.
+fn wrapper_renderer(
+    _: &mut EffectContainer,
+    _: &mut DrawList,
+    _: &mut LightRenderer,
+    _: &Lighting,
+) {
 }

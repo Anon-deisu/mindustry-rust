@@ -3,6 +3,7 @@ pub mod mend_projector;
 pub mod overdrive_projector;
 pub mod runtime;
 pub mod shield_wall;
+pub mod turrets;
 pub mod wall;
 
 pub use force_projector::{ForceBuild, ForceProjector};

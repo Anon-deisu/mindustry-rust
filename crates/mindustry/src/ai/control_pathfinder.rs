@@ -2,7 +2,14 @@
 
 use super::pathfinder::IMPASSABLE;
 use super::{PathTile, PathfindQueue};
-use crate::TeamId;
+use crate::{
+    EntityId, TeamId,
+    arc::math::{Vec2, geom::Intersector},
+    core::World,
+    entities::{comp::unit_comp::Unit, unit_world::UnitWorld},
+    game::{GameState, Rules, Team},
+    type_::UnitType,
+};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
@@ -97,6 +104,48 @@ pub struct ControlPathGrid<'a> {
 }
 
 impl ControlPathGrid<'_> {
+    pub fn for_unit<'a>(
+        world: &World,
+        rules: &Rules,
+        tiles: &'a [PathTile],
+        unit: &Unit,
+        definition: &UnitType,
+    ) -> ControlPathGrid<'a> {
+        let path_cost = [
+            ControlPathCost::Ground,
+            ControlPathCost::Hover,
+            ControlPathCost::Legs,
+            ControlPathCost::Naval,
+        ][definition.path_cost_id as usize];
+        Self::for_team(world, rules, tiles, unit.team, path_cost)
+    }
+    pub fn for_team<'a>(
+        world: &World,
+        rules: &Rules,
+        tiles: &'a [PathTile],
+        team: TeamId,
+        path_cost: ControlPathCost,
+    ) -> ControlPathGrid<'a> {
+        ControlPathGrid {
+            width: world.width(),
+            height: world.height(),
+            tiles,
+            team,
+            path_cost,
+            map_area: if rules.limit_map_area
+                && !Team::get(team.into()).is_ai(rules, rules.sector.is_some())
+            {
+                Some(MapArea {
+                    x: rules.limit_x,
+                    y: rules.limit_y,
+                    width: rules.limit_width,
+                    height: rules.limit_height,
+                })
+            } else {
+                None
+            },
+        }
+    }
     pub fn raw_cost(&self, position: i32) -> i32 {
         self.path_cost
             .get_cost(self.team, self.tiles[position as usize])
@@ -187,6 +236,69 @@ impl ControlPathGrid<'_> {
         }
         0
     }
+
+    fn overlaps(
+        &self,
+        initial_cost: i32,
+        x: i32,
+        y: i32,
+        start: Vec2,
+        end: Vec2,
+        rectangle_size: f32,
+    ) -> bool {
+        if x < 0 || y < 0 || x >= self.width || y >= self.height {
+            return false;
+        }
+        !self.near_passable(initial_cost, x + y * self.width)
+            && Intersector::intersect_segment_rectangle_fast(
+                start.x,
+                start.y,
+                end.x,
+                end.y,
+                x as f32 * 8.0 - rectangle_size / 2.0,
+                y as f32 * 8.0 - rectangle_size / 2.0,
+                rectangle_size,
+                rectangle_size,
+            )
+    }
+    pub fn raycast_rect(
+        &self,
+        initial_cost: i32,
+        start: Vec2,
+        end: Vec2,
+        from: (i32, i32),
+        to: (i32, i32),
+        rectangle_size: f32,
+    ) -> bool {
+        let (mut x, mut y) = from;
+        let dx = (to.0 - x).abs();
+        let sx = if x < to.0 { 1 } else { -1 };
+        let dy = (to.1 - y).abs();
+        let sy = if y < to.1 { 1 } else { -1 };
+        let mut error = dx - dy;
+        while x >= 0 && y >= 0 && x < self.width && y < self.height {
+            if !self.near_passable(initial_cost, x + y * self.width)
+                || D4.iter().any(|&(ox, oy)| {
+                    self.overlaps(initial_cost, x + ox, y + oy, start, end, rectangle_size)
+                })
+            {
+                return true;
+            }
+            if (x, y) == to {
+                return false;
+            }
+            let twice = 2 * error;
+            if twice > -dy {
+                error -= dy;
+                x += sx;
+            }
+            if twice < dx {
+                error += dx;
+                y += sy;
+            }
+        }
+        true
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -272,12 +384,20 @@ pub struct Cluster {
 /// Per-unit request lifetime and steering belong to the command-controller runtime.
 #[derive(Debug)]
 pub struct ControlPathfinder {
+    pub width: i32,
+    pub height: i32,
     pub cluster_width: i32,
     pub cluster_height: i32,
     pub clusters: BTreeMap<(TeamId, ControlPathCost, i32), Cluster>,
     pub clusters_to_update: BTreeSet<i32>,
     pub clusters_to_inner_update: BTreeSet<i32>,
     pub fields: BTreeMap<i64, FieldCache>,
+    pub requests: BTreeMap<EntityId, PathRequest>,
+    pending_requests: BTreeSet<EntityId>,
+    invalid_requests: BTreeSet<EntityId>,
+    last_invalid_check: u64,
+    world_tile_changes: i32,
+    world_floor_changes: i32,
     inner_costs: HashMap<i32, f32>,
     inner_frontier: PathfindQueue,
 }
@@ -285,12 +405,20 @@ pub struct ControlPathfinder {
 impl ControlPathfinder {
     pub fn new(width: i32, height: i32) -> Self {
         Self {
+            width,
+            height,
             cluster_width: (width as f32 / CLUSTER_SIZE as f32).ceil() as i32,
             cluster_height: (height as f32 / CLUSTER_SIZE as f32).ceil() as i32,
             clusters: BTreeMap::new(),
             clusters_to_update: BTreeSet::new(),
             clusters_to_inner_update: BTreeSet::new(),
             fields: BTreeMap::new(),
+            requests: BTreeMap::new(),
+            pending_requests: BTreeSet::new(),
+            invalid_requests: BTreeSet::new(),
+            last_invalid_check: 0,
+            world_tile_changes: -1,
+            world_floor_changes: -1,
             inner_costs: HashMap::new(),
             inner_frontier: PathfindQueue::default(),
         }
@@ -609,6 +737,509 @@ pub struct FieldCache {
     pub fields: BTreeMap<i32, Vec<i32>>,
     pub map_key: FieldIndex,
     pub last_update_id: i64,
+}
+
+#[derive(Clone, Debug)]
+pub struct PathRequest {
+    pub unit: EntityId,
+    pub destination: i32,
+    pub team: TeamId,
+    pub cost: ControlPathCost,
+    pub last_update_id: i64,
+    pub last_recompute_time: u64,
+    pub not_found: bool,
+    pub old_cache: Option<FieldCache>,
+    pub last_raycast_result: bool,
+    pub last_raycast_tile: i32,
+    pub last_world_update: i32,
+    pub last_tile: i32,
+    pub last_target_tile: Option<(i32, i32)>,
+}
+impl PathRequest {
+    fn new(
+        unit: EntityId,
+        destination: i32,
+        team: TeamId,
+        cost: ControlPathCost,
+        update_id: i64,
+        now_ms: u64,
+    ) -> Self {
+        Self {
+            unit,
+            destination,
+            team,
+            cost,
+            last_update_id: update_id,
+            last_recompute_time: now_ms,
+            not_found: false,
+            old_cache: None,
+            last_raycast_result: false,
+            last_raycast_tile: 0,
+            last_world_update: 0,
+            last_tile: 0,
+            last_target_tile: None,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PathfindResult {
+    pub unreachable: bool,
+    pub move_unit: bool,
+    pub next: Option<(i32, i32)>,
+    pub destination: Vec2,
+}
+
+impl ControlPathfinder {
+    pub fn is_near_obstacle(grid: &ControlPathGrid<'_>, unit: &Unit, other: &Unit) -> bool {
+        grid.raycast(
+            (unit.tile_x(), unit.tile_y()),
+            (other.tile_x(), other.tile_y()),
+        )
+    }
+    /// Per-unit request/cache lifetime and worker work use the same request IDs;
+    /// the caller schedules this once per simulation update, never per query.
+    pub fn update_world(
+        &mut self,
+        world: &World,
+        units: &UnitWorld,
+        state: &GameState,
+        tiles: &[PathTile],
+        now_ms: u64,
+        budget: Option<Duration>,
+    ) {
+        if self.width != world.width() || self.height != world.height() {
+            *self = Self::new(world.width(), world.height());
+        }
+        self.requests.retain(|id, request| {
+            request.last_update_id > state.update_id - 10
+                && units.units.get(id).is_some_and(|unit| unit.added)
+        });
+        self.fields
+            .retain(|_, field| field.last_update_id > state.update_id - 30);
+        let pending = std::mem::take(&mut self.pending_requests);
+        for id in pending {
+            let Some(mut request) = self.requests.remove(&id) else {
+                continue;
+            };
+            let unit = &units.units[&id];
+            let grid =
+                ControlPathGrid::for_team(world, &state.rules, tiles, request.team, request.cost);
+            let goal = (
+                request.destination % self.width,
+                request.destination / self.width,
+            );
+            request.not_found = self
+                .initialize_path(&grid, (unit.tile_x(), unit.tile_y()), goal, state.update_id)
+                .is_none();
+            if request.not_found {
+                request.old_cache = None;
+            }
+            self.requests.insert(id, request);
+        }
+        if self.world_tile_changes != world.tile_changes
+            || self.world_floor_changes != world.floor_changes
+        {
+            // World publishes change counters; invalidate all instantiated clusters
+            // when no narrower TilePreChangeEvent batch is supplied.
+            self.clusters_to_update
+                .extend(self.clusters.keys().map(|(_, _, index)| *index));
+            self.world_tile_changes = world.tile_changes;
+            self.world_floor_changes = world.floor_changes;
+        }
+        let complete = std::mem::take(&mut self.clusters_to_update);
+        for cluster in &complete {
+            self.clusters_to_inner_update.remove(cluster);
+        }
+        let inner = std::mem::take(&mut self.clusters_to_inner_update);
+        for (cluster, full) in complete
+            .iter()
+            .map(|v| (*v, true))
+            .chain(inner.iter().map(|v| (*v, false)))
+        {
+            let keys: Vec<_> = self
+                .clusters
+                .keys()
+                .copied()
+                .filter(|(_, _, index)| *index == cluster)
+                .collect();
+            for (team, cost, _) in keys {
+                let grid = ControlPathGrid::for_team(world, &state.rules, tiles, team, cost);
+                if full {
+                    self.update_cluster(
+                        &grid,
+                        cluster % self.cluster_width,
+                        cluster / self.cluster_width,
+                    );
+                } else {
+                    self.update_inner_edges(
+                        &grid,
+                        cluster % self.cluster_width,
+                        cluster / self.cluster_width,
+                    );
+                }
+                for (id, request) in &self.requests {
+                    let key = FieldIndex::new(request.destination, cost, team).0;
+                    if request.not_found
+                        || self
+                            .fields
+                            .get(&key)
+                            .is_some_and(|field| field.fields.contains_key(&cluster))
+                    {
+                        self.invalid_requests.insert(*id);
+                    }
+                }
+            }
+        }
+        if self.last_invalid_check == 0 {
+            self.last_invalid_check = now_ms + 1000;
+        }
+        if now_ms.saturating_sub(self.last_invalid_check) > 1000 {
+            self.last_invalid_check = now_ms;
+            let invalid = std::mem::take(&mut self.invalid_requests);
+            for id in invalid {
+                let Some(request) = self.requests.get(&id) else {
+                    continue;
+                };
+                let destination = request.destination;
+                let key = FieldIndex::new(destination, request.cost, request.team).0;
+                if self
+                    .fields
+                    .get(&key)
+                    .is_some_and(|field| !field.frontier.is_empty())
+                {
+                    self.invalid_requests.insert(id);
+                    continue;
+                }
+                if let Some(field) = self.fields.remove(&key) {
+                    for (other_id, other) in &mut self.requests {
+                        if other.destination == destination {
+                            other.old_cache = Some(field.clone());
+                            self.pending_requests.insert(*other_id);
+                        }
+                    }
+                }
+                self.pending_requests.insert(id);
+            }
+        }
+        self.update_fields(world.width(), world.height(), tiles, budget);
+    }
+
+    pub fn get_path_position(
+        &mut self,
+        unit: &Unit,
+        definition: &UnitType,
+        world: &World,
+        rules: &Rules,
+        grid: &ControlPathGrid<'_>,
+        destination: Vec2,
+        main_destination: Vec2,
+        update_id: i64,
+        now_ms: u64,
+        dangerous: impl Fn(i32, i32) -> bool,
+    ) -> PathfindResult {
+        let mut result = PathfindResult::default();
+        let tile = (unit.tile_x(), unit.tile_y());
+        let packed = tile.0 + tile.1 * grid.width;
+        let goal = (
+            World::to_tile(main_destination.x),
+            World::to_tile(main_destination.y),
+        );
+        let actual = (World::to_tile(destination.x), World::to_tile(destination.y));
+        let actual_position = actual.0 + actual.1 * grid.width;
+        let goal_position = goal.0 + goal.1 * grid.width;
+        let tile_on = world.tile(tile.0, tile.1);
+        let initial_cost = tile_on.map_or(0, |tile| {
+            grid.raw_cost(tile.x as i32 + tile.y as i32 * grid.width)
+        });
+        if world.tile(actual.0, actual.1).is_none()
+            || (rules.limit_map_area
+                && (actual.0 < rules.limit_x
+                    || actual.1 < rules.limit_y
+                    || actual.0 > rules.limit_x + rules.limit_width
+                    || actual.1 > rules.limit_y + rules.limit_height))
+        {
+            result.unreachable = true;
+            return result;
+        }
+        let mut request = self.requests.remove(&unit.id);
+        let rectangle_size = 8.0 + unit.hitbox.hitbox_tile(unit.x, unit.y).height;
+        let previous_tile = request
+            .as_ref()
+            .filter(|request| request.last_world_update == world.tile_changes)
+            .map_or(-1, |request| request.last_raycast_tile);
+        let mut raycast_result = request
+            .as_ref()
+            .is_some_and(|request| request.last_raycast_result);
+        if previous_tile != packed {
+            raycast_result = if unit.within(destination.x, destination.y, 20.0) {
+                !grid.raycast_rect(
+                    initial_cost,
+                    Vec2::new(unit.x, unit.y),
+                    destination,
+                    tile,
+                    actual,
+                    rectangle_size,
+                )
+            } else {
+                !grid.raycast(tile, actual)
+            };
+            if let Some(request) = &mut request {
+                request.last_raycast_tile = packed;
+                request.last_raycast_result = raycast_result;
+                request.last_world_update = world.tile_changes;
+            }
+        }
+        if raycast_result {
+            result.destination = destination;
+            result.move_unit = true;
+            if let Some(request) = request {
+                self.requests.insert(unit.id, request);
+            }
+            return result;
+        }
+        let reuse = request.as_ref().is_some_and(|request| {
+            request.destination == goal_position
+                || (now_ms.saturating_sub(request.last_recompute_time) < 1000
+                    && Vec2::new(goal.0 as f32, goal.1 as f32).dst(Vec2::new(
+                        (request.destination % grid.width) as f32,
+                        (request.destination / grid.width) as f32,
+                    )) <= 4.0)
+        });
+        if !reuse {
+            let mut new = PathRequest::new(
+                unit.id,
+                goal_position,
+                unit.team,
+                grid.path_cost,
+                update_id,
+                now_ms,
+            );
+            if let Some(previous) = request {
+                let current = self
+                    .fields
+                    .get(&FieldIndex::new(previous.destination, grid.path_cost, unit.team).0);
+                new.old_cache = match current {
+                    Some(field) if field.frontier.is_empty() => Some(field.clone()),
+                    _ => previous.old_cache.or_else(|| current.cloned()),
+                };
+            }
+            self.requests.insert(unit.id, new);
+            self.pending_requests.insert(unit.id);
+            return result;
+        }
+        let mut request = request.unwrap();
+        request.last_update_id = update_id;
+        let key = FieldIndex::new(request.destination, grid.path_cost, unit.team).0;
+        if let Some(initial_tile) = tile_on {
+            let initial = (initial_tile.x as i32, initial_tile.y as i32);
+            let mut old = request.old_cache.take();
+            let current = self.fields.get_mut(&key);
+            let clear_old = current
+                .as_ref()
+                .is_some_and(|cache| cache.frontier.is_empty())
+                && old.is_some();
+            if let Some(cache) = current {
+                cache.last_update_id = update_id;
+                if let Some(old_cache) = old.as_mut() {
+                    result = steer_request(
+                        &mut request,
+                        old_cache,
+                        false,
+                        grid,
+                        self.cluster_width,
+                        self.cluster_height,
+                        unit,
+                        definition,
+                        initial,
+                        actual_position,
+                        goal_position,
+                        initial_cost,
+                        rectangle_size,
+                        &dangerous,
+                    );
+                } else {
+                    result = steer_request(
+                        &mut request,
+                        cache,
+                        true,
+                        grid,
+                        self.cluster_width,
+                        self.cluster_height,
+                        unit,
+                        definition,
+                        initial,
+                        actual_position,
+                        goal_position,
+                        initial_cost,
+                        rectangle_size,
+                        &dangerous,
+                    );
+                }
+            } else if let Some(cache) = old.as_mut() {
+                cache.last_update_id = update_id;
+                result = steer_request(
+                    &mut request,
+                    cache,
+                    false,
+                    grid,
+                    self.cluster_width,
+                    self.cluster_height,
+                    unit,
+                    definition,
+                    initial,
+                    actual_position,
+                    goal_position,
+                    initial_cost,
+                    rectangle_size,
+                    &dangerous,
+                );
+            }
+            if !clear_old {
+                request.old_cache = old;
+            }
+        }
+        if !result.move_unit {
+            result.unreachable = request.not_found;
+        }
+        self.requests.insert(unit.id, request);
+        result
+    }
+}
+
+fn flow_cost(
+    cache: &mut FieldCache,
+    x: i32,
+    y: i32,
+    requeue: bool,
+    width: i32,
+    cluster_width: i32,
+    cluster_height: i32,
+) -> i32 {
+    let key = x / CLUSTER_SIZE + y / CLUSTER_SIZE * cluster_width;
+    if let Some(field) = cache.fields.get(&key) {
+        return field[(x % CLUSTER_SIZE + y % CLUSTER_SIZE * CLUSTER_SIZE) as usize];
+    }
+    if requeue {
+        cache.add_flow_cluster(
+            width,
+            cluster_width,
+            cluster_height,
+            x / CLUSTER_SIZE,
+            y / CLUSTER_SIZE,
+            true,
+        );
+    }
+    0
+}
+fn steer_request(
+    request: &mut PathRequest,
+    cache: &mut FieldCache,
+    requeue: bool,
+    grid: &ControlPathGrid<'_>,
+    cluster_width: i32,
+    cluster_height: i32,
+    unit: &Unit,
+    definition: &UnitType,
+    initial: (i32, i32),
+    actual_position: i32,
+    goal_position: i32,
+    initial_cost: i32,
+    rectangle_size: f32,
+    dangerous: &impl Fn(i32, i32) -> bool,
+) -> PathfindResult {
+    let mut result = PathfindResult::default();
+    let mut tile = initial;
+    let mut recalculate = false;
+    let initial_packed = ((initial.0 as i16 as i32) << 16) | initial.1 as i16 as u16 as i32;
+    if initial.0 + initial.1 * grid.width == actual_position {
+        request.last_target_tile = Some(tile);
+    } else if initial_packed != request.last_tile || request.last_target_tile.is_none() {
+        let mut near_solid = false;
+        let mut moved = false;
+        for _ in 0..30 {
+            let value = flow_cost(
+                cache,
+                tile.0,
+                tile.1,
+                requeue,
+                grid.width,
+                cluster_width,
+                cluster_height,
+            );
+            let mut current = None;
+            let mut minimum = 0;
+            for (dx, dy) in D4 {
+                let next = (tile.0 + dx, tile.1 + dy);
+                if next.0 < 0 || next.1 < 0 || next.0 >= grid.width || next.1 >= grid.height {
+                    continue;
+                }
+                let packed = next.0 + next.1 * grid.width;
+                let other = flow_cost(
+                    cache,
+                    next.0,
+                    next.1,
+                    requeue,
+                    grid.width,
+                    cluster_width,
+                    cluster_height,
+                );
+                let relative = other.wrapping_sub(value);
+                if relative > 2 || other <= 0 {
+                    near_solid = true;
+                }
+                if (value == 0 || other < value)
+                    && other != IMPASSABLE
+                    && ((other != 0 && (current.is_none() || other < minimum))
+                        || packed == actual_position
+                        || packed == goal_position)
+                    && grid.passable(packed)
+                {
+                    current = Some(next);
+                    minimum = other;
+                    if packed == goal_position || packed == actual_position {
+                        break;
+                    }
+                }
+            }
+            let Some(next) = current else {
+                break;
+            };
+            if definition.can_drown && dangerous(next.0, next.1) && !dangerous(tile.0, tile.1) {
+                break;
+            }
+            if near_solid
+                && !(dangerous(tile.0, tile.1) && grid.path_cost == ControlPathCost::Ground)
+                && grid.raycast_rect(
+                    initial_cost,
+                    Vec2::new(unit.x, unit.y),
+                    Vec2::new(next.0 as f32 * 8.0, next.1 as f32 * 8.0),
+                    initial,
+                    next,
+                    rectangle_size,
+                )
+            {
+                if tile == initial {
+                    recalculate = true;
+                    moved = true;
+                }
+                result.next = Some(next);
+                break;
+            }
+            tile = next;
+            moved = true;
+            let packed = tile.0 + tile.1 * grid.width;
+            if packed == goal_position || packed == actual_position {
+                break;
+            }
+        }
+        request.last_target_tile = moved.then_some(tile);
+    }
+    if let Some(target) = request.last_target_tile {
+        result.destination = Vec2::new(target.0 as f32 * 8.0, target.1 as f32 * 8.0);
+        result.move_unit = true;
+        request.last_tile = if recalculate { -1 } else { initial_packed };
+    }
+    result
 }
 
 impl FieldCache {

@@ -1,0 +1,194 @@
+// Source: core/src/mindustry/entities/units/BuildPlan.java
+use crate::{
+    ContentId, TeamId,
+    arc::math::geom::{Point2, Rect},
+    core::World,
+    game::{Rules, team::DERELICT},
+    io::type_io::Object,
+    world::{Block, Building, TILE_SIZE, Tile},
+};
+use std::rc::Rc;
+
+/// A single construction/deconstruction order shared by input and a unit's builder queue.
+#[derive(Clone, Debug)]
+pub struct BuildPlan {
+    pub x: i32,
+    pub y: i32,
+    pub rotation: i32,
+    pub block: Option<ContentId>,
+    pub breaking: bool,
+    pub config: Option<Rc<Object>>,
+    pub progress: f32,
+    pub initialized: bool,
+    pub stuck: bool,
+    pub cached_valid: bool,
+    pub world_context: bool,
+    pub anim_scale: f32,
+}
+impl Default for BuildPlan {
+    fn default() -> Self {
+        Self {
+            x: 0,
+            y: 0,
+            rotation: 0,
+            block: None,
+            breaking: false,
+            config: None,
+            progress: 0.0,
+            initialized: false,
+            stuck: false,
+            cached_valid: false,
+            world_context: true,
+            anim_scale: 0.0,
+        }
+    }
+}
+impl BuildPlan {
+    pub fn new(x: i32, y: i32, rotation: i32, block: &Block) -> Self {
+        let mut plan = Self::default();
+        plan.set(x, y, rotation, block);
+        plan
+    }
+    pub fn configured(
+        x: i32,
+        y: i32,
+        rotation: i32,
+        block: &Block,
+        config: Option<Rc<Object>>,
+    ) -> Self {
+        Self {
+            config,
+            ..Self::new(x, y, rotation, block)
+        }
+    }
+    pub fn breaking(x: i32, y: i32, world: &World) -> Self {
+        Self {
+            x,
+            y,
+            rotation: -1,
+            block: Some(world.raw_tile(x, y).block),
+            breaking: true,
+            ..Self::default()
+        }
+    }
+    pub fn set(&mut self, x: i32, y: i32, rotation: i32, block: &Block) -> &mut Self {
+        self.x = x;
+        self.y = y;
+        self.rotation = if !block.rotate && block.lock_rotation {
+            0
+        } else {
+            rotation
+        };
+        self.block = Some(block.id);
+        self.breaking = false;
+        self
+    }
+    pub fn same_pos(&self, other: &Self) -> bool {
+        self.x == other.x && self.y == other.y
+    }
+    /// Upstream `copy()` deliberately resets stuck/cached-valid/world-context.
+    pub fn copy(&self) -> Self {
+        Self {
+            x: self.x,
+            y: self.y,
+            rotation: self.rotation,
+            block: self.block,
+            breaking: self.breaking,
+            config: self.config.clone(),
+            progress: self.progress,
+            initialized: self.initialized,
+            anim_scale: self.anim_scale,
+            ..Self::default()
+        }
+    }
+    pub fn is_rotation(&self, team: TeamId, world: &World) -> bool {
+        !self.breaking
+            && world.build(self.x, self.y).is_some_and(|b| {
+                b.team == team && Some(b.block) == self.block && b.rotation != self.rotation
+            })
+    }
+    pub fn is_derelict_repair(&self, world: &World, rules: &Rules) -> bool {
+        !self.breaking
+            && rules.derelict_repair
+            && world
+                .build(self.x, self.y)
+                .is_some_and(|b| b.team == DERELICT && Some(b.block) == self.block)
+    }
+    pub fn tile<'a>(&self, world: &'a World) -> Option<&'a Tile> {
+        world.tile(self.x, self.y)
+    }
+    pub fn build<'a>(&self, world: &'a World) -> Option<&'a Building> {
+        world.build(self.x, self.y)
+    }
+    pub fn draw_x(&self, world: &World) -> f32 {
+        self.x as f32 * TILE_SIZE + self.block.map_or(0.0, |id| world.block(id).offset)
+    }
+    pub fn draw_y(&self, world: &World) -> f32 {
+        self.y as f32 * TILE_SIZE + self.block.map_or(0.0, |id| world.block(id).offset)
+    }
+    pub fn is_done(&self, world: &World) -> bool {
+        let Some(tile) = self.tile(world) else {
+            return true;
+        };
+        if self.breaking {
+            tile.block == 0 || tile.block == tile.floor
+        } else {
+            Some(tile.block) == self.block
+                && self
+                    .build(world)
+                    .is_none_or(|b| b.rotation == self.rotation)
+        }
+    }
+    pub fn bounds(&self, world: &World) -> Rect {
+        if self.breaking {
+            return Rect::new(-100.0, -100.0, 0.0, 0.0);
+        }
+        let block = world.block(self.block.expect("Placement plans have a block"));
+        let size = block.size as f32 * TILE_SIZE;
+        Rect::new(
+            self.draw_x(world) - size / 2.0,
+            self.draw_y(world) - size / 2.0,
+            size,
+            size,
+        )
+    }
+    pub fn hitbox(&self, world: &World) -> Rect {
+        let size = self
+            .block
+            .map_or(TILE_SIZE, |id| world.block(id).size as f32 * TILE_SIZE);
+        Rect::new(
+            self.draw_x(world) - size / 2.0,
+            self.draw_y(world) - size / 2.0,
+            size,
+            size,
+        )
+    }
+    /// Special block configs (for example processor link byte arrays) are
+    /// transformed by the concrete block's handler, not treated as points.
+    pub fn point_config(
+        &mut self,
+        mut transform: impl FnMut(&mut Point2),
+        mut block_transform: impl FnMut(ContentId, &Object, &mut dyn FnMut(&mut Point2)) -> Object,
+    ) {
+        let Some(config) = &self.config else { return };
+        let transformed = match config.as_ref() {
+            Object::Point2(point) => {
+                let mut point = *point;
+                transform(&mut point);
+                Object::Point2(point)
+            }
+            Object::Point2Array(points) => {
+                let mut points = points.clone();
+                for point in &mut points {
+                    transform(point);
+                }
+                Object::Point2Array(points)
+            }
+            value => match self.block {
+                Some(block) => block_transform(block, value, &mut transform),
+                None => return,
+            },
+        };
+        self.config = Some(Rc::new(transformed));
+    }
+}

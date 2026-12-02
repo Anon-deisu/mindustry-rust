@@ -1,0 +1,30 @@
+// Source: core/src/mindustry/world/blocks/environment/CharacterOverlay.java
+use crate::{ContentId, arc::graphics::Color, graphics::draw::{DrawList,RegionSource}, world::{Tile,draw::sprite}};
+use super::OverlayFloor;
+
+#[derive(Clone,Debug)]
+pub struct CharacterOverlay {pub overlay:OverlayFloor,pub color:Color,pub last_config:Option<i32>}
+impl CharacterOverlay {
+    pub const CHARS:&'static str="ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890\"!?.,;:()[]{}<>|/@\\^-%+=#_&~";
+    pub fn new(id:ContentId,name:impl Into<String>)->Self {
+        let mut overlay=OverlayFloor::new(id,name);let block=&mut overlay.floor.block;
+        block.save_data=true;block.variants=0;block.rotate=true;block.draw_arrow=false;block.save_config=true;block.editor_configurable=true;
+        Self{overlay,color:Color::WHITE,last_config:None}
+    }
+    pub fn character(data:i8)->u8 {data as u8&0x3f}
+    pub fn rotation(data:i8)->u8 {(data as u8>>6)&3}
+    pub fn encode(character:i8,rotation:i8)->i8 {((character as u8&0x3f)|((rotation as u8&3)<<6)) as i8}
+    pub fn char_to_data(c:char)->i8 {let upper=c.to_uppercase().next().unwrap();Self::CHARS.find(upper).map_or(0,|index|index as i8)}
+    pub fn valid_editor_input(value:&str)->bool {value.chars().count()==1&&Self::CHARS.contains(value.chars().next().unwrap().to_uppercase().next().unwrap())}
+    pub fn editor_input(&mut self,value:&str){if value.chars().count()==1{self.last_config=Some(Self::char_to_data(value.chars().next().unwrap()) as i32);}}
+    pub fn editor_value(&self)->char{Self::CHARS.as_bytes()[Self::character(self.last_config.unwrap_or(0) as i8) as usize] as char}
+    pub fn get_config(&self,tile:&Tile)->i32{tile.overlay_data as i32}
+    pub fn editor_picked(&mut self,tile:&Tile){self.last_config=Some(Self::character(tile.overlay_data) as i32);}
+    pub fn place_ended(&self,tile:&mut Tile,rotation:i32,config:Option<i32>){tile.overlay_data=Self::encode(config.unwrap_or(0) as i8,rotation as i8);}
+    pub fn draw_base(&self,tile:&Tile,regions:&impl RegionSource,draw:&mut DrawList){
+        draw.color=self.color;sprite(draw,&regions.region(&format!("character-overlay{}",Self::character(tile.overlay_data))),tile.worldx(),tile.worldy(),Self::rotation(tile.overlay_data) as f32*90.0);draw.color=Color::WHITE;
+    }
+    pub fn draw_plan(&self,x:f32,y:f32,rotation:i32,config:Option<i32>,regions:&impl RegionSource,draw:&mut DrawList){
+        draw.color=self.color;sprite(draw,&regions.region(&format!("character-overlay{}",Self::character(config.unwrap_or(0) as i8))),x,y,rotation as f32*90.0);draw.color=Color::WHITE;
+    }
+}

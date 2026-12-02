@@ -1,0 +1,148 @@
+// Source: core/src/mindustry/ai/types/SuicideAI.java
+use super::AiContext;
+use crate::{
+    arc::math::Vec2,
+    core::World,
+    entities::{
+        comp::unit_comp::Unit,
+        units::{ai_controller::AIController, weapon_mount::WeaponTargetId},
+    },
+    type_::UnitType,
+    world::blocks::distribution::runtime::LogisticsBlock,
+    world::meta::{BlockFlag, BlockGroup},
+};
+
+#[derive(Clone, Debug)]
+pub struct SuicideAI {
+    pub base: AIController,
+}
+impl SuicideAI {
+    pub fn new(base: AIController) -> Self {
+        Self { base }
+    }
+    pub fn update_unit(&mut self, unit: &mut Unit, definition: &UnitType, context: &AiContext<'_>) {
+        if context.invalid(self.base.target, unit.team, unit.x, unit.y, f32::MAX) {
+            self.base.target = None;
+        }
+        if self.base.retarget(context.time) {
+            self.base.target = context.find_target_filtered(
+                unit.team,
+                unit.x,
+                unit.y,
+                definition.max_range,
+                |target, _| target.check_target(definition.target_air, definition.target_ground),
+                |building| {
+                    definition.target_ground
+                        && !matches!(
+                            context.world.logistics.definitions.get(&building.block),
+                            Some(
+                                LogisticsBlock::Conveyor(_)
+                                    | LogisticsBlock::ArmoredConveyor(_)
+                                    | LogisticsBlock::Conduit(_)
+                                    | LogisticsBlock::ArmoredConduit(_)
+                            )
+                        )
+                },
+            );
+        }
+        let core = context.closest_enemy_core(unit);
+        let mut rotate = false;
+        let mut shoot = false;
+        let mut move_to_target = false;
+        if self.base.target.is_none() {
+            self.base.target = core.map(|core| WeaponTargetId::Building(core.id));
+        }
+        if !context.invalid(
+            self.base.target,
+            unit.team,
+            unit.x,
+            unit.y,
+            definition.max_range,
+        ) && !definition.weapons.is_empty()
+        {
+            let target = context.target(self.base.target.unwrap()).unwrap();
+            rotate = true;
+            shoot = unit.within(
+                target.position.x,
+                target.position.y,
+                context.combat.bullet_types[definition.weapons[0].bullet as usize].range
+                    + target.hit_size / 2.0,
+            );
+            let obstacle = if let WeaponTargetId::Building(id) = target.id {
+                let block = context.world.block(context.world.buildings[&id].block);
+                !block.flags.contains(&BlockFlag::Core)
+                    && matches!(
+                        block.group,
+                        BlockGroup::Walls | BlockGroup::Liquids | BlockGroup::Transportation
+                    )
+            } else {
+                false
+            };
+            if !obstacle {
+                let mut blocked_by_block = false;
+                let blocked = World::raycast(
+                    unit.tile_x(),
+                    unit.tile_y(),
+                    World::to_tile(target.position.x),
+                    World::to_tile(target.position.y),
+                    |x, y| {
+                        // Every source loop branch returns on its first d4c point (east).
+                        let tile = context.world.tile(x + 1, y);
+                        if tile.is_some_and(|tile| {
+                            tile.build.map(WeaponTargetId::Building) == Some(target.id)
+                        }) {
+                            return false;
+                        }
+                        if tile
+                            .and_then(|tile| tile.build)
+                            .is_some_and(|id| context.world.buildings[&id].team != unit.team)
+                        {
+                            blocked_by_block = true;
+                            true
+                        } else {
+                            tile.is_none_or(|tile| {
+                                context.world.solid(tile.x as i32, tile.y as i32)
+                            })
+                        }
+                    },
+                );
+                if blocked_by_block {
+                    shoot = true;
+                }
+                if !blocked {
+                    move_to_target = true;
+                    let mut vector =
+                        Vec2::new(target.position.x - unit.x, target.position.y - unit.y);
+                    vector.limit(self.base.pref_speed(unit, definition, context));
+                    unit.move_pref(vector, definition, context.delta);
+                }
+            }
+        }
+        if !move_to_target {
+            let do_move = !(core.is_none()
+                && context.state.rules.waves
+                && unit.team == context.state.rules.default_team
+                && context
+                    .closest_spawner(unit.x, unit.y)
+                    .is_some_and(|spawn| {
+                        unit.within(
+                            spawn.x,
+                            spawn.y,
+                            context.state.rules.drop_zone_radius + 120.0,
+                        )
+                    }));
+            if do_move {
+                self.base.pathfind(
+                    unit,
+                    definition,
+                    context,
+                    crate::ai::pathfinder::FIELD_CORE,
+                    true,
+                    false,
+                );
+            }
+        }
+        unit.control_weapons(rotate, shoot, definition);
+        self.base.face_target(unit, definition, context);
+    }
+}

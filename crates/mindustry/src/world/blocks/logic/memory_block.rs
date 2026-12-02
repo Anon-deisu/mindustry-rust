@@ -41,12 +41,14 @@ pub enum MemoryValue {
 #[derive(Clone, Debug)]
 pub struct MemoryBuild {
     pub memory: Vec<MemoryValue>,
+    pub pending_load: Vec<(usize, crate::logic::value_io::SavedValue)>,
 }
 impl MemoryBuild {
     pub const VERSION: u8 = 1;
     pub fn new(capacity: usize) -> Self {
         Self {
             memory: vec![MemoryValue::Number(0.0); capacity],
+            pending_load: Vec::new(),
         }
     }
     pub fn readable(building: &Building, block: &Block, access: LogicAccess) -> bool {
@@ -83,6 +85,57 @@ impl MemoryBuild {
             let number = input.read_f64()?;
             if (i as usize) < self.memory.len() {
                 self.memory[i as usize] = MemoryValue::Number(number);
+            }
+        }
+        Ok(())
+    }
+    pub fn read_saved<R: std::io::Read>(
+        &mut self,
+        input: &mut crate::io::data::Reads<R>,
+        revision: u8,
+    ) -> std::io::Result<()> {
+        self.pending_load.clear();
+        let amount = input.read_i32()?;
+        for i in 0..amount {
+            let value = if revision == 0 {
+                crate::logic::value_io::SavedValue::Number(input.read_f64()?)
+            } else {
+                crate::logic::value_io::SavedValue::read_memory(input)?
+            };
+            if (i as usize) < self.memory.len() {
+                self.pending_load.push((i as usize, value));
+            }
+        }
+        Ok(())
+    }
+    pub fn finish_read(
+        &mut self,
+        content: &impl Fn(crate::ctype::ContentType, i16) -> Option<i16>,
+        building: &impl Fn(crate::TilePosition) -> Option<crate::EntityId>,
+        unit: &impl Fn(crate::EntityId) -> bool,
+    ) {
+        for (index, value) in self.pending_load.drain(..) {
+            self.memory[index] = match value.resolve(content, building, unit) {
+                crate::logic::value_io::ResolvedValue::Number(value) => MemoryValue::Number(value),
+                crate::logic::value_io::ResolvedValue::Object(value) => MemoryValue::Object(value),
+            };
+        }
+    }
+    pub fn write_saved<W: std::io::Write>(
+        &self,
+        output: &mut crate::io::data::Writes<W>,
+        position: &impl Fn(crate::EntityId) -> Option<crate::TilePosition>,
+    ) -> std::io::Result<()> {
+        output.write_i32(self.memory.len() as i32)?;
+        for value in &self.memory {
+            match value {
+                MemoryValue::Number(value) => {
+                    output.write_u8(11)?;
+                    output.write_f64(*value)?;
+                }
+                MemoryValue::Object(value) => {
+                    crate::logic::value_io::write_object(output, value.as_ref(), position)?
+                }
             }
         }
         Ok(())

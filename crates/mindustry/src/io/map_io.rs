@@ -157,6 +157,11 @@ pub fn load_map_with(
     let document = save_io::read_file(file)?;
     let (header, stored) = map_content(&document, world, registry)?;
     let map = info(file, &document, &header, &stored, world, registry)?;
+    let rules = super::json_io::read::<crate::game::Rules>(
+        map.tags.get("rules").map_or("{}", String::as_str),
+        registry,
+    )
+    .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     if let Some(bytes) = document.region("patches") {
         let mut input = Reads::new(bytes);
         let amount = if document.version == 11 {
@@ -185,6 +190,10 @@ pub fn load_map_with(
             live.overlay = resolve_block(&header, registry, tile.overlay);
             live.block = 0;
             live.build = None;
+            live.data = 0;
+            live.floor_data = 0;
+            live.overlay_data = 0;
+            live.extra_data = 0;
         }
         for (index, tile) in stored.tiles.iter().enumerate() {
             if stored.linked_building_tiles.contains(&index) {
@@ -228,14 +237,42 @@ pub fn load_map_with(
                     && !world
                         .production
                         .read_state(id, block, &mut input, saved.revision)?
-                {
-                    world.defense.read_state(
+                    && !world.defense.read_state(
                         id,
                         block,
                         &mut input,
                         saved.revision,
                         &mut world.rng,
+                    )?
+                {
+                    let handled = world.processors.read_state(
+                        building,
+                        &world.blocks[block as usize],
+                        &mut input,
+                        saved.revision,
                     )?;
+                    if !handled
+                        && world.blocks[block as usize].subclass.as_deref()
+                            == Some("ConstructBlock")
+                    {
+                        let mut state =
+                            crate::world::blocks::construct_block::ConstructState::default();
+                        state.read_state_mapped(
+                            &mut input,
+                            saved.revision,
+                            &world.blocks,
+                            &rules,
+                            |id| {
+                                header.name(ContentType::Block, id).and_then(|name| {
+                                    registry.id(
+                                        ContentType::Block,
+                                        super::save_file_reader::map_fallback(name),
+                                    )
+                                })
+                            },
+                        )?;
+                        world.construction.states.insert(id, state);
+                    }
                 }
                 if input.position() as usize != saved.data.len() {
                     return Err(io::Error::new(
@@ -266,6 +303,19 @@ pub fn load_map_with(
                 live.extra_data = tile.extra_data;
             }
         }
+        let mut processors = std::mem::take(&mut world.processors);
+        let finish = processors.after_read_all(
+            world,
+            &rules,
+            &|kind, id| {
+                header
+                    .name(kind, id)
+                    .and_then(|name| registry.id(kind, name))
+            },
+            &|_| false,
+        );
+        world.processors = processors;
+        finish?;
         if let Some(before_end) = before_end {
             before_end(&map, world)?;
         }

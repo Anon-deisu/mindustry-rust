@@ -149,6 +149,19 @@ pub struct BulletType {
     pub scaled_splash_damage: bool,
     pub hit_shake: f32,
     pub despawn_shake: f32,
+    pub lightning_type: Option<ContentId>,
+    pub lightning: i32,
+    pub lightning_length: i32,
+    pub lightning_length_rand: i32,
+    pub lightning_damage: f32,
+    pub lightning_cone: f32,
+    pub lightning_angle: f32,
+    pub lightning_color: Color,
+    pub make_fire: bool,
+    pub delay_frags:bool,
+    pub incend_amount: i32,
+    pub incend_spread: f32,
+    pub incend_chance: f32,
 }
 impl Default for BulletType {
     fn default() -> Self {
@@ -291,6 +304,10 @@ impl Default for BulletType {
             scaled_splash_damage: false,
             hit_shake: 0.0,
             despawn_shake: 0.0,
+            lightning_type: None,lightning:0,lightning_length:5,lightning_length_rand:0,lightning_damage:-1.0,
+            lightning_cone:360.0,lightning_angle:0.0,lightning_color:Pal::SURGE,
+            make_fire:false,incend_amount:0,incend_spread:8.0,incend_chance:1.0,
+            delay_frags:false,
         }
     }
 }
@@ -459,9 +476,10 @@ impl BulletType {
         if self.pierce_cap >= 1 {
             self.pierce = true;
         }
-        if self.set_defaults && (self.frag_bullet.is_some() || self.splash_damage_radius > 0.0) {
+        if self.set_defaults && (self.frag_bullet.is_some() || self.splash_damage_radius > 0.0 || self.lightning>0) {
             self.despawn_hit = true;
         }
+        if self.set_defaults&&self.lightning>0&&self.status==0{self.status=crate::content::StatusEffects::SHOCKED;}
         self.draw_size = self
             .draw_size
             .max(self.trail_length as f32 * self.speed * 2.0);

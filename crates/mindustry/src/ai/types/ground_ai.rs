@@ -45,7 +45,7 @@ impl GroundAI {
             if unit.within(
                 core.x,
                 core.y,
-                definition.range / 1.3 + block.size as f32 * 4.0,
+                definition.max_range / 1.3 + block.size as f32 * 4.0,
             ) {
                 self.base.target = Some(WeaponTargetId::Building(core.id));
                 for mount in &mut unit.mounts {

@@ -7,6 +7,7 @@ use super::{
     force_projector::{ForceContext, ShieldBulletSnapshot},
     mend_projector::MendContext,
     overdrive_projector::OverdriveContext,
+    turrets::runtime::TurretRuntime,
     wall::{WallBullet, WallContext},
 };
 use crate::{
@@ -14,16 +15,21 @@ use crate::{
     arc::{graphics::Color, math::Mathf},
     core::world::World,
     entities::{
-        CombatWorld,
+        CombatWorld, UnitWorld,
         bullet::{Bullet, BulletType, defense_adapter::WallBulletRef},
         damage,
     },
+    game::{FogControl, Rules, Teams},
     graphics::draw::{DrawList, TextureRegion},
-    world::{Block, Building, consumers::{ConsumptionState,ConsumerContext}},
+    world::{
+        Block, Building,
+        consumers::{ConsumerContext, ConsumptionState},
+    },
 };
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 
+#[derive(Clone, Debug)]
 pub enum DefenseBlock {
     Wall(Wall),
     ShieldWall(ShieldWall),
@@ -140,13 +146,102 @@ pub struct DefenseRuntime {
     pub blocks: BTreeMap<ContentId, DefenseBlock>,
     pub states: BTreeMap<EntityId, DefenseState>,
     pub events: Vec<DefenseEvent>,
+    pub turrets: TurretRuntime,
 }
 impl DefenseRuntime {
+    pub fn append_stats(&self,stats:&mut crate::world::meta::Stats,block:ContentId,_bullets:&[crate::entities::bullet::BulletDefinition])->bool {
+        use crate::world::meta::{Stat,StatUnit,StatValue};
+        let wall_stats=|stats:&mut crate::world::meta::Stats,wall:&Wall|{
+            if wall.chance_deflect>0.0{stats.add_value(Stat::BASE_DEFLECT_CHANCE,wall.chance_deflect);}
+            if wall.lightning_chance>0.0{stats.add_number(Stat::LIGHTNING_CHANCE,wall.lightning_chance*100.0,StatUnit::PERCENT);stats.add_value(Stat::LIGHTNING_DAMAGE,wall.lightning_damage);}
+        };
+        if let Some(config)=self.blocks.get(&block){
+            match config{
+                DefenseBlock::Wall(wall)=>wall_stats(stats,wall),
+                DefenseBlock::ShieldWall(wall)=>{wall_stats(stats,&wall.wall);stats.add_value(Stat::SHIELD_HEALTH,wall.shield_health);},
+                DefenseBlock::Mend(mend)=>{stats.time_period=mend.use_time;stats.add_number(Stat::REPAIR_TIME,mend.repair_time_seconds() as f32,StatUnit::SECONDS);stats.add_number(Stat::RANGE,mend.range/8.0,StatUnit::BLOCKS);},
+                DefenseBlock::Overdrive(overdrive)=>{
+                    stats.time_period=overdrive.use_time;stats.add(Stat::SPEED_INCREASE,StatValue::Text(format!("+{}%",(overdrive.speed_boost*100.0-100.0) as i32)));
+                    stats.add_number(Stat::RANGE,overdrive.range/8.0,StatUnit::BLOCKS);stats.add_number(Stat::PRODUCTION_TIME,overdrive.use_time/60.0,StatUnit::SECONDS);
+                },
+                DefenseBlock::Force(force)=>{
+                    if force.item_consumer.is_some(){stats.time_period=force.phase_use_time;}
+                    stats.add_value(Stat::SHIELD_HEALTH,force.shield_health);stats.add_number(Stat::RANGE,force.radius/8.0,StatUnit::BLOCKS);
+                    stats.add_number(Stat::REGENERATION_RATE,force.cooldown_normal*60.0,StatUnit::PER_SECOND);
+                    stats.add_number(Stat::COOLDOWN_TIME,(force.shield_health/force.cooldown_broken_base/60.0) as i32 as f32,StatUnit::SECONDS);
+                },
+            }
+            return true;
+        }
+        let Some(config)=self.turrets.blocks.get(&block)else{return false;};
+        stats.add_number(Stat::SHOOT_RANGE,config.range/8.0,StatUnit::BLOCKS);
+        if config.activation_time>0.0{stats.add_number(Stat::ACTIVATION_TIME,config.activation_time/60.0,StatUnit::SECONDS);}
+        stats.add_number(Stat::INACCURACY,config.inaccuracy as i32 as f32,StatUnit::DEGREES);
+        stats.add_number(Stat::RELOAD,60.0/(config.reload+if config.reload_while_charging{0.0}else{config.shoot.base().first_shot_delay})*config.shoot.base().shots as f32,StatUnit::PER_SECOND);
+        stats.add_bool(Stat::TARGETS_AIR,config.target_air);stats.add_bool(Stat::TARGETS_GROUND,config.target_ground);
+        if config.ammo_per_shot!=1{stats.add_number(Stat::AMMO_USE,config.ammo_per_shot as f32,StatUnit::PER_SHOT);}
+        if config.heat_requirement>0.0{
+            stats.add_number(Stat::INPUT,config.heat_requirement,StatUnit::HEAT_UNITS);
+            if config.max_heat_efficiency>0.0{stats.add_number(Stat::MAX_EFFICIENCY,(config.max_heat_efficiency*100.0) as i32 as f32,StatUnit::PERCENT);}
+        }
+        if matches!(config,super::turrets::TurretDefinition::Item(_)){
+            stats.remove(&Stat::ITEM_CAPACITY);stats.add_number(Stat::AMMO_CAPACITY,(config.max_ammo/config.ammo_per_shot.max(1)) as f32,StatUnit::SHOTS);
+        }
+        true
+    }
     pub fn register(&mut self, block: DefenseBlock) {
         self.blocks.insert(block.block().id, block);
     }
     pub fn handles(&self, block: ContentId) -> bool {
-        self.blocks.contains_key(&block)
+        self.blocks.contains_key(&block) || self.turrets.handles(block)
+    }
+    pub fn begin_update(world: &mut World) {
+        world
+            .defense
+            .states
+            .retain(|id, _| world.buildings.contains_key(id));
+        world
+            .defense
+            .turrets
+            .states
+            .retain(|id, _| world.buildings.contains_key(id));
+    }
+    pub fn update_one(
+        world: &mut World,
+        combat: &mut CombatWorld,
+        units: &mut UnitWorld,
+        rules: &Rules,
+        teams: &mut Teams,
+        fog: &FogControl,
+        campaign: bool,
+        id: EntityId,
+        delta: f32,
+    ) {
+        if world.buildings[&id].sleeping {
+            return;
+        }
+        if world.defense.turrets.handles(world.buildings[&id].block) {
+            TurretRuntime::update_one_world(
+                world, combat, units, rules, teams, fog, campaign, id, delta,
+            );
+        } else {
+            Self::update_defense_one(world, combat, id, delta);
+        }
+    }
+    pub fn created(&mut self, building: &Building) {
+        self.turrets.created(building);
+    }
+    pub fn accept_item(&self, building: &Building, item: ContentId) -> Option<bool> {
+        self.turrets.accept_item(building, item)
+    }
+    pub fn handle_item(&mut self, building: &Building, item: ContentId, pyratite: bool) -> bool {
+        self.turrets.handle_item(building, item, pyratite)
+    }
+    pub fn accept_stack(&self, building: &Building, item: ContentId, amount: i32) -> Option<i32> {
+        self.turrets.accept_stack(building, item, amount)
+    }
+    pub fn accept_liquid(&self, building: &Building, liquid: ContentId) -> Option<bool> {
+        self.turrets.accept_liquid(building, liquid)
     }
     /// ExplosionShield dispatch used by crashing units and dynamic explosion waves.
     pub fn absorb_explosion(
@@ -196,6 +291,7 @@ impl DefenseRuntime {
     }
     pub fn remove(&mut self, id: EntityId) {
         self.states.remove(&id);
+        self.turrets.remove(id);
     }
     pub fn wall_region(&self, world: &World, building: &Building) -> Option<String> {
         let config = match self.blocks.get(&building.block)? {
@@ -284,9 +380,10 @@ impl DefenseRuntime {
         id: EntityId,
         block: ContentId,
         input: &mut R,
-        _revision: i8,
+        revision: i8,
         random: &mut crate::arc::math::Rand,
     ) -> std::io::Result<bool> {
+        if self.turrets.handles(block){return self.turrets.read_state(id,block,input,revision);}
         let Some(config) = self.blocks.get(&block) else {
             return Ok(false);
         };
@@ -332,6 +429,7 @@ impl DefenseRuntime {
         Ok(true)
     }
     pub fn write_state<W: Write>(&self, id: EntityId, output: &mut W) -> std::io::Result<bool> {
+        if let Some(state)=self.turrets.states.get(&id){return self.turrets.write_state(id,state.block,output);}
         let Some(state) = self.states.get(&id) else {
             return Ok(false);
         };
@@ -616,27 +714,48 @@ impl DefenseRuntime {
         Some(remove)
     }
     pub fn update(&mut self, world: &mut World, combat: &mut CombatWorld, delta: f32) {
-        self.states.retain(|id, _| world.buildings.contains_key(id));
+        // Compatibility entry for the earlier batch dispatcher: install its actual
+        // runtime for the duration so nested projectile callbacks see all defenses.
+        std::mem::swap(self, &mut world.defense);
+        Self::begin_update(world);
         let ids = world
             .buildings
             .iter()
             .filter_map(|(&id, building)| {
-                (self.handles(building.block) && !building.sleeping).then_some(id)
+                (world.defense.blocks.contains_key(&building.block) && !building.sleeping)
+                    .then_some(id)
             })
             .collect::<Vec<_>>();
         for id in ids {
-            let mut building = world.buildings.remove(&id).unwrap();
-            let config = &self.blocks[&building.block];
-            let block = &world.blocks[building.block as usize];
-            building.update_time_scale(delta);
-            let mut consumption = ConsumptionState::base(&building);
-            consumption.cheating = world.logistics.cheating_teams.contains(&building.team);
-            building.update_consumption(block, delta, consumption,ConsumerContext{items:&world.items,liquids:&world.liquids});
-            if !building.enabled && block.no_update_disabled {
-                world.buildings.insert(id, building);
-                continue;
-            }
-            let state = self.states.entry(id).or_insert_with(|| match config {
+            Self::update_defense_one(world, combat, id, delta);
+        }
+        std::mem::swap(self, &mut world.defense);
+    }
+    fn update_defense_one(world: &mut World, combat: &mut CombatWorld, id: EntityId, delta: f32) {
+        let mut building = world.buildings.remove(&id).unwrap();
+        let config = world.defense.blocks[&building.block].clone();
+        let block = &world.blocks[building.block as usize];
+        building.update_time_scale(delta);
+        let mut consumption = ConsumptionState::base(&building);
+        consumption.cheating = world.logistics.cheating_teams.contains(&building.team);
+        building.update_consumption(
+            block,
+            delta,
+            consumption,
+            ConsumerContext {
+                items: &world.items,
+                liquids: &world.liquids,
+            },
+        );
+        if !building.enabled && block.no_update_disabled {
+            world.buildings.insert(id, building);
+            return;
+        }
+        let mut state = world
+            .defense
+            .states
+            .remove(&id)
+            .unwrap_or_else(|| match &config {
                 DefenseBlock::Wall(_) => DefenseState::Wall { bits: 0, hit: 0.0 },
                 DefenseBlock::ShieldWall(config) => DefenseState::ShieldWall {
                     bits: 0,
@@ -667,152 +786,154 @@ impl DefenseRuntime {
                     phase_heat: 0.0,
                 },
             });
-            let mut context = RuntimeContext {
-                world,
-                events: &mut self.events,
-            };
-            let building = match (config, state) {
-                (DefenseBlock::Wall(config), DefenseState::Wall { bits, hit }) => {
-                    let mut build = WallBuild {
+        let mut events = Vec::new();
+        let mut context = RuntimeContext {
+            world,
+            events: &mut events,
+        };
+        let building = match (&config, &mut state) {
+            (DefenseBlock::Wall(config), DefenseState::Wall { bits, hit }) => {
+                let mut build = WallBuild {
+                    base: building,
+                    autotile_bits: *bits,
+                    hit: *hit,
+                };
+                if config.autotile {
+                    build.update_autotile_bits(neighbor_bits(
+                        context.world,
+                        &build.base,
+                        config.block.size,
+                    ));
+                }
+                *bits = build.autotile_bits;
+                *hit = build.hit;
+                build.base
+            }
+            (
+                DefenseBlock::ShieldWall(config),
+                DefenseState::ShieldWall {
+                    bits,
+                    hit,
+                    shield,
+                    radius,
+                    break_timer,
+                },
+            ) => {
+                let mut build = ShieldWallBuild {
+                    wall: WallBuild {
                         base: building,
                         autotile_bits: *bits,
                         hit: *hit,
-                    };
-                    if config.autotile {
-                        build.update_autotile_bits(neighbor_bits(
-                            context.world,
-                            &build.base,
-                            config.block.size,
-                        ));
-                    }
-                    *bits = build.autotile_bits;
-                    *hit = build.hit;
-                    build.base
-                }
-                (
-                    DefenseBlock::ShieldWall(config),
-                    DefenseState::ShieldWall {
-                        bits,
-                        hit,
-                        shield,
-                        radius,
-                        break_timer,
                     },
-                ) => {
-                    let mut build = ShieldWallBuild {
-                        wall: WallBuild {
-                            base: building,
-                            autotile_bits: *bits,
-                            hit: *hit,
-                        },
-                        shield: *shield,
-                        shield_radius: *radius,
-                        break_timer: *break_timer,
-                    };
-                    let can_consume = build.wall.base.potential_efficiency > 0.0;
-                    build.update_tile(config, delta, can_consume);
-                    if config.wall.autotile {
-                        build.wall.update_autotile_bits(neighbor_bits(
-                            context.world,
-                            &build.wall.base,
-                            config.wall.block.size,
-                        ));
-                    }
-                    *bits = build.wall.autotile_bits;
-                    *hit = build.wall.hit;
-                    *shield = build.shield;
-                    *radius = build.shield_radius;
-                    *break_timer = build.break_timer;
-                    build.wall.base
+                    shield: *shield,
+                    shield_radius: *radius,
+                    break_timer: *break_timer,
+                };
+                let can_consume = build.wall.base.potential_efficiency > 0.0;
+                build.update_tile(config, delta, can_consume);
+                if config.wall.autotile {
+                    build.wall.update_autotile_bits(neighbor_bits(
+                        context.world,
+                        &build.wall.base,
+                        config.wall.block.size,
+                    ));
                 }
-                (
-                    DefenseBlock::Mend(config),
-                    DefenseState::Mend {
-                        heat,
-                        charge,
-                        phase_heat,
-                        smooth_efficiency,
-                    },
-                ) => {
-                    let mut build = MendBuild {
-                        base: building,
-                        heat: *heat,
-                        charge: *charge,
-                        phase_heat: *phase_heat,
-                        smooth_efficiency: *smooth_efficiency,
-                    };
-                    build.update_tile(config, delta, &mut context);
-                    *heat = build.heat;
-                    *charge = build.charge;
-                    *phase_heat = build.phase_heat;
-                    *smooth_efficiency = build.smooth_efficiency;
-                    build.base
-                }
-                (
-                    DefenseBlock::Overdrive(config),
-                    DefenseState::Overdrive {
-                        heat,
-                        charge,
-                        phase_heat,
-                        smooth_efficiency,
-                        use_progress,
-                    },
-                ) => {
-                    let mut build = OverdriveBuild {
-                        base: building,
-                        heat: *heat,
-                        charge: *charge,
-                        phase_heat: *phase_heat,
-                        smooth_efficiency: *smooth_efficiency,
-                        use_progress: *use_progress,
-                    };
-                    build.update_tile(config, delta, &mut context);
-                    *heat = build.heat;
-                    *charge = build.charge;
-                    *phase_heat = build.phase_heat;
-                    *smooth_efficiency = build.smooth_efficiency;
-                    *use_progress = build.use_progress;
-                    build.base
-                }
-                (
-                    DefenseBlock::Force(config),
-                    DefenseState::Force {
-                        broken,
-                        buildup,
-                        radscl,
-                        hit,
-                        warmup,
-                        phase_heat,
-                    },
-                ) => {
-                    let mut build = ForceBuild {
-                        base: building,
-                        broken: *broken,
-                        buildup: *buildup,
-                        radscl: *radscl,
-                        hit: *hit,
-                        warmup: *warmup,
-                        phase_heat: *phase_heat,
-                    };
-                    let mut force_context = ForceRuntimeContext {
-                        common: &mut context,
-                        combat,
-                        config,
-                        delta,
-                    };
-                    build.update_tile(config, delta, &mut force_context);
-                    *broken = build.broken;
-                    *buildup = build.buildup;
-                    *radscl = build.radscl;
-                    *hit = build.hit;
-                    *warmup = build.warmup;
-                    *phase_heat = build.phase_heat;
-                    build.base
-                }
-                _ => unreachable!("defense configuration changed without replacing its building"),
-            };
-            context.world.buildings.insert(id, building);
-        }
+                *bits = build.wall.autotile_bits;
+                *hit = build.wall.hit;
+                *shield = build.shield;
+                *radius = build.shield_radius;
+                *break_timer = build.break_timer;
+                build.wall.base
+            }
+            (
+                DefenseBlock::Mend(config),
+                DefenseState::Mend {
+                    heat,
+                    charge,
+                    phase_heat,
+                    smooth_efficiency,
+                },
+            ) => {
+                let mut build = MendBuild {
+                    base: building,
+                    heat: *heat,
+                    charge: *charge,
+                    phase_heat: *phase_heat,
+                    smooth_efficiency: *smooth_efficiency,
+                };
+                build.update_tile(config, delta, &mut context);
+                *heat = build.heat;
+                *charge = build.charge;
+                *phase_heat = build.phase_heat;
+                *smooth_efficiency = build.smooth_efficiency;
+                build.base
+            }
+            (
+                DefenseBlock::Overdrive(config),
+                DefenseState::Overdrive {
+                    heat,
+                    charge,
+                    phase_heat,
+                    smooth_efficiency,
+                    use_progress,
+                },
+            ) => {
+                let mut build = OverdriveBuild {
+                    base: building,
+                    heat: *heat,
+                    charge: *charge,
+                    phase_heat: *phase_heat,
+                    smooth_efficiency: *smooth_efficiency,
+                    use_progress: *use_progress,
+                };
+                build.update_tile(config, delta, &mut context);
+                *heat = build.heat;
+                *charge = build.charge;
+                *phase_heat = build.phase_heat;
+                *smooth_efficiency = build.smooth_efficiency;
+                *use_progress = build.use_progress;
+                build.base
+            }
+            (
+                DefenseBlock::Force(config),
+                DefenseState::Force {
+                    broken,
+                    buildup,
+                    radscl,
+                    hit,
+                    warmup,
+                    phase_heat,
+                },
+            ) => {
+                let mut build = ForceBuild {
+                    base: building,
+                    broken: *broken,
+                    buildup: *buildup,
+                    radscl: *radscl,
+                    hit: *hit,
+                    warmup: *warmup,
+                    phase_heat: *phase_heat,
+                };
+                let mut force_context = ForceRuntimeContext {
+                    common: &mut context,
+                    combat,
+                    config,
+                    delta,
+                };
+                build.update_tile(config, delta, &mut force_context);
+                *broken = build.broken;
+                *buildup = build.buildup;
+                *radscl = build.radscl;
+                *hit = build.hit;
+                *warmup = build.warmup;
+                *phase_heat = build.phase_heat;
+                build.base
+            }
+            _ => unreachable!("defense configuration changed without replacing its building"),
+        };
+        context.world.buildings.insert(id, building);
+        context.world.defense.states.insert(id, state);
+        context.world.defense.events.append(context.events);
     }
 }
 
@@ -825,14 +946,28 @@ struct ForceRuntimeContext<'a, 'b> {
 impl ForceContext for ForceRuntimeContext<'_, '_> {
     fn phase_valid(&self, building: &Building) -> bool {
         self.config.item_consumer.as_ref().is_some_and(|consumer| {
-            consumer.efficiency(building, self.delta, ConsumptionState::base(building),ConsumerContext{items:&self.common.world.items,liquids:&self.common.world.liquids}) > 0.0
+            consumer.efficiency(
+                building,
+                self.delta,
+                ConsumptionState::base(building),
+                ConsumerContext {
+                    items: &self.common.world.items,
+                    liquids: &self.common.world.liquids,
+                },
+            ) > 0.0
         })
     }
     fn timer(&mut self, building: &mut Building, timer: i32, interval: f32) -> bool {
         building.timer(timer as usize, interval, self.common.world.time)
     }
     fn consume(&mut self, building: &mut Building) {
-        building.consume(self.common.world.block(building.block),ConsumerContext{items:&self.common.world.items,liquids:&self.common.world.liquids});
+        building.consume(
+            self.common.world.block(building.block),
+            ConsumerContext {
+                items: &self.common.world.items,
+                liquids: &self.common.world.liquids,
+            },
+        );
     }
     fn chance_delta(&mut self, chance: f64, delta: f32) -> bool {
         Mathf::chance_delta(&mut self.common.world.rng, chance, delta)
@@ -1044,7 +1179,13 @@ impl MendContext for RuntimeContext<'_> {
         building.timer(timer as usize, interval, self.world.time)
     }
     fn consume(&mut self, building: &mut Building) {
-        building.consume(self.world.block(building.block),ConsumerContext{items:&self.world.items,liquids:&self.world.liquids});
+        building.consume(
+            self.world.block(building.block),
+            ConsumerContext {
+                items: &self.world.items,
+                liquids: &self.world.liquids,
+            },
+        );
     }
     fn nearby_buildings(&mut self, building: &Building, range: f32) -> Vec<EntityId> {
         let mut ids = self
@@ -1110,6 +1251,12 @@ impl OverdriveContext for RuntimeContext<'_> {
             .apply_boost(intensity, duration, true);
     }
     fn consume(&mut self, building: &mut Building) {
-        building.consume(self.world.block(building.block),ConsumerContext{items:&self.world.items,liquids:&self.world.liquids});
+        building.consume(
+            self.world.block(building.block),
+            ConsumerContext {
+                items: &self.world.items,
+                liquids: &self.world.liquids,
+            },
+        );
     }
 }

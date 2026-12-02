@@ -1,9 +1,92 @@
 // Source: Arc/arc-core/src/arc/math/geom/Intersector.java
 // Original authors: badlogicgames@gmail.com, jan.stria, Nathan Sweet.
 //! Polygon containment operations. Other Intersector collision routines remain to port.
-use super::Vec2;
+use super::{Rect, Vec2};
 pub struct Intersector;
 impl Intersector {
+    pub fn intersect_segments(
+        a: Vec2,
+        b: Vec2,
+        c: Vec2,
+        d: Vec2,
+        intersection: Option<&mut Vec2>,
+    ) -> bool {
+        let denominator = (d.y - c.y) * (b.x - a.x) - (d.x - c.x) * (b.y - a.y);
+        if denominator == 0.0 {
+            return false;
+        }
+        let yd = a.y - c.y;
+        let xd = a.x - c.x;
+        let ua = ((d.x - c.x) * yd - (d.y - c.y) * xd) / denominator;
+        if ua < 0.0 || ua > 1.0 {
+            return false;
+        }
+        let ub = ((b.x - a.x) * yd - (b.y - a.y) * xd) / denominator;
+        if ub < 0.0 || ub > 1.0 {
+            return false;
+        }
+        if let Some(intersection) = intersection {
+            intersection.set(a.x + (b.x - a.x) * ua, a.y + (b.y - a.y) * ua);
+        }
+        true
+    }
+    /// The non-fast source routine tests all four edges before start containment.
+    pub fn intersect_segment_rectangle(start: Vec2, end: Vec2, rect: Rect) -> bool {
+        let end_x = rect.x + rect.width;
+        let end_y = rect.y + rect.height;
+        Self::intersect_segments(
+            start,
+            end,
+            Vec2::new(rect.x, rect.y),
+            Vec2::new(rect.x, end_y),
+            None,
+        ) || Self::intersect_segments(
+            start,
+            end,
+            Vec2::new(rect.x, rect.y),
+            Vec2::new(end_x, rect.y),
+            None,
+        ) || Self::intersect_segments(
+            start,
+            end,
+            Vec2::new(end_x, rect.y),
+            Vec2::new(end_x, end_y),
+            None,
+        ) || Self::intersect_segments(
+            start,
+            end,
+            Vec2::new(rect.x, end_y),
+            Vec2::new(end_x, end_y),
+            None,
+        ) || rect.contains(start.x, start.y)
+    }
+    /// Source: arc-core/src/arc/math/geom/Intersector.java, segment/rectangle fast path.
+    pub fn intersect_segment_rectangle_fast(
+        start_x: f32,
+        start_y: f32,
+        end_x: f32,
+        end_y: f32,
+        rect_x: f32,
+        rect_y: f32,
+        rect_w: f32,
+        rect_h: f32,
+    ) -> bool {
+        let delta_x = end_x - start_x;
+        let delta_y = end_y - start_y;
+        let x = rect_x + rect_w / 2.0;
+        let y = rect_y + rect_h / 2.0;
+        let half_x = rect_w / 2.0;
+        let half_y = rect_h / 2.0;
+        let scale_x = 1.0 / delta_x;
+        let scale_y = 1.0 / delta_y;
+        let sign_x = crate::arc::math::Mathf::sign(scale_x) as f32;
+        let sign_y = crate::arc::math::Mathf::sign(scale_y) as f32;
+        let near_x = (x - sign_x * half_x - start_x) * scale_x;
+        let near_y = (y - sign_y * half_y - start_y) * scale_y;
+        let far_x = (x + sign_x * half_x - start_x) * scale_x;
+        let far_y = (y + sign_y * half_y - start_y) * scale_y;
+        near_x < far_y && near_y < far_x && near_x.max(near_y) < 1.0 && far_x.min(far_y) > 0.0
+    }
     pub fn is_in_regular_polygon(
         sides: i32,
         cx: f32,

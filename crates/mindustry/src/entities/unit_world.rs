@@ -27,11 +27,14 @@ use std::collections::BTreeMap;
 
 pub struct UnitWorld {
     pub units: BTreeMap<EntityId, Unit>,
-    pub unit_types: BTreeMap<ContentId, UnitType>,
+    pub unit_types: BTreeMap<ContentId, std::sync::Arc<UnitType>>,
     pub status_effects: Vec<StatusEffect>,
     pub boss_status: ContentId,
     pub rules: Rules,
     pub headless: bool,
+    pub network_client: bool,
+    pub environment_heat: f32,
+    pub ability_events: Vec<super::unit_abilities::AbilityEvent>,
     pub events: Vec<UnitEvent>,
     pub weapon_events: Vec<WeaponEvent>,
     pub ai: crate::ai::types::AiRuntime,
@@ -47,6 +50,9 @@ impl Default for UnitWorld {
             boss_status: crate::content::StatusEffects::BOSS,
             rules: Rules::default(),
             headless: false,
+            network_client: false,
+            environment_heat: 0.0,
+            ability_events: Vec::new(),
             events: Vec::new(),
             weapon_events: Vec::new(),
             ai: crate::ai::types::AiRuntime::default(),
@@ -59,11 +65,15 @@ impl UnitWorld {
     pub fn unit_type(&self, id: ContentId) -> &UnitType {
         &self.unit_types[&id]
     }
+    pub fn unit_type_ref(&self, id: ContentId) -> std::sync::Arc<UnitType> {
+        self.unit_types[&id].clone()
+    }
     pub fn create_detached(&mut self, type_id: ContentId, team: TeamId) -> Unit {
         let def = self.unit_type(type_id);
         let mut unit = Unit::new(super::entity_group::next_id(), def, team);
         unit.controller = assign_kind(def, team, &self.rules);
         unit.rule_health_multiplier = self.rules.unit_health(team);
+        unit.initialize_abilities(self.rules.unit_health(team));
         unit.resupply_time = self.random.random_max(10.0);
         unit
     }
@@ -77,6 +87,7 @@ impl UnitWorld {
         let mut unit = Unit::new(super::entity_group::next_id(), def, team);
         unit.controller = assign_kind(def, team, &self.rules);
         unit.rule_health_multiplier = self.rules.unit_health(team);
+        unit.initialize_abilities(self.rules.unit_health(team));
         unit.resupply_time = random.random_max(10.0);
         unit
     }
@@ -376,7 +387,8 @@ impl UnitWorld {
                 self.units.insert(id, unit);
                 continue;
             }
-            let def = &self.unit_types[&unit.type_id];
+            let def_ref = self.unit_type_ref(unit.type_id);
+            let def = &*def_ref;
             unit.rule_health_multiplier = rules.unit_health(unit.team);
             unit.hitbox.update_last_position(unit.x, unit.y);
             unit.delta_x = unit.hitbox.delta_x;
@@ -424,6 +436,7 @@ impl UnitWorld {
             if !def.supports_env(rules.env) && !unit.dead {
                 unit.kill(def);
             }
+            super::unit_abilities::update_abilities(&mut unit, self, world, combat, rules, delta);
             let floor = world
                 .tile_world(unit.x, unit.y)
                 .and_then(|tile| world.floors.get(&tile.floor));
@@ -496,6 +509,12 @@ impl UnitWorld {
                     rules,
                     &self.status_effects,
                     delta,
+                    &mut super::unit_combat_access::UnitCombatAccess {
+                        units: &mut self.units,
+                        unit_types: &self.unit_types,
+                        status_effects: &self.status_effects,
+                        rules,
+                    },
                 );
             }
             for mount in &mut unit.mounts {
@@ -526,7 +545,8 @@ impl UnitWorld {
         let targets = self.weapon_targets(world);
         for id in ids {
             let mut unit = self.units.remove(&id).unwrap();
-            let def = &self.unit_types[&unit.type_id];
+            let def_ref = self.unit_type_ref(unit.type_id);
+            let def = &*def_ref;
             if !unit.added || !def.killable {
                 self.units.insert(id, unit);
                 continue;
@@ -563,6 +583,12 @@ impl UnitWorld {
                         rules,
                         &self.status_effects,
                         self.last_delta,
+                        &mut super::unit_combat_access::UnitCombatAccess {
+                            units: &mut self.units,
+                            unit_types: &self.unit_types,
+                            status_effects: &self.status_effects,
+                            rules,
+                        },
                     );
                 }
             }
@@ -609,7 +635,8 @@ impl UnitWorld {
                     );
                 }
             }
-            let def = &self.unit_types[&unit.type_id];
+            let def_ref = self.unit_type_ref(unit.type_id);
+            let def = &*def_ref;
             self.events.push(UnitEvent::Effect {
                 unit: id,
                 name: def.death_explosion_effect.clone(),
@@ -626,6 +653,7 @@ impl UnitWorld {
                 y: unit.y,
                 volume: def.death_sound_volume,
             });
+            super::unit_abilities::death_abilities(&mut unit, self, world, combat, rules);
             self.events.push(UnitEvent::Destroyed(id));
             unit.added = false;
             for mount in &mut unit.mounts {

@@ -15,6 +15,29 @@ pub struct Tile {
     pub overlay_data: i8,
     pub extra_data: i32,
 }
+
+impl crate::core::World {
+    /// Flammability includes the shared inventory of the center building.
+    pub fn tile_flammability(&self, position: TilePosition) -> f32 {
+        let tile = self.tile_at(position).unwrap();
+        let block = self.block(tile.block);
+        if block.is_air() {
+            return self.floors[&tile.floor].liquid_drop
+                .map_or(0.0, |liquid| self.liquids[liquid as usize].flammability);
+        }
+        let Some(building) = tile.build.and_then(|id| self.buildings.get(&id)) else { return 0.0; };
+        let mut result = 0.0;
+        if block.has_items && building.items.as_ref().unwrap().total() > 0 {
+            result += building.items.as_ref().unwrap().sum(|item,amount| self.items[item as usize].flammability * amount as f32)
+                / block.item_capacity.max(1) as f32 * (block.item_capacity as f32 / 2.4).clamp(1.0,3.0);
+        }
+        if block.has_liquids {
+            result += building.liquids.as_ref().unwrap().sum(|liquid,amount| self.liquids[liquid as usize].flammability * amount / 1.6)
+                / block.liquid_capacity.max(1.0) * (block.liquid_capacity / 30.0).clamp(1.0,2.0);
+        }
+        result
+    }
+}
 impl Tile {
     pub fn new(x: i32, y: i32) -> Self {
         Self::with_blocks(x, y, 0, 0, 0)

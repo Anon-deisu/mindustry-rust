@@ -272,6 +272,7 @@ pub struct UnitType {
     pub path_cost: Option<crate::ai::control_pathfinder::ControlPathCost>,
     pub weapons: Vec<Weapon>,
     pub abilities: Vec<crate::entities::abilities::Ability>,
+    pub parts: Vec<crate::entities::part::DrawPart>,
     pub immunities: HashSet<ContentId>,
     pub heal_color: Color,
     pub light_color: Color,
@@ -535,6 +536,7 @@ impl UnitType {
             path_cost: None,
             weapons: Vec::new(),
             abilities: Vec::new(),
+            parts: Vec::new(),
             immunities: HashSet::new(),
             heal_color: Pal::HEAL,
             light_color: Pal::POWER_LIGHT,
@@ -701,6 +703,15 @@ impl UnitType {
             self.engines.push(mirror);
         }
     }
+    pub fn get_regions_to_outline(&self, regions: &dyn crate::graphics::draw::RegionSource) -> Vec<crate::graphics::draw::TextureRegion> {
+        let mut result = Vec::new();
+        for weapon in &self.weapons {
+            for part in &weapon.parts { result.extend(part.get_outlines(regions)); }
+        }
+        for part in &self.parts { result.extend(part.get_outlines(regions)); }
+        result
+    }
+    pub fn needs_body_outline(&self) -> bool { self.always_create_outline }
     /// Resolves actual atlas regions after load_icon and content initialization.
     pub fn load_regions(
         &mut self,
@@ -708,6 +719,8 @@ impl UnitType {
         linear_filter: bool,
     ) {
         let name = self.name.clone();
+        for part in &mut self.parts { part.load(&name); }
+        for weapon in &mut self.weapons { weapon.load_parts(); }
         self.region = Some(atlas.region(&name));
         let preview = format!("{name}-preview");
         self.preview_region = Some(atlas.region(if atlas.has_region(&preview) {

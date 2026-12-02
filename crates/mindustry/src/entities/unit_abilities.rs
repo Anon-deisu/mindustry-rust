@@ -14,7 +14,6 @@ use crate::{
     },
     game::Rules,
 };
-use std::collections::BTreeMap;
 
 #[derive(Clone, Debug)]
 pub enum AbilityEvent {
@@ -105,14 +104,15 @@ fn target(unit: &Unit) -> AbilityTarget {
 }
 struct UnitAbilityContext<'a> {
     world: &'a mut World,
-    units: &'a mut BTreeMap<EntityId, Unit>,
+    units: &'a mut crate::entities::UnitWorld,
     combat: &'a mut CombatWorld,
     rules: &'a Rules,
     owner: AbilityTarget,
     owner_team: TeamId,
-    events: &'a mut Vec<AbilityEvent>,
     delta: f32,
     headless: bool,
+    network_client: bool,
+    environment_heat: f32,
 }
 impl AbilityWorld for UnitAbilityContext<'_> {
     fn tile(&self, x: i32, y: i32) -> Option<TilePosition> {
@@ -127,23 +127,31 @@ impl AbilityWorld for UnitAbilityContext<'_> {
     fn deposit(&mut self, tile: TilePosition, liquid: ContentId, amount: f32) {
         let context = PuddleContext {
             delta: self.delta,
-            environment_heat: self
-                .rules
-                .attributes
-                .get(crate::world::meta::Attribute::HEAT),
+            environment_heat: self.environment_heat,
             env: self.rules.env,
-            network_client: false,
+            network_client: self.network_client,
             headless: self.headless,
             fire_enabled: self.rules.fire,
             wave_team: self.rules.wave_team,
         };
-        Puddles::deposit(self.world, tile, tile, liquid, amount, true, false, context);
+        Puddles::deposit(
+            self.world,
+            self.combat,
+            tile,
+            tile,
+            liquid,
+            amount,
+            true,
+            false,
+            context,
+        );
     }
     fn effect(&mut self, name: &str, x: f32, y: f32, rotation: f32, parent: Option<EntityId>) {
         self.colored_effect(name, x, y, rotation, Color::WHITE, parent, None);
     }
     fn nearby_allied(&self, team: TeamId, x: f32, y: f32, range: f32) -> Vec<AbilityTarget> {
         let mut targets: Vec<_> = self
+            .units
             .units
             .values()
             .filter(|u| u.team == team && u.added && u.within(x, y, range))
@@ -156,10 +164,10 @@ impl AbilityWorld for UnitAbilityContext<'_> {
         targets
     }
     fn heal_unit(&mut self, id: EntityId, amount: f32) {
-        self.units.get_mut(&id).unwrap().heal(amount);
+        self.units.units.get_mut(&id).unwrap().heal(amount);
     }
     fn sound(&mut self, name: &str, x: f32, y: f32, pitch: f32, volume: f32) {
-        self.events.push(AbilityEvent::Sound {
+        self.units.ability_events.push(AbilityEvent::Sound {
             name: name.into(),
             x,
             y,
@@ -168,7 +176,7 @@ impl AbilityWorld for UnitAbilityContext<'_> {
         });
     }
     fn set_unit_shield(&mut self, id: EntityId, shield: f32, alpha: f32) {
-        let unit = self.units.get_mut(&id).unwrap();
+        let unit = self.units.units.get_mut(&id).unwrap();
         unit.shield_comp.shield = shield;
         unit.shield_comp.shield_alpha = alpha;
     }
@@ -206,7 +214,7 @@ impl AbilityWorld for UnitAbilityContext<'_> {
         parent: Option<EntityId>,
         data: Option<ShieldEffectData>,
     ) {
-        self.events.push(AbilityEvent::Effect {
+        self.units.ability_events.push(AbilityEvent::Effect {
             name: name.into(),
             x,
             y,
@@ -231,18 +239,18 @@ impl AbilityWorld for UnitAbilityContext<'_> {
 }
 pub(crate) fn update_abilities(
     unit: &mut Unit,
-    units: &mut BTreeMap<EntityId, Unit>,
+    units: &mut crate::entities::UnitWorld,
     world: &mut World,
     combat: &mut CombatWorld,
     rules: &Rules,
     delta: f32,
-    headless: bool,
-    events: &mut Vec<AbilityEvent>,
 ) {
     let mut abilities = std::mem::take(&mut unit.abilities);
     for ability in &mut abilities {
         let owner = target(unit);
         let owner_team = unit.team;
+        let (headless, network_client, environment_heat) =
+            (units.headless, units.network_client, units.environment_heat);
         ability.update(
             unit,
             &mut UnitAbilityContext {
@@ -252,9 +260,10 @@ pub(crate) fn update_abilities(
                 rules,
                 owner,
                 owner_team,
-                events,
                 delta,
                 headless,
+                network_client,
+                environment_heat,
             },
             delta,
         );
@@ -263,17 +272,21 @@ pub(crate) fn update_abilities(
 }
 pub(crate) fn death_abilities(
     unit: &mut Unit,
-    units: &mut BTreeMap<EntityId, Unit>,
+    units: &mut crate::entities::UnitWorld,
     world: &mut World,
     combat: &mut CombatWorld,
     rules: &Rules,
-    headless: bool,
-    events: &mut Vec<AbilityEvent>,
 ) {
     let mut abilities = std::mem::take(&mut unit.abilities);
     for ability in &mut abilities {
         let owner = target(unit);
         let owner_team = unit.team;
+        let (headless, network_client, environment_heat, delta) = (
+            units.headless,
+            units.network_client,
+            units.environment_heat,
+            units.last_delta,
+        );
         ability.death(
             unit,
             &mut UnitAbilityContext {
@@ -283,11 +296,57 @@ pub(crate) fn death_abilities(
                 rules,
                 owner,
                 owner_team,
-                events,
-                delta: 0.0,
+                delta,
                 headless,
+                network_client,
+                environment_heat,
             },
         );
     }
     unit.abilities = abilities;
 }
+impl crate::entities::abilities::move_effect_ability::MoveEffectUnit for Unit {
+    fn velocity(&self) -> (f32, f32) {
+        (self.vel.x, self.vel.y)
+    }
+    fn in_fog_to_player(&self) -> bool {
+        self.hidden_in_fog
+    }
+}
+impl crate::entities::abilities::move_effect_ability::MoveEffectWorld for UnitAbilityContext<'_> {
+    fn headless(&self) -> bool {
+        self.headless
+    }
+    fn team_color(&self, team: TeamId) -> Color {
+        crate::game::Team::get(team as i32).color
+    }
+}
+impl crate::entities::abilities::spawn_death_ability::SpawnDeathWorld for UnitAbilityContext<'_> {
+    fn is_client(&self) -> bool {
+        self.network_client
+    }
+    fn random_int_max(&mut self, max: i32) -> i32 {
+        self.world.rng.random_int(0, max)
+    }
+    fn random_max(&mut self, max: f32) -> f32 {
+        self.world.rng.random_max(max)
+    }
+    fn random_signed(&mut self, amount: f32) -> f32 {
+        self.world.rng.range(amount)
+    }
+    fn spawn_unit(&mut self, unit_type: ContentId, team: TeamId, x: f32, y: f32) -> EntityId {
+        self.units.spawn_with_rng(
+            unit_type,
+            team,
+            x,
+            y,
+            0.0,
+            &mut self.world.rng,
+            |_, _, _| {},
+        )
+    }
+    fn set_unit_rotation(&mut self, id: EntityId, rotation: f32) {
+        self.units.units.get_mut(&id).unwrap().rotation = rotation;
+    }
+}
+

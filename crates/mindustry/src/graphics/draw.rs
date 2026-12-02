@@ -33,6 +33,13 @@ pub mod align {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Primitive {
     Quad([[f32; 2]; 4]),
+    /// Per-vertex absolute colors, ordered bottom-left, bottom-right,
+    /// top-right, top-left. The region supplies its full UV rectangle.
+    TexturedQuad {
+        region: String,
+        points: [[f32; 2]; 4],
+        colors: [Color; 4],
+    },
     Polygon(Vec<[f32; 2]>),
     Polyline {
         points: Vec<[f32; 2]>,
@@ -147,6 +154,18 @@ impl DrawList {
     }
     pub fn quad(&mut self, points: [[f32; 2]; 4]) {
         self.push(Primitive::Quad(points));
+    }
+    pub fn textured_quad(
+        &mut self,
+        region: impl Into<String>,
+        points: [[f32; 2]; 4],
+        colors: [Color; 4],
+    ) {
+        self.push(Primitive::TexturedQuad {
+            region: region.into(),
+            points,
+            colors,
+        });
     }
     pub fn triangle(&mut self, points: [[f32; 2]; 3]) {
         self.push(Primitive::Polygon(points.to_vec()));

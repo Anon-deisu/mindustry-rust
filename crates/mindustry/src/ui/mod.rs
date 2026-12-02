@@ -9,6 +9,7 @@ pub mod format;
 pub mod fragments;
 pub mod grid_image;
 pub mod int_format;
+pub mod item_selection;
 pub mod items_display;
 pub mod layout;
 pub mod links;
@@ -53,6 +54,7 @@ pub enum UiAction {
     PauseCommand(dialogs::paused_dialog::PauseCommand),
     SkipWave,
     RequestAdminWave,
+    ShowBlockInfo(crate::ContentId),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -71,6 +73,9 @@ pub struct Ui {
     pub styles: Styles,
     pub menu: MenuFragment,
     pub hud: fragments::hud_fragment::HudFragment,
+    pub placement: fragments::placement_fragment::PlacementFragment,
+    pub content_info: dialogs::content_info_dialog::ContentInfoDialog,
+    pub config: fragments::block_config_fragment::BlockConfigFragment,
     pub about: dialogs::about_dialog::AboutDialog,
     pub custom: dialogs::custom_game_dialog::CustomGameDialog,
     pub paused: bool,
@@ -98,6 +103,9 @@ impl Ui {
             styles: Styles::load(),
             menu: MenuFragment::new(version),
             hud: fragments::hud_fragment::HudFragment::default(),
+            placement: fragments::placement_fragment::PlacementFragment::default(),
+            content_info: dialogs::content_info_dialog::ContentInfoDialog::default(),
+            config: fragments::block_config_fragment::BlockConfigFragment::default(),
             about,
             custom: dialogs::custom_game_dialog::CustomGameDialog::default(),
             paused: false,
@@ -115,6 +123,8 @@ impl Ui {
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.menu.resize(width, height, scale);
         self.hud.resize(width, height, scale);
+        self.placement.resize(width, height, scale);
+        self.content_info.resize(width, height, scale);
         self.about.resize(width, height, scale);
         self.custom.resize(width, height, scale);
         self.discord.resize(width, height, scale);
@@ -140,7 +150,8 @@ impl Ui {
         self.paused_dialog.sync(state);
     }
     pub fn has_dialog(&self) -> bool {
-        self.error_message.text.is_some()
+        self.content_info.shown
+            || self.error_message.text.is_some()
             || self.discord.shown
             || self.language.shown
             || self.settings.shown
@@ -171,6 +182,9 @@ impl Ui {
         if self.error_message.text.is_some() {
             self.error_message.input(event);
             return Vec::new();
+        }
+        if self.content_info.shown {
+            return self.content_info.input(event);
         }
         if self.discord.shown {
             return self.discord.input(event);
@@ -265,6 +279,68 @@ impl Ui {
     pub fn show_info_fade(&mut self, text: impl Into<String>) {
         self.info_fades
             .push(notifications::InfoFade::new(text, 7.0));
+    }
+    /// Recomputes canonical production/logistics stats on every show, as ContentInfoDialog requires.
+    pub fn show_block_info(
+        &mut self,
+        world: &crate::core::World,
+        id: crate::ContentId,
+        unlocked: bool,
+        patched: bool,
+    ) {
+        let block = &world.blocks[id as usize];
+        let mut stats = if let Some(stats) =
+            world
+                .production
+                .compute_stats(world, id, self.menu.visible, |key| {
+                    self.bundle
+                        .get(key)
+                        .expect("Block stat bundle key exists")
+                        .to_owned()
+                }) {
+            stats
+        } else {
+            let mut base = block.clone();
+            base.stats = crate::world::meta::Stats::default();
+            if let Some(period) = world.logistics.stats_time_period(id) {
+                base.stats.time_period = period;
+            }
+            base.set_stats(
+                |key| {
+                    self.bundle
+                        .get(key)
+                        .expect("Block stat bundle key exists")
+                        .to_owned()
+                },
+                crate::world::consumers::ConsumerContext {
+                    items: &world.items,
+                    liquids: &world.liquids,
+                },
+            );
+            base.content.stats
+        };
+        world.logistics.append_stats(id, block, &mut stats);
+        self.content_info.show(
+            &block.content,
+            &stats,
+            unlocked,
+            patched,
+            self.settings.settings.get_bool("console"),
+            block.subclass.as_deref().unwrap_or("Block"),
+        );
+    }
+    pub fn draw_content_dialog(
+        &mut self,
+        list: &mut DrawList,
+        world: &crate::core::World,
+        in_game: bool,
+        metrics: &impl element::TextMetrics,
+    ) {
+        if self.content_info.shown {
+            list.z = crate::graphics::Layer::MAX + 1.0;
+            self.content_info
+                .draw(list, world, in_game, &self.bundle, &self.styles, metrics);
+        }
     }
     pub fn draw(&self, list: &mut DrawList) {
         list.z = crate::graphics::Layer::MAX + 1.0;

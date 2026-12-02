@@ -12,6 +12,15 @@ pub mod unit_comp;
 pub mod status_comp;
 pub mod vel_comp;
 pub mod legs_comp;
+pub mod puddle_comp;
+pub mod fire_comp;
+pub mod player_comp;
+pub mod builder_comp;
+pub mod weather_comp;
+pub use weather_comp::WeatherState;
+pub use player_comp::Player;
+pub use puddle_comp::Puddle;
+pub use fire_comp::Fire;
 
 pub use bullet_comp::Bullet;
 pub use child_comp::{ChildComp, ParentTransform};

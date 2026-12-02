@@ -22,6 +22,7 @@ pub enum BlockKind {
 pub struct Block {
     pub content: crate::ctype::UnlockableContent,
     pub kind: BlockKind,
+    pub map_color: crate::arc::graphics::Color,
     pub cache_layer: i32,
     pub building_cache_layer: crate::graphics::building_cache_layer::BuildingCacheLayer,
     pub subclass: Option<String>,
@@ -202,6 +203,7 @@ impl Block {
                 name,
             ),
             kind: BlockKind::Block,
+            map_color: crate::arc::graphics::Color::BLACK,
             cache_layer: 7,
             building_cache_layer: crate::graphics::building_cache_layer::BuildingCacheLayer::Normal,
             subclass: None,
@@ -527,6 +529,22 @@ impl Block {
         self.env_enabled & env != 0
             && self.env_disabled & env == 0
             && (self.env_required == 0 || self.env_required & env == self.env_required)
+    }
+    pub fn is_hidden(&self, rules: &crate::game::Rules, visibility: Option<&super::meta::VisibilityContext>, advanced_launch_pad_unlocked: bool) -> bool {
+        !self.build_visibility.visible(visibility,advanced_launch_pad_unlocked) && !rules.revealed_blocks.contains(&self.id)
+    }
+    pub fn is_banned(&self, rules: &crate::game::Rules) -> bool { rules.is_block_banned(self.id) }
+    pub fn is_visible(&self, rules: &crate::game::Rules, visibility: Option<&super::meta::VisibilityContext>, advanced_launch_pad_unlocked: bool) -> bool {
+        !self.is_hidden(rules,visibility,advanced_launch_pad_unlocked) && (rules.editor || !rules.hide_banned_blocks || !self.is_banned(rules))
+    }
+    pub fn is_placeable(&self, rules: &crate::game::Rules, visibility: Option<&super::meta::VisibilityContext>, advanced_launch_pad_unlocked: bool) -> bool {
+        self.is_visible(rules,visibility,advanced_launch_pad_unlocked) && (!self.is_banned(rules) || rules.editor) && self.supports_env(rules.env)
+    }
+    pub fn environment_buildable(&self, planet: Option<ContentId>, sun: ContentId) -> bool { self.is_on_planet(planet,sun) }
+    pub fn is_over_placement_limit(&self, team: TeamId, rules: &crate::game::Rules, campaign: bool, placed_count: usize) -> bool {
+        if rules.editor || crate::game::Team::get(team as i32).is_ai(rules,campaign) { return false; }
+        let limit = rules.block_limits.get(&self.id).copied().unwrap_or(0);
+        limit > 0 && placed_count >= limit as usize
     }
     pub fn can_replace(&self, other: &Self) -> bool {
         if other.always_replace {

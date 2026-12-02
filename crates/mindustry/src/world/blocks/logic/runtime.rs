@@ -50,10 +50,12 @@ pub struct LogicRuntime {
     pub registry: ContentRegistry,
     pub rendering: LogicRendering,
     pub net_client: bool,
+    pub rules: Rules,
     pub emoji_codes: HashMap<(u8, ContentId), u16>,
     pub displays: Vec<EntityId>,
     building_names: HashMap<EntityId, String>,
     unit_names: HashMap<EntityId, String>,
+    building_positions: HashMap<EntityId, crate::TilePosition>,
 }
 impl Default for LogicRuntime {
     fn default() -> Self {
@@ -69,14 +71,123 @@ impl Default for LogicRuntime {
             registry: ContentRegistry::new(),
             rendering: LogicRendering::Headless,
             net_client: false,
+            rules: Rules::default(),
             emoji_codes: HashMap::new(),
             displays: Vec::new(),
             building_names: HashMap::new(),
             unit_names: HashMap::new(),
+            building_positions: HashMap::new(),
         }
     }
 }
 impl LogicRuntime {
+    pub fn read_state<R: std::io::Read>(
+        &mut self,
+        building: &mut crate::world::Building,
+        block: &Block,
+        input: &mut crate::io::data::Reads<R>,
+        revision: i8,
+    ) -> std::io::Result<bool> {
+        self.building_positions.insert(building.id, building.tile);
+        if block.subclass.as_deref() == Some("SwitchBlock") {
+            super::SwitchBlock::read_saved(building, input, revision as u8)?;
+            return Ok(true);
+        }
+        if !self.definitions.contains_key(&block.id) {
+            return Ok(false);
+        }
+        if !self.states.contains_key(&building.id) {
+            self.created(building.id, block.id, block.privileged);
+        }
+        match (
+            self.states.get_mut(&building.id).unwrap(),
+            &self.definitions[&block.id],
+        ) {
+            (LogicState::Processor(state), LogicDefinition::Processor(def)) => {
+                state.read_saved(input, revision as u8, def, block.privileged)?
+            }
+            (LogicState::Memory(state), LogicDefinition::Memory(_)) => {
+                state.read_saved(input, revision as u8)?
+            }
+            (LogicState::Message(state), LogicDefinition::Message(_)) => state.read_saved(input)?,
+            (LogicState::Display(state), LogicDefinition::Display(_)) => {
+                state.read(input, revision as u8)?
+            }
+            _ => unreachable!(),
+        }
+        Ok(true)
+    }
+    pub fn after_read_all(
+        &mut self,
+        world: &World,
+        rules: &Rules,
+        content: &impl Fn(ContentType, ContentId) -> Option<ContentId>,
+        unit_exists: &impl Fn(EntityId) -> bool,
+    ) -> std::io::Result<()> {
+        self.rules = rules.clone();
+        for (&id, state) in &mut self.states {
+            let base = &world.buildings[&id];
+            match state {
+                LogicState::Memory(memory) => memory.finish_read(
+                    content,
+                    &|pos| world.build_at(pos).map(|b| b.id),
+                    unit_exists,
+                ),
+                LogicState::Processor(processor) => {
+                    let LogicDefinition::Processor(def) = &self.definitions[&base.block] else {
+                        unreachable!()
+                    };
+                    processor
+                        .finish_read(def, base, world, rules, &self.globals, content, unit_exists)
+                        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+    pub fn write_state<W: std::io::Write>(
+        &self,
+        building: &crate::world::Building,
+        block: &Block,
+        world: &World,
+        output: &mut crate::io::data::Writes<W>,
+    ) -> std::io::Result<Option<u8>> {
+        if block.subclass.as_deref() == Some("SwitchBlock") {
+            super::SwitchBlock::write_saved(building, output)?;
+            return Ok(Some(1));
+        }
+        let Some(state) = self.states.get(&building.id) else {
+            return Ok(None);
+        };
+        let position = |id| {
+            world
+                .buildings
+                .get(&id)
+                .map(|b| b.tile)
+                .or_else(|| self.building_positions.get(&id).copied())
+        };
+        let version = match (state, &self.definitions[&block.id]) {
+            (LogicState::Processor(state), LogicDefinition::Processor(def)) => {
+                state.write_saved(output, def, block.privileged, &position)?;
+                LogicBuild::VERSION
+            }
+            (LogicState::Memory(state), LogicDefinition::Memory(_)) => {
+                state.write_saved(output, &position)?;
+                MemoryBuild::VERSION
+            }
+            (LogicState::Message(state), LogicDefinition::Message(_)) => {
+                state.write(output)?;
+                0
+            }
+            (LogicState::Display(state), LogicDefinition::Display(_)) => {
+                state.write(output)?;
+                LogicDisplayBuild::VERSION
+            }
+            _ => unreachable!(),
+        };
+        Ok(Some(version))
+    }
     pub fn configure_link(
         &mut self,
         id: EntityId,
@@ -275,7 +386,8 @@ impl LogicRuntime {
         };
         state.configure(text, def, world.block(base.block), rules);
     }
-    pub fn update(&mut self, world: &mut World, units: &UnitWorld, state: &GameState, delta: f32) {
+    pub fn begin_update(&mut self, world: &World, units: &UnitWorld, state: &GameState) {
+        self.rules = state.rules.clone();
         self.globals.update_time(
             state.tick,
             state.wave,
@@ -288,6 +400,7 @@ impl LogicRuntime {
                 .insert(unit.id, units.unit_type(unit.type_id).name.clone());
         }
         for base in world.buildings.values() {
+            self.building_positions.insert(base.id, base.tile);
             self.building_names
                 .insert(base.id, world.block(base.block).name.clone());
             if self.definitions.contains_key(&base.block) && !self.states.contains_key(&base.id) {
@@ -303,43 +416,55 @@ impl LogicRuntime {
         for id in removed {
             let _ = self.removed(id);
         }
-        let ids: Vec<_> = self
-            .states
-            .iter()
-            .filter_map(|(id, s)| matches!(s, LogicState::Processor(_)).then_some(*id))
-            .collect();
+    }
+    pub fn update(&mut self, world: &mut World, units: &UnitWorld, state: &GameState, delta: f32) {
+        self.begin_update(world, units, state);
+        let ids: Vec<_> = self.states.keys().copied().collect();
         for id in ids {
-            if !world.buildings.contains_key(&id) {
-                self.states.remove(&id);
-                continue;
-            }
-            let LogicState::Processor(mut processor) = self.states.remove(&id).unwrap() else {
-                unreachable!()
-            };
-            let base = world.buildings[&id].clone();
-            let LogicDefinition::Processor(def) = self.definitions[&base.block].clone() else {
-                unreachable!()
-            };
-            processor.refresh_links(&def, &base, world, &state.rules);
-            let current = ProcessorView::from_processor(id, &processor);
-            let globals = self.globals.clone();
-            let mut host = WorldLogicHost {
-                world,
-                units,
-                runtime: self,
-                globals: &globals,
-                current: Some(current),
-            };
-            processor.update(
-                &def,
-                &base,
-                state.rules.disable_world_processors,
-                &mut host,
-                delta,
-            );
-            if world.buildings.contains_key(&id) {
-                self.states.insert(id, LogicState::Processor(processor));
-            }
+            self.update_one(world, units, state, id, delta);
+        }
+    }
+    pub fn update_one(
+        &mut self,
+        world: &mut World,
+        units: &UnitWorld,
+        state: &GameState,
+        id: EntityId,
+        delta: f32,
+    ) {
+        if !world.buildings.contains_key(&id) {
+            self.states.remove(&id);
+            return;
+        }
+        if !matches!(self.states.get(&id), Some(LogicState::Processor(_))) {
+            return;
+        }
+        let LogicState::Processor(mut processor) = self.states.remove(&id).unwrap() else {
+            unreachable!()
+        };
+        let base = world.buildings[&id].clone();
+        let LogicDefinition::Processor(def) = self.definitions[&base.block].clone() else {
+            unreachable!()
+        };
+        processor.refresh_links(&def, &base, world, &state.rules);
+        let current = ProcessorView::from_processor(id, &processor);
+        let globals = self.globals.clone();
+        let mut host = WorldLogicHost {
+            world,
+            units,
+            runtime: self,
+            globals: &globals,
+            current: Some(current),
+        };
+        processor.update(
+            &def,
+            &base,
+            state.rules.disable_world_processors,
+            &mut host,
+            delta,
+        );
+        if world.buildings.contains_key(&id) {
+            self.states.insert(id, LogicState::Processor(processor));
         }
     }
 }
@@ -410,6 +535,55 @@ pub struct WorldLogicHost<'a> {
     pub current: Option<ProcessorView>,
 }
 impl LogicHost for WorldLogicHost<'_> {
+    fn control(&mut self, id: EntityId, kind: LAccess, params: &[LVar; 4], access: LogicAccess) {
+        let Some(target) = self.world.buildings.get(&id) else {
+            return;
+        };
+        if !access.privileged {
+            let Some(processor) = access
+                .processor
+                .and_then(|id| self.world.buildings.get(&id))
+            else {
+                return;
+            };
+            let Some(LogicDefinition::Processor(def)) =
+                self.runtime.definitions.get(&processor.block)
+            else {
+                return;
+            };
+            if !def.valid_link(processor, self.world, Some(target), &self.runtime.rules) {
+                return;
+            }
+        }
+        let position = target.tile;
+        let logic_configurable = self.world.block(target.block).logic_configurable;
+        if kind == LAccess::Enabled {
+            let disabler = access
+                .processor
+                .and_then(|id| self.world.buildings.get(&id))
+                .map(|building| building.tile);
+            let target = self.world.buildings.get_mut(&id).unwrap();
+            if params[0].bool() {
+                target.no_sleep();
+            } else {
+                target.last_disabler = disabler;
+            }
+            target.enabled = !crate::arc::math::Mathf::zero(params[0].numf());
+        }
+        if kind == LAccess::Shoot {
+            if let Some(turret) = self.world.defense.turrets.states.get_mut(&id) {
+                turret.control_shoot(params[0].numf(), params[1].numf(), params[2].bool());
+            }
+        }
+        if kind == LAccess::Config && logic_configurable && params[0].isobj {
+            if params[0].building().is_some_and(|id| {
+                matches!(self.runtime.states.get(&id), Some(LogicState::Processor(_)))
+            }) {
+                return;
+            }
+            match params[0].obj(){Some(LogicObject::Content{kind:0,id})=>{self.world.configure_sorter(position,Some(*id));},None=>{self.world.configure_sorter(position,None);},_=>{}}
+        }
+    }
     fn get_block(&self, x: i32, y: i32, layer: crate::logic::TileLayer) -> Option<LogicObject> {
         let tile = self.world.tile(x, y)?;
         match layer {

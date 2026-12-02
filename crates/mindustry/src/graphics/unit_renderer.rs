@@ -13,7 +13,7 @@ use crate::{
         math::{Angles, Mathf, Vec2},
     },
     core::World,
-    entities::{comp::unit_comp::Unit, units::weapon_mount::WeaponMount},
+    entities::{comp::unit_comp::Unit, part::PartParams, units::weapon_mount::WeaponMount},
     game::Team,
     type_::{UnitType, Weapon},
 };
@@ -137,6 +137,43 @@ impl UnitRenderer {
                 draw,
                 time,
             );
+        }
+        for part in &def.parts {
+            let mut params = if part.weapon_index >= 0 {
+                unit.mounts
+                    .get(part.weapon_index as usize)
+                    .map(|mount| {
+                        part_params(
+                            unit,
+                            &def.weapons[mount.weapon_index],
+                            mount,
+                            unit.x,
+                            unit.y,
+                            unit.rotation,
+                        )
+                    })
+                    .unwrap_or(PartParams {
+                        x: unit.x,
+                        y: unit.y,
+                        rotation: unit.rotation,
+                        ..PartParams::default()
+                    })
+            } else {
+                PartParams {
+                    x: unit.x,
+                    y: unit.y,
+                    rotation: unit.rotation,
+                    ..PartParams::default()
+                }
+            };
+            if matches!(
+                def.constructor,
+                crate::type_::unit_type::UnitEntityKind::TimedKill
+            ) {
+                params.life = unit.time / unit.lifetime;
+            }
+            Self::apply_color(unit, def, draw);
+            part.draw(&params, regions, draw, time);
         }
         draw.reset();
     }
@@ -280,6 +317,22 @@ impl UnitRenderer {
         if weapon.top {
             Self::draw_weapon_outline(unit, weapon, mount, regions, draw);
         }
+        let mut params = part_params(unit, weapon, mount, x, y, rotation + 90.0);
+        params.side_multiplier = if weapon.flip_sprite { -1 } else { 1 };
+        for part in &weapon.parts {
+            if part.under {
+                params.recoil = if part.recoil_index >= 0 {
+                    mount
+                        .recoils
+                        .as_ref()
+                        .map_or(mount.recoil, |recoils| recoils[part.recoil_index as usize])
+                } else {
+                    mount.recoil
+                };
+                Self::apply_color(unit, def, draw);
+                part.draw(&params, regions, draw, time);
+            }
+        }
         let previous = draw.scale[0];
         draw.scale[0] *= if weapon.flip_sprite { -1.0 } else { 1.0 };
         Self::apply_color(unit, def, draw);
@@ -304,8 +357,32 @@ impl UnitRenderer {
             draw.color = Color::WHITE;
         }
         draw.scale[0] = previous;
+        for part in &weapon.parts {
+            if !part.under {
+                params.recoil = if part.recoil_index >= 0 {
+                    mount
+                        .recoils
+                        .as_ref()
+                        .map_or(mount.recoil, |recoils| recoils[part.recoil_index as usize])
+                } else {
+                    mount.recoil
+                };
+                Self::apply_color(unit, def, draw);
+                part.draw(&params, regions, draw, time);
+            }
+        }
         draw.scale[0] = 1.0;
         draw.z = z;
+    }
+    pub fn draw_abilities(unit: &Unit, draw: &mut DrawList, animate_shields: bool) {
+        if !unit.added {
+            return;
+        }
+        for ability in &unit.abilities {
+            draw.reset();
+            ability.draw(unit, draw, animate_shields);
+        }
+        draw.reset();
     }
     pub fn apply_color(unit: &Unit, def: &UnitType, draw: &mut DrawList) {
         draw.color = Color::WHITE;
@@ -322,6 +399,27 @@ impl UnitRenderer {
             0.0
         });
         draw.mix = mix;
+    }
+}
+fn part_params(
+    _unit: &Unit,
+    weapon: &Weapon,
+    mount: &WeaponMount,
+    x: f32,
+    y: f32,
+    rotation: f32,
+) -> PartParams {
+    PartParams {
+        warmup: mount.warmup,
+        reload: mount.reload / weapon.reload,
+        smooth_reload: mount.smooth_reload,
+        heat: mount.heat,
+        recoil: mount.recoil,
+        charge: mount.charge,
+        x,
+        y,
+        rotation,
+        ..PartParams::default()
     }
 }
 fn weapon_transform(unit: &Unit, weapon: &Weapon, mount: &WeaponMount) -> [f32; 3] {

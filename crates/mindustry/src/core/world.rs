@@ -18,15 +18,20 @@ use std::collections::{BTreeMap, BTreeSet};
 pub struct World {
     pub tiles: Tiles,
     pub buildings: BTreeMap<EntityId, Building>,
+    /// Active BuildingComp membership: insertion order with EntityGroup swap removal.
+    pub building_group: crate::entities::entity_group::EntityIdGroup,
+    pub all_entities: crate::entities::entity_group::EntityIdGroup,
+    building_updates_enabled: bool,
     pub blocks: Vec<Block>,
     pub floors: BTreeMap<ContentId, Floor>,
-    pub static_walls:BTreeMap<ContentId,crate::world::blocks::environment::StaticWall>,
+    pub static_walls: BTreeMap<ContentId, crate::world::blocks::environment::StaticWall>,
+    pub environment:crate::world::blocks::environment::EnvironmentRuntime,
     pub item_count: usize,
     pub liquid_count: usize,
     pub items: Vec<crate::type_::Item>,
     pub liquids: Vec<crate::type_::Liquid>,
-    pub unit_commands:Vec<crate::ai::unit_command::UnitCommand>,
-    pub unit_stances:crate::ai::unit_stance::UnitStances,
+    pub unit_commands: Vec<crate::ai::unit_command::UnitCommand>,
+    pub unit_stances: crate::ai::unit_stance::UnitStances,
     pub rng: crate::arc::math::Rand,
     pub default_team: TeamId,
     pub time: f32,
@@ -36,6 +41,9 @@ pub struct World {
     pub production: ProductionRuntime,
     pub defense: DefenseRuntime,
     pub processors: LogicRuntime,
+    pub construction: crate::world::blocks::construct_block::ConstructRuntime,
+    pub puddles: crate::entities::puddles::Puddles,
+    pub fires: crate::entities::fires::Fires,
     generating: bool,
     invalid_map: bool,
     pub events: Vec<WorldEvent>,
@@ -69,15 +77,19 @@ impl World {
         Self {
             tiles: Tiles::new(0, 0),
             buildings: BTreeMap::new(),
+            building_group: crate::entities::entity_group::EntityIdGroup::new(),
+            all_entities: crate::entities::entity_group::EntityIdGroup::new(),
+            building_updates_enabled: true,
             blocks,
             floors: BTreeMap::new(),
-            static_walls:BTreeMap::new(),
+            static_walls: BTreeMap::new(),
+            environment:crate::world::blocks::environment::EnvironmentRuntime::default(),
             item_count,
             liquid_count,
             items: Vec::new(),
             liquids: Vec::new(),
-            unit_commands:Vec::new(),
-            unit_stances:crate::ai::unit_stance::UnitStances::default(),
+            unit_commands: Vec::new(),
+            unit_stances: crate::ai::unit_stance::UnitStances::default(),
             rng: crate::arc::math::Rand::new(
                 std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
@@ -92,6 +104,9 @@ impl World {
             production: ProductionRuntime::default(),
             defense: DefenseRuntime::default(),
             processors: LogicRuntime::default(),
+            construction: crate::world::blocks::construct_block::ConstructRuntime::default(),
+            puddles: crate::entities::puddles::Puddles::default(),
+            fires: crate::entities::fires::Fires::default(),
             generating: false,
             invalid_map: false,
             events: Vec::new(),
@@ -109,16 +124,33 @@ impl World {
     pub fn unit_height(&self) -> f32 {
         self.height() as f32 * TILE_SIZE
     }
-    pub fn fog_radius(&self,id:EntityId)->f32{self.block(self.buildings[&id].block).fog_radius as f32}
+    pub fn fog_radius(&self, id: EntityId) -> f32 {
+        self.block(self.buildings[&id].block).fog_radius as f32
+    }
     /// Map-border and static-wall darkness. Campaign polygon clipping additionally
     /// needs the active Sector geometry supplied by the campaign world loader.
-    pub fn get_darkness(&self,x:i32,y:i32,rules:&crate::game::Rules)->f32{
-        let mut dark=0.0_f32;
-        if rules.border_darkness{
-            let distance=if rules.limit_map_area{(x-rules.limit_x).min(y-rules.limit_y).min(rules.limit_x+rules.limit_width-1-x).min(rules.limit_y+rules.limit_height-1-y)}else{x.min(y).min(self.width()-1-x).min(self.height()-1-y)};
-            if distance<=2{dark=((2-distance)*2) as f32;}
+    pub fn get_darkness(&self, x: i32, y: i32, rules: &crate::game::Rules) -> f32 {
+        let mut dark = 0.0_f32;
+        if rules.border_darkness {
+            let distance = if rules.limit_map_area {
+                (x - rules.limit_x)
+                    .min(y - rules.limit_y)
+                    .min(rules.limit_x + rules.limit_width - 1 - x)
+                    .min(rules.limit_y + rules.limit_height - 1 - y)
+            } else {
+                x.min(y)
+                    .min(self.width() - 1 - x)
+                    .min(self.height() - 1 - y)
+            };
+            if distance <= 2 {
+                dark = ((2 - distance) * 2) as f32;
+            }
         }
-        if let Some(tile)=self.tile(x,y){if self.block(tile.block).is_darkened(){dark=dark.max(tile.data as f32);}}
+        if let Some(tile) = self.tile(x, y) {
+            if self.block(tile.block).is_darkened() {
+                dark = dark.max(tile.data as f32);
+            }
+        }
         dark
     }
     pub fn block(&self, id: ContentId) -> &Block {
@@ -231,8 +263,34 @@ impl World {
             self.remove_building(id);
         }
     }
+    /// Tile.init only adds update-enabled buildings outside the editor.
+    /// The map loader configures this when its GameState rules become available.
+    pub fn set_building_updates_enabled(&mut self, enabled: bool) {
+        if self.building_updates_enabled == enabled {
+            return;
+        }
+        self.building_updates_enabled = enabled;
+        self.building_group.clear();
+        for building in self.buildings.values_mut() {
+            if enabled && self.blocks[building.block as usize].update {
+                building.update_group = Some(self.building_group.clone());
+                if !building.sleeping {
+                    self.building_group.add(building.id);
+                }
+            } else {
+                building.update_group = None;
+            }
+        }
+    }
     pub fn resize(&mut self, width: i32, height: i32) -> &mut Tiles {
         self.clear_buildings();
+        self.puddles.clear();
+        self.fires.clear();
+        self.all_entities.clear();
+        for index in 0..self.tiles.array.len() {
+            self.tiles.set_puddle(index, None);
+            self.tiles.set_fire(index, None);
+        }
         if self.width() != width || self.height() != height {
             self.tiles = Tiles::new(width, height);
         }
@@ -287,6 +345,10 @@ impl World {
             let mut building = Building::new(block, team, (self.item_count, self.liquid_count), id);
             building.id = id;
             building.set_tile(self.tiles.getn(x, y), block, rotation.rem_euclid(4));
+            if block.update && self.building_updates_enabled {
+                building.update_group = Some(self.building_group.clone());
+                self.building_group.add(id);
+            }
             self.buildings.insert(id, building);
             Some(id)
         } else {
@@ -305,6 +367,7 @@ impl World {
         if let Some(id) = id {
             self.logistics_created(position);
             self.production.created(id, block_id, position);
+            self.defense.created(&self.buildings[&id]);
             self.processors
                 .created(id, block_id, self.blocks[block_id as usize].privileged);
         }
@@ -316,6 +379,7 @@ impl World {
         id
     }
     pub fn remove_building(&mut self, id: EntityId) {
+        self.building_group.remove(id);
         if let Some(building) = self.buildings.get(&id) {
             self.logistics_removed(building.tile);
         }
@@ -323,8 +387,14 @@ impl World {
             self.defense.on_removed(building);
         }
         self.production.states.remove(&id);
-        let processor_tile=self.buildings.get(&id).map(|building|building.tile);
-        for linked in self.processors.removed(id){if let Some(target)=self.buildings.get_mut(&linked){if !target.enabled&&target.last_disabler==processor_tile{target.enabled=true;}}}
+        let processor_tile = self.buildings.get(&id).map(|building| building.tile);
+        for linked in self.processors.removed(id) {
+            if let Some(target) = self.buildings.get_mut(&linked) {
+                if !target.enabled && target.last_disabler == processor_tile {
+                    target.enabled = true;
+                }
+            }
+        }
         if let Some(building) = self.buildings.remove(&id) {
             for tile in self.tiles.iter_mut() {
                 if tile.build == Some(id) {

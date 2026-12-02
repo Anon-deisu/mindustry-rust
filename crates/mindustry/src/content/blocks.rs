@@ -1,9 +1,12 @@
 // Source: core/src/mindustry/content/Blocks.java
 // Upstream: 19a0f40d44514f4802a8b79770456e7e32e34da0
-use super::{ContentRegistry, DuplicateContentName, Items, Liquids, StatusEffects};
+use super::{ContentRegistry, DuplicateContentName, Items, Liquids, StatusEffects, UnitTypes};
 use crate::graphics::building_cache_layer::BuildingCacheLayer;
 use crate::world::blocks::environment::{
     AirBlock, EmptyFloor, OverlayFloor, SpawnBlock, StaticWall,
+};
+use crate::world::blocks::power::{
+    Battery, ConsumeGenerator, PowerNode, SolarGenerator, ThermalGenerator,
 };
 use crate::world::blocks::storage::{CoreBlock, StorageBlock};
 use crate::world::blocks::{
@@ -35,11 +38,22 @@ use crate::{
                 runtime::{ProductionBlock, ProductionRuntime},
             },
         },
-        consumers::{ConsumeItems, ConsumeLiquid, ConsumeLiquids, ConsumePower, Consumer},
+        consumers::{
+            ConsumeCoolant, ConsumeItemExplosive, ConsumeItemFlammable, ConsumeItemRadioactive,
+            ConsumeItems, ConsumeLiquid, ConsumeLiquidFlammable, ConsumeLiquids, ConsumePower,
+            Consumer,
+        },
         meta::{Attribute, BlockFlag, BlockGroup, BuildVisibility, env},
     },
 };
 use crate::{arc::graphics::Color, graphics::pal::Pal};
+use crate::{
+    entities::{CombatWorld, bullet::*, part::*, pattern::*},
+    world::blocks::defense::turrets::{
+        ItemTurret, LiquidTurret, PowerTurret, TurretCoolant, TurretDefinition,
+    },
+};
+use crate::{graphics::layer::Layer, world::draw::*};
 use std::collections::BTreeMap;
 
 pub struct Blocks {
@@ -1211,6 +1225,7 @@ impl Blocks {
             config.speed_multiplier = 0.6;
             config.status = Some(StatusEffects::MUDDY);
             config.status_duration = 30.0;
+            config.walk_sound = "stepMud".into();
             config.walk_sound_volume = 0.08;
             config.walk_sound_pitch_min = 0.4;
             config.walk_sound_pitch_max = 0.5;
@@ -3588,6 +3603,10 @@ impl Blocks {
             config.block.subclass = Some("GenericCrafter".into());
             config.output_items = Some(vec![ItemStack::new(Items::SILICON, 1)]);
             config.craft_time = 40.0;
+            config.drawer = Drawer::multi(vec![
+                DrawDefault::default().into(),
+                DrawFlame::new(Color::rgba8888(0xffef99ff)).into(),
+            ]);
             config.block.category = Category::Crafting;
             config.block.build_visibility = BuildVisibility::Shown;
             config.block.requirements = vec![
@@ -3632,6 +3651,10 @@ impl Blocks {
             config.crafter.craft_time = 90.0;
             config.boost_scale = 0.15;
             config.output_scale = 0.15;
+            config.crafter.drawer = Drawer::multi(vec![
+                DrawDefault::default().into(),
+                DrawFlame::new(Color::rgba8888(0xffef99ff)).into(),
+            ]);
             config.crafter.block.category = Category::Crafting;
             config.crafter.block.build_visibility = BuildVisibility::Shown;
             config.crafter.block.requirements = vec![
@@ -3678,6 +3701,10 @@ impl Blocks {
             config.block.subclass = Some("GenericCrafter".into());
             config.output_items = Some(vec![ItemStack::new(Items::METAGLASS, 1)]);
             config.craft_time = 30.0;
+            config.drawer = Drawer::multi(vec![
+                DrawDefault::default().into(),
+                DrawFlame::new(Color::rgba8888(0xffc099ff)).into(),
+            ]);
             config.block.category = Category::Crafting;
             config.block.build_visibility = BuildVisibility::Shown;
             config.block.requirements = vec![
@@ -3722,6 +3749,10 @@ impl Blocks {
             config.block.subclass = Some("GenericCrafter".into());
             config.craft_time = 60.0;
             config.output_items = Some(vec![ItemStack::new(Items::PLASTANIUM, 1)]);
+            config.drawer = Drawer::multi(vec![
+                DrawDefault::default().into(),
+                DrawFade::default().into(),
+            ]);
             config.block.category = Category::Crafting;
             config.block.build_visibility = BuildVisibility::Shown;
             config.block.requirements = vec![
@@ -3769,6 +3800,11 @@ impl Blocks {
             config.block.subclass = Some("GenericCrafter".into());
             config.output_items = Some(vec![ItemStack::new(Items::PHASE_FABRIC, 1)]);
             config.craft_time = 120.0;
+            config.drawer = Drawer::multi(vec![
+                DrawRegion::new("-bottom").into(),
+                DrawWeave::default().into(),
+                DrawDefault::default().into(),
+            ]);
             config.block.category = Category::Crafting;
             config.block.build_visibility = BuildVisibility::Shown;
             config.block.requirements = vec![
@@ -3810,6 +3846,10 @@ impl Blocks {
             config.block.subclass = Some("GenericCrafter".into());
             config.output_items = Some(vec![ItemStack::new(Items::SURGE_ALLOY, 1)]);
             config.craft_time = 75.0;
+            config.drawer = Drawer::multi(vec![
+                DrawDefault::default().into(),
+                DrawFlame::default().into(),
+            ]);
             config.block.category = Category::Crafting;
             config.block.build_visibility = BuildVisibility::Shown;
             config.block.requirements = vec![
@@ -3855,9 +3895,16 @@ impl Blocks {
             config.block.solid = true;
             config.block.outputs_liquid = true;
             config.block.env_enabled = env::ANY;
+            config.block.draw_liquid_light = true;
             config.block.liquid_capacity = 36.0;
             config.block.subclass = Some("GenericCrafter".into());
             config.output_liquids = Some(vec![LiquidStack::new(Liquids::CRYOFLUID, 12.0 / 60.0)]);
+            config.drawer = Drawer::multi(vec![
+                DrawRegion::new("-bottom").into(),
+                DrawLiquidTile::new(Liquids::WATER).into(),
+                DrawLiquidTile::new(Liquids::CRYOFLUID).into(),
+                DrawDefault::default().into(),
+            ]);
             config.craft_time = 120.0;
             config.block.category = Category::Crafting;
             config.block.build_visibility = BuildVisibility::Shown;
@@ -3989,6 +4036,11 @@ impl Blocks {
             config.block.subclass = Some("GenericCrafter".into());
             config.output_liquids = Some(vec![LiquidStack::new(Liquids::SLAG, 12.0 / 60.0)]);
             config.craft_time = 10.0;
+            config.drawer = Drawer::multi(vec![
+                DrawRegion::new("-bottom").into(),
+                DrawLiquidTile::default().into(),
+                DrawDefault::default().into(),
+            ]);
             config.block.category = Category::Crafting;
             config.block.build_visibility = BuildVisibility::Shown;
             config.block.requirements = vec![
@@ -4032,6 +4084,17 @@ impl Blocks {
                 ItemStack::new(Items::TITANIUM, 2),
             ];
             config.craft_time = 35.0;
+            config.drawer = Drawer::multi(vec![
+                DrawRegion::new("-bottom").into(),
+                DrawLiquidTile::default().into(),
+                {
+                    let mut draw = DrawRegion::new("-spinner");
+                    draw.rotate_speed = 3.0;
+                    draw.spin_sprite = true;
+                    draw.into()
+                },
+                DrawDefault::default().into(),
+            ]);
             config.block.category = Category::Crafting;
             config.block.build_visibility = BuildVisibility::Shown;
             config.block.requirements = vec![
@@ -4087,6 +4150,17 @@ impl Blocks {
                 ItemStack::new(Items::THORIUM, 1),
             ];
             config.craft_time = 15.0;
+            config.drawer = Drawer::multi(vec![
+                DrawRegion::new("-bottom").into(),
+                DrawLiquidTile::default().into(),
+                {
+                    let mut draw = DrawRegion::new("-spinner");
+                    draw.rotate_speed = 3.0;
+                    draw.spin_sprite = true;
+                    draw.into()
+                },
+                DrawDefault::default().into(),
+            ]);
             config.block.category = Category::Crafting;
             config.block.build_visibility = BuildVisibility::Shown;
             config.block.requirements = vec![
@@ -4146,6 +4220,17 @@ impl Blocks {
             config.block.subclass = Some("GenericCrafter".into());
             config.craft_time = 20.0;
             config.output_liquids = Some(vec![LiquidStack::new(Liquids::OIL, 18.0 / 60.0)]);
+            config.drawer = Drawer::multi(vec![
+                DrawRegion::new("-bottom").into(),
+                {
+                    let mut draw = DrawPistons::default();
+                    draw.sin_mag = 1.0;
+                    draw.into()
+                },
+                DrawDefault::default().into(),
+                DrawLiquidRegion::default().into(),
+                DrawRegion::new("-top").into(),
+            ]);
             config.block.category = Category::Crafting;
             config.block.build_visibility = BuildVisibility::Shown;
             config.block.requirements = vec![
@@ -4186,6 +4271,16 @@ impl Blocks {
             config.block.subclass = Some("GenericCrafter".into());
             config.output_items = Some(vec![ItemStack::new(Items::SAND, 1)]);
             config.craft_time = 40.0;
+            config.drawer = Drawer::multi(vec![
+                DrawDefault::default().into(),
+                {
+                    let mut draw = DrawRegion::new("-rotator");
+                    draw.spin_sprite = true;
+                    draw.rotate_speed = 2.0;
+                    draw.into()
+                },
+                DrawRegion::new("-top").into(),
+            ]);
             config.block.category = Category::Crafting;
             config.block.build_visibility = BuildVisibility::Shown;
             config.block.requirements = vec![
@@ -4302,6 +4397,11 @@ impl Blocks {
             config.block.subclass = Some("GenericCrafter".into());
             config.output_items = Some(vec![ItemStack::new(Items::SILICON, 4)]);
             config.craft_time = 50.0;
+            config.drawer = Drawer::multi(vec![
+                DrawRegion::new("-bottom").into(),
+                DrawArcSmelt::default().into(),
+                DrawDefault::default().into(),
+            ]);
             config.block.category = Category::Crafting;
             config.block.build_visibility = BuildVisibility::Shown;
             config.block.requirements = vec![
@@ -4347,6 +4447,34 @@ impl Blocks {
             config.block.region_rotated1 = 3;
             config.block.subclass = Some("GenericCrafter".into());
             config.craft_time = 10.0;
+            config.drawer = Drawer::multi(vec![
+                DrawRegion::new("-bottom").into(),
+                {
+                    let mut draw = DrawLiquidTile::new(Liquids::WATER);
+                    draw.padding = 2.0;
+                    draw.into()
+                },
+                {
+                    let mut draw = DrawBubbles::default();
+                    draw.color = Color::rgba8888(0x7693e3ff);
+                    draw.sides = 10;
+                    draw.recurrence = 3.0;
+                    draw.spread = 6.0;
+                    draw.radius = 1.5;
+                    draw.amount = 20;
+                    draw.into()
+                },
+                DrawRegion::default().into(),
+                DrawLiquidOutputs::default().into(),
+                {
+                    let mut draw = DrawGlowRegion::default();
+                    draw.alpha = 0.7;
+                    draw.color = Color::rgba8888(0xc4bdf3ff);
+                    draw.glow_intensity = 0.3;
+                    draw.glow_scale = 6.0;
+                    draw.into()
+                },
+            ]);
             config.output_liquids = Some(vec![
                 LiquidStack::new(Liquids::OZONE, 4.0 / 60.0),
                 LiquidStack::new(Liquids::HYDROGEN, 6.0 / 60.0),
@@ -4400,6 +4528,26 @@ impl Blocks {
                 ItemStack::new(Items::BERYLLIUM, 2400),
             ]);
             config.crafter.block.subclass = Some("HeatCrafter".into());
+            config.crafter.drawer = Drawer::multi(vec![
+                DrawRegion::new("-bottom").into(),
+                {
+                    let mut draw = DrawLiquidTile::new(Liquids::NITROGEN);
+                    draw.padding = 4.1;
+                    draw.into()
+                },
+                DrawDefault::default().into(),
+                DrawHeatInput::default().into(),
+                {
+                    let mut draw = DrawParticles::default();
+                    draw.color = Color::rgba8888(0xd4f0ffff);
+                    draw.alpha = 0.6;
+                    draw.particle_size = 4.0;
+                    draw.particles = 10;
+                    draw.particle_rad = 12.0;
+                    draw.particle_life = 140.0;
+                    draw.into()
+                },
+            ]);
             config.max_efficiency = 1.0;
             config.heat_requirement = 24.0;
             config.crafter.output_liquids =
@@ -4447,6 +4595,12 @@ impl Blocks {
             config.crafter.block.liquid_capacity = 30.0;
             config.crafter.block.subclass = Some("HeatProducer".into());
             config.crafter.output_items = Some(vec![ItemStack::new(Items::OXIDE, 1)]);
+            config.crafter.drawer = Drawer::multi(vec![
+                DrawRegion::new("-bottom").into(),
+                DrawLiquidRegion::default().into(),
+                DrawDefault::default().into(),
+                DrawHeatOutput::default().into(),
+            ]);
             config.crafter.craft_time = 60.0 * 2.0;
             config.heat_output = 5.0;
             config.crafter.block.category = Category::Crafting;
@@ -4505,6 +4659,14 @@ impl Blocks {
             config.crafter.block.region_rotated1 = 1;
             config.crafter.block.item_capacity = 0;
             config.crafter.block.subclass = Some("HeatProducer".into());
+            config.crafter.drawer = Drawer::multi(vec![
+                DrawDefault::default().into(),
+                DrawHeatOutput::default().into(),
+            ]);
+            config.crafter.drawer = Drawer::multi(vec![
+                DrawDefault::default().into(),
+                DrawHeatOutput::default().into(),
+            ]);
             config.heat_output = 3.0;
             config.crafter.block.category = Category::Crafting;
             config.crafter.block.build_visibility = BuildVisibility::Shown;
@@ -4553,6 +4715,12 @@ impl Blocks {
                 ItemStack::new(Items::BERYLLIUM, 2400),
             ]);
             config.crafter.block.subclass = Some("HeatProducer".into());
+            config.crafter.drawer = Drawer::multi(vec![
+                DrawRegion::new("-bottom").into(),
+                DrawLiquidTile::new(Liquids::SLAG).into(),
+                DrawDefault::default().into(),
+                DrawHeatOutput::default().into(),
+            ]);
             config.heat_output = 8.0;
             config.crafter.block.category = Category::Crafting;
             config.crafter.block.build_visibility = BuildVisibility::Shown;
@@ -4594,6 +4762,14 @@ impl Blocks {
             config.crafter.block.flags = vec![];
             config.crafter.block.size = 2;
             config.crafter.block.subclass = Some("HeatProducer".into());
+            config.crafter.drawer = Drawer::multi(vec![
+                DrawDefault::default().into(),
+                DrawHeatOutput::default().into(),
+            ]);
+            config.crafter.drawer = Drawer::multi(vec![
+                DrawDefault::default().into(),
+                DrawHeatOutput::default().into(),
+            ]);
             config.heat_output = 15.0;
             config.crafter.craft_time = 60.0 * 8.0;
             config.crafter.block.category = Category::Crafting;
@@ -4633,6 +4809,11 @@ impl Blocks {
             config.block.size = 3;
             config.block.region_rotated1 = 1;
             config.block.subclass = Some("HeatConductor".into());
+            config.drawer = Drawer::multi(vec![
+                DrawDefault::default().into(),
+                DrawHeatOutput::default().into(),
+                DrawHeatInput::new("-heat").into(),
+            ]);
             config.block.category = Category::Crafting;
             config.block.build_visibility = BuildVisibility::Shown;
             config.block.requirements = vec![
@@ -4661,6 +4842,11 @@ impl Blocks {
             config.block.size = 2;
             config.block.region_rotated1 = 1;
             config.block.subclass = Some("HeatConductor".into());
+            config.drawer = Drawer::multi(vec![
+                DrawDefault::default().into(),
+                DrawHeatOutput::default().into(),
+                DrawHeatInput::new("-heat").into(),
+            ]);
             config.block.category = Category::Crafting;
             config.block.build_visibility = BuildVisibility::Shown;
             config.block.requirements = vec![
@@ -4693,6 +4879,23 @@ impl Blocks {
             config.block.size = 3;
             config.block.region_rotated1 = 1;
             config.block.subclass = Some("HeatConductor".into());
+            config.drawer = Drawer::multi(vec![
+                DrawDefault::default().into(),
+                {
+                    let mut draw = DrawHeatOutput::default();
+                    draw.rot_offset = -1;
+                    draw.draw_glow = false;
+                    draw.into()
+                },
+                DrawHeatOutput::default().into(),
+                {
+                    let mut draw = DrawHeatOutput::default();
+                    draw.rot_offset = 1;
+                    draw.draw_glow = false;
+                    draw.into()
+                },
+                DrawHeatInput::new("-heat").into(),
+            ]);
             config.split_heat = true;
             config.block.category = Category::Crafting;
             config.block.build_visibility = BuildVisibility::Shown;
@@ -4747,6 +4950,12 @@ impl Blocks {
             config.crafter.block.subclass = Some("HeatCrafter".into());
             config.crafter.output_items = Some(vec![ItemStack::new(Items::CARBIDE, 1)]);
             config.crafter.craft_time = 60.0 * 2.25 / 4.0;
+            config.crafter.drawer = Drawer::multi(vec![
+                DrawRegion::new("-bottom").into(),
+                DrawCrucibleFlame::default().into(),
+                DrawDefault::default().into(),
+                DrawHeatInput::default().into(),
+            ]);
             config.heat_requirement = 40.0;
             config.max_efficiency = 1.0;
             config.crafter.block.category = Category::Crafting;
@@ -4842,6 +5051,31 @@ impl Blocks {
             config.max_efficiency = 1.0;
             config.crafter.craft_time = 60.0 * 3.0 / 4.0;
             config.crafter.output_items = Some(vec![ItemStack::new(Items::SURGE_ALLOY, 1)]);
+            config.crafter.drawer = Drawer::multi(vec![
+                DrawRegion::new("-bottom").into(),
+                {
+                    let mut draw = DrawCircles::default();
+                    draw.color = *(Color::rgba8888(0xffc073ff)).a(0.24);
+                    draw.stroke_max = 2.5;
+                    draw.radius = 10.0;
+                    draw.amount = 3;
+                    draw.into()
+                },
+                DrawLiquidRegion::new(Liquids::SLAG).into(),
+                DrawDefault::default().into(),
+                DrawHeatInput::default().into(),
+                {
+                    let mut draw = DrawHeatRegion::default();
+                    draw.color = Color::rgba8888(0xff6060ff);
+                    draw.into()
+                },
+                {
+                    let mut draw = DrawHeatRegion::default();
+                    draw.suffix = "-vents".into();
+                    draw.color.a = 1.0;
+                    draw.into()
+                },
+            ]);
             config.crafter.block.category = Category::Crafting;
             config.crafter.block.build_visibility = BuildVisibility::Shown;
             config.crafter.block.requirements = vec![
@@ -4893,6 +5127,29 @@ impl Blocks {
             config.crafter.block.subclass = Some("HeatCrafter".into());
             config.heat_requirement = 20.0;
             config.max_efficiency = 1.0;
+            config.crafter.drawer = Drawer::multi(vec![
+                DrawRegion::new("-bottom").into(),
+                DrawLiquidTile::new(Liquids::CYANOGEN).into(),
+                {
+                    let mut draw = DrawParticles::default();
+                    draw.color = Color::rgba8888(0x89e8b6ff);
+                    draw.alpha = 0.5;
+                    draw.particle_size = 3.0;
+                    draw.particles = 10;
+                    draw.particle_rad = 9.0;
+                    draw.particle_life = 200.0;
+                    draw.reverse = true;
+                    draw.particle_size_interp = DrawInterp::One;
+                    draw.into()
+                },
+                DrawDefault::default().into(),
+                DrawHeatInput::default().into(),
+                {
+                    let mut draw = DrawHeatRegion::default();
+                    draw.suffix = "-heat-top".into();
+                    draw.into()
+                },
+            ]);
             config.crafter.output_liquids =
                 Some(vec![LiquidStack::new(Liquids::CYANOGEN, 12.0 / 60.0)]);
             config.crafter.craft_time = 80.0 / 4.0;
@@ -4950,6 +5207,32 @@ impl Blocks {
             config.max_efficiency = 1.0;
             config.crafter.craft_time = 60.0 * 2.0 / 4.0;
             config.crafter.output_items = Some(vec![ItemStack::new(Items::PHASE_FABRIC, 1)]);
+            config.crafter.drawer = Drawer::multi(vec![
+                DrawRegion::new("-bottom").into(),
+                {
+                    let mut draw = DrawSpikes::default();
+                    draw.color = Color::rgba8888(0xffd59eff);
+                    draw.stroke = 1.5;
+                    draw.layers = 2;
+                    draw.amount = 12;
+                    draw.rotate_speed = 0.5;
+                    draw.layer_speed = -0.9;
+                    draw.into()
+                },
+                {
+                    let mut draw = DrawMultiWeave::default();
+                    draw.glow_color = Color::new(1.0, 0.4, 0.4, 0.8);
+                    draw.into()
+                },
+                DrawDefault::default().into(),
+                DrawHeatInput::default().into(),
+                {
+                    let mut draw = DrawHeatRegion::default();
+                    draw.suffix = "-vents".into();
+                    draw.color = Color::new(1.0, 0.4, 0.3, 1.0);
+                    draw.into()
+                },
+            ]);
             config.crafter.block.category = Category::Crafting;
             config.crafter.block.build_visibility = BuildVisibility::Shown;
             config.crafter.block.requirements = vec![
@@ -7677,6 +7960,8 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "power-node")?;
             let mut b = Block::new(id, "power-node");
+            let mut config = PowerNode::default();
+            config.apply(&mut b);
             b.update = true;
             b.solid = true;
             b.has_power = true;
@@ -7697,20 +7982,28 @@ impl Blocks {
             b.under_bullets = true;
             b.crush_fragile = true;
             b.subclass = Some("PowerNode".into());
+            config.max_nodes = 10;
+            config.laser_range = 6.0;
             b.category = Category::Power;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![
                 ItemStack::new(Items::COPPER, 2),
                 ItemStack::new(Items::LEAD, 6),
             ];
+            config.init(&mut b);
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logistics
+                .definitions
+                .insert(id, LogisticsBlock::PowerNode(config));
         }
 
         // Blocks.java:2491 — PowerNode
         {
             let id = registry.register(ContentType::Block, "power-node-large")?;
             let mut b = Block::new(id, "power-node-large");
+            let mut config = PowerNode::default();
+            config.apply(&mut b);
             b.update = true;
             b.solid = true;
             b.has_power = true;
@@ -7730,6 +8023,8 @@ impl Blocks {
             b.update = false;
             b.size = 2;
             b.subclass = Some("PowerNode".into());
+            config.max_nodes = 15;
+            config.laser_range = 15.0;
             b.category = Category::Power;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![
@@ -7737,14 +8032,20 @@ impl Blocks {
                 ItemStack::new(Items::LEAD, 10),
                 ItemStack::new(Items::SILICON, 3),
             ];
+            config.init(&mut b);
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logistics
+                .definitions
+                .insert(id, LogisticsBlock::PowerNode(config));
         }
 
         // Blocks.java:2498 — PowerNode
         {
             let id = registry.register(ContentType::Block, "surge-tower")?;
             let mut b = Block::new(id, "surge-tower");
+            let mut config = PowerNode::default();
+            config.apply(&mut b);
             b.update = true;
             b.solid = true;
             b.has_power = true;
@@ -7765,6 +8066,8 @@ impl Blocks {
             b.size = 2;
             b.schematic_priority = -15;
             b.subclass = Some("PowerNode".into());
+            config.max_nodes = 2;
+            config.laser_range = 40.0;
             b.category = Category::Power;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![
@@ -7773,8 +8076,12 @@ impl Blocks {
                 ItemStack::new(Items::SILICON, 15),
                 ItemStack::new(Items::SURGE_ALLOY, 15),
             ];
+            config.init(&mut b);
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logistics
+                .definitions
+                .insert(id, LogisticsBlock::PowerNode(config));
         }
 
         // Blocks.java:2506 — PowerDiode
@@ -7805,6 +8112,8 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "battery")?;
             let mut b = Block::new(id, "battery");
+            let mut config = Battery::default();
+            config.apply(&mut b);
             b.update = true;
             b.solid = true;
             b.has_power = true;
@@ -7827,14 +8136,20 @@ impl Blocks {
                 ItemStack::new(Items::LEAD, 20),
             ];
             b.add_consumer(Consumer::Power(ConsumePower::new(0.0, 4000.0, true)));
+            config.init();
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logistics
+                .definitions
+                .insert(id, LogisticsBlock::Battery(config));
         }
 
         // Blocks.java:2516 — Battery
         {
             let id = registry.register(ContentType::Block, "battery-large")?;
             let mut b = Block::new(id, "battery-large");
+            let mut config = Battery::default();
+            config.apply(&mut b);
             b.update = true;
             b.solid = true;
             b.has_power = true;
@@ -7859,14 +8174,20 @@ impl Blocks {
                 ItemStack::new(Items::SILICON, 30),
             ];
             b.add_consumer(Consumer::Power(ConsumePower::new(0.0, 50000.0, true)));
+            config.init();
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logistics
+                .definitions
+                .insert(id, LogisticsBlock::Battery(config));
         }
 
         // Blocks.java:2523 — ConsumeGenerator
         {
             let id = registry.register(ContentType::Block, "combustion-generator")?;
             let mut b = Block::new(id, "combustion-generator");
+            let mut config = ConsumeGenerator::default();
+            config.apply(&mut b);
             b.update = true;
             b.solid = true;
             b.has_power = true;
@@ -7878,20 +8199,40 @@ impl Blocks {
             b.flags = vec![BlockFlag::Generator];
             b.ambient_sound_volume = 0.03;
             b.subclass = Some("ConsumeGenerator".into());
+            config.generator.power_production = 1.0;
+            config.item_duration = 120.0;
+            config.generate_effect = "generatespark".into();
+            config.generator.explosion_shake = 1.0;
+            config.generator.explosion_scorch_size = 1;
+            config.generator.explosion_fireballs = 3;
+            config
+                .item_duration_multipliers
+                .insert(Items::PYRATITE, 3.0);
+            config.generator.drawer = Drawer::multi(vec![
+                DrawDefault::default().into(),
+                DrawWarmupRegion::default().into(),
+            ]);
             b.category = Category::Power;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![
                 ItemStack::new(Items::COPPER, 25),
                 ItemStack::new(Items::LEAD, 15),
             ];
+            b.add_consumer(Consumer::ItemFlammable(ConsumeItemFlammable::default()));
+            config.init(&mut b);
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logistics
+                .definitions
+                .insert(id, LogisticsBlock::ConsumeGenerator(config));
         }
 
         // Blocks.java:2543 — ThermalGenerator
         {
             let id = registry.register(ContentType::Block, "thermal-generator")?;
             let mut b = Block::new(id, "thermal-generator");
+            let mut config = ThermalGenerator::default();
+            config.apply(&mut b);
             b.update = true;
             b.solid = true;
             b.has_power = true;
@@ -7906,6 +8247,9 @@ impl Blocks {
             b.floating = true;
             b.ambient_sound_volume = 0.06;
             b.subclass = Some("ThermalGenerator".into());
+            config.generator.power_production = 1.8;
+            config.generate_effect = "redgeneratespark".into();
+            config.effect_chance = 0.011;
             b.category = Category::Power;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![
@@ -7915,14 +8259,20 @@ impl Blocks {
                 ItemStack::new(Items::SILICON, 35),
                 ItemStack::new(Items::METAGLASS, 40),
             ];
+            config.init(&mut b);
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logistics
+                .definitions
+                .insert(id, LogisticsBlock::ThermalGenerator(config));
         }
 
         // Blocks.java:2554 — ConsumeGenerator
         {
             let id = registry.register(ContentType::Block, "steam-generator")?;
             let mut b = Block::new(id, "steam-generator");
+            let mut config = ConsumeGenerator::default();
+            config.apply(&mut b);
             b.update = true;
             b.solid = true;
             b.has_power = true;
@@ -7936,6 +8286,32 @@ impl Blocks {
             b.size = 2;
             b.ambient_sound_volume = 0.06;
             b.subclass = Some("ConsumeGenerator".into());
+            config.generator.power_production = 5.5;
+            config.item_duration = 90.0;
+            config.generate_effect = "generatespark".into();
+            config.generator.explosion_shake = 1.0;
+            config.generator.explosion_scorch_size = 2;
+            config.generator.explosion_fireballs = 6;
+            config
+                .item_duration_multipliers
+                .insert(Items::PYRATITE, 3.0);
+            config.generator.drawer = Drawer::multi(vec![
+                DrawDefault::default().into(),
+                DrawWarmupRegion::default().into(),
+                {
+                    let mut draw = DrawRegion::new("-turbine");
+                    draw.rotate_speed = 2.0;
+                    draw.into()
+                },
+                {
+                    let mut draw = DrawRegion::new("-turbine");
+                    draw.rotate_speed = -2.0;
+                    draw.rotation = 45.0;
+                    draw.into()
+                },
+                DrawRegion::new("-cap").into(),
+                DrawLiquidRegion::default().into(),
+            ]);
             b.category = Category::Power;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![
@@ -7945,14 +8321,21 @@ impl Blocks {
                 ItemStack::new(Items::SILICON, 30),
             ];
             b.add_consumer(Consumer::Liquid(ConsumeLiquid::new(Liquids::WATER, 0.1)));
+            b.add_consumer(Consumer::ItemFlammable(ConsumeItemFlammable::default()));
+            config.init(&mut b);
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logistics
+                .definitions
+                .insert(id, LogisticsBlock::ConsumeGenerator(config));
         }
 
         // Blocks.java:2589 — ConsumeGenerator
         {
             let id = registry.register(ContentType::Block, "differential-generator")?;
             let mut b = Block::new(id, "differential-generator");
+            let mut config = ConsumeGenerator::default();
+            config.apply(&mut b);
             b.update = true;
             b.solid = true;
             b.has_power = true;
@@ -7967,6 +8350,14 @@ impl Blocks {
             b.size = 3;
             b.ambient_sound_volume = 0.12;
             b.subclass = Some("ConsumeGenerator".into());
+            config.generator.power_production = 18.0;
+            config.item_duration = 220.0;
+            config.generate_effect = "generatespark".into();
+            config.generator.drawer = Drawer::multi(vec![
+                DrawDefault::default().into(),
+                DrawWarmupRegion::default().into(),
+                DrawLiquidRegion::default().into(),
+            ]);
             b.category = Category::Power;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![
@@ -7984,14 +8375,20 @@ impl Blocks {
                 Liquids::CRYOFLUID,
                 0.1,
             )));
+            config.init(&mut b);
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logistics
+                .definitions
+                .insert(id, LogisticsBlock::ConsumeGenerator(config));
         }
 
         // Blocks.java:2606 — ConsumeGenerator
         {
             let id = registry.register(ContentType::Block, "rtg-generator")?;
             let mut b = Block::new(id, "rtg-generator");
+            let mut config = ConsumeGenerator::default();
+            config.apply(&mut b);
             b.update = true;
             b.solid = true;
             b.has_power = true;
@@ -8004,6 +8401,16 @@ impl Blocks {
             b.size = 2;
             b.env_enabled = env::ANY;
             b.subclass = Some("ConsumeGenerator".into());
+            config.generator.power_production = 4.5;
+            config.item_duration = 60.0 * 14.0;
+            config.generate_effect = "generatespark".into();
+            config
+                .item_duration_multipliers
+                .insert(Items::PHASE_FABRIC, 210.0 / 14.0);
+            config.generator.drawer = Drawer::multi(vec![
+                DrawDefault::default().into(),
+                DrawWarmupRegion::default().into(),
+            ]);
             b.category = Category::Power;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![
@@ -8013,14 +8420,21 @@ impl Blocks {
                 ItemStack::new(Items::PLASTANIUM, 75),
                 ItemStack::new(Items::THORIUM, 50),
             ];
+            b.add_consumer(Consumer::ItemRadioactive(ConsumeItemRadioactive::default()));
+            config.init(&mut b);
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logistics
+                .definitions
+                .insert(id, LogisticsBlock::ConsumeGenerator(config));
         }
 
         // Blocks.java:2619 — SolarGenerator
         {
             let id = registry.register(ContentType::Block, "solar-panel")?;
             let mut b = Block::new(id, "solar-panel");
+            let mut config = SolarGenerator::default();
+            config.apply(&mut b);
             b.update = true;
             b.solid = true;
             b.has_power = true;
@@ -8033,6 +8447,7 @@ impl Blocks {
             b.flags = vec![];
             b.env_enabled = env::ANY;
             b.subclass = Some("SolarGenerator".into());
+            config.generator.power_production = 0.12;
             b.category = Category::Power;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![
@@ -8041,12 +8456,17 @@ impl Blocks {
             ];
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logistics
+                .definitions
+                .insert(id, LogisticsBlock::SolarGenerator(config));
         }
 
         // Blocks.java:2624 — SolarGenerator
         {
             let id = registry.register(ContentType::Block, "solar-panel-large")?;
             let mut b = Block::new(id, "solar-panel-large");
+            let mut config = SolarGenerator::default();
+            config.apply(&mut b);
             b.update = true;
             b.solid = true;
             b.has_power = true;
@@ -8060,6 +8480,7 @@ impl Blocks {
             b.env_enabled = env::ANY;
             b.size = 3;
             b.subclass = Some("SolarGenerator".into());
+            config.generator.power_production = 1.6;
             b.category = Category::Power;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![
@@ -8069,6 +8490,9 @@ impl Blocks {
             ];
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logistics
+                .definitions
+                .insert(id, LogisticsBlock::SolarGenerator(config));
         }
 
         // Blocks.java:2630 — NuclearReactor
@@ -8268,6 +8692,8 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "turbine-condenser")?;
             let mut b = Block::new(id, "turbine-condenser");
+            let mut config = ThermalGenerator::default();
+            config.apply(&mut b);
             b.update = true;
             b.solid = true;
             b.has_power = true;
@@ -8286,17 +8712,36 @@ impl Blocks {
             b.fog_radius = 3;
             b.research_cost = Some(vec![ItemStack::new(Items::BERYLLIUM, 15)]);
             b.subclass = Some("ThermalGenerator".into());
+            config.attribute = Attribute::STEAM;
+            config.display_efficiency_scale = 1.0 / 9.0;
+            config.min_efficiency = 9.0 - 0.0001;
+            config.generator.power_production = 3.0 / 9.0;
+            config.display_efficiency = false;
+            config.generate_effect = "turbinegenerate".into();
+            config.effect_chance = 0.04;
+            config.generator.drawer = Drawer::multi(vec![DrawDefault::default().into(), {
+                let mut draw = DrawBlurSpin::new("-rotator", 0.6 * 9.0);
+                draw.blur_thresh = 0.01;
+                draw.into()
+            }]);
+            config.output_liquid = Some(LiquidStack::new(Liquids::WATER, 5.0 / 60.0 / 9.0));
             b.category = Category::Power;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![ItemStack::new(Items::BERYLLIUM, 60)];
+            config.init(&mut b);
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logistics
+                .definitions
+                .insert(id, LogisticsBlock::ThermalGenerator(config));
         }
 
         // Blocks.java:2729 — ConsumeGenerator
         {
             let id = registry.register(ContentType::Block, "chemical-combustion-chamber")?;
             let mut b = Block::new(id, "chemical-combustion-chamber");
+            let mut config = ConsumeGenerator::default();
+            config.apply(&mut b);
             b.update = true;
             b.solid = true;
             b.has_power = true;
@@ -8316,6 +8761,31 @@ impl Blocks {
             b.liquid_capacity = 20.0 * 5.0;
             b.ambient_sound_volume = 0.06;
             b.subclass = Some("ConsumeGenerator".into());
+            config.generator.power_production = 550.0 / 60.0;
+            config.generator.drawer = Drawer::multi(vec![
+                DrawRegion::new("-bottom").into(),
+                {
+                    let mut draw = DrawPistons::default();
+                    draw.sin_mag = 3.0;
+                    draw.sin_scl = 5.0;
+                    draw.into()
+                },
+                DrawRegion::new("-mid").into(),
+                {
+                    let mut draw = DrawLiquidTile::new(Liquids::ARKYCITE);
+                    draw.padding = 37.0 / 4.0;
+                    draw.into()
+                },
+                DrawDefault::default().into(),
+                {
+                    let mut draw = DrawGlowRegion::default();
+                    draw.alpha = 1.0;
+                    draw.glow_scale = 5.0;
+                    draw.color = Color::rgba8888(0xc967b099);
+                    draw.into()
+                },
+            ]);
+            config.generate_effect = "none".into();
             b.category = Category::Power;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![
@@ -8328,14 +8798,20 @@ impl Blocks {
                 LiquidStack::new(Liquids::OZONE, 2.0 / 60.0),
                 LiquidStack::new(Liquids::ARKYCITE, 40.0 / 60.0),
             ])));
+            config.init(&mut b);
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logistics
+                .definitions
+                .insert(id, LogisticsBlock::ConsumeGenerator(config));
         }
 
         // Blocks.java:2751 — ConsumeGenerator
         {
             let id = registry.register(ContentType::Block, "pyrolysis-generator")?;
             let mut b = Block::new(id, "pyrolysis-generator");
+            let mut config = ConsumeGenerator::default();
+            config.apply(&mut b);
             b.update = true;
             b.solid = true;
             b.has_power = true;
@@ -8350,6 +8826,34 @@ impl Blocks {
             b.ambient_sound_volume = 0.06;
             b.research_cost_multiplier = 0.4;
             b.subclass = Some("ConsumeGenerator".into());
+            config.generator.power_production = 1400.0 / 60.0;
+            config.generator.drawer = Drawer::multi(vec![
+                DrawRegion::new("-bottom").into(),
+                {
+                    let mut draw = DrawPistons::default();
+                    draw.sin_mag = 2.75;
+                    draw.sin_scl = 5.0;
+                    draw.sides = 8;
+                    draw.side_offset = 3.1415927 / 2.0;
+                    draw.into()
+                },
+                DrawRegion::new("-mid").into(),
+                {
+                    let mut draw = DrawLiquidTile::new(Liquids::ARKYCITE);
+                    draw.padding = 38.0 / 4.0;
+                    draw.into()
+                },
+                DrawDefault::default().into(),
+                {
+                    let mut draw = DrawGlowRegion::default();
+                    draw.alpha = 1.0;
+                    draw.glow_scale = 5.0;
+                    draw.color = Pal::SLAG_ORANGE;
+                    draw.into()
+                },
+            ]);
+            config.output_liquid = Some(LiquidStack::new(Liquids::WATER, 20.0 / 60.0));
+            config.generate_effect = "none".into();
             b.category = Category::Power;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![
@@ -8362,8 +8866,12 @@ impl Blocks {
                 LiquidStack::new(Liquids::SLAG, 20.0 / 60.0),
                 LiquidStack::new(Liquids::ARKYCITE, 40.0 / 60.0),
             ])));
+            config.init(&mut b);
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logistics
+                .definitions
+                .insert(id, LogisticsBlock::ConsumeGenerator(config));
         }
 
         // Blocks.java:2781 — VariableReactor
@@ -8663,6 +9171,13 @@ impl Blocks {
             config.crafter.craft_time = 100.0;
             config.attribute = Attribute::SPORES;
             config.crafter.legacy_read_warmup = true;
+            config.crafter.drawer = Drawer::multi(vec![
+                DrawRegion::new("-bottom").into(),
+                DrawLiquidTile::new(Liquids::WATER).into(),
+                DrawDefault::default().into(),
+                DrawCultivator::default().into(),
+                DrawRegion::new("-top").into(),
+            ]);
             config.max_boost = 2.0;
             config.crafter.block.category = Category::Production;
             config.crafter.block.build_visibility = BuildVisibility::Shown;
@@ -8773,6 +9288,17 @@ impl Blocks {
             config.min_efficiency = 9.0 - 0.0001;
             config.base_efficiency = 0.0;
             config.display_efficiency = false;
+            config.crafter.drawer = Drawer::multi(vec![
+                DrawRegion::new("-bottom").into(),
+                DrawBlurSpin::new("-rotator", 6.0).into(),
+                DrawRegion::new("-mid").into(),
+                {
+                    let mut draw = DrawLiquidTile::new(Liquids::WATER);
+                    draw.padding = 38.0 / 4.0;
+                    draw.into()
+                },
+                DrawDefault::default().into(),
+            ]);
             config.crafter.craft_time = 120.0;
             config.boost_scale = 1.0 / 9.0;
             config.crafter.output_liquids =
@@ -9147,6 +9673,7 @@ impl Blocks {
             b.unit_cap_modifier = 8;
             b.subclass = Some("CoreBlock".into());
             config.is_first_tier = true;
+            config.unit_type = UnitTypes::ALPHA;
             b.category = Category::Effect;
             b.build_visibility = BuildVisibility::CoreZoneOnly;
             b.requirements = vec![
@@ -9199,6 +9726,7 @@ impl Blocks {
             b.unit_cap_modifier = 16;
             b.research_cost_multiplier = 0.07;
             b.subclass = Some("CoreBlock".into());
+            config.unit_type = UnitTypes::BETA;
             config.thruster_length = 34.0 / 4.0;
             b.category = Category::Effect;
             b.build_visibility = BuildVisibility::Shown;
@@ -9253,6 +9781,7 @@ impl Blocks {
             b.unit_cap_modifier = 24;
             b.research_cost_multiplier = 0.11;
             b.subclass = Some("CoreBlock".into());
+            config.unit_type = UnitTypes::GAMMA;
             config.thruster_length = 40.0 / 4.0;
             b.category = Category::Effect;
             b.build_visibility = BuildVisibility::Shown;
@@ -9312,6 +9841,7 @@ impl Blocks {
             b.research_cost_multiplier = 0.07;
             b.subclass = Some("CoreBlock".into());
             config.is_first_tier = true;
+            config.unit_type = UnitTypes::EVOKE;
             config.thruster_length = 34.0 / 4.0;
             config.incinerate_non_buildable = true;
             config.requires_core_zone = true;
@@ -9370,6 +9900,7 @@ impl Blocks {
             b.unit_cap_modifier = 15;
             b.research_cost_multiplier = 0.17;
             b.subclass = Some("CoreBlock".into());
+            config.unit_type = UnitTypes::INCITE;
             config.thruster_length = 40.0 / 4.0;
             config.incinerate_non_buildable = true;
             config.requires_core_zone = true;
@@ -9430,6 +9961,7 @@ impl Blocks {
             b.unit_cap_modifier = 15;
             b.research_cost_multiplier = 0.1;
             b.subclass = Some("CoreBlock".into());
+            config.unit_type = UnitTypes::EMANATE;
             config.thruster_length = 48.0 / 4.0;
             config.incinerate_non_buildable = true;
             config.requires_core_zone = true;
@@ -9616,7 +10148,6 @@ impl Blocks {
             b.category = Category::Turret;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![ItemStack::new(Items::COPPER, 35)];
-            initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
 
@@ -9690,7 +10221,6 @@ impl Blocks {
                 ItemStack::new(Items::COPPER, 25),
                 ItemStack::new(Items::GRAPHITE, 22),
             ];
-            initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
 
@@ -9726,7 +10256,6 @@ impl Blocks {
                 ItemStack::new(Items::COPPER, 40),
                 ItemStack::new(Items::GRAPHITE, 17),
             ];
-            initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
 
@@ -9909,7 +10438,6 @@ impl Blocks {
                 ItemStack::new(Items::PLASTANIUM, 45),
                 ItemStack::new(Items::SILICON, 30),
             ];
-            initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
 
@@ -10335,7 +10863,6 @@ impl Blocks {
                 ItemStack::new(Items::GRAPHITE, 200),
                 ItemStack::new(Items::TUNGSTEN, 50),
             ];
-            initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
 
@@ -10460,7 +10987,6 @@ impl Blocks {
                 ItemStack::new(Items::SILICON, 200),
                 ItemStack::new(Items::BERYLLIUM, 350),
             ];
-            initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
 
@@ -12103,6 +12629,14 @@ impl Blocks {
             config.crafter.block.always_unlocked = true;
             config.crafter.block.all_database_tabs = true;
             config.crafter.block.subclass = Some("HeatProducer".into());
+            config.crafter.drawer = Drawer::multi(vec![
+                DrawDefault::default().into(),
+                DrawHeatOutput::default().into(),
+            ]);
+            config.crafter.drawer = Drawer::multi(vec![
+                DrawDefault::default().into(),
+                DrawHeatOutput::default().into(),
+            ]);
             config.heat_output = 1000.0;
             config.warmup_rate = 1000.0;
             config.crafter.block.category = Category::Crafting;
@@ -12829,4 +13363,637 @@ fn initialize(block: &mut Block, items: &[Item], liquids: &[Liquid]) {
         block.build_time = 20.0;
     }
     block.build_time *= block.build_cost_multiplier;
+}
+impl Blocks {
+    /// Registers concrete turret ammunition in the same combat definition store used by units.
+    pub fn load_turrets(world: &mut crate::core::World, combat: &mut CombatWorld) {
+        {
+            let id = Self::DUO;
+            let mut config = ItemTurret::new(id, "duo");
+            config.block = world.blocks[id as usize].clone();
+            config.ammo_types = vec![
+                (Items::COPPER, {
+                    let mut bullet = BasicBulletType::new(2.5, 9.0);
+                    bullet.width = 7.0;
+                    bullet.height = 9.0;
+                    bullet.lifetime = 60.0;
+                    bullet.ammo_multiplier = 2.0;
+                    bullet.hit_effect = "hitBulletColor".into();
+                    bullet.despawn_effect = "hitBulletColor".into();
+                    bullet.hit_color = Pal::COPPER_AMMO_BACK;
+                    bullet.back_color = Pal::COPPER_AMMO_BACK;
+                    bullet.trail_color = Pal::COPPER_AMMO_BACK;
+                    bullet.front_color = Pal::COPPER_AMMO_FRONT;
+                    combat.register_definition(bullet.into())
+                }),
+                (Items::GRAPHITE, {
+                    let mut bullet = BasicBulletType::new(3.5, 18.0);
+                    bullet.width = 9.0;
+                    bullet.height = 12.0;
+                    bullet.ammo_multiplier = 4.0;
+                    bullet.lifetime = 60.0;
+                    bullet.reload_multiplier = 0.8;
+                    bullet.range_change = 16.0;
+                    bullet.hit_effect = "hitBulletColor".into();
+                    bullet.despawn_effect = "hitBulletColor".into();
+                    bullet.hit_color = Pal::GRAPHITE_AMMO_BACK;
+                    bullet.back_color = Pal::GRAPHITE_AMMO_BACK;
+                    bullet.trail_color = Pal::GRAPHITE_AMMO_BACK;
+                    bullet.front_color = Pal::GRAPHITE_AMMO_FRONT;
+                    combat.register_definition(bullet.into())
+                }),
+                (Items::SILICON, {
+                    let mut bullet = BasicBulletType::new(3.0, 12.0);
+                    bullet.width = 7.0;
+                    bullet.height = 9.0;
+                    bullet.homing_power = 0.2;
+                    bullet.reload_multiplier = 1.5;
+                    bullet.ammo_multiplier = 5.0;
+                    bullet.lifetime = 60.0;
+                    bullet.trail_length = 5;
+                    bullet.trail_width = 1.5;
+                    bullet.hit_effect = "hitBulletColor".into();
+                    bullet.despawn_effect = "hitBulletColor".into();
+                    bullet.hit_color = Pal::SILICON_AMMO_BACK;
+                    bullet.back_color = Pal::SILICON_AMMO_BACK;
+                    bullet.trail_color = Pal::SILICON_AMMO_BACK;
+                    bullet.front_color = Pal::SILICON_AMMO_FRONT;
+                    combat.register_definition(bullet.into())
+                }),
+            ];
+            config.shoot = {
+                let mut shoot = ShootAlternate::new(3.5);
+                Pattern::Alternate(shoot)
+            };
+            config.recoils = 2;
+            config.drawer = {
+                let mut draw = DrawTurret::default();
+                draw.parts.push({
+                    let mut part = RegionPart::new("-barrel-l");
+                    part.progress = PartProgress::Recoil;
+                    part.move_y = -1.5;
+                    let mut part: DrawPart = part.into();
+                    part.recoil_index = 0;
+                    part.under = true;
+                    part
+                });
+                draw.parts.push({
+                    let mut part = RegionPart::new("-barrel-r");
+                    part.progress = PartProgress::Recoil;
+                    part.move_y = -1.5;
+                    let mut part: DrawPart = part.into();
+                    part.recoil_index = 1;
+                    part.under = true;
+                    part
+                });
+                draw.into()
+            };
+            config.shoot_sound = "shootDuo".into();
+            config.recoil = 0.5;
+            config.shoot_y = 3.0;
+            config.reload = 20.0;
+            config.range = 160.0;
+            config.shoot_cone = 15.0;
+            config.ammo_use_effect = "casing1".into();
+            config.inaccuracy = 2.0;
+            config.rotate_speed = 10.0;
+            {
+                let mut coolant = ConsumeCoolant::new(0.1);
+                coolant.base.optional = true;
+                coolant.base.booster = true;
+                coolant.base.update = false;
+                config.coolant = Some(TurretCoolant::Coolant(coolant.clone()));
+                config.block.add_consumer(Consumer::Coolant(coolant));
+            }
+            config.coolant_multiplier = 10.0;
+            config.limit_range(&mut combat.bullet_types, 5.0);
+            config.init(&combat.bullet_types);
+            initialize(&mut config.block, &world.items, &world.liquids);
+            world.blocks[id as usize] = config.block.clone();
+            world
+                .defense
+                .turrets
+                .register(TurretDefinition::Item(config));
+        }
+        {
+            let id = Self::SCORCH;
+            let mut config = ItemTurret::new(id, "scorch");
+            config.block = world.blocks[id as usize].clone();
+            config.ammo_types = vec![
+                (Items::COAL, {
+                    let mut bullet = BulletType::new(3.35, 17.0);
+                    bullet.ammo_multiplier = 3.0;
+                    bullet.hit_size = 7.0;
+                    bullet.lifetime = 18.0;
+                    bullet.pierce = true;
+                    bullet.collides_air = false;
+                    bullet.status_duration = 60.0 * 4.0;
+                    bullet.shoot_effect = "shootSmallFlame".into();
+                    bullet.hit_effect = "hitFlameSmall".into();
+                    bullet.despawn_effect = "none".into();
+                    bullet.status = StatusEffects::BURNING;
+                    bullet.hittable = false;
+                    combat.register_definition(bullet.into())
+                }),
+                (Items::PYRATITE, {
+                    let mut bullet = BulletType::new(4.0, 30.0);
+                    bullet.ammo_multiplier = 10.0;
+                    bullet.hit_size = 7.0;
+                    bullet.lifetime = 18.0;
+                    bullet.pierce = true;
+                    bullet.collides_air = false;
+                    bullet.status_duration = 60.0 * 10.0;
+                    bullet.shoot_effect = "shootPyraFlame".into();
+                    bullet.hit_effect = "hitFlameSmall".into();
+                    bullet.despawn_effect = "none".into();
+                    bullet.status = StatusEffects::BURNING;
+                    bullet.hittable = false;
+                    combat.register_definition(bullet.into())
+                }),
+            ];
+            config.recoil = 0.0;
+            config.reload = 6.0;
+            config.coolant_multiplier = 1.5;
+            config.range = 60.0;
+            config.shoot_y = 3.0;
+            config.shoot_cone = 50.0;
+            config.target_air = false;
+            config.ammo_use_effect = "none".into();
+            config.shoot_sound = "shootFlame".into();
+            {
+                let mut coolant = ConsumeCoolant::new(0.1);
+                coolant.base.optional = true;
+                coolant.base.booster = true;
+                coolant.base.update = false;
+                config.coolant = Some(TurretCoolant::Coolant(coolant.clone()));
+                config.block.add_consumer(Consumer::Coolant(coolant));
+            }
+            config.init(&combat.bullet_types);
+            initialize(&mut config.block, &world.items, &world.liquids);
+            world.blocks[id as usize] = config.block.clone();
+            world
+                .defense
+                .turrets
+                .register(TurretDefinition::Item(config));
+        }
+        {
+            let id = Self::HAIL;
+            let mut config = ItemTurret::new(id, "hail");
+            config.block = world.blocks[id as usize].clone();
+            config.ammo_types = vec![
+                (Items::GRAPHITE, {
+                    let mut bullet = ArtilleryBulletType::new(3.0, 20.0);
+                    bullet.knockback = 0.8;
+                    bullet.lifetime = 80.0;
+                    bullet.width = 11.0;
+                    bullet.height = 11.0;
+                    bullet.collides_tiles = false;
+                    bullet.splash_damage_radius = 25.0 * 0.75;
+                    bullet.splash_damage = 33.0;
+                    bullet.hit_color = Pal::GRAPHITE_AMMO_BACK;
+                    bullet.back_color = Pal::GRAPHITE_AMMO_BACK;
+                    bullet.trail_color = Pal::GRAPHITE_AMMO_BACK;
+                    bullet.front_color = Pal::GRAPHITE_AMMO_FRONT;
+                    bullet.despawn_effect = "hitBulletColor".into();
+                    combat.register_definition(bullet.into())
+                }),
+                (Items::SILICON, {
+                    let mut bullet = ArtilleryBulletType::new(3.0, 20.0);
+                    bullet.knockback = 0.8;
+                    bullet.lifetime = 80.0;
+                    bullet.width = 11.0;
+                    bullet.height = 11.0;
+                    bullet.collides_tiles = false;
+                    bullet.splash_damage_radius = 25.0 * 0.75;
+                    bullet.splash_damage = 33.0;
+                    bullet.reload_multiplier = 1.2;
+                    bullet.ammo_multiplier = 3.0;
+                    bullet.homing_power = 0.08;
+                    bullet.homing_range = 50.0;
+                    bullet.trail_length = 7;
+                    bullet.trail_width = 3.0;
+                    bullet.hit_color = Pal::SILICON_AMMO_BACK;
+                    bullet.back_color = Pal::SILICON_AMMO_BACK;
+                    bullet.trail_color = Pal::SILICON_AMMO_BACK;
+                    bullet.front_color = Pal::SILICON_AMMO_FRONT;
+                    bullet.despawn_effect = "hitBulletColor".into();
+                    combat.register_definition(bullet.into())
+                }),
+                (Items::PYRATITE, {
+                    let mut bullet = ArtilleryBulletType::new(3.0, 25.0);
+                    bullet.hit_effect = "blastExplosion".into();
+                    bullet.knockback = 0.8;
+                    bullet.lifetime = 80.0;
+                    bullet.width = 13.0;
+                    bullet.height = 13.0;
+                    bullet.collides_tiles = false;
+                    bullet.splash_damage_radius = 25.0 * 0.75;
+                    bullet.splash_damage = 45.0;
+                    bullet.status = StatusEffects::BURNING;
+                    bullet.status_duration = 60.0 * 12.0;
+                    bullet.front_color = Pal::LIGHTISH_ORANGE;
+                    bullet.trail_color = Pal::LIGHTISH_ORANGE;
+                    bullet.hit_color = Pal::LIGHTISH_ORANGE;
+                    bullet.back_color = Pal::LIGHT_ORANGE;
+                    bullet.make_fire = true;
+                    bullet.trail_effect = "incendTrail".into();
+                    bullet.ammo_multiplier = 4.0;
+                    bullet.despawn_effect = "hitBulletColor".into();
+                    combat.register_definition(bullet.into())
+                }),
+            ];
+            config.target_air = false;
+            config.reload = 60.0;
+            config.recoil = 2.0;
+            config.range = 235.0;
+            config.inaccuracy = 1.0;
+            config.shoot_cone = 10.0;
+            config.shoot_sound = "shootArtillerySmall".into();
+            {
+                let mut coolant = ConsumeCoolant::new(0.1);
+                coolant.base.optional = true;
+                coolant.base.booster = true;
+                coolant.base.update = false;
+                config.coolant = Some(TurretCoolant::Coolant(coolant.clone()));
+                config.block.add_consumer(Consumer::Coolant(coolant));
+            }
+            config.coolant_multiplier = 10.0;
+            config.limit_range(&mut combat.bullet_types, 0.0);
+            config.init(&combat.bullet_types);
+            initialize(&mut config.block, &world.items, &world.liquids);
+            world.blocks[id as usize] = config.block.clone();
+            world
+                .defense
+                .turrets
+                .register(TurretDefinition::Item(config));
+        }
+        {
+            let id = Self::SWARMER;
+            let mut config = ItemTurret::new(id, "swarmer");
+            config.block = world.blocks[id as usize].clone();
+            config.ammo_types = vec![
+                (Items::BLAST_COMPOUND, {
+                    let mut bullet = MissileBulletType::new(3.7, 10.0);
+                    bullet.width = 8.0;
+                    bullet.height = 8.0;
+                    bullet.shrink_y = 0.0;
+                    bullet.splash_damage_radius = 30.0;
+                    bullet.splash_damage = 30.0 * 1.5;
+                    bullet.ammo_multiplier = 5.0;
+                    bullet.hit_effect = "blastExplosion".into();
+                    bullet.despawn_effect = "blastExplosion".into();
+                    bullet.status = StatusEffects::BLASTED;
+                    bullet.hit_color = Pal::BLAST_AMMO_BACK;
+                    bullet.back_color = Pal::BLAST_AMMO_BACK;
+                    bullet.trail_color = Pal::BLAST_AMMO_BACK;
+                    bullet.front_color = Pal::BLAST_AMMO_FRONT;
+                    combat.register_definition(bullet.into())
+                }),
+                (Items::PYRATITE, {
+                    let mut bullet = MissileBulletType::new(3.7, 12.0);
+                    bullet.front_color = Pal::LIGHTISH_ORANGE;
+                    bullet.back_color = Pal::LIGHT_ORANGE;
+                    bullet.width = 7.0;
+                    bullet.height = 8.0;
+                    bullet.shrink_y = 0.0;
+                    bullet.homing_power = 0.08;
+                    bullet.splash_damage_radius = 20.0;
+                    bullet.splash_damage = 30.0 * 1.5;
+                    bullet.make_fire = true;
+                    bullet.ammo_multiplier = 5.0;
+                    bullet.hit_effect = "blastExplosion".into();
+                    bullet.status = StatusEffects::BURNING;
+                    combat.register_definition(bullet.into())
+                }),
+                (Items::SURGE_ALLOY, {
+                    let mut bullet = MissileBulletType::new(3.7, 18.0);
+                    bullet.width = 8.0;
+                    bullet.height = 8.0;
+                    bullet.shrink_y = 0.0;
+                    bullet.splash_damage_radius = 25.0;
+                    bullet.splash_damage = 25.0 * 1.4;
+                    bullet.hit_effect = "blastExplosion".into();
+                    bullet.despawn_effect = "blastExplosion".into();
+                    bullet.ammo_multiplier = 4.0;
+                    bullet.lightning_damage = 10.0;
+                    bullet.lightning = 2;
+                    bullet.lightning_length = 10;
+                    bullet.hit_color = Pal::SURGE_AMMO_BACK;
+                    bullet.back_color = Pal::SURGE_AMMO_BACK;
+                    bullet.trail_color = Pal::SURGE_AMMO_BACK;
+                    bullet.front_color = Pal::SURGE_AMMO_FRONT;
+                    combat.register_definition(bullet.into())
+                }),
+            ];
+            config.shoot = {
+                let mut shoot = ShootBarrel::default();
+                shoot.barrels = vec![-4.0, -1.25, 0.0, 0.0, 0.0, 0.0, 4.0, -1.25, 0.0];
+                shoot.base.shots = 4;
+                shoot.base.shot_delay = 5.0;
+                Pattern::Barrel(shoot)
+            };
+            config.shoot_y = 4.5;
+            config.reload = 60.0 * 4.0 / 7.0;
+            config.inaccuracy = 10.0;
+            config.range = 240.0;
+            config.consume_ammo_once = false;
+            config.shoot_sound = "shootMissile".into();
+            config.rotate_speed = 4.0;
+            {
+                let mut coolant = ConsumeCoolant::new(0.3);
+                coolant.base.optional = true;
+                coolant.base.booster = true;
+                coolant.base.update = false;
+                config.coolant = Some(TurretCoolant::Coolant(coolant.clone()));
+                config.block.add_consumer(Consumer::Coolant(coolant));
+            }
+            config.limit_range(&mut combat.bullet_types, 5.0);
+            config.init(&combat.bullet_types);
+            initialize(&mut config.block, &world.items, &world.liquids);
+            world.blocks[id as usize] = config.block.clone();
+            world
+                .defense
+                .turrets
+                .register(TurretDefinition::Item(config));
+        }
+        {
+            let id = Self::DIFFUSE;
+            let mut config = ItemTurret::new(id, "diffuse");
+            config.block = world.blocks[id as usize].clone();
+            config.ammo_types = vec![
+                (Items::GRAPHITE, {
+                    let mut bullet = BasicBulletType::new(8.0, 41.0);
+                    bullet.knockback = 4.0;
+                    bullet.width = 25.0;
+                    bullet.hit_size = 7.0;
+                    bullet.height = 20.0;
+                    bullet.shoot_effect = "shootBigColor".into();
+                    bullet.smoke_effect = "shootSmokeSquareSparse".into();
+                    bullet.ammo_multiplier = 1.0;
+                    bullet.hit_color = Color::rgba8888(0xea8878ff);
+                    bullet.back_color = Color::rgba8888(0xea8878ff);
+                    bullet.trail_color = Color::rgba8888(0xea8878ff);
+                    bullet.front_color = Pal::RED_LIGHT;
+                    bullet.trail_width = 6.0;
+                    bullet.trail_length = 3;
+                    bullet.hit_effect = "hitSquaresColor".into();
+                    bullet.despawn_effect = "hitSquaresColor".into();
+                    bullet.building_damage_multiplier = 0.2;
+                    combat.register_definition(bullet.into())
+                }),
+                (Items::OXIDE, {
+                    let mut bullet = BasicBulletType::new(8.0, 90.0);
+                    bullet.knockback = 3.0;
+                    bullet.width = 25.0;
+                    bullet.hit_size = 7.0;
+                    bullet.height = 20.0;
+                    bullet.shoot_effect = "shootBigColor".into();
+                    bullet.smoke_effect = "shootSmokeSquareSparse".into();
+                    bullet.ammo_multiplier = 2.0;
+                    bullet.hit_color = Color::rgba8888(0xa0b380ff);
+                    bullet.back_color = Color::rgba8888(0xa0b380ff);
+                    bullet.trail_color = Color::rgba8888(0xa0b380ff);
+                    bullet.front_color = Color::rgba8888(0xe4ffd6ff);
+                    bullet.trail_width = 6.0;
+                    bullet.trail_length = 3;
+                    bullet.hit_effect = "hitSquaresColor".into();
+                    bullet.despawn_effect = "hitSquaresColor".into();
+                    bullet.building_damage_multiplier = 0.2;
+                    combat.register_definition(bullet.into())
+                }),
+                (Items::SILICON, {
+                    let mut bullet = BasicBulletType::new(8.0, 35.0);
+                    bullet.knockback = 3.0;
+                    bullet.width = 25.0;
+                    bullet.hit_size = 7.0;
+                    bullet.height = 20.0;
+                    bullet.homing_power = 0.045;
+                    bullet.shoot_effect = "shootBigColor".into();
+                    bullet.smoke_effect = "shootSmokeSquareSparse".into();
+                    bullet.ammo_multiplier = 1.0;
+                    bullet.hit_color = Pal::SILICON_AMMO_BACK;
+                    bullet.back_color = Pal::SILICON_AMMO_BACK;
+                    bullet.trail_color = Pal::SILICON_AMMO_BACK;
+                    bullet.front_color = Color::rgba8888(0xdae1eeff);
+                    bullet.trail_width = 6.0;
+                    bullet.trail_length = 6;
+                    bullet.hit_effect = "hitSquaresColor".into();
+                    bullet.despawn_effect = "hitSquaresColor".into();
+                    bullet.building_damage_multiplier = 0.2;
+                    combat.register_definition(bullet.into())
+                }),
+            ];
+            config.shoot = {
+                let mut shoot = ShootSpread::new(15, 4.0);
+                Pattern::Spread(shoot)
+            };
+            config.coolant_multiplier = 15.0;
+            config.inaccuracy = 0.2;
+            config.velocity_rnd = 0.17;
+            config.shake = 1.0;
+            config.ammo_per_shot = 3;
+            config.max_ammo = 30;
+            config.consume_ammo_once = true;
+            config.target_under_blocks = false;
+            config.shoot_sound = "shootDiffuse".into();
+            config.shoot_y = 5.0;
+            config.reload = 30.0;
+            config.recoil = 2.0;
+            config.range = 125.0;
+            config.shoot_cone = 40.0;
+            config.rotate_speed = 3.0;
+            config.limit_range(&mut combat.bullet_types, 25.0);
+            config.init(&combat.bullet_types);
+            initialize(&mut config.block, &world.items, &world.liquids);
+            world.blocks[id as usize] = config.block.clone();
+            world
+                .defense
+                .turrets
+                .register(TurretDefinition::Item(config));
+        }
+        {
+            let id = Self::DISPERSE;
+            let mut config = ItemTurret::new(id, "disperse");
+            config.block = world.blocks[id as usize].clone();
+            config.ammo_types = vec![
+                (Items::TUNGSTEN, {
+                    let mut bullet = BasicBulletType::default();
+                    bullet.damage = 65.0;
+                    bullet.speed = 8.5;
+                    bullet.width = 16.0;
+                    bullet.height = 16.0;
+                    bullet.shrink_y = 0.3;
+                    bullet.back_sprite = Some("large-bomb-back".into());
+                    bullet.sprite = "mine-bullet".into();
+                    bullet.collides_ground = false;
+                    bullet.collides_tiles = false;
+                    bullet.shoot_effect = "shootBig2".into();
+                    bullet.smoke_effect = "shootSmokeDisperse".into();
+                    bullet.front_color = Color::WHITE;
+                    bullet.back_color = Color::SKY;
+                    bullet.trail_color = Color::SKY;
+                    bullet.hit_color = Color::SKY;
+                    bullet.trail_chance = 0.44;
+                    bullet.ammo_multiplier = 3.0;
+                    bullet.lifetime = 34.0;
+                    bullet.rotation_offset = 90.0;
+                    bullet.trail_rotation = true;
+                    bullet.trail_effect = "disperseTrail".into();
+                    bullet.hit_effect = "hitBulletColor".into();
+                    bullet.despawn_effect = "hitBulletColor".into();
+                    combat.register_definition(bullet.into())
+                }),
+                (Items::THORIUM, {
+                    let mut bullet = BasicBulletType::default();
+                    bullet.damage = 90.0;
+                    bullet.reload_multiplier = 0.85;
+                    bullet.range_change = -120.0;
+                    bullet.speed = 9.5;
+                    bullet.width = 16.0;
+                    bullet.height = 16.0;
+                    bullet.pierce_cap = 2;
+                    bullet.shrink_y = 0.3;
+                    bullet.back_sprite = Some("large-bomb-back".into());
+                    bullet.sprite = "mine-bullet".into();
+                    bullet.collides_ground = false;
+                    bullet.collides_tiles = false;
+                    bullet.shoot_effect = "shootBig2".into();
+                    bullet.smoke_effect = "shootSmokeDisperse".into();
+                    bullet.front_color = Color::WHITE;
+                    bullet.back_color = Color::rgba8888(0xe89dbdff);
+                    bullet.trail_color = Color::rgba8888(0xe89dbdff);
+                    bullet.hit_color = Color::rgba8888(0xe89dbdff);
+                    bullet.trail_chance = 0.44;
+                    bullet.ammo_multiplier = 1.0;
+                    bullet.lifetime = 34.0;
+                    bullet.extra_range_margin = 32.0;
+                    bullet.rotation_offset = 90.0;
+                    bullet.trail_rotation = true;
+                    bullet.trail_effect = "disperseTrail".into();
+                    bullet.hit_effect = "hitBulletColor".into();
+                    bullet.despawn_effect = "hitBulletColor".into();
+                    combat.register_definition(bullet.into())
+                }),
+                (Items::SILICON, {
+                    let mut bullet = BasicBulletType::default();
+                    bullet.damage = 37.0;
+                    bullet.homing_power = 0.045;
+                    bullet.speed = 9.0;
+                    bullet.width = 16.0;
+                    bullet.height = 16.0;
+                    bullet.shrink_y = 0.3;
+                    bullet.back_sprite = Some("large-bomb-back".into());
+                    bullet.sprite = "mine-bullet".into();
+                    bullet.collides_ground = false;
+                    bullet.collides_tiles = false;
+                    bullet.shoot_effect = "shootBig2".into();
+                    bullet.smoke_effect = "shootSmokeDisperse".into();
+                    bullet.front_color = Color::rgba8888(0xdae1eeff);
+                    bullet.back_color = Pal::SILICON_AMMO_BACK;
+                    bullet.trail_color = Pal::SILICON_AMMO_BACK;
+                    bullet.hit_color = Pal::SILICON_AMMO_BACK;
+                    bullet.ammo_multiplier = 4.0;
+                    bullet.lifetime = 34.0;
+                    bullet.rotation_offset = 90.0;
+                    bullet.trail_length = 7;
+                    bullet.extra_range_margin = 32.0;
+                    bullet.hit_effect = "hitBulletColor".into();
+                    bullet.despawn_effect = "hitBulletColor".into();
+                    combat.register_definition(bullet.into())
+                }),
+                (Items::SURGE_ALLOY, {
+                    let mut bullet = BasicBulletType::default();
+                    bullet.reload_multiplier = 0.75;
+                    bullet.damage = 65.0;
+                    bullet.range_change = 8.0 * 3.0;
+                    bullet.lightning = 3;
+                    bullet.lightning_length = 4;
+                    bullet.lightning_damage = 18.0;
+                    bullet.lightning_length_rand = 3;
+                    bullet.speed = 6.0;
+                    bullet.width = 16.0;
+                    bullet.height = 16.0;
+                    bullet.shrink_y = 0.3;
+                    bullet.back_sprite = Some("large-bomb-back".into());
+                    bullet.sprite = "mine-bullet".into();
+                    bullet.collides_ground = false;
+                    bullet.collides_tiles = false;
+                    bullet.shoot_effect = "shootBig2".into();
+                    bullet.smoke_effect = "shootSmokeDisperse".into();
+                    bullet.front_color = Color::WHITE;
+                    bullet.back_color = Pal::SURGE;
+                    bullet.trail_color = Pal::SURGE;
+                    bullet.hit_color = Pal::SURGE;
+                    bullet.trail_chance = 0.44;
+                    bullet.ammo_multiplier = 3.0;
+                    bullet.lifetime = 34.0;
+                    bullet.rotation_offset = 90.0;
+                    bullet.trail_rotation = true;
+                    bullet.trail_effect = "disperseTrail".into();
+                    bullet.hit_effect = "hitBulletColor".into();
+                    bullet.despawn_effect = "hitBulletColor".into();
+                    bullet.bullet_interval = 4.0;
+                    bullet.interval_bullet = Some({
+                        let mut bullet = BulletType::default();
+                        bullet.collides_ground = false;
+                        bullet.collides_tiles = false;
+                        bullet.lightning_length_rand = 4;
+                        bullet.lightning_length = 2;
+                        bullet.lightning_cone = 30.0;
+                        bullet.lightning_damage = 20.0;
+                        bullet.lightning = 1;
+                        bullet.hittable = false;
+                        bullet.collides = false;
+                        bullet.instant_disappear = true;
+                        bullet.hit_effect = "none".into();
+                        bullet.despawn_effect = "none".into();
+                        combat.register_definition(bullet.into())
+                    });
+                    combat.register_definition(bullet.into())
+                }),
+            ];
+            config.velocity_rnd = 0.11;
+            config.velocity_rnd = 0.5;
+            config.velocity_rnd = 0.11;
+            config.velocity_rnd = 0.11;
+            config.reload = 9.0;
+            config.shoot_y = 15.0;
+            config.rotate_speed = 5.0;
+            config.shoot_cone = 30.0;
+            config.consume_ammo_once = true;
+            config.shoot_sound = "shootDisperse".into();
+            config.shoot = {
+                let mut shoot = ShootAlternate::default();
+                shoot.spread = 4.7;
+                shoot.base.shots = 4;
+                shoot.barrels = 4;
+                Pattern::Alternate(shoot)
+            };
+            config.target_ground = false;
+            config.inaccuracy = 8.0;
+            config.shoot_warmup_speed = 0.08;
+            config.range = 310.0;
+            config.coolant_multiplier = 6.25;
+            config.limit_range(&mut combat.bullet_types, 16.0);
+            config.init(&combat.bullet_types);
+            initialize(&mut config.block, &world.items, &world.liquids);
+            world.blocks[id as usize] = config.block.clone();
+            world
+                .defense
+                .turrets
+                .register(TurretDefinition::Item(config));
+        }
+    }
+}
+fn pattern_base_mut(pattern: &mut Pattern) -> &mut ShootPattern {
+    match pattern {
+        Pattern::Single(value) => value,
+        Pattern::Alternate(value) => &mut value.base,
+        Pattern::Barrel(value) => &mut value.base,
+        Pattern::Helix(value) => &mut value.base,
+        Pattern::Multi(value) => &mut value.base,
+        Pattern::Sine(value) => &mut value.base,
+        Pattern::Spread(value) => &mut value.base,
+        Pattern::Summon(value) => &mut value.base,
+    }
 }

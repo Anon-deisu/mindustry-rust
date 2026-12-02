@@ -12,6 +12,7 @@ pub mod render;
 pub mod runtime;
 pub mod separator;
 pub mod solid_pump;
+pub mod stats;
 pub mod wall_crafter;
 
 pub use attribute_crafter::{AttributeCrafter, AttributeCrafterBuild};

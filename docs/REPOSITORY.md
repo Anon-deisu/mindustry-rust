@@ -37,6 +37,20 @@ GitHub 的创建树接口拒绝空条目列表；清空提交直接引用标准�
 
 本地证据位于 `target/verification/first-rust-source-snapshot-02.json`、`workspace-check-10.log`、`workspace-build-02.log`。这些构建输出不提交；实际源文件、`Cargo.lock`、逐文件状态清单随阶段提交保存。编译证据只覆盖加入 Cargo 模块树的代码，来源映射不等于编译或功能验证。
 
+首次阶段已于 2026-12-02 23:08:20（Asia/Shanghai）回读远端核实：提交 `16051693ac722bc13ddb347aee82d1edf42668e7`，树 `c06f2176016dd20ab3e037bf87c31cb2ed1004a6`，526 个文件，父提交是独立清空提交。首次阶段提交未被修改。
+
+## 第二阶段快照（partial）
+
+- 最终构建：`cargo build --workspace --offline --locked`，`workspace-build-06.log`，37.70 秒、退出码 0。
+- `workspace-check-14.log` 的 check 为退出码 0；其后的模块导出调整以最终 build06 的源码快照为准。
+- 579 个源码/Cargo 文件逐个核对，与 `target/verification/snapshot-02.sha256` 一致。该清单 SHA256：`8e2c563e37a004ffb0665b8a232a6c45e5afe809916d6f65d14257cc14de2cb0`。
+- build06 日志 SHA256：`49542f3bf910d28328ea9565d30ff435fe2b541fc02fccba37b8336e5482abc8`。
+- 原生可执行文件 SHA256：`dbd586c0cfd136a20c92c0d80edae31dcb25d3537a599f7a0bbca72c09273151`。
+- 同一可执行文件的 `menu-en-07`、`map-fork-08`、`map-maze-09` 隐藏窗口三帧运行均退出 0，并生成对应 PNG。日志记录实际 CPAL 设备与第一帧渲染；这仅证明这些启动/绘制路径，不证明完整交互、战役或所有游戏功能。
+- 较早 `map-fork-05` 失败记录保留，不能将其改写为成功。
+
+该阶段包含隐藏窗口 redraw 修复、真实单位 RGBA 图标和所有权边界文档等新增工作；完整范围仍以提交树及逐文件状态为准。Weapon 三个专用子类尚未接入本快照，不把待实施功能计入已完成。后续仍单独提交，不重写此前历史。
+
 `reference/` 是本地官方源码参考，`target/` 是构建输出，`dist/` 是打包输出，均不提交。`Cargo.lock` 随源代码提交。Python 缓存不提交。
 
 原版资源通过 `python tools/port_inventory.py --stage-assets target/assets` 从锁定的官方资源准备，桌面启动器默认读取 `target/assets`，打包后通过 `--assets dist/assets` 指定资源目录。提交资源获取/校验工具、上游锁和授权说明，不提交这些生成目录里的大体积原版二进制。根目录没有需要提交的 `assets/`，不采用会误排除未来源码资源的全局 `assets/` 忽略规则。

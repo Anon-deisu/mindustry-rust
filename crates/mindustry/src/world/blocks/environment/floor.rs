@@ -13,6 +13,9 @@ pub struct Floor {
     pub drag_multiplier: f32,
     pub damage_taken: f32,
     pub drown_time: f32,
+    pub walk_effect: String,
+    pub walk_sound: String,
+    pub drown_update_effect: String,
     pub walk_sound_volume: f32,
     pub walk_sound_pitch_min: f32,
     pub walk_sound_pitch_max: f32,
@@ -64,6 +67,9 @@ impl Floor {
             drag_multiplier: 1.0,
             damage_taken: 0.0,
             drown_time: 0.0,
+            walk_effect: "none".into(),
+            walk_sound: "none".into(),
+            drown_update_effect: "bubble".into(),
             walk_sound_volume: 0.1,
             walk_sound_pitch_min: 0.8,
             walk_sound_pitch_max: 1.2,
@@ -110,6 +116,12 @@ impl Floor {
         }
         if self.decoration.is_none() {
             self.decoration = lookup_block(&format!("{}-boulder", self.block.name));
+        }
+        if self.is_liquid && self.walk_effect == "none" {
+            self.walk_effect = "ripple".into();
+        }
+        if self.is_liquid && self.walk_sound == "none" {
+            self.walk_sound = "stepWater".into();
         }
     }
     pub fn has_surface(&self) -> bool {

@@ -1,0 +1,536 @@
+// Source: core/src/mindustry/world/Build.java
+use crate::{
+    ContentId, EntityId, TeamId,
+    arc::math::geom::Rect,
+    core::World,
+    entities::UnitWorld,
+    game::{GameState, Teams, fog_control::FogControl, team::DERELICT},
+    world::{Block, TILE_SIZE, edges, meta::VisibilityContext},
+};
+
+pub struct BuildContext<'a> {
+    pub world: &'a World,
+    pub units: &'a UnitWorld,
+    pub state: &'a GameState,
+    pub fog: &'a FogControl,
+    pub visibility: &'a VisibilityContext,
+    pub advanced_launch_pad_unlocked: bool,
+    pub sun_id: ContentId,
+}
+pub struct Build;
+pub struct BuildEnvironment<'a> {
+    pub state: &'a GameState,
+    pub fog: &'a FogControl,
+    pub visibility: &'a VisibilityContext,
+    pub advanced_launch_pad_unlocked: bool,
+    pub sun_id: ContentId,
+}
+impl<'a> BuildEnvironment<'a> {
+    pub fn context<'b>(&'b self, world: &'b World, units: &'b UnitWorld) -> BuildContext<'b> {
+        BuildContext {
+            world,
+            units,
+            state: self.state,
+            fog: self.fog,
+            visibility: self.visibility,
+            advanced_launch_pad_unlocked: self.advanced_launch_pad_unlocked,
+            sun_id: self.sun_id,
+        }
+    }
+}
+impl Build {
+    pub fn bounds(block: &Block, x: i32, y: i32) -> Rect {
+        let size = block.size as f32 * TILE_SIZE;
+        Rect::new(
+            x as f32 * TILE_SIZE + block.offset - size / 2.0,
+            y as f32 * TILE_SIZE + block.offset - size / 2.0,
+            size,
+            size,
+        )
+    }
+    pub fn valid_place(
+        context: &BuildContext<'_>,
+        block: ContentId,
+        team: TeamId,
+        x: i32,
+        y: i32,
+        rotation: i32,
+        check_visible: bool,
+        check_core_radius: bool,
+    ) -> bool {
+        Self::valid_place_ignore_units(
+            context,
+            block,
+            team,
+            x,
+            y,
+            rotation,
+            check_visible,
+            check_core_radius,
+        ) && Self::check_no_unit_overlap(context.world.block(block), x, y, context.units)
+    }
+    pub fn check_no_unit_overlap(block: &Block, x: i32, y: i32, units: &UnitWorld) -> bool {
+        if !block.solid && !block.solidifes {
+            return true;
+        }
+        let bounds = Self::bounds(block, x, y);
+        !units.units.values().any(|unit| {
+            if !unit.is_grounded() || units.unit_type(unit.type_id).allow_leg_step {
+                return false;
+            }
+            let size = (unit.hit_size * 0.66).min(7.8);
+            bounds.overlaps(Rect::new(
+                unit.x - size / 2.0,
+                unit.y - size / 2.0,
+                size,
+                size,
+            ))
+        })
+    }
+    pub fn can_place_on(
+        context: &BuildContext<'_>,
+        block: ContentId,
+        team: TeamId,
+        x: i32,
+        y: i32,
+        rotation: i32,
+    ) -> bool {
+        if let Some(result) = context.world.production.can_place_on(
+            context.world,
+            block,
+            x,
+            y,
+            rotation,
+            team,
+            &context.state.rules,
+        ) {
+            return result;
+        }
+        if let Some(result) = context.world.logistics.can_place_on(
+            context.world,
+            block,
+            x,
+            y,
+            rotation,
+            team,
+            &context.state.rules,
+        ) {
+            return result;
+        }
+        // Block.canPlaceOn itself has no restriction; subclass overrides above
+        // use their live runtime definition, rather than copied configuration.
+        true
+    }
+    pub fn valid_place_ignore_units(
+        context: &BuildContext<'_>,
+        id: ContentId,
+        team: TeamId,
+        x: i32,
+        y: i32,
+        rotation: i32,
+        check_visible: bool,
+        check_core_radius: bool,
+    ) -> bool {
+        let world = context.world;
+        let state = context.state;
+        let rules = &state.rules;
+        let block = world.block(id);
+        if !rules.editor
+            && check_visible
+            && (!block.environment_buildable(Some(rules.planet), context.sun_id)
+                || (!block.is_placeable(
+                    rules,
+                    Some(context.visibility),
+                    context.advanced_launch_pad_unlocked,
+                ) && !(rules.waves
+                    && team == rules.wave_team
+                    && block.is_visible(
+                        rules,
+                        Some(context.visibility),
+                        context.advanced_launch_pad_unlocked,
+                    ))))
+        {
+            return false;
+        }
+        let center = (
+            x as f32 * TILE_SIZE + block.offset,
+            y as f32 * TILE_SIZE + block.offset,
+        );
+        if !rules.editor && check_core_radius && (check_visible || team != DERELICT) {
+            if rules.polygon_core_protection {
+                let mut nearest = None;
+                let mut distance = f32::MAX;
+                for data in state
+                    .teams
+                    .active
+                    .iter()
+                    .filter_map(|team| state.teams.get(*team))
+                {
+                    if !rules.teams.get(data.team).protect_cores {
+                        continue;
+                    }
+                    for position in &data.cores {
+                        let core = world.build_at(*position).unwrap();
+                        let dst = (core.x - center.0).powi(2) + (core.y - center.1).powi(2);
+                        if dst < distance {
+                            distance = dst;
+                            nearest = Some(core.team);
+                        }
+                    }
+                }
+                if nearest.is_some_and(|owner| owner != team) {
+                    return false;
+                }
+            } else if state
+                .teams
+                .any_enemy_cores_within_build_radius(team, center.0, center.1, rules, world)
+            {
+                return false;
+            }
+        }
+        let Some(tile) = world.tile(x, y) else {
+            return false;
+        };
+        if !Self::can_place_on(context, id, team, x, y, rotation) {
+            return false;
+        }
+        if block.is_floor() {
+            return if block.is_overlay() {
+                tile.overlay != id
+            } else {
+                tile.floor != id
+            };
+        }
+        if !block.ignore_build_darkness && world.get_darkness(x, y, rules) >= 3.0 {
+            return false;
+        }
+        if !block.requires_water
+            && !Self::contacts_shallows(world, x, y, block)
+            && !block.placeable_liquid
+        {
+            return false;
+        }
+        let placed_count = state.teams.get(team).map_or(0, |data| data.get_count(id));
+        if block.is_over_placement_limit(team, rules, rules.sector.is_some(), placed_count) {
+            return false;
+        }
+        let offset = -(block.size - 1) / 2;
+        let mut bounds = Self::bounds(block, x, y);
+        bounds.grow(0.01);
+        for dx in 0..block.size {
+            for dy in 0..block.size {
+                let (wx, wy) = (x + offset + dx, y + offset + dy);
+                let Some(check) = world.tile(wx, wy) else {
+                    return false;
+                };
+                let floor = &world.floors[&check.floor];
+                let old = world.block(check.block);
+                let building = check.build.and_then(|id| world.buildings.get(&id));
+                let old_team = building.map_or(DERELICT, |b| b.team);
+                if (block.size == 2 && world.get_darkness(wx, wy, rules) >= 3.0)
+                    || (rules.static_fog
+                        && rules.fog
+                        && !context.fog.is_discovered(
+                            Some(team),
+                            wx,
+                            wy,
+                            rules,
+                            rules.sector.is_some(),
+                        ))
+                    || (floor.is_deep()
+                        && !block.floating
+                        && !block.requires_water
+                        && !block.placeable_liquid)
+                    || (!rules.derelict_repair && old_team == DERELICT && building.is_some())
+                    || (id == check.block
+                        && building.is_some_and(|b| b.rotation == rotation)
+                        && block.rotate
+                        && !(team != DERELICT && old_team == DERELICT))
+                    || !Teams::can_interact(team, old_team)
+                    || (!floor.block.placeable_on && !block.ignore_build_darkness)
+                    || (!check_visible && check_core_radius && !old.always_replace)
+                    || (block.requires_water
+                        && floor.liquid_drop != Some(crate::content::Liquids::WATER))
+                {
+                    return false;
+                }
+                let (cx, cy) = building.map_or((wx, wy), |b| (b.tile_x(), b.tile_y()));
+                let replacing =
+                    world
+                        .logistics
+                        .can_replace(block, old)
+                        .unwrap_or_else(|| block.can_replace(old))
+                        || (id == check.block && team != DERELICT && old_team == DERELICT)
+                        || building.is_some_and(|building| {
+                            world.construction.states.get(&building.id).is_some_and(
+                                |construction| construction.current == id && cx == x && cy == y,
+                            )
+                        });
+                if !replacing || !bounds.contains_rect(Self::bounds(old, cx, cy)) {
+                    return false;
+                }
+            }
+        }
+        !(rules.place_range_check
+            && check_core_radius
+            && !rules.editor
+            && Self::enemy_overlap(context, block, team, x, y).is_some())
+    }
+    pub fn enemy_overlap(
+        context: &BuildContext<'_>,
+        block: &Block,
+        team: TeamId,
+        x: i32,
+        y: i32,
+    ) -> Option<EntityId> {
+        if team == DERELICT {
+            return None;
+        }
+        let px = x as f32 * TILE_SIZE + block.size as f32;
+        let py = y as f32 * TILE_SIZE + block.size as f32;
+        let radius = block.place_overlap_range + 4.0;
+        context
+            .world
+            .buildings
+            .values()
+            .filter(|b| {
+                b.team != team
+                    && b.team != DERELICT
+                    && context.state.rules.teams.get(b.team).check_placement
+            })
+            .filter(|b| (b.x - px).powi(2) + (b.y - py).powi(2) <= radius * radius)
+            .min_by(|a, b| {
+                ((a.x - px).powi(2) + (a.y - py).powi(2))
+                    .total_cmp(&((b.x - px).powi(2) + (b.y - py).powi(2)))
+            })
+            .map(|b| b.id)
+    }
+    pub fn contacts_ground(world: &World, x: i32, y: i32, block: &Block) -> bool {
+        edges::get_edges(block.size).iter().any(|point| {
+            world
+                .tile(x + point.x, y + point.y)
+                .is_some_and(|tile| !world.floors[&tile.floor].is_liquid)
+        })
+    }
+    pub fn contacts_shallows(world: &World, x: i32, y: i32, block: &Block) -> bool {
+        let mut positions = edges::get_edges(block.size);
+        if block.size > 1 {
+            positions.extend(edges::get_inside_edges(block.size));
+        } else {
+            positions.push(crate::arc::math::geom::Point2::new(0, 0));
+        }
+        positions.iter().any(|point| {
+            world
+                .tile(x + point.x, y + point.y)
+                .is_some_and(|tile| !world.floors[&tile.floor].is_deep())
+        })
+    }
+    pub fn valid_break(context: &BuildContext<'_>, team: TeamId, x: i32, y: i32) -> bool {
+        let Some(tile) = context.world.tile(x, y) else {
+            return false;
+        };
+        let block = context.world.block(tile.block);
+        let allowed = context
+            .world
+            .logistics
+            .can_break(context.world, block.id, x, y, &context.state.rules)
+            .unwrap_or(true);
+        tile.block != 0
+            && allowed
+            && (tile.breakable(block) || context.state.rules.allow_environment_deconstruct)
+            && Teams::can_interact(
+                team,
+                tile.build
+                    .map_or(DERELICT, |id| context.world.buildings[&id].team),
+            )
+    }
+
+    pub fn begin_break(
+        world: &mut World,
+        units: &UnitWorld,
+        environment: &BuildEnvironment<'_>,
+        actor: Option<super::blocks::construct_block::ConstructActor>,
+        team: TeamId,
+        x: i32,
+        y: i32,
+    ) -> Option<EntityId> {
+        use super::blocks::construct_block::{ConstructEvent, ConstructRuntime};
+        if !Self::valid_break(&environment.context(world, units), team, x, y) {
+            return None;
+        }
+        let tile = world.tile_building(x, y).unwrap();
+        let (x, y, previous, position) = (tile.x as i32, tile.y as i32, tile.block, tile.pos());
+        let old = tile.build.and_then(|id| world.buildings.get(&id)).cloned();
+        let rotation = old.as_ref().map_or(0, |b| b.rotation);
+        let health_fraction = old.as_ref().map_or(1.0, |b| b.healthf());
+        let builder = actor.map(|a| a.id);
+        if world.block(previous).instant_deconstruct {
+            if let Some(old) = old {
+                world.remove_building(old.id);
+            } else {
+                world.set_block(x, y, 0, team, 0);
+            }
+            world
+                .construction
+                .events
+                .push(ConstructEvent::VisualFinish {
+                    tile: position,
+                    block: previous,
+                    team,
+                    breaking: true,
+                });
+            world.construction.events.push(ConstructEvent::BuildEnd {
+                tile: position,
+                builder,
+                team,
+                breaking: true,
+                config: None,
+            });
+            return None;
+        }
+        let previous_build = old.into_iter().collect();
+        let id = ConstructRuntime::begin_deconstruct(
+            world,
+            x,
+            y,
+            previous,
+            team,
+            rotation,
+            previous_build,
+            health_fraction,
+            &environment.state.rules,
+        );
+        world.construction.events.push(ConstructEvent::BuildBegin {
+            tile: position,
+            team,
+            builder,
+            breaking: true,
+        });
+        Some(id)
+    }
+
+    pub fn begin_place(
+        world: &mut World,
+        units: &UnitWorld,
+        environment: &BuildEnvironment<'_>,
+        actor: Option<super::blocks::construct_block::ConstructActor>,
+        result: ContentId,
+        team: TeamId,
+        x: i32,
+        y: i32,
+        rotation: i32,
+        config: Option<std::rc::Rc<crate::io::type_io::Object>>,
+    ) -> Option<EntityId> {
+        use super::blocks::construct_block::{ConstructEvent, ConstructRuntime};
+        if !Self::valid_place(
+            &environment.context(world, units),
+            result,
+            team,
+            x,
+            y,
+            rotation,
+            true,
+            true,
+        ) {
+            return None;
+        }
+        let position = world.raw_tile(x, y).pos();
+        let builder = actor.map(|a| a.id);
+        if let Some(existing) = world.build(x, y) {
+            let id = existing.id;
+            if existing.team == team && existing.block == result && world.block(result).quick_rotate
+            {
+                let previous_rotation = existing.rotation;
+                let building = world.buildings.get_mut(&id).unwrap();
+                building.rotation = rotation.rem_euclid(4);
+                world.rebuild_proximity();
+                world.construction.events.push(ConstructEvent::Rotated {
+                    building: id,
+                    builder,
+                    previous_rotation,
+                });
+                return Some(id);
+            }
+            if existing.team == DERELICT
+                && team != DERELICT
+                && existing.block == result
+                && world.block(result).allow_derelict_repair
+                && environment.state.rules.derelict_repair
+            {
+                let building = world.buildings.get_mut(&id).unwrap();
+                building.rotation = rotation;
+                building.team = team;
+                building.enabled = true;
+                if let Some(power) = &mut building.power {
+                    power.links.clear();
+                }
+                world.tile_changes = world.tile_changes.wrapping_add(1);
+                world.rebuild_proximity();
+                world.construction.events.push(ConstructEvent::Repaired {
+                    building: id,
+                    builder,
+                });
+                world.construction.events.push(ConstructEvent::BuildEnd {
+                    tile: position,
+                    builder,
+                    team,
+                    breaking: false,
+                    config,
+                });
+                return Some(id);
+            }
+        }
+        let size = world.block(result).size;
+        let offset = -(size - 1) / 2;
+        for dx in 0..size {
+            for dy in 0..size {
+                let tile = world.raw_tile(x + offset + dx, y + offset + dy);
+                if tile.block != 0 && world.block(tile.block).always_replace {
+                    let event = ConstructEvent::PropRemoved {
+                        tile: tile.pos(),
+                        block: tile.block,
+                    };
+                    world.set_block(x + offset + dx, y + offset + dy, 0, team, 0);
+                    world.construction.events.push(event);
+                }
+            }
+        }
+        world.construction.events.push(ConstructEvent::BuildBegin {
+            tile: position,
+            team,
+            builder,
+            breaking: false,
+        });
+        if world.block(result).instant_build {
+            let local = !world.construction.headless
+                && builder.is_some()
+                && builder == world.construction.local_player;
+            return ConstructRuntime::finish_at(
+                world, x, y, result, team, rotation, 1.0, builder, config, None, local,
+            );
+        }
+        let previous = world.raw_tile(x, y).block;
+        let mut previous_ids = std::collections::BTreeSet::new();
+        let mut previous_builds = Vec::new();
+        for dx in 0..size {
+            for dy in 0..size {
+                if let Some(building) = world.build(x + offset + dx, y + offset + dy) {
+                    if building.team == team && previous_ids.insert(building.id) {
+                        previous_builds.push(building.clone());
+                    }
+                }
+            }
+        }
+        Some(ConstructRuntime::begin_construct(
+            world,
+            x,
+            y,
+            result,
+            team,
+            rotation,
+            previous,
+            previous_builds,
+            &environment.state.rules,
+        ))
+    }
+}

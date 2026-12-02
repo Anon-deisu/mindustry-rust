@@ -4,7 +4,9 @@ pub mod junction;
 pub mod overflow_gate;
 pub mod router;
 pub mod runtime;
+pub mod metadata;
 pub mod sorter;
+pub mod stack_runtime;
 
 pub use conveyor::{Conveyor, ConveyorActivity, ConveyorBuild, ConveyorWorld};
 pub use junction::{Junction, JunctionBuild};

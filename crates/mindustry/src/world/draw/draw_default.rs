@@ -24,7 +24,24 @@ impl DrawBehavior for DrawDefault {
         } else {
             0.0
         };
-        sprite(d, &r.region(&c.block.name), c.x, c.y, rotation);
+        sprite(d, c.block.full_icon.as_ref().unwrap(), c.x, c.y, rotation);
+        let alpha = d.color.a;
+        if let Some(id) = c.plan_team {
+            let basic = format!("{}-team", c.block.name);
+            if r.has_region(&basic) {
+                let team = crate::game::Team::get(id as i32);
+                let tinted = format!("{}-team-{}", c.block.name, team.name);
+                let name = if team.has_palette && r.has_region(&tinted) {
+                    tinted
+                } else {
+                    d.color = team.color;
+                    d.color.a = alpha;
+                    basic
+                };
+                sprite(d, &r.region(&name), c.x, c.y, 0.0);
+                d.color = crate::arc::graphics::Color::new(1.0, 1.0, 1.0, alpha);
+            }
+        }
     }
     fn icons(&self, b: &Block, r: &dyn RegionSource) -> Vec<TextureRegion> {
         vec![r.region(&b.name)]

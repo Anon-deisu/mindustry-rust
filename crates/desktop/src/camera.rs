@@ -51,7 +51,7 @@ impl Camera {
         };
         for command in &mut list.commands {
             match &mut command.primitive {
-                Primitive::Quad(points) => {
+                Primitive::Quad(points) | Primitive::TexturedQuad { points, .. } => {
                     for p in points {
                         point(p);
                     }

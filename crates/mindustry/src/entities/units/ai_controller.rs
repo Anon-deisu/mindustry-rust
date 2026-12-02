@@ -10,6 +10,77 @@ use crate::{
 
 pub const ROTATE_BACK_TIMER: f32 = 300.0;
 
+/// The virtual targeting hooks in AIController, shared by concrete controller states.
+pub trait AITargeting {
+    fn find_target(
+        &self,
+        unit: &Unit,
+        definition: &UnitType,
+        context: &AiContext<'_>,
+        x: f32,
+        y: f32,
+        range: f32,
+        air: bool,
+        ground: bool,
+    ) -> Option<WeaponTargetId> {
+        context.find_target(
+            unit.team,
+            x,
+            y,
+            range,
+            air,
+            ground,
+            definition.target_under_blocks,
+        )
+    }
+    fn find_main_target(
+        &self,
+        unit: &Unit,
+        definition: &UnitType,
+        context: &AiContext<'_>,
+        x: f32,
+        y: f32,
+        range: f32,
+        air: bool,
+        ground: bool,
+    ) -> Option<WeaponTargetId> {
+        self.find_target(unit, definition, context, x, y, range, air, ground)
+    }
+    fn retarget_interval(&self, target: Option<WeaponTargetId>) -> f32 {
+        if target.is_none() { 40.0 } else { 90.0 }
+    }
+    fn retarget_override(&self) -> Option<bool> {
+        None
+    }
+    fn invalid(
+        &self,
+        context: &AiContext<'_>,
+        target: Option<WeaponTargetId>,
+        unit: &Unit,
+    ) -> bool {
+        context.invalid(target, unit.team, unit.x, unit.y, f32::MAX)
+    }
+    fn should_shoot(&self) -> bool {
+        true
+    }
+    fn should_fire(&self) -> bool {
+        true
+    }
+    fn check_target(
+        &self,
+        context: &AiContext<'_>,
+        target: Option<WeaponTargetId>,
+        unit: &Unit,
+        x: f32,
+        y: f32,
+        range: f32,
+    ) -> bool {
+        context.invalid(target, unit.team, x, y, range)
+    }
+}
+pub struct DefaultTargeting;
+impl AITargeting for DefaultTargeting {}
+
 #[derive(Clone, Debug)]
 pub struct AIController {
     pub unit_id: Option<EntityId>,
@@ -43,13 +114,37 @@ impl AIController {
             mount.shoot = false;
         }
     }
+    pub fn should_unload_payload(
+        &self,
+        unit: &Unit,
+        definition: &UnitType,
+        context: &AiContext<'_>,
+    ) -> bool {
+        matches!(
+            unit.payloads.last(),
+            Some(crate::world::blocks::payloads::Payload::Unit(_))
+        ) && matches!(self.target, Some(WeaponTargetId::Building(_)))
+            && self
+                .target
+                .and_then(|id| context.target(id))
+                .is_some_and(|target| {
+                    unit.within(
+                        target.position.x,
+                        target.position.y,
+                        (definition.range + 1.0).max(75.0),
+                    )
+                })
+    }
     pub fn target_invalidated(&mut self, time: f32) {
         self.timers[0] = time + 1.0;
     }
     pub fn retarget(&mut self, time: f32) -> bool {
         let interval = if self.target.is_none() { 40.0 } else { 90.0 };
-        if time - self.timers[0] >= interval || time < self.timers[0] {
-            self.timers[0] = time;
+        self.timer_get(0, time, interval)
+    }
+    pub fn timer_get(&mut self, index: usize, time: f32, interval: f32) -> bool {
+        if time - self.timers[index] >= interval || time < self.timers[index] {
+            self.timers[index] = time;
             true
         } else {
             false
@@ -65,7 +160,11 @@ impl AIController {
             if definition.wobble {
                 unit.wobble(context.time, context.delta);
             }
-            unit.look_at(unit.pref_rotation(definition), definition, context.delta);
+            unit.look_at(
+                unit.pref_rotation(definition, context.world),
+                definition,
+                context.delta,
+            );
         }
     }
     pub fn update_targeting(
@@ -84,21 +183,34 @@ impl AIController {
         definition: &UnitType,
         context: &AiContext<'_>,
     ) {
+        self.update_weapons_with(unit, definition, context, &DefaultTargeting);
+    }
+    pub fn update_weapons_with(
+        &mut self,
+        unit: &mut Unit,
+        definition: &UnitType,
+        context: &AiContext<'_>,
+        targeting: &impl AITargeting,
+    ) {
         let rotation = unit.rotation - 90.0;
-        let retarget = self.retarget(context.time);
+        let retarget = match targeting.retarget_override() {
+            Some(value) => value,
+            None => self.timer_get(0, context.time, targeting.retarget_interval(self.target)),
+        };
         if retarget {
-            self.target = context.find_target(
-                unit.team,
+            self.target = targeting.find_main_target(
+                unit,
+                definition,
+                context,
                 unit.x,
                 unit.y,
-                definition.range,
+                definition.max_range,
                 definition.target_air,
                 definition.target_ground,
-                definition.target_under_blocks,
             );
         }
         self.no_target_time += context.delta;
-        if context.invalid(self.target, unit.team, unit.x, unit.y, f32::MAX) {
+        if targeting.invalid(context, self.target, unit) {
             if self
                 .target
                 .is_some_and(|id| context.target(id).is_none_or(|target| !target.valid))
@@ -123,25 +235,29 @@ impl AIController {
             }
             let mount_x = unit.x + Angles::trnsx_xy(rotation, weapon.x, weapon.y);
             let mount_y = unit.y + Angles::trnsy_xy(rotation, weapon.x, weapon.y);
-            let mount = &mut unit.mounts[index];
-            if definition.single_target {
-                mount.target = self.target;
+            let target = if definition.single_target {
+                self.target
             } else {
+                let mut selected = unit.mounts[index].target;
                 if retarget {
-                    mount.target = context.find_target(
-                        unit.team,
+                    selected = targeting.find_target(
+                        unit,
+                        definition,
+                        context,
                         mount_x,
                         mount_y,
                         range,
                         bullet.collides_air,
                         bullet.collides_ground,
-                        definition.target_under_blocks,
                     );
                 }
-                if context.invalid(mount.target, unit.team, mount_x, mount_y, range) {
-                    mount.target = None;
+                if targeting.check_target(context, selected, unit, mount_x, mount_y, range) {
+                    selected = None;
                 }
-            }
+                selected
+            };
+            let mount = &mut unit.mounts[index];
+            mount.target = target;
             let mut shoot = false;
             if let Some(target) = mount.target.and_then(|id| context.target(id)) {
                 shoot = Mathf::within(
@@ -150,7 +266,7 @@ impl AIController {
                     mount_x,
                     mount_y,
                     range + target.hit_size / 2.0,
-                );
+                ) && targeting.should_shoot();
                 if definition.auto_drop_bombs && !shoot {
                     if self
                         .bomber_target
@@ -191,7 +307,7 @@ impl AIController {
                 mount.aim_x = aim.x;
                 mount.aim_y = aim.y;
             }
-            mount.shoot = shoot;
+            mount.shoot = shoot && targeting.should_fire();
             mount.rotate = shoot;
             unit.is_shooting |= mount.shoot;
             if mount.target.is_none()
@@ -211,7 +327,7 @@ impl AIController {
     }
     pub fn face_target(&self, unit: &mut Unit, definition: &UnitType, context: &AiContext<'_>) {
         if definition.omni_movement || definition.constructor == UnitEntityKind::Mech {
-            if !context.invalid(self.target, unit.team, unit.x, unit.y, definition.range)
+            if !context.invalid(self.target, unit.team, unit.x, unit.y, definition.max_range)
                 && definition.face_target
                 && !definition.weapons.is_empty()
             {

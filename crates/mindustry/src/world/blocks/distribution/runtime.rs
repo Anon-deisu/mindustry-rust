@@ -8,7 +8,11 @@ use super::{
 };
 use crate::world::blocks::{
     liquid::{Conduit, ConduitBuild, LiquidJunctionBuild, LiquidRouterBuild, LiquidWorld},
-    power::{PowerGraph, PowerWorld},
+    power::{
+        Battery, ConsumeGenerator, ConsumeGeneratorBuild, GeneratorBuild, PowerEnvironment,
+        PowerEvent, PowerGraph, PowerNode, PowerWorld, SolarGenerator, ThermalGenerator,
+        ThermalGeneratorBuild,
+    },
     production::runtime::ProductionRuntime,
     storage::{CoreBlock, CoreBuild, StorageBlock},
 };
@@ -34,6 +38,11 @@ pub enum LogisticsBlock {
     LiquidJunction,
     Storage(StorageBlock),
     Core(CoreBlock),
+    PowerNode(PowerNode),
+    Battery(Battery),
+    SolarGenerator(SolarGenerator),
+    ThermalGenerator(ThermalGenerator),
+    ConsumeGenerator(ConsumeGenerator),
 }
 
 #[derive(Debug, Clone)]
@@ -48,6 +57,11 @@ pub enum LogisticsState {
     LiquidJunction,
     Storage { linked_core: Option<TilePosition> },
     Core(CoreBuild),
+    PowerNode,
+    Battery,
+    SolarGenerator(GeneratorBuild),
+    ThermalGenerator(ThermalGeneratorBuild),
+    ConsumeGenerator(ConsumeGeneratorBuild),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -79,6 +93,10 @@ pub struct LogisticsRuntime {
     pub clear_items_after_read: BTreeSet<TilePosition>,
     pub core_incinerates: bool,
     pub core_build_config: bool,
+    pub power_environment: PowerEnvironment,
+    pub power_events: Vec<PowerEvent>,
+    pub pending_power_autolinks: BTreeSet<TilePosition>,
+    pub core_spawn_events: Vec<crate::world::blocks::storage::core_block::CoreSpawnEvent>,
 }
 
 impl LogisticsRuntime {
@@ -123,6 +141,13 @@ impl LogisticsRuntime {
                 }
             }
             LogisticsState::Core(state) => state.read(input, revision as u8)?,
+            LogisticsState::SolarGenerator(state) => state.read(input, revision as u8)?,
+            LogisticsState::ThermalGenerator(state) => {
+                state.generator.read(input, revision as u8)?
+            }
+            LogisticsState::ConsumeGenerator(state) => {
+                state.generator.read(input, revision as u8)?
+            }
             LogisticsState::OverflowGate => {
                 if revision == 1 {
                     crate::world::directional_item_buffer::DirectionalItemBuffer::new(25)
@@ -137,7 +162,9 @@ impl LogisticsRuntime {
             | LogisticsState::Conduit(_)
             | LogisticsState::LiquidRouter
             | LogisticsState::LiquidJunction
-            | LogisticsState::Storage { .. } => {}
+            | LogisticsState::Storage { .. }
+            | LogisticsState::PowerNode
+            | LogisticsState::Battery => {}
         }
         Ok(true)
     }
@@ -167,12 +194,26 @@ impl LogisticsRuntime {
                 state.write(output)?;
                 CoreBuild::VERSION
             }
+            LogisticsState::SolarGenerator(state) => {
+                state.write(output)?;
+                GeneratorBuild::VERSION
+            }
+            LogisticsState::ThermalGenerator(state) => {
+                state.generator.write(output)?;
+                GeneratorBuild::VERSION
+            }
+            LogisticsState::ConsumeGenerator(state) => {
+                state.generator.write(output)?;
+                GeneratorBuild::VERSION
+            }
             LogisticsState::OverflowGate => OverflowGateBuild::VERSION,
             LogisticsState::Router(_)
             | LogisticsState::Conduit(_)
             | LogisticsState::LiquidRouter
             | LogisticsState::LiquidJunction
-            | LogisticsState::Storage { .. } => 0,
+            | LogisticsState::Storage { .. }
+            | LogisticsState::PowerNode
+            | LogisticsState::Battery => 0,
         };
         Ok(Some(revision))
     }
@@ -287,6 +328,11 @@ impl LogisticsBlock {
                 config.apply(block);
             }
             Self::Core(config) => config.apply(block),
+            Self::PowerNode(config) => config.apply(block),
+            Self::Battery(config) => config.apply(block),
+            Self::SolarGenerator(config) => config.apply(block),
+            Self::ThermalGenerator(config) => config.apply(block),
+            Self::ConsumeGenerator(config) => config.apply(block),
         }
     }
 
@@ -306,6 +352,24 @@ impl LogisticsBlock {
             Self::LiquidJunction => LogisticsState::LiquidJunction,
             Self::Storage(_) => LogisticsState::Storage { linked_core: None },
             Self::Core(_) => LogisticsState::Core(CoreBuild::new(0)),
+            Self::PowerNode(_) => LogisticsState::PowerNode,
+            Self::Battery(_) => LogisticsState::Battery,
+            Self::SolarGenerator(_) => LogisticsState::SolarGenerator(GeneratorBuild::default()),
+            Self::ThermalGenerator(_) => {
+                LogisticsState::ThermalGenerator(ThermalGeneratorBuild::default())
+            }
+            Self::ConsumeGenerator(_) => {
+                LogisticsState::ConsumeGenerator(ConsumeGeneratorBuild::default())
+            }
+        }
+    }
+    pub fn init(&mut self, block: &mut Block) {
+        match self {
+            Self::PowerNode(config) => config.init(block),
+            Self::Battery(config) => config.init(),
+            Self::ThermalGenerator(config) => config.init(block),
+            Self::ConsumeGenerator(config) => config.init(block),
+            _ => {}
         }
     }
 }
@@ -321,8 +385,9 @@ impl World {
                 .clear();
         }
     }
-    pub fn register_logistics_block(&mut self, id: ContentId, definition: LogisticsBlock) {
+    pub fn register_logistics_block(&mut self, id: ContentId, mut definition: LogisticsBlock) {
         definition.apply(&mut self.blocks[id as usize]);
+        definition.init(&mut self.blocks[id as usize]);
         self.logistics.definitions.insert(id, definition);
     }
 
@@ -343,6 +408,9 @@ impl World {
             graph.check_add();
             self.logistics.graphs.insert(graph.id(), graph);
             self.logistics.power_production.insert(position, 0.0);
+            if !self.is_generating() {
+                self.logistics.pending_power_autolinks.insert(position);
+            }
         }
     }
 
@@ -368,6 +436,7 @@ impl World {
         self.logistics.states.remove(&position);
         self.logistics.router_controls.remove(&position);
         self.logistics.power_production.remove(&position);
+        self.logistics.pending_power_autolinks.remove(&position);
         if let Some(team) = core_team {
             for core in self.team_core_positions(team) {
                 self.update_core_network(core);
@@ -398,6 +467,14 @@ impl World {
                     ];
                     state.on_proximity_update(self, position, bits);
                 }
+                LogisticsState::ThermalGenerator(state) => {
+                    let LogisticsBlock::ThermalGenerator(config) =
+                        &self.logistics.definitions[&self.build_at(position).unwrap().block]
+                    else {
+                        unreachable!()
+                    };
+                    state.sum = self.power_attribute_sum(position, config.attribute);
+                }
                 _ => {}
             }
             self.logistics.states.insert(position, state);
@@ -427,6 +504,9 @@ impl World {
                 let graph = if survivor == a.id() { a } else { b };
                 self.logistics.graphs.insert(survivor, graph);
             }
+            if self.logistics.pending_power_autolinks.remove(&position) {
+                self.auto_link_power(position);
+            }
         }
     }
 
@@ -454,55 +534,82 @@ impl World {
             .map(|b| b.tile)
             .collect();
         for position in positions {
-            let b = self.build_at(position).unwrap();
-            let id = b.block;
-            if b.sleeping || (!b.enabled && self.block(id).no_update_disabled) {
-                continue;
+            self.update_logistics_building(position, delta);
+        }
+    }
+
+    pub fn update_logistics_building(&mut self, position: TilePosition, delta: f32) {
+        if !self.logistics.states.contains_key(&position) {
+            return;
+        }
+        let b = self.build_at(position).unwrap();
+        let id = b.block;
+        if b.sleeping || (!b.enabled && self.block(id).no_update_disabled) {
+            return;
+        }
+        let config = self.logistics.definitions[&id].clone();
+        // Canonical Building/inventory remains in World throughout recursive
+        // transfer dispatch. Only the subclass's per-tick work state is local.
+        let mut state = self.logistics.states[&position].clone();
+        let mut explode = false;
+        match (&config, &mut state) {
+            (
+                LogisticsBlock::Conveyor(config) | LogisticsBlock::ArmoredConveyor(config),
+                LogisticsState::Conveyor(state),
+            ) => {
+                let activity = state.update(config, self, position, delta);
+                if activity == ConveyorActivity::Sleep {
+                    self.build_at_mut(position).unwrap().sleep(delta);
+                } else {
+                    self.build_at_mut(position).unwrap().no_sleep();
+                }
             }
-            let config = self.logistics.definitions[&id].clone();
-            // Canonical Building/inventory remains in World throughout recursive
-            // transfer dispatch. Only the subclass's per-tick work state is local.
-            let mut state = self.logistics.states[&position].clone();
-            match (&config, &mut state) {
-                (
-                    LogisticsBlock::Conveyor(config) | LogisticsBlock::ArmoredConveyor(config),
-                    LogisticsState::Conveyor(state),
-                ) => {
-                    let activity = state.update(config, self, position, delta);
-                    if activity == ConveyorActivity::Sleep {
-                        self.build_at_mut(position).unwrap().sleep(delta);
-                    } else {
-                        self.build_at_mut(position).unwrap().no_sleep();
-                    }
-                }
-                (LogisticsBlock::Router(config), LogisticsState::Router(state)) => {
-                    let control = self.logistics.router_controls.get(&position).copied();
-                    state.update(config, self, position, delta, control);
-                }
-                (LogisticsBlock::Junction(config), LogisticsState::Junction(state)) => {
-                    let time = self.time;
-                    state.update(config, self, position, time)
-                }
-                (
-                    LogisticsBlock::Conduit(config) | LogisticsBlock::ArmoredConduit(config),
-                    LogisticsState::Conduit(state),
-                ) => {
-                    if state.update(config, self, position, delta) {
-                        self.build_at_mut(position).unwrap().no_sleep();
-                    } else {
-                        self.build_at_mut(position).unwrap().sleep(delta);
-                    }
-                }
-                (LogisticsBlock::LiquidRouter, LogisticsState::LiquidRouter) => {
-                    LiquidRouterBuild::update(self, position)
-                }
-                (LogisticsBlock::Core(_), LogisticsState::Core(state)) => {
-                    state.update(delta);
-                    self.blocks[id as usize].configurable = self.logistics.core_build_config;
-                }
-                _ => {}
+            (LogisticsBlock::Router(config), LogisticsState::Router(state)) => {
+                let control = self.logistics.router_controls.get(&position).copied();
+                state.update(config, self, position, delta, control);
             }
-            self.logistics.states.insert(position, state);
+            (LogisticsBlock::Junction(config), LogisticsState::Junction(state)) => {
+                let time = self.time;
+                state.update(config, self, position, time)
+            }
+            (
+                LogisticsBlock::Conduit(config) | LogisticsBlock::ArmoredConduit(config),
+                LogisticsState::Conduit(state),
+            ) => {
+                if state.update(config, self, position, delta) {
+                    self.build_at_mut(position).unwrap().no_sleep();
+                } else {
+                    self.build_at_mut(position).unwrap().sleep(delta);
+                }
+            }
+            (LogisticsBlock::LiquidRouter, LogisticsState::LiquidRouter) => {
+                LiquidRouterBuild::update(self, position)
+            }
+            (LogisticsBlock::Core(_), LogisticsState::Core(state)) => {
+                state.update(delta);
+                self.blocks[id as usize].configurable = self.logistics.core_build_config;
+            }
+            (LogisticsBlock::SolarGenerator(config), LogisticsState::SolarGenerator(state)) => {
+                config.update(
+                    state,
+                    self.build_at(position).unwrap().enabled,
+                    &self.logistics.power_environment,
+                )
+            }
+            (LogisticsBlock::ThermalGenerator(config), LogisticsState::ThermalGenerator(state)) => {
+                self.update_thermal_generator(position, config, state, delta)
+            }
+            (LogisticsBlock::ConsumeGenerator(config), LogisticsState::ConsumeGenerator(state)) => {
+                explode = self.update_consume_generator(position, config, state, delta)
+            }
+            _ => {}
+        }
+        self.logistics.states.insert(position, state);
+        if explode {
+            let b = self.build_at_mut(position).unwrap();
+            b.dead = true;
+            let id = b.id;
+            self.remove_building(id);
         }
     }
 
@@ -803,6 +910,9 @@ impl ItemWorld for World {
         item: ContentId,
     ) -> bool {
         let b = self.build_at(destination).unwrap();
+        if let Some(accepted) = self.defense.accept_item(b, item) {
+            return accepted;
+        }
         if let Some(accepted) = ProductionRuntime::accept_item(self, b) {
             return accepted;
         }
@@ -846,6 +956,14 @@ impl ItemWorld for World {
         }
     }
     fn handle_item(&mut self, destination: TilePosition, source: TilePosition, item: ContentId) {
+        let destination_id = self.build_at(destination).unwrap().id;
+        if self.defense.handle_item(
+            &self.buildings[&destination_id],
+            item,
+            item == crate::content::Items::PYRATITE,
+        ) {
+            return;
+        }
         if ProductionRuntime::handle_incineration(self, destination, false) {
             return;
         }
@@ -961,6 +1079,9 @@ impl LiquidWorld for World {
         liquid: ContentId,
     ) -> bool {
         let b = self.build_at(destination).unwrap();
+        if let Some(accepted) = self.defense.accept_liquid(b, liquid) {
+            return accepted;
+        }
         if let Some(accepted) = ProductionRuntime::accept_liquid(self, b, liquid) {
             return accepted;
         }
@@ -1091,7 +1212,29 @@ impl PowerWorld for World {
         World::block(self, id)
     }
     fn power_production(&self, position: TilePosition) -> f32 {
-        self.logistics.power_production[&position]
+        let b = self.build_at(position).unwrap();
+        match (
+            self.logistics.definitions.get(&b.block),
+            self.logistics.states.get(&position),
+        ) {
+            (
+                Some(LogisticsBlock::SolarGenerator(config)),
+                Some(LogisticsState::SolarGenerator(state)),
+            ) => state.power_production(&config.generator, b.enabled),
+            (
+                Some(LogisticsBlock::ThermalGenerator(config)),
+                Some(LogisticsState::ThermalGenerator(state)),
+            ) => state
+                .generator
+                .power_production(&config.generator, b.enabled),
+            (
+                Some(LogisticsBlock::ConsumeGenerator(config)),
+                Some(LogisticsState::ConsumeGenerator(state)),
+            ) => state
+                .generator
+                .power_production(&config.generator, b.enabled),
+            _ => self.logistics.power_production[&position],
+        }
     }
     fn requested_power(&self, position: TilePosition) -> f32 {
         let b = self.build_at(position).unwrap();

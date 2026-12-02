@@ -92,7 +92,7 @@ pub fn sense(
         LAccess::Team => unit.team as f64,
         LAccess::Shooting => f64::from(unit.is_shooting),
         LAccess::Boosting => f64::from(def.can_boost && unit.is_flying()),
-        LAccess::Range => (def.range / 8.0) as f64,
+        LAccess::Range => (def.max_range / 8.0) as f64,
         LAccess::ShootX => World::conv(unit.aim_x) as f64,
         LAccess::ShootY => World::conv(unit.aim_y) as f64,
         LAccess::Armor => {

@@ -3,6 +3,7 @@ pub mod armored_conduit;
 pub mod liquid_block;
 pub mod liquid_junction;
 pub mod liquid_router;
+pub mod runtime;
 
 pub use conduit::{Conduit, ConduitBuild};
 pub use liquid_block::{LiquidTileDraw, tiled_frames};

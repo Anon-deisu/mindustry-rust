@@ -1,72 +1,198 @@
 // Source: core/src/mindustry/world/blocks/power/PowerNode.java
-use std::collections::BTreeSet;
-use crate::{TilePosition,arc::graphics::Color,core::World,world::{Block,Building,TILE_SIZE}};
 use crate::world::blocks::distribution::runtime::LogisticsBlock;
+use crate::{
+    TilePosition,
+    arc::graphics::Color,
+    core::World,
+    world::{Block, Building, TILE_SIZE},
+};
+use std::collections::BTreeSet;
 
-#[derive(Clone,Debug)]
-pub struct PowerNode{
-    pub laser_range:f32,pub max_nodes:i32,pub autolink:bool,pub draw_range:bool,pub same_block_connection:bool,
-    pub laser_scale:f32,pub use_lod:bool,pub power_layer:f32,pub laser_color1:Color,pub laser_color2:Color,
+#[derive(Clone, Debug)]
+pub struct PowerNode {
+    pub laser_range: f32,
+    pub max_nodes: i32,
+    pub autolink: bool,
+    pub draw_range: bool,
+    pub same_block_connection: bool,
+    pub laser_scale: f32,
+    pub use_lod: bool,
+    pub power_layer: f32,
+    pub laser_color1: Color,
+    pub laser_color2: Color,
 }
-impl Default for PowerNode{fn default()->Self{Self{laser_range:6.0,max_nodes:3,autolink:true,draw_range:true,same_block_connection:false,
-    laser_scale:0.25,use_lod:true,power_layer:crate::graphics::layer::POWER,laser_color1:Color::WHITE,laser_color2:crate::graphics::pal::Pal::power_light()}}}
-impl PowerNode{
-    pub fn apply(&self,block:&mut Block){
-        super::power_block::apply(block);block.configurable=true;block.ignore_resize_config=true;block.consumes_power=false;block.outputs_power=false;
-        block.can_overdrive=false;block.swap_diagonal_placement=true;block.schematic_priority=-10;block.draw_disabled=false;
-        block.env_enabled|=2;block.destructible=true;block.delay_landing_config=true;block.draw_cached=true;block.update=false;
+impl Default for PowerNode {
+    fn default() -> Self {
+        Self {
+            laser_range: 6.0,
+            max_nodes: 3,
+            autolink: true,
+            draw_range: true,
+            same_block_connection: false,
+            laser_scale: 0.25,
+            use_lod: true,
+            power_layer: crate::graphics::Layer::POWER,
+            laser_color1: Color::WHITE,
+            laser_color2: crate::graphics::Pal::POWER_LIGHT,
+        }
     }
-    pub fn init(&self,block:&mut Block){block.clip_size=block.clip_size.max(self.laser_range*TILE_SIZE);}
-    pub fn definition(world:&World,position:TilePosition)->Option<&Self>{
-        let block=world.build_at(position)?.block;
-        if let Some(LogisticsBlock::PowerNode(config))=world.logistics.definitions.get(&block){Some(config)}else{None}
+}
+impl PowerNode {
+    pub fn apply(&self, block: &mut Block) {
+        super::power_block::apply(block);
+        block.configurable = true;
+        block.ignore_resize_config = true;
+        block.consumes_power = false;
+        block.outputs_power = false;
+        block.can_overdrive = false;
+        block.swap_diagonal_placement = true;
+        block.schematic_priority = -10;
+        block.draw_disabled = false;
+        block.env_enabled |= 2;
+        block.destructible = true;
+        block.delay_landing_config = true;
+        block.draw_cached = true;
+        block.update = false;
     }
-    pub fn overlaps(source:&Building,other:&Building,other_block:&Block,range:f32)->bool{
-        let half=other_block.size as f32*TILE_SIZE/2.0;
-        let nearest_x=source.x.clamp(other.x-half,other.x+half);let nearest_y=source.y.clamp(other.y-half,other.y+half);
-        let dx=source.x-nearest_x;let dy=source.y-nearest_y;dx*dx+dy*dy<range*range
+    pub fn init(&self, block: &mut Block) {
+        block.clip_size = block.clip_size.max(self.laser_range * TILE_SIZE);
     }
-    pub fn link_valid(&self,world:&World,position:TilePosition,link:TilePosition,check_max:bool)->bool{
-        let source=world.build_at(position).unwrap();let Some(other)=world.build_at(link)else{return false;};let other_block=world.block(other.block);
-        if source.tile==other.tile||!other_block.has_power||!other_block.connected_power||source.team!=other.team||(self.same_block_connection&&source.block!=other.block){return false;}
-        let other_node=Self::definition(world,other.tile);
-        if Self::overlaps(source,other,other_block,self.laser_range*TILE_SIZE)
-            ||other_node.is_some_and(|node|Self::overlaps(other,source,world.block(source.block),node.laser_range*TILE_SIZE)){
-            if check_max {if let Some(node)=other_node{return other.power.as_ref().unwrap().links.len()<node.max_nodes as usize||other.power.as_ref().unwrap().links.contains(&source.tile);}}
+    pub fn definition(world: &World, position: TilePosition) -> Option<&Self> {
+        let block = world.build_at(position)?.block;
+        if let Some(LogisticsBlock::PowerNode(config)) = world.logistics.definitions.get(&block) {
+            Some(config)
+        } else {
+            None
+        }
+    }
+    pub fn overlaps(source: &Building, other: &Building, other_block: &Block, range: f32) -> bool {
+        let half = other_block.size as f32 * TILE_SIZE / 2.0;
+        let nearest_x = source.x.clamp(other.x - half, other.x + half);
+        let nearest_y = source.y.clamp(other.y - half, other.y + half);
+        let dx = source.x - nearest_x;
+        let dy = source.y - nearest_y;
+        dx * dx + dy * dy < range * range
+    }
+    pub fn link_valid(
+        &self,
+        world: &World,
+        position: TilePosition,
+        link: TilePosition,
+        check_max: bool,
+    ) -> bool {
+        let source = world.build_at(position).unwrap();
+        let Some(other) = world.build_at(link) else {
+            return false;
+        };
+        let other_block = world.block(other.block);
+        if source.tile == other.tile
+            || !other_block.has_power
+            || !other_block.connected_power
+            || source.team != other.team
+            || (self.same_block_connection && source.block != other.block)
+        {
+            return false;
+        }
+        let other_node = Self::definition(world, other.tile);
+        if Self::overlaps(source, other, other_block, self.laser_range * TILE_SIZE)
+            || other_node.is_some_and(|node| {
+                Self::overlaps(
+                    other,
+                    source,
+                    world.block(source.block),
+                    node.laser_range * TILE_SIZE,
+                )
+            })
+        {
+            if check_max {
+                if let Some(node) = other_node {
+                    return other.power.as_ref().unwrap().links.len() < node.max_nodes as usize
+                        || other.power.as_ref().unwrap().links.contains(&source.tile);
+                }
+            }
             true
-        }else{false}
+        } else {
+            false
+        }
     }
-    pub fn insulated(world:&World,position:TilePosition,link:TilePosition)->bool{
-        let a=world.build_at(position).unwrap();let b=world.build_at(link).unwrap();
-        World::raycast(a.tile_x(),a.tile_y(),b.tile_x(),b.tile_y(),|x,y|world.build(x,y).is_some_and(|tile|world.block(tile.block).insulated))
+    pub fn insulated(world: &World, position: TilePosition, link: TilePosition) -> bool {
+        let a = world.build_at(position).unwrap();
+        let b = world.build_at(link).unwrap();
+        World::raycast(a.tile_x(), a.tile_y(), b.tile_x(), b.tile_y(), |x, y| {
+            world
+                .build(x, y)
+                .is_some_and(|tile| world.block(tile.block).insulated)
+        })
     }
-    pub fn potential_links(&self,world:&World,position:TilePosition)->Vec<TilePosition>{
-        if !self.autolink{return Vec::new();}
-        let source=world.build_at(position).unwrap();let mut graphs=BTreeSet::new();
+    pub fn potential_links(&self, world: &World, position: TilePosition) -> Vec<TilePosition> {
+        if !self.autolink {
+            return Vec::new();
+        }
+        let source = world.build_at(position).unwrap();
+        let mut graphs = BTreeSet::new();
         graphs.insert(source.power.as_ref().unwrap().graph);
-        for &neighbor in &source.proximity{if let Some(power)=&world.build_at(neighbor).unwrap().power{graphs.insert(power.graph);}}
-        let mut candidates:Vec<_>=world.buildings.values().filter(|other|{
-            let block=world.block(other.block);
-            other.tile!=position&&other.power.is_some()&&block.connected_power&&other.team==source.team
-                &&(block.outputs_power||block.consumes_power||Self::definition(world,other.tile).is_some())
-                &&Self::overlaps(source,other,block,self.laser_range*TILE_SIZE)&&!source.proximity.contains(&other.tile)
-                &&!Self::insulated(world,position,other.tile)
-                &&Self::definition(world,other.tile).is_none_or(|node|other.power.as_ref().unwrap().links.len()<node.max_nodes as usize)
-        }).map(|other|other.tile).collect();
-        candidates.sort_by(|a,b|{
-            let an=Self::definition(world,*a).is_some();let bn=Self::definition(world,*b).is_some();
-            bn.cmp(&an).then_with(||{let a=world.build_at(*a).unwrap();let b=world.build_at(*b).unwrap();
-                let ax=a.x-source.tile_x() as f32*TILE_SIZE;let ay=a.y-source.tile_y() as f32*TILE_SIZE;
-                let bx=b.x-source.tile_x() as f32*TILE_SIZE;let by=b.y-source.tile_y() as f32*TILE_SIZE;(ax*ax+ay*ay).total_cmp(&(bx*bx+by*by))})
+        for &neighbor in &source.proximity {
+            if let Some(power) = &world.build_at(neighbor).unwrap().power {
+                graphs.insert(power.graph);
+            }
+        }
+        let mut candidates: Vec<_> = world
+            .buildings
+            .values()
+            .filter(|other| {
+                let block = world.block(other.block);
+                other.tile != position
+                    && other.power.is_some()
+                    && block.connected_power
+                    && other.team == source.team
+                    && (block.outputs_power
+                        || block.consumes_power
+                        || Self::definition(world, other.tile).is_some())
+                    && Self::overlaps(source, other, block, self.laser_range * TILE_SIZE)
+                    && !source.proximity.contains(&other.tile)
+                    && !Self::insulated(world, position, other.tile)
+                    && Self::definition(world, other.tile).is_none_or(|node| {
+                        other.power.as_ref().unwrap().links.len() < node.max_nodes as usize
+                    })
+            })
+            .map(|other| other.tile)
+            .collect();
+        candidates.sort_by(|a, b| {
+            let an = Self::definition(world, *a).is_some();
+            let bn = Self::definition(world, *b).is_some();
+            bn.cmp(&an).then_with(|| {
+                let a = world.build_at(*a).unwrap();
+                let b = world.build_at(*b).unwrap();
+                let ax = a.x - source.tile_x() as f32 * TILE_SIZE;
+                let ay = a.y - source.tile_y() as f32 * TILE_SIZE;
+                let bx = b.x - source.tile_x() as f32 * TILE_SIZE;
+                let by = b.y - source.tile_y() as f32 * TILE_SIZE;
+                (ax * ax + ay * ay).total_cmp(&(bx * bx + by * by))
+            })
         });
-        let mut result=Vec::new();
-        for candidate in candidates{let graph=world.build_at(candidate).unwrap().power.as_ref().unwrap().graph;
-            if graphs.insert(graph)&&result.len()<self.max_nodes as usize{result.push(candidate);}}
+        let mut result = Vec::new();
+        for candidate in candidates {
+            let graph = world
+                .build_at(candidate)
+                .unwrap()
+                .power
+                .as_ref()
+                .unwrap()
+                .graph;
+            if graphs.insert(graph) && result.len() < self.max_nodes as usize {
+                result.push(candidate);
+            }
+        }
         result
     }
-    pub fn laser_endpoints(a:&Building,b:&Building,size_a:i32,size_b:i32)->[[f32;2];2]{
-        let angle=(b.y-a.y).atan2(b.x-a.x);let (sin,cos)=angle.sin_cos();
-        let length_a=size_a as f32*TILE_SIZE/2.0-1.5;let length_b=size_b as f32*TILE_SIZE/2.0-1.5;
-        [[a.x+cos*length_a,a.y+sin*length_a],[b.x-cos*length_b,b.y-sin*length_b]]
+    pub fn laser_endpoints(a: &Building, b: &Building, size_a: i32, size_b: i32) -> [[f32; 2]; 2] {
+        let angle = (b.y - a.y).atan2(b.x - a.x);
+        let (sin, cos) = angle.sin_cos();
+        let length_a = size_a as f32 * TILE_SIZE / 2.0 - 1.5;
+        let length_b = size_b as f32 * TILE_SIZE / 2.0 - 1.5;
+        [
+            [a.x + cos * length_a, a.y + sin * length_a],
+            [b.x - cos * length_b, b.y - sin * length_b],
+        ]
     }
 }

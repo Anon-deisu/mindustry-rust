@@ -18,11 +18,14 @@ pub struct Fx;
 impl Fx {
     pub const BUILTIN_COUNT: i32 = 267;
     pub fn load(system: &mut EffectSystem) {
-        let definitions: [(i32, &str, f32, EffectRenderer); 23] = [
+        let definitions: [(i32, &str, f32, EffectRenderer); 26] = [
             (0, "none", 0.0, none),
             (2, "trailFade", 400.0, trail_fade),
+            (13, "lightning", 10.0, lightning),
             (77, "hitBulletSmall", 14.0, hit_bullet_small),
             (78, "hitBulletColor", 14.0, hit_bullet_color),
+            (79, "hitSquaresColor", 14.0, hit_squares_color),
+            (80, "squareWaveEffect", 14.0, square_wave_effect),
             (82, "hitBulletBig", 13.0, hit_bullet_big),
             (83, "hitFlameSmall", 14.0, hit_flame_small),
             (88, "hitLancer", 12.0, hit_lancer),
@@ -54,6 +57,12 @@ impl Fx {
                 effect.clip = 0.0;
                 effect.is_none = true;
             }
+            if id == 80 {
+                effect.clip = 40.0;
+            }
+            if id == 13 {
+                effect.clip = 500.0;
+            }
             if id == 125 {
                 effect.start_delay = 30.0;
             }
@@ -67,6 +76,19 @@ impl Fx {
 }
 
 fn none(_: &mut EffectContainer, _: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {}
+fn lightning(e: &mut EffectContainer, draw: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {
+    let Some(lines) = e.data::<Vec<Vec2>>() else {
+        return;
+    };
+    draw.stroke = 3.0 * e.fout();
+    draw.color = lerp(e.color, Color::WHITE, e.fin());
+    for pair in lines.windows(2) {
+        draw.line([pair[0].x, pair[0].y], [pair[1].x, pair[1].y]);
+    }
+    for point in lines {
+        circle(draw, point.x, point.y, draw.stroke / 2.0);
+    }
+}
 fn trail_fade(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {
     let Some(data) = e.data.clone() else {
         return;
@@ -121,6 +143,68 @@ fn hit_bullet(
         )
     });
     l.add(s, e.x, e.y, 20.0, color, 0.6 * e.fout());
+}
+fn hit_squares_color(
+    e: &mut EffectContainer,
+    d: &mut DrawList,
+    lights: &mut LightRenderer,
+    lighting: &Lighting,
+) {
+    d.color = lerp(Color::WHITE, e.color, e.fin());
+    e.scaled(7.0, |scaled| {
+        d.stroke = 0.5 + scaled.fout();
+        ring(d, e.x, e.y, scaled.fin() * 5.0);
+    });
+    d.stroke = 0.5 + e.fout();
+    Angles::rand_len_vectors(e.id as i64, 5, e.fin() * 17.0, |x, y| {
+        let angle = Mathf::angle(x, y);
+        let radius = e.fout() * 3.2;
+        let cos = Mathf::cos_deg(angle);
+        let sin = Mathf::sin_deg(angle);
+        d.quad(
+            [
+                [-radius, -radius],
+                [radius, -radius],
+                [radius, radius],
+                [-radius, radius],
+            ]
+            .map(|[dx, dy]| [e.x + x + dx * cos - dy * sin, e.y + y + dx * sin + dy * cos]),
+        );
+    });
+    lights.add(lighting, e.x, e.y, 20.0, e.color, 0.6 * e.fout());
+}
+fn square_wave_effect(
+    e: &mut EffectContainer,
+    d: &mut DrawList,
+    lights: &mut LightRenderer,
+    lighting: &Lighting,
+) {
+    let mut rand = Rand::new(e.id as i64);
+    d.color = lerp(Color::WHITE, e.color, rand.random(0.8, 1.5) * e.fin());
+    d.stroke = rand.random(0.4, 0.8) + e.fout() * 2.0;
+    let rot = rand.random(45.0, 180.0) * e.fin();
+    let rotation = if rand.random_int(0, 1) as f32 > 0.5 {
+        rot
+    } else {
+        -rot
+    };
+    let radius = e.fin() * rand.random(4.0, 11.0) + 4.0;
+    let angle = e.rotation + rand.random_max(360.0) + rotation;
+    let cos = Mathf::cos_deg(angle);
+    let sin = Mathf::sin_deg(angle);
+    let points = [
+        [-radius, -radius],
+        [radius, -radius],
+        [radius, radius],
+        [-radius, radius],
+    ]
+    .map(|[dx, dy]| [e.x + dx * cos - dy * sin, e.y + dx * sin + dy * cos]);
+    d.push(crate::graphics::draw::Primitive::Polyline {
+        points: points.to_vec(),
+        stroke: d.stroke,
+        closed: true,
+    });
+    lights.add(lighting, e.x, e.y, 23.0, e.color, e.fout() * 0.7);
 }
 fn hit_bullet_big(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {
     d.color = lerp(Color::WHITE, Pal::LIGHT_ORANGE, e.fin());

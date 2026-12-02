@@ -15,7 +15,37 @@ pub enum LogicObject {
     Content { kind: u8, id: ContentId },
     Access(LAccess),
     Sequence(Rc<LogicSequence>),
+    Boolean(bool),
+    Data(Rc<LogicData>),
     Object(u64),
+}
+#[derive(Clone, Debug)]
+pub struct LogicData(pub crate::io::type_io::Object);
+impl PartialEq for LogicData {
+    fn eq(&self, other: &Self) -> bool {
+        use crate::io::type_io::Object;
+        if std::ptr::eq(self, other) {
+            return true;
+        }
+        match (&self.0, &other.0) {
+            (Object::Integer(a), Object::Integer(b)) => a == b,
+            (Object::Long(a), Object::Long(b)) => a == b,
+            (Object::Float(a), Object::Float(b)) => {
+                (a.is_nan() && b.is_nan()) || a.to_bits() == b.to_bits()
+            }
+            (Object::Double(a), Object::Double(b)) => {
+                (a.is_nan() && b.is_nan()) || a.to_bits() == b.to_bits()
+            }
+            (Object::Point2(a), Object::Point2(b)) => a == b,
+            (Object::Vec2(a), Object::Vec2(b)) => {
+                ((a.x.is_nan() && b.x.is_nan()) || a.x.to_bits() == b.x.to_bits())
+                    && ((a.y.is_nan() && b.y.is_nan()) || a.y.to_bits() == b.y.to_bits())
+            }
+            (Object::TechNode(ak, ai), Object::TechNode(bk, bi)) => ak == bk && ai == bi,
+            (Object::UnitCommand(a), Object::UnitCommand(b)) => a == b,
+            _ => false,
+        }
+    }
 }
 
 impl LogicObject {

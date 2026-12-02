@@ -51,6 +51,7 @@ pub struct Renderer {
     buffer: glow::Buffer,
     viewport: glow::UniformLocation,
     mix_uniform: glow::UniformLocation,
+    transform_uniform: glow::UniformLocation,
     white: Texture,
     textures: HashMap<PathBuf, Texture>,
     regions: HashMap<String, Region>,
@@ -58,13 +59,19 @@ pub struct Renderer {
     fonts: Fonts,
     clips: Vec<[f32; 4]>,
     linear: bool,
+    fog: crate::fog_gpu::FogGpu,
+    displays: HashMap<mindustry::EntityId, (glow::Framebuffer, Texture)>,
+    light: crate::light_gpu::LightGpu,
+    light_ambient: Option<Color>,
 }
 
 impl Renderer {
     pub fn new(gl: glow::Context, assets: &Path) -> Result<Self, Box<dyn Error>> {
         let fonts = Fonts::load(assets)?;
         let regions = load_regions(assets)?;
-        let (program, vao, buffer, viewport, mix_uniform, white) = unsafe {
+        let fog = crate::fog_gpu::FogGpu::new(&gl)?;
+        let light = crate::light_gpu::LightGpu::new(&gl)?;
+        let (program, vao, buffer, viewport, mix_uniform, transform_uniform, white) = unsafe {
             let program = gl.create_program()?;
             let vertex = shader(
                 &gl,
@@ -74,9 +81,10 @@ layout(location=0) in vec2 position;
 layout(location=1) in vec2 texture_coordinates;
 layout(location=2) in vec4 color;
 uniform vec2 viewport;
+uniform mat3 transform;
 out vec2 uv;
 out vec4 tint;
-void main(){ gl_Position=vec4(position/viewport*2.0-1.0,0.0,1.0); uv=texture_coordinates; tint=color; }
+void main(){ vec2 p=(transform*vec3(position,1.0)).xy; gl_Position=vec4(p/viewport*2.0-1.0,0.0,1.0); uv=texture_coordinates; tint=color; }
 "#,
             )?;
             let fragment = shader(
@@ -108,6 +116,9 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             let mix_uniform = gl
                 .get_uniform_location(program, "mix_color")
                 .expect("mix color shader uniform");
+            let transform_uniform = gl
+                .get_uniform_location(program, "transform")
+                .expect("transform shader uniform");
             gl.uniform_1_i32(gl.get_uniform_location(program, "image").as_ref(), 0);
             let vao = gl.create_vertex_array()?;
             gl.bind_vertex_array(Some(vao));
@@ -121,7 +132,15 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
             gl.disable(glow::DEPTH_TEST);
             let white = upload(&gl, 1, 1, &[255, 255, 255, 255])?;
-            (program, vao, buffer, viewport, mix_uniform, white)
+            (
+                program,
+                vao,
+                buffer,
+                viewport,
+                mix_uniform,
+                transform_uniform,
+                white,
+            )
         };
         Ok(Self {
             gl,
@@ -130,6 +149,7 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             buffer,
             viewport,
             mix_uniform,
+            transform_uniform,
             white,
             textures: HashMap::new(),
             regions,
@@ -137,6 +157,10 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             fonts,
             clips: Vec::new(),
             linear: true,
+            fog,
+            displays: HashMap::new(),
+            light,
+            light_ambient: None,
         })
     }
 
@@ -146,6 +170,21 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
         width: u32,
         height: u32,
     ) -> Result<(), Box<dyn Error>> {
+        self.draw_with_fog(list, width, height, None)
+    }
+    pub fn draw_with_fog(
+        &mut self,
+        list: &mut DrawList,
+        width: u32,
+        height: u32,
+        fog: Option<(
+            &mindustry::graphics::fog_renderer::FogFrame,
+            mindustry::graphics::Viewport,
+        )>,
+    ) -> Result<(), Box<dyn Error>> {
+        if let Some((frame, _)) = fog {
+            self.fog.prepare(&self.gl, frame)?;
+        }
         unsafe {
             self.gl.viewport(0, 0, width as i32, height as i32);
             self.gl.disable(glow::SCISSOR_TEST);
@@ -155,13 +194,345 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             self.gl.bind_vertex_array(Some(self.vao));
             self.gl
                 .uniform_2_f32(Some(&self.viewport), width as f32, height as f32);
+            self.gl.uniform_matrix_3_f32_slice(
+                Some(&self.transform_uniform),
+                false,
+                &mindustry::arc::math::Mat::new().val,
+            );
         }
         self.clips.clear();
         list.commands.sort_by(|a, b| a.z.total_cmp(&b.z));
+        let mut composited = false;
+        let mut light_composited = false;
         for command in &list.commands {
+            if !light_composited && command.z >= mindustry::graphics::Layer::LIGHT {
+                if let Some(ambient) = self.light_ambient {
+                    self.light.composite(&self.gl, ambient, width, height);
+                    unsafe {
+                        self.gl.use_program(Some(self.program));
+                        self.gl.bind_vertex_array(Some(self.vao));
+                    }
+                }
+                light_composited = true;
+            }
+            if !composited && command.z >= mindustry::graphics::Layer::FOG_OF_WAR {
+                if let Some((frame, view)) = fog {
+                    self.fog.composite(&self.gl, frame, view, width, height);
+                    unsafe {
+                        self.gl.use_program(Some(self.program));
+                        self.gl.bind_vertex_array(Some(self.vao));
+                    }
+                }
+                composited = true;
+            }
             self.command(command)?;
         }
+        if !composited {
+            if let Some((frame, view)) = fog {
+                self.fog.composite(&self.gl, frame, view, width, height);
+            }
+        }
         Ok(())
+    }
+    pub fn prepare_light(
+        &mut self,
+        mut list: Option<DrawList>,
+        camera: &crate::camera::Camera,
+        width: u32,
+        height: u32,
+        ambient: Color,
+    ) -> Result<(), Box<dyn Error>> {
+        self.light_ambient = list.as_ref().map(|_| ambient);
+        if let Some(list) = &mut list {
+            let [w, h] = self.light.begin(&self.gl, width, height)?;
+            let ratio = w as f32 / width as f32;
+            crate::camera::Camera {
+                x: camera.x,
+                y: camera.y,
+                scale: camera.scale * ratio,
+                target_scale: camera.scale * ratio,
+            }
+            .project(list, w, h);
+            unsafe {
+                self.gl.use_program(Some(self.program));
+                self.gl.bind_vertex_array(Some(self.vao));
+                self.gl
+                    .uniform_2_f32(Some(&self.viewport), w as f32, h as f32);
+                self.gl.uniform_matrix_3_f32_slice(
+                    Some(&self.transform_uniform),
+                    false,
+                    &mindustry::arc::math::Mat::new().val,
+                );
+            }
+            for command in &list.commands {
+                self.command(command)?;
+            }
+            self.light.finish(&self.gl, width, height);
+        }
+        Ok(())
+    }
+
+    pub fn process_displays(
+        &mut self,
+        world: &mut mindustry::core::World,
+        screen_width: u32,
+        screen_height: u32,
+    ) -> Result<(), Box<dyn Error>> {
+        let ids = world.processors.displays.clone();
+        let removed: Vec<_> = self
+            .displays
+            .keys()
+            .filter(|id| !world.buildings.contains_key(id))
+            .copied()
+            .collect();
+        for id in removed {
+            let (buffer, texture) = self.displays.remove(&id).unwrap();
+            unsafe {
+                self.gl.delete_framebuffer(buffer);
+                self.gl.delete_texture(texture.id);
+            }
+            self.regions.remove(&format!("display-{id}"));
+            self.textures
+                .remove(&PathBuf::from(format!("display://{id}")));
+        }
+        let mut processing = std::collections::HashSet::new();
+        let mut done = std::collections::HashSet::new();
+        for id in ids {
+            self.process_display(id, world, &mut processing, &mut done)?;
+        }
+        unsafe {
+            self.gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+            self.gl
+                .viewport(0, 0, screen_width as i32, screen_height as i32);
+            self.gl.uniform_matrix_3_f32_slice(
+                Some(&self.transform_uniform),
+                false,
+                &mindustry::arc::math::Mat::new().val,
+            );
+        }
+        Ok(())
+    }
+    fn process_display(
+        &mut self,
+        id: mindustry::EntityId,
+        world: &mut mindustry::core::World,
+        processing: &mut std::collections::HashSet<mindustry::EntityId>,
+        done: &mut std::collections::HashSet<mindustry::EntityId>,
+    ) -> Result<(), Box<dyn Error>> {
+        use mindustry::world::blocks::logic::{
+            logic_display::{DisplayImage, DisplayRenderOp},
+            runtime::{LogicDefinition, LogicState},
+        };
+        if done.contains(&id) || !processing.insert(id) {
+            return Ok(());
+        }
+        let LogicState::Display(state) = &world.processors.states[&id] else {
+            return Ok(());
+        };
+        let dependencies = state.image_dependencies();
+        for index in dependencies {
+            if let Some(dependency) = world.processors.displays.get(index as usize).copied() {
+                self.process_display(dependency, world, processing, done)?;
+            }
+        }
+        let block_id = world.buildings[&id].block;
+        let LogicDefinition::Display(definition) = &world.processors.definitions[&block_id] else {
+            unreachable!()
+        };
+        let definition = definition.clone();
+        if !self.displays.contains_key(&id) {
+            let n = definition.display_size as u32;
+            let texture = unsafe { upload(&self.gl, n, n, &vec![0; (n * n * 4) as usize])? };
+            let framebuffer = unsafe {
+                let buffer = self.gl.create_framebuffer()?;
+                self.gl.bind_framebuffer(glow::FRAMEBUFFER, Some(buffer));
+                self.gl.framebuffer_texture_2d(
+                    glow::FRAMEBUFFER,
+                    glow::COLOR_ATTACHMENT0,
+                    glow::TEXTURE_2D,
+                    Some(texture.id),
+                    0,
+                );
+                if self.gl.check_framebuffer_status(glow::FRAMEBUFFER) != glow::FRAMEBUFFER_COMPLETE
+                {
+                    return Err("Logic display framebuffer incomplete".into());
+                }
+                self.gl.clear_color(
+                    definition.background_color.r,
+                    definition.background_color.g,
+                    definition.background_color.b,
+                    definition.background_color.a,
+                );
+                self.gl.clear(glow::COLOR_BUFFER_BIT);
+                buffer
+            };
+            self.displays.insert(id, (framebuffer, texture));
+            let path = PathBuf::from(format!("display://{id}"));
+            self.textures.insert(path.clone(), texture);
+            self.regions.insert(
+                format!("display-{id}"),
+                Region {
+                    image: path,
+                    uv: [0.0, 1.0, 1.0, 0.0],
+                    width: n as f32,
+                    height: n as f32,
+                    original: [n as f32, n as f32],
+                    offset: [0.0; 2],
+                    splits: None,
+                    raw_nine: false,
+                },
+            );
+        }
+        let (framebuffer, texture) = self.displays[&id];
+        unsafe {
+            self.gl
+                .bind_framebuffer(glow::FRAMEBUFFER, Some(framebuffer));
+            self.gl
+                .viewport(0, 0, texture.width as i32, texture.height as i32);
+            self.gl.disable(glow::SCISSOR_TEST);
+            self.gl.use_program(Some(self.program));
+            self.gl.bind_vertex_array(Some(self.vao));
+            self.gl.uniform_2_f32(
+                Some(&self.viewport),
+                texture.width as f32,
+                texture.height as f32,
+            );
+        }
+        let LogicState::Display(state) = world.processors.states.get_mut(&id).unwrap() else {
+            unreachable!()
+        };
+        for operation in state.process_commands(&definition) {
+            match operation {
+                DisplayRenderOp::Clear(color) => unsafe {
+                    self.gl.clear_color(color.r, color.g, color.b, color.a);
+                    self.gl.clear(glow::COLOR_BUFFER_BIT);
+                },
+                DisplayRenderOp::Draw { list, transform } => {
+                    self.set_transform(transform.as_ref());
+                    for command in &list.commands {
+                        self.command(command)?;
+                    }
+                }
+                DisplayRenderOp::Image {
+                    source,
+                    position,
+                    size,
+                    rotation,
+                    color,
+                    transform,
+                } => {
+                    let name = match source {
+                        DisplayImage::Display(index) => world
+                            .processors
+                            .displays
+                            .get(index as usize)
+                            .map(|id| format!("display-{id}")),
+                        DisplayImage::Content { kind, id } => {
+                            let kind = mindustry::ctype::ContentType::from_ordinal(kind);
+                            kind.and_then(|kind| {
+                                world.processors.registry.name(kind, id as i16).map(|name| {
+                                    let type_name = kind.name();
+                                    let candidates = [
+                                        format!("{type_name}-{name}-full"),
+                                        format!("{name}-full"),
+                                        format!("{type_name}-{name}"),
+                                        name.into(),
+                                    ];
+                                    candidates
+                                        .into_iter()
+                                        .find(|name| self.has_region(name))
+                                        .unwrap_or_else(|| "error".into())
+                                })
+                            })
+                        }
+                    };
+                    if let Some(name) = name {
+                        let metadata = RegionSource::region(self, &name);
+                        let mut list = DrawList::new();
+                        list.color = color;
+                        list.sprite(
+                            name,
+                            position[0],
+                            position[1],
+                            size,
+                            size * metadata.height / metadata.width,
+                            rotation,
+                        );
+                        self.set_transform(transform.as_ref());
+                        for command in &list.commands {
+                            self.command(command)?;
+                        }
+                    }
+                }
+                DisplayRenderOp::Glyph {
+                    character,
+                    position,
+                    color,
+                    transform,
+                } => {
+                    if let Some(ch) = char::from_u32(character as u32) {
+                        let glyph = self.glyph(FontKind::Logic, ch, 16.0)?;
+                        if let Some(texture) = glyph.texture {
+                            self.set_transform(transform.as_ref());
+                            unsafe {
+                                self.gl
+                                    .uniform_4_f32(Some(&self.mix_uniform), 0.0, 0.0, 0.0, 0.0);
+                            }
+                            let points = rect(
+                                position[0] + glyph.offset[0],
+                                position[1] - glyph.offset[1] - glyph.size[1],
+                                glyph.size[0],
+                                glyph.size[1],
+                            );
+                            self.quad(points, [0.0, 0.0, 1.0, 1.0], texture, color);
+                        }
+                    }
+                }
+            }
+        }
+        processing.remove(&id);
+        done.insert(id);
+        Ok(())
+    }
+    fn set_transform(&self, matrix: Option<&mindustry::arc::math::Mat>) {
+        unsafe {
+            self.gl.uniform_matrix_3_f32_slice(
+                Some(&self.transform_uniform),
+                false,
+                &matrix
+                    .map(|m| m.val)
+                    .unwrap_or(mindustry::arc::math::Mat::new().val),
+            );
+        }
+    }
+    pub fn draw_displays(&self, world: &mindustry::core::World, draw: &mut DrawList) {
+        use mindustry::world::blocks::logic::runtime::{LogicDefinition, LogicState};
+        draw.z = mindustry::graphics::Layer::BLOCK_OVER;
+        draw.color = Color::WHITE;
+        draw.blend = BlendMode::Disabled;
+        for (&id, (_, texture)) in &self.displays {
+            let building = &world.buildings[&id];
+            let LogicDefinition::Display(def) = &world.processors.definitions[&building.block]
+            else {
+                continue;
+            };
+            let LogicState::Display(state) = &world.processors.states[&id] else {
+                continue;
+            };
+            if state.root != id {
+                continue;
+            }
+            draw.sprite(
+                format!("display-{id}"),
+                building.x,
+                building.y,
+                texture.width as f32 * def.scale_factor * 0.25,
+                texture.height as f32 * def.scale_factor * 0.25,
+                0.0,
+            );
+        }
+        draw.blend = BlendMode::Normal;
+        draw.reset();
     }
 
     pub fn capture(&self, path: &Path, width: u32, height: u32) -> Result<(), Box<dyn Error>> {
@@ -219,6 +590,73 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             },
         );
         Ok(())
+    }
+    pub fn prepare_units(
+        &mut self,
+        units: &mut std::collections::BTreeMap<
+            mindustry::ContentId,
+            std::sync::Arc<mindustry::type_::UnitType>,
+        >,
+    ) -> Result<(), Box<dyn Error>> {
+        use mindustry::graphics::unit_icons::{self, RgbaImage};
+        let mut images = HashMap::new();
+        for (name, region) in &self.regions {
+            if region.image.to_string_lossy().starts_with("generated:") {
+                continue;
+            }
+            let image = image::open(&region.image)?.into_rgba8();
+            let left = (region.uv[0] * image.width() as f32).round() as u32;
+            let top = (region.uv[1] * image.height() as f32).round() as u32;
+            let cropped = image::imageops::crop_imm(
+                &image,
+                left,
+                top,
+                region.width as u32,
+                region.height as u32,
+            )
+            .to_image();
+            images.insert(
+                name.clone(),
+                RgbaImage {
+                    width: cropped.width(),
+                    height: cropped.height(),
+                    pixels: cropped.into_raw(),
+                },
+            );
+        }
+        let generated: Vec<_> = units
+            .values()
+            .flat_map(|unit| {
+                unit_icons::generate(
+                    unit,
+                    |name| images.get(name).unwrap_or(&images["error"]).clone(),
+                    |name| images.contains_key(name),
+                )
+            })
+            .collect();
+        for (name, image) in generated {
+            self.register_rgba(&name, image.width, image.height, &image.pixels)?;
+        }
+        for unit in units.values_mut() {
+            let unit = std::sync::Arc::get_mut(unit)
+                .expect("Content assets loaded before sharing unit definitions");
+            unit.load_icon(self);
+            unit.load_regions(self, self.linear);
+        }
+        Ok(())
+    }
+    pub fn logic_font_metrics(&self) -> (i32, i32, Vec<u16>) {
+        let glyphs = (0u16..=u16::MAX)
+            .filter(|code| {
+                char::from_u32(*code as u32)
+                    .is_some_and(|ch| self.fonts.glyph_id(FontKind::Logic, ch).0 != 0)
+            })
+            .collect();
+        (
+            self.fonts.advance(FontKind::Logic, ' ', 16.0) as i32,
+            self.fonts.line_height(FontKind::Logic, 16.0) as i32,
+            glyphs,
+        )
     }
     fn filter(&self, texture: Texture) {
         unsafe {
@@ -313,6 +751,25 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             }
         }
         match &command.primitive {
+            Primitive::TexturedQuad {
+                region,
+                points,
+                colors,
+            } => {
+                let (region, texture) = self.region(region)?;
+                let uv = region.uv;
+                let uvs = [
+                    [uv[0], uv[3]],
+                    [uv[2], uv[3]],
+                    [uv[2], uv[1]],
+                    [uv[0], uv[1]],
+                ];
+                let mut vertices = Vec::with_capacity(48);
+                for index in [0, 1, 2, 2, 3, 0] {
+                    vertex(&mut vertices, points[index], uvs[index], colors[index]);
+                }
+                self.submit(&vertices, texture);
+            }
             Primitive::Quad(points) => {
                 self.quad(*points, [0.0, 0.0, 1.0, 1.0], self.white, command.color)
             }
@@ -629,10 +1086,10 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             _ => 18.0,
         } * scale;
         let characters = markup(text, color);
-        let mut wrapped: Vec<(char,Color)> = Vec::new();
+        let mut wrapped: Vec<(char, Color)> = Vec::new();
         let mut line_start = 0;
         let mut line_width = 0.0;
-        let mut last_space:Option<usize> = None;
+        let mut last_space: Option<usize> = None;
         for (ch, tint) in characters {
             if ch == '\n' {
                 wrapped.push((ch, tint));
@@ -806,6 +1263,13 @@ impl RegionSource for Renderer {
 
 impl Drop for Renderer {
     fn drop(&mut self) {
+        self.fog.dispose(&self.gl);
+        self.light.dispose(&self.gl);
+        for (framebuffer, _) in self.displays.values() {
+            unsafe {
+                self.gl.delete_framebuffer(*framebuffer);
+            }
+        }
         unsafe {
             for texture in self.textures.values() {
                 self.gl.delete_texture(texture.id);

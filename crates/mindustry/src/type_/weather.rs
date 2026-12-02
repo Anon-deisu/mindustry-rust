@@ -1,10 +1,81 @@
 // Source: core/src/mindustry/type/Weather.java
 use crate::{ContentId, arc::math::Rand};
+use crate::{
+    ctype::{ContentType, UnlockableContent},
+    world::blocks::Attributes,
+};
+
+pub mod particle_weather;
+pub mod rain_weather;
+pub use particle_weather::ParticleWeather;
+pub use rain_weather::RainWeather;
+
+#[derive(Clone, Debug)]
+pub enum WeatherKind {
+    Base,
+    Particle(ParticleWeather),
+    Rain(RainWeather),
+}
+
+#[derive(Clone, Debug)]
+pub struct Weather {
+    pub unlockable: UnlockableContent,
+    pub duration: f32,
+    pub opacity_multiplier: f32,
+    pub attrs: Attributes,
+    pub sound: String,
+    pub sound_vol: f32,
+    pub sound_vol_min: f32,
+    pub sound_vol_osc_mag: f32,
+    pub sound_vol_osc_scl: f32,
+    pub hidden: bool,
+    pub status: ContentId,
+    pub status_duration: f32,
+    pub status_air: bool,
+    pub status_ground: bool,
+    pub kind: WeatherKind,
+}
+impl Weather {
+    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
+        Self {
+            unlockable: UnlockableContent::new(id, ContentType::Weather, name),
+            duration: 10.0 * 60.0 * 60.0,
+            opacity_multiplier: 1.0,
+            attrs: Attributes::default(),
+            sound: "none".into(),
+            sound_vol: 0.1,
+            sound_vol_min: 0.0,
+            sound_vol_osc_mag: 0.0,
+            sound_vol_osc_scl: 20.0,
+            hidden: false,
+            status: crate::content::StatusEffects::NONE,
+            status_duration: 60.0 * 2.0,
+            status_air: true,
+            status_ground: true,
+            kind: WeatherKind::Base,
+        }
+    }
+    /// Weather is always hidden as unlockable content; the separate field controls editor lists.
+    pub fn is_hidden(&self) -> bool {
+        true
+    }
+}
+impl std::ops::Deref for Weather {
+    type Target = UnlockableContent;
+    fn deref(&self) -> &Self::Target {
+        &self.unlockable
+    }
+}
+impl std::ops::DerefMut for Weather {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.unlockable
+    }
+}
 
 /// The Weather.WeatherEntry configuration/state record.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WeatherEntry {
-    pub weather: ContentId,
+    pub weather: Option<ContentId>,
     pub min_frequency: f32,
     pub max_frequency: f32,
     pub min_duration: f32,
@@ -16,7 +87,7 @@ pub struct WeatherEntry {
 impl Default for WeatherEntry {
     fn default() -> Self {
         Self {
-            weather: 1,
+            weather: Some(crate::content::Weathers::RAIN),
             min_frequency: 0.0,
             max_frequency: 0.0,
             min_duration: 0.0,
@@ -37,7 +108,7 @@ impl WeatherEntry {
         random: &mut Rand,
     ) -> Self {
         Self {
-            weather,
+            weather: Some(weather),
             min_frequency,
             max_frequency,
             min_duration,

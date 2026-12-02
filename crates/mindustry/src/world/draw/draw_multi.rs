@@ -13,6 +13,15 @@ pub struct DrawMulti {
     pub drawers: Vec<Drawer>,
 }
 impl DrawBehavior for DrawMulti {
+    fn spawn_effects(
+        &self,
+        context: &DrawContext<'_>,
+        effects: &mut crate::entities::part::PartEffectContext<'_>,
+    ) {
+        for drawer in &self.drawers {
+            drawer.spawn_effects(context, effects);
+        }
+    }
     fn draw(&self, c: &DrawContext<'_>, r: &dyn RegionSource, d: &mut DrawList, rand: &mut Rand) {
         for drawer in &self.drawers {
             drawer.draw(c, r, d, rand);
@@ -51,5 +60,9 @@ impl DrawBehavior for DrawMulti {
             drawer.prepare();
         }
     }
-    fn load(&mut self,block:&mut Block,regions:&dyn RegionSource){for drawer in &mut self.drawers{drawer.load(block,regions);}}
+    fn load(&mut self, block: &mut Block, regions: &dyn RegionSource) {
+        for drawer in &mut self.drawers {
+            drawer.load(block, regions);
+        }
+    }
 }

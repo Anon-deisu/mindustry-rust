@@ -5,6 +5,25 @@ use crate::{ContentId, type_::ItemStack};
 /// Semantic stat cells consumed by the native content-information table.
 #[derive(Clone, Debug)]
 pub enum StatValue {
+    ItemPercent {
+        item: ContentId,
+        percent: i32,
+        display_name: bool,
+    },
+    Drillables {
+        drill_time: f32,
+        hardness_multiplier: f32,
+        size: f32,
+        multipliers: Vec<(ContentId, f32)>,
+        blocks: Vec<ContentId>,
+    },
+    SpeedBoosters {
+        unit: String,
+        amount: f32,
+        speed: f32,
+        strength: bool,
+        liquids: Vec<ContentId>,
+    },
     Number {
         value: f32,
         unit: StatUnit,

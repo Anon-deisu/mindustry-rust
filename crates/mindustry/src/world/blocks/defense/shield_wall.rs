@@ -10,6 +10,7 @@ use crate::{
 };
 use std::io::{Read, Write};
 
+#[derive(Clone, Debug)]
 pub struct ShieldWall {
     pub wall: Wall,
     pub shield_health: f32,

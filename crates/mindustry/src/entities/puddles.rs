@@ -1,9 +1,13 @@
 // Source: core/src/mindustry/entities/Puddles.java
-use super::{UnitWorld, comp::puddle_comp::Puddle, entity_group};
+use super::{
+    BulletSpawn, CombatWorld, UnitWorld, comp::puddle_comp::Puddle, entity_group, fires::Fires,
+};
 use crate::{
     ContentId, EntityId, TeamId, TilePosition,
-    arc::{graphics::Color, math::{Mathf, Rand}},
-    content::Liquids,
+    arc::{
+        graphics::Color,
+        math::{Mathf, Rand},
+    },
     core::World,
     game::GameState,
     type_::CellLiquidWorld,
@@ -35,16 +39,28 @@ impl PuddleContext {
     }
 }
 
-/// External effects retain every original creation argument. Fire and special
-/// projectile owners consume these events; depositing fluid never drops them.
+/// Visual effects and global triggers are dispatched by their runtime owners.
+/// Fire entities and special projectiles are created immediately during deposit.
 #[derive(Clone, Debug)]
 pub enum PuddleEvent {
-    Effect { name: String, x: f32, y: f32, rotation: f32, color: Color },
-    Fire { tile: TilePosition },
-    Fireball { x: f32, y: f32, rotation: f32 },
-    SpaceLiquid {
-        liquid: ContentId, team: TeamId, x: f32, y: f32, rotation: f32,
-        velocity_scale: f32, lifetime_scale: f32,
+    Effect {
+        name: String,
+        x: f32,
+        y: f32,
+        rotation: f32,
+        color: Color,
+    },
+    /// Arguments to the upstream unreliable Call.createBullet. Local creation
+    /// already occurred; the network owner must transmit this on a server.
+    CreateBulletRpc {
+        bullet_type: ContentId,
+        team: TeamId,
+        x: f32,
+        y: f32,
+        angle: f32,
+        damage: f32,
+        velocity_scale: f32,
+        lifetime_scale: f32,
     },
     NeoplasmReact,
 }
@@ -55,7 +71,6 @@ pub enum PuddleEvent {
 pub struct Puddles {
     pub by_id: BTreeMap<EntityId, Puddle>,
     pub events: Vec<PuddleEvent>,
-    order: Vec<EntityId>,
 }
 impl Puddles {
     pub const MAX_LIQUID: f32 = 70.0;
@@ -78,7 +93,9 @@ impl Puddles {
 
     pub fn register(world: &mut World, id: EntityId) {
         let position = world.puddles.by_id[&id].tile;
-        let tile = world.tile_at(position).expect("Registered puddles have an existing world tile");
+        let tile = world
+            .tile_at(position)
+            .expect("Registered puddles have an existing world tile");
         let index = tile.array(world.width());
         world.tiles.set_puddle(index, Some(id));
     }
@@ -87,7 +104,7 @@ impl Puddles {
         entity_group::check_next_id(puddle.id);
         let id = puddle.id;
         puddle.added = true;
-        world.puddles.order.push(id);
+        world.all_entities.add(id);
         world.puddles.by_id.insert(id, puddle);
         Self::register(world, id);
     }
@@ -104,27 +121,30 @@ impl Puddles {
     pub fn remove(world: &mut World, id: EntityId) {
         if let Some(puddle) = world.puddles.by_id.remove(&id) {
             Self::remove_tile(world, puddle.tile);
-            let index = world.puddles.order.iter().position(|&value| value == id).unwrap();
-            world.puddles.order.swap_remove(index);
+            world.all_entities.remove(id);
         }
     }
 
     pub fn remove_at(world: &mut World, tile: TilePosition) {
-        if let Some(id) = Self::get(world, tile).map(|puddle| puddle.id) { Self::remove(world, id); }
+        if let Some(id) = Self::get(world, tile).map(|puddle| puddle.id) {
+            Self::remove(world, id);
+        }
     }
 
     pub fn remove_amount(world: &mut World, tile: TilePosition, amount: f32) {
-        if let Some(puddle) = Self::get_mut(world, tile) { puddle.amount -= amount; }
+        if let Some(puddle) = Self::get_mut(world, tile) {
+            puddle.amount -= amount;
+        }
     }
 
     pub fn clear(&mut self) {
         self.by_id.clear();
-        self.order.clear();
         self.events.clear();
     }
 
     pub fn deposit(
         world: &mut World,
+        combat: &mut CombatWorld,
         target: TilePosition,
         source: TilePosition,
         liquid_id: ContentId,
@@ -133,15 +153,26 @@ impl Puddles {
         cap: bool,
         context: PuddleContext,
     ) {
-        let Some(tile) = world.tile_at(target).cloned() else { return; };
-        let source_tile = world.tile_at(source).expect("A liquid deposit source is an existing tile");
+        let Some(tile) = world.tile_at(target).cloned() else {
+            return;
+        };
+        let source_tile = world
+            .tile_at(source)
+            .expect("A liquid deposit source is an existing tile");
         let (source_x, source_y) = (source_tile.worldx(), source_tile.worldy());
-        let (x, y) = ((tile.worldx() + source_x) / 2.0, (tile.worldy() + source_y) / 2.0);
+        let (x, y) = (
+            (tile.worldx() + source_x) / 2.0,
+            (tile.worldy() + source_y) / 2.0,
+        );
         let liquid = &world.liquids[liquid_id as usize];
         if liquid.will_boil(context.environment_heat) {
             if chance_delta(&mut world.rng, 0.16, context.delta) {
                 world.puddles.events.push(PuddleEvent::Effect {
-                    name: liquid.vapor_effect.clone(), x, y, rotation: 0.0, color: liquid.gas_color,
+                    name: liquid.vapor_effect.clone(),
+                    x,
+                    y,
+                    rotation: 0.0,
+                    color: liquid.gas_color,
                 });
             }
             return;
@@ -154,9 +185,14 @@ impl Puddles {
                     + world.rng.range(50.0);
                 let velocity_scale = world.rng.random(0.0, 0.2);
                 let lifetime_scale = world.rng.random(0.6, 1.0);
-                world.puddles.events.push(PuddleEvent::SpaceLiquid {
-                    liquid: liquid_id, team, x, y, rotation, velocity_scale, lifetime_scale,
-                });
+                let special = combat
+                    .special_bullets
+                    .expect("Base bullet content is loaded before liquid deposition");
+                let mut spawn = BulletSpawn::new(special.space_liquid, team, x, y, rotation);
+                spawn.velocity_scale = velocity_scale;
+                spawn.lifetime_scale = lifetime_scale;
+                spawn.data_liquid = Some(liquid_id);
+                combat.create(world, spawn);
             }
             return;
         }
@@ -164,7 +200,17 @@ impl Puddles {
         if floor.is_liquid {
             if let Some(floor_liquid) = floor.liquid_drop {
                 if !liquid.can_stay_on.contains(&floor_liquid) {
-                    Self::react(world, floor_liquid, liquid_id, amount, target, x, y);
+                    Self::react(
+                        world,
+                        combat,
+                        floor_liquid,
+                        liquid_id,
+                        amount,
+                        target,
+                        x,
+                        y,
+                        context,
+                    );
                     let time = world.time;
                     if initial {
                         if let Some(puddle) = Self::get_mut(world, target) {
@@ -179,49 +225,105 @@ impl Puddles {
                 }
             }
         }
-        if floor.block.solid { return; }
-        let existing = Self::get(world, target).map(|puddle| (puddle.id, puddle.liquid, puddle.x, puddle.y));
+        if floor.block.solid {
+            return;
+        }
+        let existing =
+            Self::get(world, target).map(|puddle| (puddle.id, puddle.liquid, puddle.x, puddle.y));
         match existing {
             None => {
                 if !context.network_client {
-                    let puddle = Puddle::new(entity_group::next_id(), target, liquid_id,
-                        amount.min(Self::MAX_LIQUID), x, y, world.time, &mut world.rng);
+                    let puddle = Puddle::new(
+                        entity_group::next_id(),
+                        target,
+                        liquid_id,
+                        amount.min(Self::MAX_LIQUID),
+                        x,
+                        y,
+                        world.time,
+                        &mut world.rng,
+                    );
                     Self::add(world, puddle);
                 }
             }
             Some((id, current, _, _)) if current == liquid_id => {
                 let puddle = world.puddles.by_id.get_mut(&id).unwrap();
                 puddle.accepting = amount.max(puddle.accepting);
-                if initial && puddle.last_ripple <= world.time - 40.0 && puddle.amount >= Self::MAX_LIQUID / 2.0 {
+                if initial
+                    && puddle.last_ripple <= world.time - 40.0
+                    && puddle.amount >= Self::MAX_LIQUID / 2.0
+                {
                     puddle.last_ripple = world.time;
                     let color = world.liquids[liquid_id as usize].color;
                     Self::effect(world, "ripple", x, y, 1.0, color);
                 }
             }
             Some((id, current, puddle_x, puddle_y)) => {
-                let mut added = Self::react(world, current, liquid_id, amount, target,
-                    (puddle_x + source_x) / 2.0, (puddle_y + source_y) / 2.0);
+                let mut added = Self::react(
+                    world,
+                    combat,
+                    current,
+                    liquid_id,
+                    amount,
+                    target,
+                    (puddle_x + source_x) / 2.0,
+                    (puddle_y + source_y) / 2.0,
+                    context,
+                );
                 let puddle = world.puddles.by_id.get_mut(&id).unwrap();
                 if cap {
                     // Java Mathf.clamp(value, 0, added) permits an inverted upper
                     // bound when the reaction removes liquid; f32::clamp does not.
-                    added = (Self::MAX_LIQUID - puddle.amount).max(0.0).min(added);
+                    added = (Self::MAX_LIQUID - puddle.amount).min(added).max(0.0);
                 }
                 puddle.amount += added;
             }
         }
     }
 
-    fn react(world: &mut World, destination: ContentId, liquid: ContentId,
-             amount: f32, tile: TilePosition, x: f32, y: f32) -> f32 {
+    fn react(
+        world: &mut World,
+        combat: &mut CombatWorld,
+        destination: ContentId,
+        liquid: ContentId,
+        amount: f32,
+        tile: TilePosition,
+        x: f32,
+        y: f32,
+        context: PuddleContext,
+    ) -> f32 {
         let dest = &world.liquids[destination as usize];
         let incoming = &world.liquids[liquid as usize];
         if (dest.flammability > 0.3 && incoming.temperature > 0.7)
-            || (incoming.flammability > 0.3 && dest.temperature > 0.7) {
-            world.puddles.events.push(PuddleEvent::Fire { tile });
+            || (incoming.flammability > 0.3 && dest.temperature > 0.7)
+        {
+            Fires::create_for_environment(
+                world,
+                Some(tile),
+                context.network_client,
+                context.fire_enabled,
+                context.env,
+            );
             if chance(&mut world.rng, 0.006 * amount as f64) {
                 let rotation = world.rng.random_max(360.0);
-                world.puddles.events.push(PuddleEvent::Fireball { x, y, rotation });
+                // createNet's generated Call executes locally only on the
+                // server/offline, after its argument expressions consumed RNG.
+                if !context.network_client {
+                    let special = combat
+                        .special_bullets
+                        .expect("Base bullet content is loaded before liquid reactions");
+                    combat.create(world, BulletSpawn::new(special.fireball, 0, x, y, rotation));
+                    world.puddles.events.push(PuddleEvent::CreateBulletRpc {
+                        bullet_type: special.fireball,
+                        team: 0,
+                        x,
+                        y,
+                        angle: rotation,
+                        damage: -1.0,
+                        velocity_scale: 1.0,
+                        lifetime_scale: 1.0,
+                    });
+                }
             }
         } else if dest.temperature > 0.7 && incoming.temperature < 0.55 {
             if chance(&mut world.rng, (0.5 * amount) as f64) {
@@ -234,26 +336,47 @@ impl Puddles {
             }
             return -0.7 * amount;
         }
-        world.liquids[destination as usize].cell.as_ref().map_or(0.0, |cell| cell.react(liquid, amount))
+        world.liquids[destination as usize]
+            .cell
+            .as_ref()
+            .map_or(0.0, |cell| cell.react(liquid, amount))
     }
 
-    pub(crate) fn effect(world: &mut World, name: &str, x: f32, y: f32, rotation: f32, color: Color) {
-        world.puddles.events.push(PuddleEvent::Effect { name: name.into(), x, y, rotation, color });
+    pub(crate) fn effect(
+        world: &mut World,
+        name: &str,
+        x: f32,
+        y: f32,
+        rotation: f32,
+        color: Color,
+    ) {
+        world.puddles.events.push(PuddleEvent::Effect {
+            name: name.into(),
+            x,
+            y,
+            rotation,
+            color,
+        });
     }
 
-    pub fn update(world: &mut World, units: &mut UnitWorld, context: PuddleContext) {
-        // New puddles join the live group but begin updating on the next frame.
-        let ids = world.puddles.order.clone();
-        for id in ids {
-            if world.puddles.by_id.contains_key(&id) { Puddle::update(world, units, id, context); }
-        }
+    /// Called by the shared Groups.all dispatcher, which also contains fires
+    /// and weather entities in their original interleaved insertion order.
+    pub fn update_one(
+        world: &mut World,
+        combat: &mut CombatWorld,
+        units: &mut UnitWorld,
+        id: EntityId,
+        context: PuddleContext,
+    ) {
+        Puddle::update(world, combat, units, id, context);
     }
 
     pub(crate) fn detach_displaced(world: &mut World, id: EntityId) {
         // Source's force-removal path does not clear the replacement's tile slot.
-        let index = world.puddles.order.iter().position(|&value| value == id).unwrap();
-        world.puddles.order.swap_remove(index);
-        world.puddles.by_id.remove(&id);
+        world.all_entities.remove(id);
+        // The original retains the entity in the sync mapping and deliberately
+        // does not free its pooled state on this path.
+        world.puddles.by_id.get_mut(&id).unwrap().added = false;
     }
 }
 
@@ -266,21 +389,46 @@ fn chance_delta(random: &mut Rand, probability: f64, delta: f32) -> bool {
 
 pub struct CellPuddleWorld<'a> {
     pub world: &'a mut World,
+    pub combat: &'a mut CombatWorld,
     pub context: PuddleContext,
 }
 impl CellLiquidWorld for CellPuddleWorld<'_> {
     fn nearby(&self, tile: TilePosition, dx: i32, dy: i32) -> Option<TilePosition> {
         let tile = self.world.tile_at(tile)?;
-        self.world.tile(tile.x as i32 + dx, tile.y as i32 + dy).map(|tile| tile.pos())
+        self.world
+            .tile(tile.x as i32 + dx, tile.y as i32 + dy)
+            .map(|tile| tile.pos())
     }
     fn building_liquid(&self, tile: TilePosition, liquid: ContentId) -> Option<f32> {
         Some(self.world.build_at(tile)?.liquids.as_ref()?.get(liquid))
     }
     fn remove_building_liquid(&mut self, tile: TilePosition, liquid: ContentId, amount: f32) {
-        self.world.build_at_mut(tile).unwrap().liquids.as_mut().unwrap().remove(liquid, amount);
+        self.world
+            .build_at_mut(tile)
+            .unwrap()
+            .liquids
+            .as_mut()
+            .unwrap()
+            .remove(liquid, amount);
     }
-    fn deposit(&mut self, source: TilePosition, target: TilePosition, liquid: ContentId, amount: f32) {
-        Puddles::deposit(self.world, target, source, liquid, amount, true, false, self.context);
+    fn deposit(
+        &mut self,
+        source: TilePosition,
+        target: TilePosition,
+        liquid: ContentId,
+        amount: f32,
+    ) {
+        Puddles::deposit(
+            self.world,
+            self.combat,
+            target,
+            source,
+            liquid,
+            amount,
+            true,
+            false,
+            self.context,
+        );
     }
     fn damage_building(&mut self, tile: TilePosition, amount: f32) {
         let id = self.world.build_at(tile).unwrap().id;
@@ -292,6 +440,10 @@ impl CellLiquidWorld for CellPuddleWorld<'_> {
     fn subtract_puddle(&mut self, tile: TilePosition, amount: f32) {
         Puddles::remove_amount(self.world, tile, amount);
     }
-    fn remove_puddle(&mut self, tile: TilePosition) { Puddles::remove_at(self.world, tile); }
-    fn neoplasm_reacted(&mut self) { self.world.puddles.events.push(PuddleEvent::NeoplasmReact); }
+    fn remove_puddle(&mut self, tile: TilePosition) {
+        Puddles::remove_at(self.world, tile);
+    }
+    fn neoplasm_reacted(&mut self) {
+        self.world.puddles.events.push(PuddleEvent::NeoplasmReact);
+    }
 }

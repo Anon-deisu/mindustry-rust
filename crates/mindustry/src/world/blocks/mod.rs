@@ -1,4 +1,5 @@
 pub mod attributes;
+pub mod construct_block;
 pub mod defense;
 pub mod distribution;
 pub mod environment;
