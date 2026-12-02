@@ -20,6 +20,108 @@ use crate::{
 
 pub struct UnitRenderer;
 impl UnitRenderer {
+    /// Renderer-only target projections from the canonical live store. Capture
+    /// once before mutably drawing mounts so RepairBeam retains its state.
+    pub fn repair_targets(
+        units: &std::collections::BTreeMap<crate::EntityId, Unit>,
+    ) -> std::collections::BTreeMap<
+        crate::EntityId,
+        crate::type_::weapons::repair_beam_weapon::HealBeamTarget,
+    > {
+        units
+            .iter()
+            .map(|(&id, unit)| {
+                (
+                    id,
+                    crate::type_::weapons::repair_beam_weapon::HealBeamTarget {
+                        id,
+                        x: unit.x,
+                        y: unit.y,
+                        hit_size: unit.hit_size,
+                        rotation: unit.rotation,
+                    },
+                )
+            })
+            .collect()
+    }
+    /// Original weapon subclass draw overrides after their base sprite/parts.
+    /// The temporary ownership move is restored; healing lastEnd/offset remains
+    /// in the one canonical mount, never in a detached clone.
+    pub fn draw_weapon_behaviors(
+        unit: &mut Unit,
+        def: &UnitType,
+        world: &World,
+        unit_targets: &std::collections::BTreeMap<
+            crate::EntityId,
+            crate::type_::weapons::repair_beam_weapon::HealBeamTarget,
+        >,
+        rules: &crate::game::Rules,
+        editor: bool,
+        time: f32,
+        unit_laser_opacity: f32,
+        animate_shields: bool,
+        regions: &impl RegionSource,
+        draw: &mut DrawList,
+        lod: &super::Lod,
+    ) {
+        use crate::{
+            entities::units::weapon_mount::WeaponTargetId,
+            type_::{weapon::WeaponBehavior, weapons::repair_beam_weapon::HealBeamTarget},
+        };
+        if unit.hidden_in_fog {
+            return;
+        }
+        let mut mounts = std::mem::take(&mut unit.mounts);
+        for mount in &mut mounts {
+            let weapon = &def.weapons[mount.weapon_index];
+            match &weapon.behavior {
+                WeaponBehavior::Base | WeaponBehavior::PointDefense(_) => {}
+                WeaponBehavior::RepairBeam(repair) => {
+                    let target = mount.target.and_then(|target| match target {
+                        WeaponTargetId::Unit(id) => unit_targets.get(&id).copied(),
+                        WeaponTargetId::Building(id) => {
+                            world.buildings.get(&id).map(|building| HealBeamTarget {
+                                id,
+                                x: building.x,
+                                y: building.y,
+                                hit_size: world.block(building.block).size as f32 * 8.0,
+                                rotation: 0.0,
+                            })
+                        }
+                        WeaponTargetId::Bullet(_) | WeaponTargetId::Position { .. } => None,
+                    });
+                    repair.draw(weapon, unit, mount, target, time, regions, draw, lod);
+                }
+                WeaponBehavior::Mine(mine) => mine.draw(
+                    weapon,
+                    unit,
+                    mount,
+                    def,
+                    world,
+                    rules,
+                    editor,
+                    time,
+                    unit_laser_opacity,
+                    regions,
+                    draw,
+                    lod,
+                ),
+                WeaponBehavior::Build(build) => build.draw(
+                    weapon,
+                    unit,
+                    mount,
+                    def,
+                    world,
+                    rules,
+                    editor,
+                    time,
+                    animate_shields,
+                    draw,
+                ),
+            }
+        }
+        unit.mounts = mounts;
+    }
     pub fn draw_shadow(
         unit: &mut Unit,
         def: &UnitType,

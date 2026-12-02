@@ -7,7 +7,8 @@
 use mindustry::{
     arc::math::{Mathf, Rand},
     audio::{
-        MusicAssets, MusicBackend, MusicId, SoundBackend, SoundId,
+        AmbientEnvironment, AmbientSource, AmbientThread, MusicAssets, MusicBackend, MusicId,
+        SoundBackend, SoundControl, SoundData, SoundId,
         sound_priority::{SoundPriority, SoundPriorityBackend},
     },
 };
@@ -22,8 +23,8 @@ use std::{
     io::Cursor,
     path::{Path, PathBuf},
     sync::{
-        Arc,
-        atomic::{AtomicBool, AtomicU32, Ordering},
+        Arc, RwLock,
+        atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering},
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -270,6 +271,86 @@ struct FilterFade {
     duration: f32,
 }
 
+struct BuildingAmbientSnapshot {
+    valid: AtomicBool,
+    x: AtomicU32,
+    y: AtomicU32,
+    volume: AtomicU32,
+    sound: AtomicI32,
+}
+impl BuildingAmbientSnapshot {
+    fn new(x: f32, y: f32, volume: f32, sound: SoundId) -> Self {
+        Self {
+            valid: AtomicBool::new(true),
+            x: AtomicU32::new(x.to_bits()),
+            y: AtomicU32::new(y.to_bits()),
+            volume: AtomicU32::new(volume.to_bits()),
+            sound: AtomicI32::new(sound),
+        }
+    }
+    fn update(&self, x: f32, y: f32, volume: f32, sound: SoundId) {
+        self.x.store(x.to_bits(), Ordering::Relaxed);
+        self.y.store(y.to_bits(), Ordering::Relaxed);
+        self.volume.store(volume.to_bits(), Ordering::Relaxed);
+        self.sound.store(sound, Ordering::Relaxed);
+    }
+}
+impl AmbientSource for BuildingAmbientSnapshot {
+    fn x(&self) -> f32 {
+        f32::from_bits(self.x.load(Ordering::Relaxed))
+    }
+    fn y(&self) -> f32 {
+        f32::from_bits(self.y.load(Ordering::Relaxed))
+    }
+    fn is_valid(&self) -> bool {
+        self.valid.load(Ordering::Acquire)
+    }
+    fn should_ambient_sound(&self) -> bool {
+        self.ambient_volume() > 0.00001
+    }
+    fn ambient_volume(&self) -> f32 {
+        f32::from_bits(self.volume.load(Ordering::Relaxed))
+    }
+    fn ambient_sound(&self) -> SoundId {
+        self.sound.load(Ordering::Relaxed)
+    }
+}
+struct AmbientCameraSnapshot {
+    menu: AtomicBool,
+    playing: AtomicBool,
+    x: AtomicU32,
+    y: AtomicU32,
+    falloff: AtomicU32,
+    offsets: RwLock<Vec<f32>>,
+}
+impl AmbientCameraSnapshot {
+    fn new() -> Self {
+        Self {
+            menu: AtomicBool::new(false),
+            playing: AtomicBool::new(false),
+            x: AtomicU32::new(0),
+            y: AtomicU32::new(0),
+            falloff: AtomicU32::new(16_000.0_f32.to_bits()),
+            offsets: RwLock::new(Vec::new()),
+        }
+    }
+}
+impl AmbientEnvironment for AmbientCameraSnapshot {
+    fn is_menu(&self) -> bool {
+        self.menu.load(Ordering::Acquire)
+    }
+    fn is_playing(&self) -> bool {
+        self.playing.load(Ordering::Acquire)
+    }
+    fn falloff(&self, sound: SoundId, x: f32, y: f32) -> f32 {
+        let dx = x - f32::from_bits(self.x.load(Ordering::Relaxed));
+        let dy = y - f32::from_bits(self.y.load(Ordering::Relaxed));
+        let offset = self.offsets.read().unwrap()[sound as usize];
+        let distance = (dx * dx + dy * dy - offset * offset).max(0.0);
+        (1.0 / (distance / f32::from_bits(self.falloff.load(Ordering::Relaxed)))).clamp(0.0, 1.0)
+    }
+}
+
 pub struct NativeAudio {
     // OutputStream owns the device callback and must outlive every sink.
     _stream: OutputStream,
@@ -297,6 +378,10 @@ pub struct NativeAudio {
     pub output_device: String,
     pub output_sample_rate: u32,
     pub output_channels: u16,
+    ambient_environment: Arc<AmbientCameraSnapshot>,
+    ambient_sources: BTreeMap<mindustry::EntityId, Arc<BuildingAmbientSnapshot>>,
+    ambient_thread: Option<AmbientThread>,
+    ambient_output: Vec<SoundData>,
 }
 
 impl NativeAudio {
@@ -341,6 +426,10 @@ impl NativeAudio {
             output_device,
             output_sample_rate,
             output_channels,
+            ambient_environment: Arc::new(AmbientCameraSnapshot::new()),
+            ambient_sources: BTreeMap::new(),
+            ambient_thread: None,
+            ambient_output: Vec::new(),
         };
         // AssetsProcess leaves these two unloaded sentinel objects unregistered.
         audio.sound_names.insert("none".into(), -1);
@@ -488,6 +577,99 @@ impl NativeAudio {
     }
     pub fn set_sfx_volume(&mut self, percent: i32) {
         self.sfx_volume = percent as f32 / 100.0;
+    }
+
+    /// Publishes read-only values, never the !Send World or its entity groups.
+    /// Call after SoundControl.update: upstream copies 20 Hz ambient output after
+    /// consuming this frame's loop accumulator, preparing the next frame.
+    pub fn sync_world_ambient(
+        &mut self,
+        world: &mindustry::core::World,
+        is_game: bool,
+        is_playing: bool,
+        sound: &mut SoundControl,
+    ) {
+        self.ambient_environment
+            .menu
+            .store(!is_game, Ordering::Release);
+        self.ambient_environment
+            .playing
+            .store(is_playing, Ordering::Release);
+        self.ambient_environment
+            .x
+            .store(self.camera_x.to_bits(), Ordering::Relaxed);
+        self.ambient_environment
+            .y
+            .store(self.camera_y.to_bits(), Ordering::Relaxed);
+        self.ambient_environment
+            .falloff
+            .store(self.falloff.to_bits(), Ordering::Relaxed);
+        if !is_game {
+            if let Some(mut thread) = self.ambient_thread.take() {
+                thread.stop();
+            }
+            self.ambient_sources.clear();
+            self.ambient_output.clear();
+            return;
+        }
+        self.ambient_sources.retain(|id, source| {
+            let valid = world.buildings.get(id).is_some_and(|building| {
+                !building.dead && world.block(building.block).ambient_sound != "none"
+            });
+            if !valid {
+                source.valid.store(false, Ordering::Release);
+            }
+            valid
+        });
+        let mut fresh = Vec::new();
+        for (&id, building) in &world.buildings {
+            let block = world.block(building.block);
+            if building.dead || block.ambient_sound == "none" {
+                continue;
+            }
+            let sound_id = self.sound_id(&block.ambient_sound);
+            let volume = world
+                .production
+                .ambient_volume(world, building)
+                .or_else(|| mindustry::world::blocks::distribution::runtime::LogisticsRuntime::ambient_volume(world,building))
+                .unwrap_or_else(|| {
+                    if building.should_consume() {
+                        block.ambient_sound_volume * building.efficiency
+                    } else {
+                        0.0
+                    }
+                });
+            if let Some(source) = self.ambient_sources.get(&id) {
+                source.update(building.x, building.y, volume, sound_id);
+            } else {
+                let source = Arc::new(BuildingAmbientSnapshot::new(
+                    building.x, building.y, volume, sound_id,
+                ));
+                self.ambient_sources.insert(id, Arc::clone(&source));
+                fresh.push(source as Arc<dyn AmbientSource + Send + Sync>);
+            }
+        }
+        if !fresh.is_empty() {
+            *self.ambient_environment.offsets.write().unwrap() = self
+                .sounds
+                .iter()
+                .map(|sound| sound.falloff_offset)
+                .collect();
+            if let Some(thread) = &self.ambient_thread {
+                for source in fresh {
+                    thread.add_source(source);
+                }
+            } else {
+                self.ambient_thread = Some(AmbientThread::start(
+                    Arc::clone(&self.ambient_environment) as Arc<dyn AmbientEnvironment>,
+                    fresh,
+                ));
+            }
+        }
+        if let Some(thread) = &self.ambient_thread {
+            thread.copy_output(&mut self.ambient_output);
+            sound.accept_ambient_data(&self.ambient_output);
+        }
     }
 
     /// Advance device-side filter automation and release completed voices.

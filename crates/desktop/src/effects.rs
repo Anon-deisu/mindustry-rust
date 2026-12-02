@@ -6,6 +6,7 @@
 use crate::audio_backend::NativeAudio;
 use mindustry::{
     EntityId,
+    ai::WaveSpawnEvent,
     arc::{graphics::Color, math::Vec2},
     audio::{SoundControl, SoundLoop},
     content::{Blocks, Fx, UnitTypes},
@@ -25,7 +26,7 @@ use mindustry::{
     },
     world::blocks::{
         defense::turrets::turret::TurretEvent, power::runtime::PowerEvent,
-        storage::core_block::CoreSpawnEvent,
+        production::runtime::ProductionEvent, storage::core_block::CoreSpawnEvent,
     },
 };
 use std::{
@@ -131,6 +132,103 @@ impl VisualEffects {
         delta: f32,
         enabled: bool,
     ) {
+        for event in std::mem::take(&mut logic.wave_events) {
+            match event {
+                WaveSpawnEvent::Shockwave { x, y, radius } => self.emit(
+                    PendingEffect::plain("spawnShockwave", x, y, radius, Color::WHITE),
+                    logic,
+                    view,
+                    enabled,
+                ),
+                WaveSpawnEvent::SpawnEffect {
+                    x,
+                    y,
+                    rotation,
+                    unit_type,
+                } => {
+                    let mut e = PendingEffect::plain("unitSpawn", x, y, rotation, Color::WHITE);
+                    e.data = Some(Rc::new(logic.units.unit_types[&unit_type].clone()));
+                    self.emit(e, logic, view, enabled);
+                }
+                WaveSpawnEvent::Spawn { x, y } => self.emit(
+                    PendingEffect::plain("spawn", x, y, 0.0, Color::WHITE),
+                    logic,
+                    view,
+                    enabled,
+                ),
+                other => logic.wave_events.push(other),
+            }
+        }
+        for event in std::mem::take(&mut logic.world.production.events) {
+            match event {
+                ProductionEvent::Effect {
+                    effect_name,
+                    x,
+                    y,
+                    item,
+                    ..
+                } => {
+                    let color =
+                        item.map_or(Color::WHITE, |id| logic.world.items[id as usize].color);
+                    self.emit(
+                        PendingEffect::plain(effect_name, x, y, 0.0, color),
+                        logic,
+                        view,
+                        enabled,
+                    );
+                }
+                ProductionEvent::WallDrill {
+                    effect_name,
+                    tile,
+                    x,
+                    y,
+                    ..
+                } => {
+                    let tile = logic.world.tile_at(tile).unwrap();
+                    let color = logic.world.block(tile.block).map_color;
+                    self.emit(
+                        PendingEffect::plain(effect_name, x, y, 0.0, color),
+                        logic,
+                        view,
+                        enabled,
+                    );
+                }
+                ProductionEvent::BurstDrill {
+                    effect_name,
+                    sound_name,
+                    x,
+                    y,
+                    shake,
+                    pitch,
+                    volume,
+                    effect_x,
+                    effect_y,
+                    item,
+                    ..
+                } => {
+                    play(audio, &sound_name, x, y, pitch, volume);
+                    self.shakes.push(CameraShake {
+                        x,
+                        y,
+                        intensity: shake,
+                        duration: shake,
+                    });
+                    self.emit(
+                        PendingEffect::plain(
+                            effect_name,
+                            effect_x,
+                            effect_y,
+                            0.0,
+                            logic.world.items[item as usize].color,
+                        ),
+                        logic,
+                        view,
+                        enabled,
+                    );
+                }
+                other => logic.world.production.events.push(other),
+            }
+        }
         for event in std::mem::take(&mut logic.combat.events) {
             match event {
                 CombatEvent::Effect {
@@ -332,6 +430,18 @@ impl VisualEffects {
                     view,
                     enabled,
                 ),
+                TurretEvent::Beam {
+                    name,
+                    x,
+                    y,
+                    rotation,
+                    color,
+                    target,
+                } => {
+                    let mut e = PendingEffect::plain(name, x, y, rotation, color);
+                    e.data = Some(Rc::new(target));
+                    self.emit(e, logic, view, enabled);
+                }
                 TurretEvent::Sound {
                     name,
                     x,

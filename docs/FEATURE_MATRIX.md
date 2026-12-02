@@ -12,9 +12,9 @@
 - 单文件 `ported` 记录只覆盖该文件的已审行为，不自动传递到功能行或相邻模块。
 - Rust 来源关联不等于文件被 Cargo 编译；未接入 `mod` 树的新文件也只记为 `partial`，工作区编译成功不涵盖这些未接线文件。
 
-下表是 2026-12-02 的第三阶段实现快照；当前没有任何一行据此声明完整功能验收通过。构建与运行证据单独记录在文末，不用打勾或百分比掩盖缺项。
+下表更新至 2026-12-03 的第四阶段实现快照；当前没有任何一行据此声明完整功能验收通过。构建与运行证据单独记录在文末，不用打勾或百分比掩盖缺项。
 
-本次来源清单使用 `--source-snapshot target/verification/snapshot03-src.json --source-root target/verification/snapshot03-src`，只覆盖不可变第三快照的 633 个源码与 Cargo 文件路径。快照目录逐项核对哈希；未接入模块树的文件不算实际已编译。后续工作树中的 UnitTypes、PlanRef 等新改动不计入本次来源关联，工作树不被回滚。allowlist 与内容哈希保存在清单的 `rust_source_scope` 中。
+本次来源清单使用 `--source-snapshot target/verification/snapshot04a-src.json --source-root target/verification/snapshot04a-src`，覆盖不可变第四快照的 686 个源码与 Cargo 文件路径（682 个 Rust 文件）。它由 source04 加四项明确 overlay 构成，逐项核对哈希。871 个 Java 来源中，525 项 partial、6 项 ported、340 项 unported。后续工作树中的统一池化、完整 v13 保存后端、战役科技树及 ucontrol 新接线不混入本次来源统计。allowlist 与内容哈希保存在清单的 `rust_source_scope` 中；工作树未被回滚。
 
 ## 平台、内容与模拟
 
@@ -25,14 +25,14 @@
 | Android 与 iOS | 固定上游 `android/`、`ios/` 文件未从总范围排除 | 原生入口、触屏/手势、移动 UI、安全区域、文件/分享/权限、暂停恢复、平台发布包 | 无完整实现证据；未运行 |
 | 所有内容类型、ID、顺序与注册 | `ctype/`、`core/content_loader.rs`、`content/{registry,items,liquids,status_effects,blocks,planets}.rs`；Blocks 保留官方 ID 顺序并挂部分运行时类型 | 单位/武器/子弹/天气/效果/科技等所有内容初始化；未翻译的 Blocks initializer；加载顺序、交叉引用和完整数值一致性 | 源码部分实现；不能以 ID 齐全等同内容行为齐全 |
 | 游戏模式、队伍、规则、状态与事件 | `game/{rules,gamemode,teams,game_state,campaign_rules,...}.rs` 与 `core/logic.rs` | 所有规则生效路径、事件时序、暂停/失败/胜利、队伍数据和客户端/服务端状态一致性 | 源码部分实现；待真实状态转换验收 |
-| 世界、地形、放置、建造、拆除与重建 | `core/world.rs`、`world/`、InputHandler / BuilderPlan；真实键鼠事件在原 `maze.msav` 上建造 4 个 conveyor，铜 200→196，拆除后回到200，PNG与trace一致 | 慢施工中间进度、其他方块/队伍/范围/队列/取消/重建流程与完整 Tile/Building 生命周期；单个 conveyor 成本1，当前截帧时已经完成 | 已验证这个窄建造/拆除流程；不等同建造系统完整 |
+| 世界、地形、放置、建造、拆除与重建 | 第三阶段真实输入建造/拆除 4 个 conveyor；第四阶段 Duo14 在原 maze 地图捕获施工 progress=0.34285715，随后真实建成 Duo，铜 200→165 | 其他方块/队伍/范围/队列/取消/重建流程及完整 Tile/Building 生命周期 | 已验证这些窄建造流程；不等同建造系统完整 |
 | 物品、液体、物流与存储 | `world/modules/`、`world/blocks/{distribution,liquid,storage}/`、`type_/{item,liquid,...}.rs` | 所有方块变种、方向/桥接/优先级、吞吐与容量边界、配置、过滤、环境/队伍交互和显示 | 源码部分实现；未证明完整物流链 |
-| 地面液体、火灾与细胞液体反应 | 使用唯一 World / Tiles / Groups.all / CombatWorld；能力与物流真实 deposit；第三快照已含概率字面量提升及 CellLiquid 逐步即时 amount 修正 | 空间树遍历顺序、池化重置 ID/RNG、完整同步/存档、CreateBullet RPC、效果派发和实际液体场景对照，见 `PUDDLES_REVIEW.md` | 实际模块已编译，完整液体场景未验收；不把 provider 或事件队列当完成 |
+| 地面液体、火灾与细胞液体反应 | 唯一 World / Tiles / Groups.all / CombatWorld；CellLiquid 实时 amount 修正；第四快照已接实际 unit 四叉树查询，并修正 Puddle fresh initializer 随机次序 | 被移除对象的空间引用、统一池化重置 ID/RNG、完整同步/存档、CreateBullet RPC、效果及真实液体场景；第四快照后的池化代码不计入本次，见 `PUDDLES_REVIEW.md` | 实际模块已编译，完整液体场景未验收 |
 | 电力、热量、消耗与生产 | `world/blocks/{power,heat,production}/`、`world/consumers/` | 电网合并/拆分、供需与电池、热传导、全部配方/效率/环境/液体/物品条件，以及 UI 与资源模块接线 | 源码部分实现；未证明完整生产链 |
-| Payload、单位工厂、重构与运输 | 部分类型/序列存在于 `type_/payload_*`；Blocks 注册保留相关官方内容 | 完整 payload 方块与载荷生命周期、旋转/传输、装卸、单位生产/升级/释放、菜单配置和保存 | 无完整实现证据；未运行 |
+| Payload、单位工厂、重构与运输 | `world/blocks/payloads/` 的真实载荷模型、生产/路由/运输 provider 与部分运行调度已进入源码快照 | 完整载荷生命周期、旋转/传输、装卸、单位生产/升级/释放、菜单配置和保存 | 源码部分实现；完整载荷链未运行验收 |
 | 单位、组件、移动、状态与碰撞 | `entities/comp/`、`entities/entity_group.rs`、`entity_collisions.rs`、`unit_world.rs`、`type_/unit_type.rs`、`asyncs/`；`ai/unit_command.rs`、`unit_stance.rs`、`item_unit_stance.rs` 已注册原版命令/姿态与物品姿态 | 全部原版单位内容、生成组件组合、飞行/地面/海军/多足等控制、命令/编队/载荷、实体同步与具体物理适配；未实装控制器的工厂身份不是运行行为 | 源码部分实现；未证明完整单位行为 |
 | AI、寻路、波次与刷怪 | `ai/{astar,pathfinder,control_pathfinder,wave_spawner,...}.rs`、`game/{waves,spawn_group}.rs` | 全部 AI 控制器、寻路与地形/队伍规则、控制命令、波次组合、出生点、攻击模式和单位生命周期整合 | 源码部分实现；待真实波次运行验收 |
-| 防御、武器、子弹、伤害与效果 | `world/blocks/defense/`、`entities/{bullet,pattern,damage,combat_world}/`、`content/fx.rs` | 全部炮塔/武器/子弹类型和官方参数、命中/穿透/溅射/状态、目标获取、弹药/供电/冷却、动画与反馈 | 源码部分实现；未证明完整战斗闭环 |
+| 防御、武器、子弹、伤害与效果 | 原炮塔 drawer 加载已接；Duo14 真实从核心取出 30 铜，再向 Duo 投入 15 铜，炮塔 ammo=30，玩家余 15 铜 | 实际开火、目标获取、波次、伤害与全炮塔/武器/子弹行为；该运行 enemies=0、bullets=0 | 建造与供弹路径已验证；战斗未验收 |
 
 ## 战役、地图、数据、网络与扩展
 
@@ -43,7 +43,7 @@
 | 地图与程序生成 | `maps/map.rs`、`maps/filters/`、`io/map_io.rs` | 全部原版生成器/行星生成、过滤器顺序与 RNG 语义、元数据、敌人出生、地图规则和真实 World 接线 | 源码部分实现；过滤器实现不代表全部行星生成器已移植 |
 | 地图编辑器 | `editor/{map_editor,draw_operation,editor_tile,operation_stack,...}.rs` | 完整编辑工具、历史/撤销重做、选区/变换、规则/目标/波次/生成器编辑界面，以及导入导出 | 源码部分实现；完整编辑器 UI 待实现/验收 |
 | 原理图与蓝图工作流 | 上游相关文件保留于 `port-manifest.json` | 格式编解码、配置保存、复制/粘贴/旋转、标签/预览/存储/导入导出和建造接线 | 无完整实现证据；未运行 |
-| 存档、地图与原版兼容 | `io/{data,type_io,save_file_reader,save_io,save_version,map_io,json_io}.rs` 有 Java endian / MUTF-8、类型标签、保存区域与地图读取实现 | 每个版本/区域/实体/建筑自定义数据、读写往返与原版互操作、完整游戏继续运行，不能只解析头部或地图 | 源码部分实现；完整存档兼容尚未证明 |
+| 存档、地图与原版兼容 | Java endian / MUTF-8、区域与地图读取；第四快照含单位/建筑 codec 与历史实体 schema；来源审计见 `SAVE_SCHEMA.md` | 完整 v13 后端、所有版本/区域/实体/建筑数据、原版互操作与继续运行；第四快照后的新导出不混入本次证据 | 源码部分实现；完整存档兼容尚未证明 |
 | 网络协议、发现、连接与实体同步 | `net/{packet,packets,streamable,network_io,arc_net_provider,...}.rs` 有协议与部分传输结构 | 实际 socket 传输、全部 RPC/序列化、连接/断线/重连、地图与实体同步、权限、版本一致性 | 源码部分实现；端到端联机未验收 |
 | 合作、PvP、管理与专服互通 | 规则与协议类型已有部分实现 | 多客户端同步、合作建造、PvP 队伍/胜负、聊天/管理/投票、作弊与服务器规则的原版行为 | 无完整端到端实现证据；未联机运行 |
 | mlog、处理器与世界交互 | `logic/{l_parser,l_assembler,l_executor,l_statements,...}.rs`、`world/blocks/logic/` | 全部语句/变量/指令时序、传感/单位控制/链接/内存/显示/消息、编辑器交互与真正运行时适配 | 源码部分实现；解析器存在不代表全部处理器行为已验证 |
@@ -56,7 +56,7 @@
 | --- | --- | --- | --- |
 | 世界渲染、图集、层级与相机 | `graphics/{atlas,draw,floor_renderer,block_renderer,layer,lod,cache_layer,...}.rs` 和 desktop OpenGL renderer | 所有方块/实体绘制、图集语义、缓存/裁剪、GPU mesh、镜头、世界 UI 与全部原版渲染顺序 | 源码部分实现；常量或 LOD 单文件通过不代表画面完整 |
 | 光照、阴影、着色器、特效与星球 | `graphics/{light_renderer,drawf,trail,...}.rs`、`graphics/g3d/`、官方 shader 资源 | 完整光照/阴影/雾、FBO、bloom、surface shaders、全 FX/激光/建造效果、行星 3D 与性能路径 | 源码部分实现；完整 GPU 视觉效果待验收 |
-| 原版主菜单、对话框、HUD 与游戏内 UI | 多个原版对话框、菜单和 HUD 已实际显示；主线程已查看第三快照建造/拆除 PNG | Placement 方块选择区有多处红色 `oh no` 缺失 region，已交图形/桌面 owner；全部原版界面、布局、状态与交互仍需逐项还原，不以重设计替代 | 局部画面和输入已确认；存在明确缺图，不宣称 UI 完整正常 |
+| 原版主菜单、对话框、HUD 与游戏内 UI | 主线程查看 Duo14 供弹与 conveyor 选择截图并核 trace；Duo / Conveyor 图标已修复，库存点击与投放走真实输入 | 日志仍有 20 个环境方块 missing region；全部原版界面、布局、状态与交互仍需还原，不以重设计替代 | 局部画面和输入已确认；完整 UI 未验收 |
 | 字体、图标、语言与文本 | `ui/{fonts,bundle,styles,...}.rs`、`desktop/src/font.rs`；原版 WOFF/TTF、语言包与 sprites 已暂存 | 字体渲染/字形范围、私用区图标、markup/换行/缩放、全部本地化、输入法/复制粘贴与文字编辑 | 源码部分实现；资源齐备不代表显示与输入正确 |
 | 键鼠、触屏、控制器与快捷键 | `input/{binding,place_mode}.rs` 与 desktop 事件路径；官方 InputHandler 源码已取得 | 原版输入优先级、焦点/捕获、快捷键重绑、建造/选择/命令、手势/多点触控、控制器与平台差异 | 源码部分实现；完整输入行为未验收 |
 | 设置、配置与持久化 | `ui/dialogs/settings_menu_dialog.rs` 与 `arc/settings.rs` 有参数、分类、滑块/复选框、部分文本输入、原生 settings.bin、UBJSON 数据容器、错误回调/异步备份及 ZIP 数据导入导出方法 | 全部设置实际生效、文件选择器/战役数据重置 UI、完整文本光标、Java 反射/类型注册和自定义控件构建语义 | 源码部分实现；只保存值不等于设置已生效 |
@@ -73,14 +73,18 @@
 | 工作区 check | `cargo check --workspace --offline --locked`，`target/verification/workspace-check-14.log`，`exit_code=0` | 只涵盖当前 Cargo 模块树，未接线 Rust 文件不在编译范围 |
 | 第二阶段可执行构建 | `cargo build --workspace --offline --locked`，`workspace-build-06.log`，`exit_code=0`；579 个源码与 Cargo 文件的 `snapshot-02.sha256` 已核一致；完整哈希见 `REVIEWS.md` | 未接模块树的文件不因快照存在而算已编译；编译/链接通过不证明完整运行行为或游戏完成 |
 | 第三阶段隔离构建 | 从 `snapshot03-src/Cargo.toml` 执行离线锁定 workspace check / build，目标目录 `target/snapshot03`；`snapshot03-check.log` 与 `snapshot03-build.log` 均 exit0，633 个源码与 Cargo 文件快照已核哈希 | 只覆盖该固定目录，不把当前工作树后续改动混进构建证据 |
+| 第四阶段隔离构建 | source04 的 check/build 均 exit0；最终 source04a 按记录的 4 个 overlay 加入图标/炮塔 drawer 修正，686 个源码/Cargo 路径逐项核 SHA，`snapshot04a-build.log` exit0、60 秒 | source04 的 check 不冒称 source04a 的独立 check；最终依据是 source04a 实际 build；未导出文件不算已编译 |
 | build03 菜单画面 | `menu-en-03-run.json`、`menu-zh-04-run.json` 均 exit0；对应 PNG 已由主线程查看，确认真实英文/中文菜单、logo、图标和生成背景 | 仅这些场景 3 帧，不代表所有语言、对话框、输入/设置或游戏功能正常 |
 | build03 地图回归证据 | `map-fork-05-run.json` exit1，stderr 为 `Unknown weather snow`；`map-maze-06-run.json` exit0 并生成 PNG | 失败曾暴露天气解析差异，不隐藏失败；maze 启动不证明原版存档全兼容 |
 | build06 修复后的原生运行 | `menu-en-07-run.json`、`map-fork-08-run.json`、`map-maze-09-run.json` 均 exit0、同一 exe，均生成 PNG；主线程已查看菜单和 fork 画面 | 只证明菜单 / 原生地形 / 核心 HUD 的 3 帧运行；不推断完整可玩、波次/网络/战役正确 |
 | 第三阶段真实输入建造/拆除 | `build-10-run.json` exit0；原 maze 地图运行930帧，`build-10.events` 注入实际快捷键与鼠标拖动，由 InputHandler / BuilderPlan 路径处理，不直接修改 World；4个conveyor真实出现并拆除，铜200→196→200 | 名为 constructing 的截帧已完成施工，未捕获中间progress；Placement仍缺图；Duo战斗、波次、完整游戏未验收 |
 | 第三阶段 Duo 失败记录 | `duo-11-run.json` exit101，同一 snapshot03 exe；frame9记录原Duo施工进度0.34285715、铜188，随后 `region_part.rs` 因未调用原 `load_drawers` / part load流程而空regions访问溢出 | 捕获一次施工中间进度不等同炮塔成功；炮塔装配、弹药与战斗仍失败待修，不能将此运行改写为通过 |
+| 第四阶段 Duo14 真实输入 | `duo-14-run.json` exit0，190 帧；frame9 施工 progress=0.34285715；frame120 建成 Duo，消耗35铜；frame145 从核心取30铜；frame165 投15铜，炮塔 ammo30、玩家余15；主线程已查看供弹和 Conveyor UI PNG | 无敌人、无子弹，不证明战斗；20 个环境方块图标仍 missing；系统时间随机 seed 未记录，不称确定性回放 |
 
 上述 run JSON、stderr 与 PNG 均位于 `target/verification/`。每个 run JSON 保存实际命令、exe SHA256、构建日志关联、帧数和退出码。build03 exe SHA256 为 `d9b1043029f4f493a0ed92d2e82233bf4d88e1e2fe94871e371e06660ee5751e`；build06 exe SHA256 为 `dbd586c0cfd136a20c92c0d80edae31dcb25d3537a599f7a0bbca72c09273151`。菜单使用 `--assets target/assets --locale en` 或 `zh_CN`，地图增加 `--map target/assets/maps/default/fork.msav` 或 `maze.msav`，均带 `--hidden --frames 3 --capture <PNG>`。首次远端提交 `16051693` 只包含 check10 / build02 快照；build03 及第二阶段运行证据属于后续改动，实际远端同步以 `REPOSITORY.md` 为准。
 
 第三快照元数据 `snapshot03-src.json` SHA256：`431fd276b0df3dc07dbc0e845fb0f44a92fb96b57458b53efc7f2119d71a4edb`。build10 使用隔离生成的 `target/snapshot03/debug/mindustry-desktop.exe`，SHA256 `4a9b0036abe7a6db9539a9794fcb96b25be3309b7063280f46dc9acb87e17a98`；输入脚本 SHA256 `750e244a879bd950f049b9946d9a82ac5807988a0b78491fe7aacedc187a8f9f`。主线程已查看 `build-10-baseline.png`、`build-10-constructing.png`、`build-10-constructed.png`、`build-10-dismantled.png` 并核对同次 stderr trace；文件名不作为捕获到施工中间状态的证据。
+
+第四快照元数据 SHA256 为 `4bac60c64ffb50b71dd3968ba9e55520e0d7dde24129a11ed5278b105b178180`；最终 build 日志为 `aa92de614afa93c51cf5d96ca0b16d887e3dded67ec2403acbc4c213a9c2c21e`。Duo14 exe SHA256 为 `b63e345fda7236b54d12f53be0824a9b5e38bf6695619be199a17de517208d9f`，输入脚本为 `695632fee3d8fd97d64a2c27f57d044d52a6fd9ca50ba4f570e8ea68909756b0`，run JSON 为 `9f8ba47865e2d0289e0320eaf642df72d555f1d1311e712004be349f01ab71e3`。截图、运行参数和 stderr 的精确记录留在 `target/verification/duo-14-*`，不提交二进制输出。
 
 后续只补充与真实改动范围相匹配的必要构建、启动、交互、画面对照及协议/存档验证证据；不为这个矩阵制造测试套件，也不以窄检查替代完整验收。

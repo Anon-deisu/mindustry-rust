@@ -18,6 +18,9 @@ impl World {
         &mut self,
         position: TilePosition,
     ) -> Option<LogisticsState> {
+        if let Some(state) = super::item_bridge::ItemBridge::state_mut(self, position) {
+            state.picked_up();
+        }
         self.logistics.states.remove(&position)
     }
     /// Run after the old tile has been removed and before storing the payload.

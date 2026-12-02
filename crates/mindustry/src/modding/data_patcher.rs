@@ -21,8 +21,9 @@ pub struct PatchContext<'a> {
     pub world: &'a mut World,
     pub units: Option<&'a mut UnitWorld>,
     pub combat: Option<&'a mut CombatWorld>,
-    pub registry: &'a ContentRegistry,
+    pub registry: &'a mut ContentRegistry,
     pub headless: bool,
+    pub editor: bool,
     pub planet: Option<&'a str>,
 }
 
@@ -89,10 +90,10 @@ impl PatchContext<'_> {
         })
     }
     fn field(&mut self, key: ContentKey, path: &[String]) -> Result<Field<'_>, String> {
-        let registry = self.registry;
+        let registry = self.registry.clone();
         let mut field = self.root(key)?;
         for part in path {
-            field = field.child(part, registry)?;
+            field = field.child(part, &registry)?;
         }
         Ok(field)
     }
@@ -138,22 +139,40 @@ impl PatchContext<'_> {
                     floor.block.content.after_patch();
                     floor.block.offset = ((floor.block.size + 1) % 2) as f32 * 4.0;
                     floor.block.size_offset = -((floor.block.size - 1) / 2);
-                    floor
-                        .block
-                        .init_consumers(&self.world.items, &self.world.liquids);
+                    after_patch_block_consumers(
+                        &mut floor.block,
+                        &self.world.items,
+                        &self.world.liquids,
+                    );
                     self.world.blocks[key.id as usize] = floor.block.clone();
                 } else {
                     let block = &mut self.world.blocks[key.id as usize];
                     block.content.after_patch();
                     block.offset = ((block.size + 1) % 2) as f32 * 4.0;
                     block.size_offset = -((block.size - 1) / 2);
-                    block.init_consumers(&self.world.items, &self.world.liquids);
+                    after_patch_block_consumers(block, &self.world.items, &self.world.liquids);
                 }
+                refresh_block_views(self.world, key.id);
             }
             ContentType::Bullet => {}
             kind => return Err(format!("afterPatch for {} is not implemented", kind.name())),
         }
         Ok(())
+    }
+}
+
+fn after_patch_block_consumers(
+    block: &mut crate::world::Block,
+    items: &[crate::type_::Item],
+    liquids: &[crate::type_::Liquid],
+) {
+    // Block.afterPatch reapplies consumer filters, but does not call init or
+    // recompute negative liquidCapacity/build times like init_consumers does.
+    block.item_filter = vec![false; items.len()];
+    block.liquid_filter = vec![false; liquids.len()];
+    let context = crate::world::consumers::ConsumerContext { items, liquids };
+    for consumer in block.consumers.clone() {
+        consumer.apply(block, context);
     }
 }
 
@@ -172,6 +191,7 @@ pub struct PatchReport {
     /// Features for which no typed implementation exists. Loaders must not claim
     /// that these mutations were applied merely because parsing succeeded.
     pub unimplemented: Vec<String>,
+    pub added_content: Vec<ContentKey>,
 }
 
 #[derive(Default)]
@@ -181,6 +201,12 @@ pub struct DataPatcher {
     recorded: HashSet<(ContentKey, Vec<String>)>,
     used_patches: HashSet<ContentKey>,
     after_callbacks: Vec<ContentKey>,
+    original_registry: Option<ContentRegistry>,
+    original_item_count: usize,
+    original_liquid_count: usize,
+    original_status_count: Option<usize>,
+    added_content: Vec<ContentKey>,
+    added_vars: Vec<String>,
 }
 
 impl DataPatcher {
@@ -189,6 +215,9 @@ impl DataPatcher {
     }
     pub fn is_patched(&self, content: ContentKey) -> bool {
         self.used_patches.contains(&content)
+    }
+    pub fn added_content(&self) -> &[ContentKey] {
+        &self.added_content
     }
 
     /// New patch sets replace the old set; original values survive repeated edits
@@ -207,18 +236,95 @@ impl DataPatcher {
             return Ok(report);
         }
         self.applied = true;
-        for asset in content {
-            asset.errored = true;
+        self.original_registry = Some(context.registry.clone());
+        self.original_item_count = context.world.items.len();
+        self.original_liquid_count = context.world.liquids.len();
+        self.original_status_count = context
+            .units
+            .as_deref()
+            .map(|units| units.status_effects.len());
+        content.sort_by(|left, right| left.compare_to(right));
+        let mut pending = Vec::new();
+        for (index, asset) in content.iter_mut().enumerate() {
+            asset.errored = false;
             asset.content = None;
             asset.warnings.clear();
-            let message = format!(
-                "Content creation for '{}' requires the typed ContentParser initialization lifecycle",
-                asset.base.path
-            );
-            asset.warnings.push(message.clone());
-            report.unimplemented.push(message);
+            match super::content_parser::ContentParser::declare(
+                asset,
+                index,
+                context.world,
+                context.units.as_deref_mut(),
+                context.registry,
+            ) {
+                Ok(value) => {
+                    self.added_content.push(value.key);
+                    pending.push(value);
+                }
+                Err(error) => {
+                    asset.errored = true;
+                    asset.warnings.push(error.clone());
+                    report.unimplemented.push(error);
+                }
+            }
         }
         let registry = context.registry.clone();
+        for value in &pending {
+            let object = super::content_parser::definition_mut(
+                context.world,
+                context.units.as_deref_mut(),
+                value.key,
+            )?;
+            if let Err(error) =
+                super::content_parser::ContentParser::read_fields(object, &value.fields, &registry)
+            {
+                content[value.asset_index].errored = true;
+                content[value.asset_index].warnings.push(error.clone());
+                report.unimplemented.push(error);
+            }
+        }
+        for value in &pending {
+            if content[value.asset_index].errored {
+                continue;
+            }
+            super::content_parser::initialize(
+                context.world,
+                context.units.as_deref_mut(),
+                value.key,
+            )?;
+            let name = registry.name(value.key.content_type, value.key.id).unwrap();
+            let variable = if value.key.content_type == ContentType::Status {
+                format!("@status-{name}")
+            } else {
+                format!("@{name}")
+            };
+            if !context
+                .world
+                .processors
+                .globals
+                .vars
+                .contains_key(&variable)
+            {
+                context.world.processors.globals.put_object(
+                    &variable,
+                    Some(crate::logic::LogicObject::Content {
+                        kind: value.key.content_type as u8,
+                        id: value.key.id,
+                    }),
+                    false,
+                );
+                self.added_vars.push(variable);
+            }
+            report.added_content.push(value.key);
+        }
+        if pending.iter().any(|value| {
+            matches!(
+                value.key.content_type,
+                ContentType::Item | ContentType::Liquid | ContentType::Block
+            )
+        }) {
+            fix_content_arrays(context.world, context.editor && !context.headless);
+            context.world.processors.registry = registry.clone();
+        }
         let mut index = 0;
         while index < patches.len() {
             let asset = &mut patches[index];
@@ -391,6 +497,11 @@ impl DataPatcher {
         };
         let has_constructor =
             matches!(value,Jval::Object(values) if values.iter().any(|(name,_)|name=="type"));
+        if has_constructor && field.content_target().is_some() {
+            let error="Constructing replacement content references requires a concrete ContentParser constructor".to_owned();
+            report.unimplemented.push(error.clone());
+            return Err(error);
+        }
         if !append && !has_constructor {
             if let (Some(target), Jval::Object(values)) = (field.content_target(), value) {
                 drop(field);
@@ -428,7 +539,13 @@ impl DataPatcher {
             }
         }
         if !self.recorded.contains(&(key, path.clone())) {
-            let previous = field.snapshot()?;
+            let previous = match field.snapshot() {
+                Ok(previous) => previous,
+                Err(error) => {
+                    report.unimplemented.push(error.clone());
+                    return Err(error);
+                }
+            };
             self.recorded.insert((key, path.clone()));
             self.records.push(PatchRecord {
                 content: key,
@@ -446,11 +563,22 @@ impl DataPatcher {
                 report.assignments += 1;
                 Ok(())
             }
-            Err(error) => Err(format!(
-                "Failed to assign {}.{}: {error}",
-                format!("{}#{}", key.content_type.name(), key.id),
-                path.join(".")
-            )),
+            Err(error) => {
+                if error.contains("constructor")
+                    || error.contains("not implemented")
+                    || error.contains("unimplemented")
+                    || error.contains("not-yet-mapped")
+                    || error.contains("typed factory")
+                {
+                    report.unimplemented.push(error.clone());
+                }
+                Err(format!(
+                    "Failed to assign {}#{}.{}: {error}",
+                    key.content_type.name(),
+                    key.id,
+                    path.join(".")
+                ))
+            }
         }
     }
 
@@ -463,13 +591,94 @@ impl DataPatcher {
                 .field(record.content, &record.path)?
                 .restore(record.previous)?;
         }
-        for &content in &self.after_callbacks {
-            context.after_patch(content)?;
+        for &key in &self.added_content {
+            match key.content_type {
+                ContentType::Item => context.world.items[key.id as usize].removed = true,
+                ContentType::Liquid => context.world.liquids[key.id as usize].removed = true,
+                ContentType::Status => {
+                    context
+                        .units
+                        .as_deref_mut()
+                        .ok_or("Missing added status owner during unapply")?
+                        .status_effects[key.id as usize]
+                        .removed = true
+                }
+                _ => {}
+            }
         }
+        context.world.items.truncate(self.original_item_count);
+        context.world.liquids.truncate(self.original_liquid_count);
+        if let (Some(units), Some(original_status_count)) =
+            (context.units.as_deref_mut(), self.original_status_count)
+        {
+            units.status_effects.truncate(original_status_count);
+            for effect in &mut units.status_effects {
+                effect
+                    .opposites
+                    .retain(|id| (*id as usize) < original_status_count);
+                effect
+                    .affinities
+                    .retain(|id| (*id as usize) < original_status_count);
+                effect
+                    .transitions
+                    .retain(|id, _| (*id as usize) < original_status_count);
+            }
+        }
+        *context.registry = self.original_registry.take().unwrap();
+        context.world.processors.registry = context.registry.clone();
+        for variable in self.added_vars.drain(..) {
+            context.world.processors.globals.vars.remove(&variable);
+        }
+        for &content in &self.after_callbacks {
+            if !self.added_content.contains(&content) {
+                context.after_patch(content)?;
+            }
+        }
+        if self.added_content.iter().any(|value| {
+            matches!(
+                value.content_type,
+                ContentType::Item | ContentType::Liquid | ContentType::Block
+            )
+        }) {
+            fix_content_arrays(context.world, context.editor && !context.headless);
+        }
+        self.added_content.clear();
         self.recorded.clear();
         self.used_patches.clear();
         self.after_callbacks.clear();
         self.applied = false;
         Ok(())
     }
+}
+
+fn fix_content_arrays(world: &mut World, editor: bool) {
+    world.item_count = world.items.len();
+    world.liquid_count = world.liquids.len();
+    for block in &mut world.blocks {
+        if block.synthetic() {
+            block.item_filter.resize(world.item_count, false);
+            block.liquid_filter.resize(world.liquid_count, false);
+        }
+    }
+    for index in 0..world.blocks.len() {
+        refresh_block_views(world, index as crate::ContentId);
+    }
+    if editor {
+        for building in world.buildings.values_mut() {
+            if let Some(items) = &mut building.items {
+                items.check_array_capacity(world.item_count);
+            }
+            if let Some(liquids) = &mut building.liquids {
+                liquids.check_array_capacity(world.liquid_count);
+            }
+        }
+    }
+}
+
+fn refresh_block_views(world: &mut World, id: crate::ContentId) {
+    let block = &world.blocks[id as usize];
+    world.production.refresh_block_base(id, block);
+    world.defense.refresh_block_base(id, block);
+    world.payloads.refresh_block_base(id, block);
+    crate::world::blocks::environment::EnvironmentRuntime::refresh_block_base(world, id);
 }

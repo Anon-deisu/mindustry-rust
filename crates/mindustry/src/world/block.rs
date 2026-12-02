@@ -27,6 +27,7 @@ pub struct Block {
     pub outline_color: crate::arc::graphics::Color,
     pub place_sound: String,
     pub break_sound: String,
+    pub ambient_sound: String,
     pub cache_layer: i32,
     pub building_cache_layer: crate::graphics::building_cache_layer::BuildingCacheLayer,
     pub subclass: Option<String>,
@@ -69,6 +70,7 @@ pub struct Block {
     pub in_editor: bool,
     pub editor_configurable: bool,
     pub save_config: bool,
+    pub last_config: Option<std::rc::Rc<crate::io::type_io::Object>>,
     pub copy_config: bool,
     pub clear_on_double_tap: bool,
     pub update: bool,
@@ -212,6 +214,7 @@ impl Block {
             outline_color: crate::arc::graphics::Color::rgba8888(0x404049ff),
             place_sound: "unset".into(),
             break_sound: "unset".into(),
+            ambient_sound: "none".into(),
             cache_layer: 7,
             building_cache_layer: crate::graphics::building_cache_layer::BuildingCacheLayer::Normal,
             subclass: None,
@@ -254,6 +257,7 @@ impl Block {
             in_editor: true,
             editor_configurable: false,
             save_config: false,
+            last_config: None,
             copy_config: true,
             clear_on_double_tap: false,
             update: false,
@@ -386,6 +390,16 @@ impl Block {
     }
     pub fn synthetic(&self) -> bool {
         self.update || self.destructible
+    }
+    pub fn is_accessible(&self) -> bool {
+        self.has_items && self.item_capacity > 0
+    }
+    pub fn next_config(&self) -> Option<std::rc::Rc<crate::io::type_io::Object>> {
+        if self.save_config {
+            self.last_config.clone()
+        } else {
+            None
+        }
     }
     pub fn consumes_item(&self, item: ContentId) -> bool {
         self.item_filter[item as usize]

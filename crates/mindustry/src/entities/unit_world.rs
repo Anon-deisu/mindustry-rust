@@ -2,6 +2,7 @@
 // Source: core/src/mindustry/entities/comp/EntityComp.java
 // Source: core/src/mindustry/type/UnitType.java
 //! Canonical entity ownership and dispatch of the upstream unit components.
+use crate::arc::math::geom::{QuadTree, Rect};
 use crate::{
     ContentId, EntityId, TeamId,
     arc::{
@@ -25,10 +26,70 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
+/// The source group tree and TeamData trees have different rebuild algorithms.
+/// Both store identities into the one canonical unit store.
+pub struct UnitSpatialIndex {
+    pub group: QuadTree<EntityId>,
+    pub teams: BTreeMap<TeamId, QuadTree<EntityId>>,
+    pub present: Vec<TeamId>,
+}
+impl Default for UnitSpatialIndex {
+    fn default() -> Self {
+        Self {
+            group: QuadTree::new(Rect::new(0.0, 0.0, 0.0, 0.0)),
+            teams: BTreeMap::new(),
+            present: Vec::new(),
+        }
+    }
+}
+impl UnitSpatialIndex {
+    fn resize(&mut self, bounds: Rect) {
+        let current = self.group.bounds;
+        if (current.x, current.y, current.width, current.height)
+            != (bounds.x, bounds.y, bounds.width, bounds.height)
+        {
+            self.group = QuadTree::new(bounds);
+            self.teams.clear();
+        }
+    }
+    /// Resolve live hitboxes at query time, including a unit detached for its update.
+    /// A removed identity has no live hitbox; its stale tree entry expires on rebuild.
+    pub fn intersect_with(
+        &self,
+        team: Option<TeamId>,
+        rectangle: Rect,
+        mut hitbox: impl FnMut(EntityId) -> Option<Rect>,
+    ) -> Vec<EntityId> {
+        let tree = match team {
+            Some(team) => match self.teams.get(&team) {
+                Some(tree) => tree,
+                None => return Vec::new(),
+            },
+            None => &self.group,
+        };
+        let mut result = Vec::new();
+        tree.intersect_candidates(rectangle, &mut |id| {
+            if hitbox(id).is_some_and(|bounds| bounds.overlaps(rectangle)) {
+                result.push(id);
+            }
+        });
+        result
+    }
+}
+
+pub struct UnitTransferFailure {
+    pub unit: EntityId,
+    pub controller: Box<crate::ai::types::ControllerState>,
+    pub error: crate::world::blocks::payloads::PayloadRuntimeError,
+}
+
 pub struct UnitWorld {
     pub units: BTreeMap<EntityId, Unit>,
+    pub block_units: BTreeMap<EntityId, super::comp::block_unit_comp::BlockUnitComp>,
     pub unit_group: super::entity_group::EntityIdGroup,
+    pub unit_index: UnitSpatialIndex,
     pub builder_events: Vec<super::comp::builder_comp::BuilderEvent>,
+    pub mining: super::comp::miner_comp::MiningRuntime,
     pub unit_types: BTreeMap<ContentId, std::sync::Arc<UnitType>>,
     pub status_effects: Vec<StatusEffect>,
     pub boss_status: ContentId,
@@ -47,8 +108,11 @@ impl Default for UnitWorld {
     fn default() -> Self {
         Self {
             units: BTreeMap::new(),
+            block_units: BTreeMap::new(),
             unit_group: super::entity_group::EntityIdGroup::new(),
+            unit_index: UnitSpatialIndex::default(),
             builder_events: Vec::new(),
+            mining: super::comp::miner_comp::MiningRuntime::default(),
             unit_types: BTreeMap::new(),
             status_effects: Vec::new(),
             boss_status: crate::content::StatusEffects::BOSS,
@@ -66,6 +130,92 @@ impl Default for UnitWorld {
     }
 }
 impl UnitWorld {
+    pub fn unit(&self, id: EntityId) -> Option<&Unit> {
+        self.units
+            .get(&id)
+            .or_else(|| self.block_units.get(&id).map(|proxy| &proxy.unit))
+    }
+    pub fn unit_mut(&mut self, id: EntityId) -> Option<&mut Unit> {
+        self.units
+            .get_mut(&id)
+            .or_else(|| self.block_units.get_mut(&id).map(|proxy| &mut proxy.unit))
+    }
+    pub fn estimate_dps(
+        &self,
+        type_id: ContentId,
+        bullets: &[super::bullet::BulletDefinition],
+    ) -> f32 {
+        self.unit_type(type_id)
+            .estimate_dps(bullets, &|other| self.estimate_dps(other, bullets))
+    }
+    /// Teams.updateTeamStats uses ordered insert, not EntityCollisions.fill.
+    pub fn update_team_index(&mut self, bounds: Rect, present: &[TeamId]) {
+        self.unit_index.resize(bounds);
+        self.unit_index.present.clear();
+        self.unit_index.present.extend_from_slice(present);
+        for tree in self.unit_index.teams.values_mut() {
+            tree.clear();
+        }
+        for id in self.unit_group.copy() {
+            let unit = &self.units[&id];
+            let tree = self
+                .unit_index
+                .teams
+                .entry(unit.team)
+                .or_insert_with(|| QuadTree::new(bounds));
+            tree.insert(id, &mut |other| {
+                let unit = &self.units[&other];
+                unit.hitbox.hitbox(unit.x, unit.y)
+            });
+        }
+    }
+    /// EntityCollisions.updatePhysics: fill first, then updateLastPosition.
+    pub fn update_physics(&mut self, bounds: Rect) {
+        self.unit_index.resize(bounds);
+        let ids = self.unit_group.copy();
+        self.unit_index.group.fill(&ids, &mut |id| {
+            let unit = &self.units[&id];
+            unit.hitbox.hitbox(unit.x, unit.y)
+        });
+        for id in ids {
+            let unit = self.units.get_mut(&id).unwrap();
+            unit.hitbox.update_last_position(unit.x, unit.y);
+            unit.delta_x = unit.hitbox.delta_x;
+            unit.delta_y = unit.hitbox.delta_y;
+        }
+    }
+    pub fn units_in_rect(&self, team: Option<TeamId>, rectangle: Rect) -> Vec<EntityId> {
+        self.units_in_rect_with(team, rectangle, None)
+    }
+    pub fn enemy_units_in_rect(
+        &self,
+        team: TeamId,
+        rectangle: Rect,
+        detached: Option<&Unit>,
+    ) -> Vec<EntityId> {
+        self.unit_index
+            .present
+            .iter()
+            .copied()
+            .filter(|&other| other != team)
+            .flat_map(|other| self.units_in_rect_with(Some(other), rectangle, detached))
+            .collect()
+    }
+    pub fn units_in_rect_with(
+        &self,
+        team: Option<TeamId>,
+        rectangle: Rect,
+        detached: Option<&Unit>,
+    ) -> Vec<EntityId> {
+        self.unit_index.intersect_with(team, rectangle, |id| {
+            let unit = if detached.is_some_and(|unit| unit.id == id) {
+                detached
+            } else {
+                self.units.get(&id)
+            };
+            unit.map(|unit| unit.hitbox.hitbox(unit.x, unit.y))
+        })
+    }
     pub fn unit_type(&self, id: ContentId) -> &UnitType {
         &self.unit_types[&id]
     }
@@ -494,17 +644,17 @@ impl UnitWorld {
         rules: &Rules,
         delta: f32,
         mut builder_hook: impl FnMut(&mut Unit, &mut Self, &mut World, &mut CombatWorld, f32),
-        mut ai_hook: impl FnMut(&mut Unit, &mut Self, &mut World, &mut CombatWorld, f32),
-    ) {
+        mut ai_hook: impl FnMut(
+            &mut Unit,
+            &mut Self,
+            &mut World,
+            &mut CombatWorld,
+            f32,
+        ) -> crate::ai::types::AiUpdate,
+    ) -> Vec<UnitTransferFailure> {
+        let mut transfer_failures = Vec::new();
         self.rules = rules.clone();
         self.last_delta = delta;
-        // Hitbox.updateLastPosition runs for the entire source group before any unit update.
-        for id in self.unit_group.copy() {
-            let unit = self.units.get_mut(&id).unwrap();
-            unit.hitbox.update_last_position(unit.x, unit.y);
-            unit.delta_x = unit.hitbox.delta_x;
-            unit.delta_y = unit.hitbox.delta_y;
-        }
         let group = self.unit_group.clone();
         group.begin_update();
         while let Some(id) = group.next_update() {
@@ -536,6 +686,27 @@ impl UnitWorld {
                     self.apply_leg_step(&unit, def, world, rules, step);
                 }
             }
+            let mut mining = std::mem::take(&mut self.mining);
+            if def.constructor == UnitEntityKind::Mech {
+                self.weapon_events.extend(unit.update_mech(
+                    def,
+                    world,
+                    self.network_client,
+                    self.headless,
+                    delta,
+                ));
+            }
+            mining.update_unit(
+                &mut unit,
+                world,
+                def,
+                rules,
+                self.network_client,
+                self.headless,
+                rules.editor,
+                delta,
+            );
+            self.mining = mining;
             for payload in &mut unit.payloads {
                 payload.set(unit.x, unit.y, unit.rotation);
             }
@@ -596,6 +767,8 @@ impl UnitWorld {
                 * rules.drag_multiplier;
             let drown_floor = if let Some(legs) = &unit.legs {
                 legs.last_deep_floor.and_then(|id| world.floors.get(&id))
+            } else if def.constructor == UnitEntityKind::Mech {
+                unit.mech_drown_floor(def, world)
             } else {
                 floor
             };
@@ -647,7 +820,27 @@ impl UnitWorld {
                 }
             }
             if !self.network_client && !unit.dead && unit.parent_segment.is_none() {
-                ai_hook(&mut unit, self, world, combat, delta);
+                if let crate::ai::types::AiUpdate::EnterPayload {
+                    building,
+                    controller,
+                } = ai_hook(&mut unit, self, world, combat, delta)
+                {
+                    self.events.append(&mut unit.events);
+                    match self.enter_unit_payload(world, unit, building, controller) {
+                        Ok(()) => {
+                            self.unit_group.remove(id);
+                            continue;
+                        }
+                        Err((error, returned, controller)) => {
+                            unit = returned;
+                            transfer_failures.push(UnitTransferFailure {
+                                unit: id,
+                                controller,
+                                error,
+                            });
+                        }
+                    }
+                }
             }
             let targets = self.weapon_targets(world);
             for index in 0..def.weapons.len() {
@@ -663,9 +856,13 @@ impl UnitWorld {
                     delta,
                     &mut super::unit_combat_access::UnitCombatAccess {
                         units: &mut self.units,
+                        block_units: &mut self.block_units,
                         unit_types: &self.unit_types,
                         status_effects: &self.status_effects,
                         rules,
+                        unit_group: self.unit_group.clone(),
+                        events: &mut self.events,
+                        unit_index: &self.unit_index,
                     },
                 );
             }
@@ -683,6 +880,7 @@ impl UnitWorld {
             self.flush_deaths(world, combat, rules);
         }
         self.flush_deaths(world, combat, rules);
+        transfer_failures
     }
     /// Complete deaths after damage/status/weapon dispatch, including flying wreck landing.
     pub fn flush_deaths(&mut self, world: &mut World, combat: &mut CombatWorld, rules: &Rules) {
@@ -734,9 +932,13 @@ impl UnitWorld {
                         self.last_delta,
                         &mut super::unit_combat_access::UnitCombatAccess {
                             units: &mut self.units,
+                            block_units: &mut self.block_units,
                             unit_types: &self.unit_types,
                             status_effects: &self.status_effects,
                             rules,
+                            unit_group: self.unit_group.clone(),
+                            events: &mut self.events,
+                            unit_index: &self.unit_index,
                         },
                     );
                 }
@@ -804,6 +1006,11 @@ impl UnitWorld {
             });
             super::unit_abilities::death_abilities(&mut unit, self, world, combat, rules);
             self.events.push(UnitEvent::Destroyed(id));
+            self.events.push(UnitEvent::StatisticsDestroyed {
+                unit: id,
+                team: unit.team,
+                type_id: unit.type_id,
+            });
             unit.added = false;
             self.unit_group.remove(id);
             for mount in &mut unit.mounts {

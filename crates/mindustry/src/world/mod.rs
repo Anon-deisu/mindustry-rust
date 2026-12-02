@@ -1,4 +1,5 @@
 pub mod block;
+mod block_research;
 pub mod building;
 pub mod build;
 pub mod consumers;

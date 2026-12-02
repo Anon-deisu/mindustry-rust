@@ -8,7 +8,9 @@ use crate::{
     content::ContentRegistry,
     ctype::{ContentType, UnlockableContent},
     io::json_reader::Jval,
-    type_::{ItemStack, Weapon},
+    type_::{
+        ControllerFactory, ControllerSelection, ItemStack, UnitEngine, UnitEntityKind, Weapon,
+    },
     world::blocks::Attributes,
 };
 use std::collections::{BTreeMap, HashSet};
@@ -19,10 +21,15 @@ pub(crate) trait PatchObject {
 
 pub(crate) enum Field<'a> {
     F32(&'a mut f32),
+    F32Cell(&'a std::cell::Cell<f32>),
     F64(&'a mut f64),
     I32(&'a mut i32),
     Bool(&'a mut bool),
+    UnitKind(&'a mut UnitEntityKind),
+    Controller(&'a mut ControllerSelection),
+    AiController(&'a mut Option<ControllerFactory>),
     Text(&'a mut String),
+    SoundName(&'a mut String),
     OptionalText(&'a mut Option<String>),
     Color(&'a mut Color),
     OptionalColor(&'a mut Option<Color>),
@@ -38,6 +45,7 @@ pub(crate) enum Field<'a> {
     ItemStacks(&'a mut Vec<ItemStack>),
     OptionalItemStacks(&'a mut Option<Vec<ItemStack>>),
     Weapons(&'a mut Vec<Weapon>),
+    Engines(&'a mut Vec<UnitEngine>),
     Attributes(&'a mut Attributes),
     Attribute(&'a mut Attributes, usize),
     Object(&'a mut dyn PatchObject),
@@ -49,6 +57,9 @@ pub(crate) enum Stored {
     F64(f64),
     I32(i32),
     Bool(bool),
+    UnitKind(UnitEntityKind),
+    Controller(ControllerSelection),
+    AiController(Option<ControllerFactory>),
     Text(String),
     OptionalText(Option<String>),
     Color(Color),
@@ -65,6 +76,7 @@ pub(crate) enum Stored {
     ItemStacks(Vec<ItemStack>),
     OptionalItemStacks(Option<Vec<ItemStack>>),
     Weapons(Vec<Weapon>),
+    Engines(Vec<UnitEngine>),
     Attributes(Attributes),
 }
 
@@ -94,6 +106,10 @@ impl<'a> Field<'a> {
                 .ok_or("Cannot resolve field on null Color")?
                 .field(name),
             Self::Weapons(values) => {
+                let index = index(name, values.len())?;
+                Ok(Self::Object(&mut values[index]))
+            }
+            Self::Engines(values) => {
                 let index = index(name, values.len())?;
                 Ok(Self::Object(&mut values[index]))
             }
@@ -147,6 +163,7 @@ impl<'a> Field<'a> {
                 | Self::Color(_)
                 | Self::OptionalColor(Some(_))
                 | Self::Weapons(_)
+                | Self::Engines(_)
                 | Self::ItemStacks(_)
                 | Self::OptionalItemStacks(Some(_))
                 | Self::ContentVec(_, _)
@@ -160,10 +177,15 @@ impl<'a> Field<'a> {
     pub fn snapshot(&self) -> Result<Stored, String> {
         Ok(match self {
             Self::F32(v) => Stored::F32(**v),
+            Self::F32Cell(v) => Stored::F32(v.get()),
             Self::F64(v) => Stored::F64(**v),
             Self::I32(v) => Stored::I32(**v),
             Self::Bool(v) => Stored::Bool(**v),
+            Self::UnitKind(v) => Stored::UnitKind(**v),
+            Self::Controller(v) => Stored::Controller(**v),
+            Self::AiController(v) => Stored::AiController(**v),
             Self::Text(v) => Stored::Text((**v).clone()),
+            Self::SoundName(v) => Stored::Text((**v).clone()),
             Self::OptionalText(v) => Stored::OptionalText((**v).clone()),
             Self::Color(v) => Stored::Color(**v),
             Self::OptionalColor(v) => Stored::OptionalColor(**v),
@@ -179,6 +201,7 @@ impl<'a> Field<'a> {
             Self::ItemStacks(v) => Stored::ItemStacks((**v).clone()),
             Self::OptionalItemStacks(v) => Stored::OptionalItemStacks((**v).clone()),
             Self::Weapons(v) => Stored::Weapons((**v).clone()),
+            Self::Engines(v) => Stored::Engines((**v).clone()),
             Self::Attributes(v) => Stored::Attributes((**v).clone()),
             Self::Attribute(v, index) => Stored::F32(v.get(*index)),
             Self::Object(_) => {
@@ -192,10 +215,15 @@ impl<'a> Field<'a> {
     pub fn restore(self, previous: Stored) -> Result<(), String> {
         match (self, previous) {
             (Self::F32(v), Stored::F32(p)) => *v = p,
+            (Self::F32Cell(v), Stored::F32(p)) => v.set(p),
             (Self::F64(v), Stored::F64(p)) => *v = p,
             (Self::I32(v), Stored::I32(p)) => *v = p,
             (Self::Bool(v), Stored::Bool(p)) => *v = p,
+            (Self::UnitKind(v), Stored::UnitKind(p)) => *v = p,
+            (Self::Controller(v), Stored::Controller(p)) => *v = p,
+            (Self::AiController(v), Stored::AiController(p)) => *v = p,
             (Self::Text(v), Stored::Text(p)) => *v = p,
+            (Self::SoundName(v), Stored::Text(p)) => *v = p,
             (Self::OptionalText(v), Stored::OptionalText(p)) => *v = p,
             (Self::Color(v), Stored::Color(p)) => *v = p,
             (Self::OptionalColor(v), Stored::OptionalColor(p)) => *v = p,
@@ -217,6 +245,7 @@ impl<'a> Field<'a> {
             (Self::ItemStacks(v), Stored::ItemStacks(p)) => *v = p,
             (Self::OptionalItemStacks(v), Stored::OptionalItemStacks(p)) => *v = p,
             (Self::Weapons(v), Stored::Weapons(p)) => *v = p,
+            (Self::Engines(v), Stored::Engines(p)) => *v = p,
             (Self::Attributes(v), Stored::Attributes(p)) => *v = p,
             (Self::Attribute(v, index), Stored::F32(p)) => v.set(index, p),
             _ => return Err("Patch reset record no longer matches the live typed field".into()),
@@ -226,10 +255,23 @@ impl<'a> Field<'a> {
     pub fn assign(self, value: &Jval, registry: &ContentRegistry) -> Result<(), String> {
         match self {
             Self::F32(v) => *v = number(value)? as f32,
+            Self::F32Cell(v) => v.set(number(value)? as f32),
             Self::F64(v) => *v = number(value)?,
             Self::I32(v) => *v = integer(value)?,
             Self::Bool(v) => *v = boolean(value)?,
+            Self::UnitKind(v) => *v = unit_kind(value)?,
+            Self::Controller(v) => *v = ControllerSelection::Always(controller(value)?),
+            Self::AiController(v) => *v = Some(controller(value)?),
             Self::Text(v) => *v = string(value)?,
+            Self::SoundName(v) => {
+                let name = string(value)?;
+                if !super::patch_assets::VANILLA_SOUNDS.contains(&name.as_str()) {
+                    return Err(format!(
+                        "Sound asset '{name}' requires the unimplemented asset-manager patch hook"
+                    ));
+                }
+                *v = name;
+            }
             Self::OptionalText(v) => {
                 *v = if matches!(value, Jval::Null) {
                     None
@@ -330,6 +372,12 @@ impl<'a> Field<'a> {
                     .map(|value| weapon(value, registry))
                     .collect::<Result<_, _>>()?
             }
+            Self::Engines(v) => {
+                *v = array(value)?
+                    .iter()
+                    .map(|value| engine(value, registry))
+                    .collect::<Result<_, _>>()?
+            }
             Self::Attribute(v, index) => v.set(index, number(value)? as f32),
             Self::Attributes(v) => {
                 let Jval::Object(values) = value else {
@@ -405,6 +453,12 @@ impl<'a> Field<'a> {
                     .map(|value| weapon(value, registry))
                     .collect::<Result<Vec<_>, _>>()?,
             ),
+            Self::Engines(target) => target.extend(
+                values
+                    .iter()
+                    .map(|value| engine(value, registry))
+                    .collect::<Result<Vec<_>, _>>()?,
+            ),
             _ => return Err("'+' is valid only for arrays, sequences and sets".into()),
         }
         Ok(())
@@ -450,6 +504,52 @@ fn boolean(value: &Jval) -> Result<bool, String> {
         _ => Err("Expected boolean".into()),
     }
 }
+fn unit_kind(value: &Jval) -> Result<UnitEntityKind, String> {
+    if matches!(value, Jval::Null) {
+        return Ok(UnitEntityKind::Unit);
+    }
+    Ok(match string(value)?.as_str() {
+        "flying" => UnitEntityKind::Unit,
+        "mech" => UnitEntityKind::Mech,
+        "legs" => UnitEntityKind::Legs,
+        "naval" => UnitEntityKind::WaterMove,
+        "payload" => UnitEntityKind::Payload,
+        "missile" => UnitEntityKind::TimedKill,
+        "tank" => UnitEntityKind::Tank,
+        "hover" => UnitEntityKind::ElevationMove,
+        "tether" => UnitEntityKind::BuildingTetherPayload,
+        "crawl" => UnitEntityKind::Crawl,
+        value => return Err(format!("Invalid unit type: '{value}'")),
+    })
+}
+fn controller(value: &Jval) -> Result<ControllerFactory, String> {
+    let name = string(value)?;
+    let mut name = name.chars();
+    let first = name.next();
+    let name = first.map_or_else(String::new, |first| {
+        first.to_uppercase().chain(name).collect()
+    });
+    Ok(match name.as_str() {
+        "" | "FlyingAI" => ControllerFactory::Flying,
+        "GroundAI" => ControllerFactory::Ground,
+        "CommandAI" => ControllerFactory::Command,
+        "MissileAI" => ControllerFactory::Missile,
+        "SuicideAI" => ControllerFactory::Suicide,
+        "DefenderAI" => ControllerFactory::Defender,
+        "FlyingFollowAI" => ControllerFactory::FlyingFollow,
+        "HugAI" => ControllerFactory::Hug,
+        "CargoAI" => ControllerFactory::Cargo,
+        "AssemblerAI" => ControllerFactory::Assembler,
+        "RepairAI" => ControllerFactory::Repair,
+        "MinerAI" => ControllerFactory::Miner,
+        "BuilderAI" => ControllerFactory::Builder {
+            always_flee: false,
+            flee_range: 370.0,
+            only_assist: false,
+        },
+        name => return Err(format!("Controller class '{name}' has no typed factory")),
+    })
+}
 pub(crate) fn string(value: &Jval) -> Result<String, String> {
     match value {
         Jval::String(value) => Ok(value.clone()),
@@ -469,6 +569,7 @@ fn content(
     let name = string(value)?;
     registry
         .id(kind, &name)
+        .or_else(|| registry.id(kind, &format!("dp-{name}")))
         .ok_or_else(|| format!("Unknown {} content '{name}'", kind.name()))
 }
 fn array(value: &Jval) -> Result<&[Jval], String> {
@@ -499,6 +600,11 @@ fn weapon(value: &Jval, registry: &ContentRegistry) -> Result<Weapon, String> {
     weapon.init();
     weapon.load_parts();
     Ok(weapon)
+}
+fn engine(value: &Jval, registry: &ContentRegistry) -> Result<UnitEngine, String> {
+    let mut engine = UnitEngine::new(0.0, 0.0, 0.0, 0.0);
+    assign_inline(&mut engine, value, registry)?;
+    Ok(engine)
 }
 fn assign_inline(
     object: &mut dyn PatchObject,

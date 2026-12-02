@@ -1,6 +1,7 @@
 pub mod base_turret;
 pub mod item_turret;
 pub mod liquid_turret;
+pub mod point_defense_turret;
 pub mod power_turret;
 pub mod reload_turret;
 pub mod runtime;
@@ -8,6 +9,7 @@ pub mod turret;
 pub use base_turret::{BaseTurret, BaseTurretBuild, TurretCoolant};
 pub use item_turret::ItemTurret;
 pub use liquid_turret::LiquidTurret;
+pub use point_defense_turret::{PointDefenseBuild, PointDefenseTurret};
 pub use power_turret::PowerTurret;
 pub use reload_turret::{ReloadTurret, ReloadTurretBuild};
 pub use turret::{Turret, TurretBuild, TurretDefinition};

@@ -94,11 +94,15 @@ impl Universe {
         settings: &Settings,
         registry: &ContentRegistry,
     ) -> Result<&ItemSeq, String> {
-        let value: serde_json::Value =
-            settings.get_json("launch-resources-seq", || serde_json::json!({}));
-        let mut items = ItemSeq::new(registry.count(ContentType::Item));
-        items.read_json(&value, registry)?;
-        self.last_launch_resources = items;
+        self.last_launch_resources = settings.get_json_with(
+            "launch-resources-seq",
+            |value| {
+                let mut items = ItemSeq::new(registry.count(ContentType::Item));
+                items.read_json(&value, registry)?;
+                Ok::<_, String>(items)
+            },
+            || ItemSeq::new(registry.count(ContentType::Item)),
+        );
         Ok(&self.last_launch_resources)
     }
     pub fn update_launch_resources(
@@ -331,19 +335,12 @@ impl Universe {
                     .is_some()
                 {
                     let key = planets[planet_id].sectors[index].key;
-                    let mut rates = vec![0.0; registry.count(ContentType::Item)];
-                    for source in &planets[planet_id].sectors {
-                        if source.key != key
-                            && source.has_base(state)
-                            && source.info.destination == Some(key)
-                            && source.info.any_exports()
-                        {
-                            for (&item, stat) in &source.info.export {
-                                rates[item as usize] += stat.mean;
-                            }
-                        }
-                    }
-                    planets[planet_id].sectors[index].info.import_rate_cache = Some(rates);
+                    super::SectorInfo::refresh_sector_import_rates(
+                        key,
+                        planets,
+                        state,
+                        registry.count(ContentType::Item),
+                    );
                 }
                 let sector = &mut planets[planet_id].sectors[index];
                 if sector.is_attacked(state, network_client) {
@@ -469,7 +466,11 @@ fn add_sector_items(
     settings: &mut Settings,
     registry: &ContentRegistry,
 ) -> io::Result<()> {
-    let position = if sector.is_being_played(state, network_client) { state.teams.cores(state.rules.default_team).first().copied() } else { None };
+    let position = if sector.is_being_played(state, network_client) {
+        state.teams.cores(state.rules.default_team).first().copied()
+    } else {
+        None
+    };
     let core = position.map(|position| {
         let capacity = super::sector_info::core_storage_capacity(world, position);
         (

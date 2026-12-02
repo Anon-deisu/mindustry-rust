@@ -55,6 +55,7 @@ pub struct Renderer {
     white: Texture,
     textures: HashMap<PathBuf, Texture>,
     regions: HashMap<String, Region>,
+    source_images: HashMap<String, mindustry::graphics::unit_icons::RgbaImage>,
     glyphs: HashMap<(u8, char, u32), Glyph>,
     fonts: Fonts,
     clips: Vec<[f32; 4]>,
@@ -158,6 +159,7 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             white,
             textures: HashMap::new(),
             regions,
+            source_images: HashMap::new(),
             glyphs: HashMap::new(),
             fonts,
             clips: Vec::new(),
@@ -232,6 +234,11 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
                 composited = true;
             }
             self.command(command)?;
+        }
+        if !light_composited {
+            if let Some(ambient) = self.light_ambient {
+                self.light.composite(&self.gl, ambient, width, height);
+            }
         }
         if !composited {
             if let Some((frame, view)) = fog {
@@ -630,16 +637,15 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
                 },
             );
         }
-        let generated: Vec<_> = units
-            .values()
-            .flat_map(|unit| {
-                unit_icons::generate(
-                    unit,
-                    |name| images.get(name).unwrap_or(&images["error"]).clone(),
-                    |name| images.contains_key(name),
-                )
-            })
-            .collect();
+        let mut generated = Vec::new();
+        for unit in units.values() {
+            generated.extend(unit_icons::generate(
+                unit,
+                |name| images.get(name).cloned(),
+                |name| images.contains_key(name),
+            )?);
+        }
+        self.source_images = images;
         for (name, image) in generated {
             self.register_rgba(&name, image.width, image.height, &image.pixels)?;
         }
@@ -650,6 +656,43 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             unit.load_regions(self, self.linear);
         }
         Ok(())
+    }
+    pub fn prepare_blocks(
+        &mut self,
+        world: &mut mindustry::core::World,
+    ) -> Result<Vec<mindustry::graphics::block_icons::MissingIconRegion>, Box<dyn Error>> {
+        let mut generated = Vec::new();
+        let mut missing = Vec::new();
+        for block in &world.blocks {
+            if !block.generate_icons {
+                continue;
+            }
+            let icons = mindustry::graphics::BlockRenderer::generated_icons(world, block.id, self);
+            let outlines =
+                mindustry::graphics::BlockRenderer::outline_regions(world, block.id, self);
+            match mindustry::graphics::block_icons::generate(
+                block,
+                &icons,
+                &[],
+                &outlines,
+                |name| self.source_images.get(name).cloned(),
+            ) {
+                Ok(images) => generated.extend(images),
+                Err(error) => missing.push(error),
+            }
+        }
+        for (name, image) in generated {
+            self.register_rgba(&name, image.width, image.height, &image.pixels)?;
+        }
+        for block in &mut world.blocks {
+            block.load_icon(self);
+        }
+        // Original drawer load resolves newly packed outline/name regions.
+        mindustry::world::blocks::production::runtime::ProductionRuntime::load(world, self);
+        mindustry::world::blocks::defense::turrets::runtime::TurretRuntime::load_drawers(
+            world, self,
+        );
+        Ok(missing)
     }
     pub fn logic_font_metrics(&self) -> (i32, i32, Vec<u16>) {
         let glyphs = (0u16..=u16::MAX)

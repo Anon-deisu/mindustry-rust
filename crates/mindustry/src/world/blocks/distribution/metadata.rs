@@ -15,6 +15,46 @@ use crate::{
 };
 
 impl LogisticsRuntime {
+    pub fn is_accessible(&self, block: &Block) -> Option<bool> {
+        match self.definitions.get(&block.id) {
+            Some(LogisticsBlock::Conveyor(_) | LogisticsBlock::ArmoredConveyor(_)) => Some(true),
+            _ => None,
+        }
+    }
+    pub fn ambient_volume(world: &World, building: &crate::world::Building) -> Option<f32> {
+        let definition = world.logistics.definitions.get(&building.block)?;
+        if !matches!(
+            definition,
+            LogisticsBlock::Conveyor(_)
+                | LogisticsBlock::ArmoredConveyor(_)
+                | LogisticsBlock::SolarGenerator(_)
+                | LogisticsBlock::ThermalGenerator(_)
+                | LogisticsBlock::ConsumeGenerator(_)
+        ) {
+            return None;
+        }
+        let state = &world.logistics.states[&building.tile];
+        let (audible, volume) = match state {
+            super::runtime::LogisticsState::Conveyor(state) => {
+                (state.should_ambient_sound(), building.efficiency)
+            }
+            super::runtime::LogisticsState::SolarGenerator(state) => {
+                (building.should_consume(), state.ambient_volume())
+            }
+            super::runtime::LogisticsState::ThermalGenerator(state) => {
+                (building.should_consume(), state.generator.ambient_volume())
+            }
+            super::runtime::LogisticsState::ConsumeGenerator(state) => {
+                (building.should_consume(), state.generator.ambient_volume())
+            }
+            _ => unreachable!("a registered ambient override has its matching building state"),
+        };
+        Some(if audible {
+            world.block(building.block).ambient_sound_volume * volume
+        } else {
+            0.0
+        })
+    }
     pub fn can_place_on(
         &self,
         world: &World,
@@ -144,6 +184,49 @@ impl LogisticsRuntime {
             return;
         };
         match definition {
+            LogisticsBlock::DuctBridge(config) => stats.add_number(
+                Stat::ITEMS_MOVED,
+                60.0 / config.speed,
+                StatUnit::ITEMS_SECOND,
+            ),
+            LogisticsBlock::ItemBridge(config) => {
+                if config.transport_time != 0.0 {
+                    stats.add_number(
+                        Stat::ITEMS_MOVED,
+                        60.0 / config.transport_time,
+                        StatUnit::ITEMS_SECOND,
+                    );
+                }
+            }
+            LogisticsBlock::BufferedItemBridge(config) => {
+                if config.bridge.transport_time != 0.0 {
+                    stats.add_number(
+                        Stat::ITEMS_MOVED,
+                        60.0 / config.bridge.transport_time,
+                        StatUnit::ITEMS_SECOND,
+                    );
+                }
+                stats.add_number(
+                    Stat::ITEMS_MOVED,
+                    config.displayed_speed,
+                    StatUnit::ITEMS_SECOND,
+                );
+            }
+            LogisticsBlock::LiquidBridge(config) => {
+                if config.bridge.transport_time != 0.0 {
+                    stats.add_number(
+                        Stat::ITEMS_MOVED,
+                        60.0 / config.bridge.transport_time,
+                        StatUnit::ITEMS_SECOND,
+                    );
+                }
+            }
+            LogisticsBlock::Unloader(config) => {
+                stats.add_number(Stat::SPEED, 60.0 / config.speed, StatUnit::ITEMS_SECOND)
+            }
+            LogisticsBlock::DirectionalUnloader(config) => {
+                stats.add_number(Stat::SPEED, 60.0 / config.speed, StatUnit::ITEMS_SECOND)
+            }
             LogisticsBlock::Duct(config) => stats.add_number(
                 Stat::ITEMS_MOVED,
                 60.0 / config.speed,

@@ -169,6 +169,15 @@ impl UnitWorld {
                     parentize: false,
                 });
                 world.handle_payload(receiver, receiver, carrier.payloads.pop().unwrap())?;
+                let delta = self.last_delta;
+                crate::world::blocks::payloads::runtime::PayloadRuntime::after_handle_payload(
+                    world,
+                    self,
+                    environment.state,
+                    controllers,
+                    receiver,
+                    delta,
+                )?;
                 self.payload_drop_sound(world, carrier, size);
                 return Ok(true);
             }
@@ -231,7 +240,13 @@ impl UnitWorld {
                     color: Color::WHITE,
                     parentize: false,
                 });
-                self.weapon_events.push(WeaponEvent::Sound{name:block.place_sound.clone(),x:building.x,y:building.y,pitch:1.0,volume:1.0});
+                self.weapon_events.push(WeaponEvent::Sound {
+                    name: block.place_sound.clone(),
+                    x: building.x,
+                    y: building.y,
+                    pitch: 1.0,
+                    volume: 1.0,
+                });
                 Ok(true)
             }
         }
@@ -257,6 +272,9 @@ impl UnitWorld {
         }
         unit.added = false;
         self.events.push(UnitEvent::Removed(unit.id));
+        for payload in &mut unit.payloads {
+            payload.remove(world);
+        }
         unit.payloads.clear();
         controller.removed();
         if let ControllerState::Command(command) = controller.as_mut() {
@@ -309,6 +327,9 @@ impl UnitWorld {
     ) {
         let mut unit = self.remove(target).unwrap();
         // PayloadComp.remove runs when the picked-up unit leaves Groups.unit.
+        for payload in &mut unit.payloads {
+            payload.remove(world);
+        }
         unit.payloads.clear();
         self.events.push(UnitEvent::Effect {
             unit: target,
@@ -365,7 +386,8 @@ impl UnitWorld {
             carrier.y,
             payload.unit.physic_size(),
             |unit| unit.is_grounded() && unit.hit_size > 14.0,
-        ) > 1
+        ) + usize::from(carrier.added && carrier.is_grounded() && carrier.hit_size > 14.0)
+            > 1
         {
             return Err(payload);
         }
@@ -384,7 +406,9 @@ impl UnitWorld {
         payload.unit.x = carrier.x + offset.x;
         payload.unit.y = carrier.y + offset.y;
         payload.unit.rotation = carrier.rotation;
+        let old_id = payload.unit.id;
         payload.unit.id = entity_group::next_id();
+        self.mining.remap_unit(old_id, payload.unit.id);
         let size = payload.unit.hit_size;
         let controller = payload.controller_state.take();
         let id = self.add_with_rng(*payload.unit, &mut world.rng);
@@ -457,7 +481,11 @@ impl UnitWorld {
     ) -> bool {
         let definition = self.unit_type(type_id);
         !definition.use_unit_cap
-            || (self.count_type(team, type_id) < self.unit_payload_cap(state, team) as usize
+            || (state
+                .teams
+                .get(team)
+                .map_or(0, |data| data.count_type(type_id))
+                < self.unit_payload_cap(state, team)
                 && !state.rules.is_unit_banned(type_id))
     }
     /// The distinct UnitPayload.dump path used by payload blocks. Unlike carrier

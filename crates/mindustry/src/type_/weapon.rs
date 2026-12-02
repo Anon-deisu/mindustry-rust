@@ -12,12 +12,12 @@ use crate::{
         comp::unit_comp::Unit,
         pattern::{Pattern, Shot},
         predict::Predict,
-        units::weapon_mount::{QueuedShot, WeaponEvent, WeaponMount, WeaponTarget, WeaponTargetId},
+        units::weapon_mount::{WeaponEvent, WeaponMount, WeaponTarget, WeaponTargetId},
     },
     game::Rules,
     type_::{
         StatusEffect, UnitType,
-        weapons::{MineWeapon, PointDefenseWeapon, RepairBeamWeapon},
+        weapons::{BuildWeapon, MineWeapon, PointDefenseWeapon, RepairBeamWeapon},
     },
 };
 
@@ -28,6 +28,47 @@ pub enum WeaponBehavior {
     RepairBeam(RepairBeamWeapon),
     PointDefense(PointDefenseWeapon),
     Mine(MineWeapon),
+    Build(BuildWeapon),
+}
+#[derive(Clone)]
+pub struct WeaponShotTask {
+    pub unit: crate::EntityId,
+    pub mount_index: usize,
+    pub barrel: i32,
+    pub shot: Shot,
+}
+pub fn run_weapon_shot(
+    world: &mut World,
+    units: &mut crate::entities::UnitWorld,
+    combat: &mut CombatWorld,
+    task: WeaponShotTask,
+) {
+    let Some(mut unit) = units.units.remove(&task.unit) else {
+        return;
+    };
+    if !unit.added {
+        units.units.insert(task.unit, unit);
+        return;
+    }
+    let definition = units.unit_types[&unit.type_id].clone();
+    let rules = units.rules.clone();
+    let mut mounts = std::mem::take(&mut unit.mounts);
+    let mount = &mut mounts[task.mount_index];
+    let previous = mount.barrel_counter;
+    mount.barrel_counter = task.barrel;
+    definition.weapons[task.mount_index].fire_bullet(
+        &mut unit,
+        mount,
+        &definition,
+        world,
+        combat,
+        &rules,
+        &task.shot,
+        &mut UnitCombatAccess::new(units, &rules),
+    );
+    mount.barrel_counter = previous;
+    unit.mounts = mounts;
+    units.units.insert(task.unit, unit);
 }
 #[derive(Clone)]
 pub struct Weapon {
@@ -205,6 +246,12 @@ impl Weapon {
         weapon.behavior = WeaponBehavior::Mine(config);
         weapon
     }
+    pub fn build(name: impl Into<String>, config: BuildWeapon) -> Self {
+        let mut weapon = Self::new(name);
+        config.configure_base(&mut weapon);
+        weapon.behavior = WeaponBehavior::Build(config);
+        weapon
+    }
     pub fn init_behavior(&self, combat: &mut CombatWorld) {
         if let WeaponBehavior::RepairBeam(config) = &self.behavior {
             config.init(self, combat);
@@ -212,6 +259,10 @@ impl Weapon {
     }
     pub fn shots_per_sec(&self) -> f32 {
         self.shoot.base().shots as f32 * 60.0 / self.reload
+    }
+    pub fn dps(&self,bullets:&[BulletDefinition],unit_dps:&dyn Fn(ContentId)->f32)->f32{
+        if let WeaponBehavior::RepairBeam(config)=&self.behavior{return config.dps();}
+        (BulletDefinition::estimate_dps(self.bullet,bullets,unit_dps)/self.reload)*self.shoot.base().shots as f32*60.0
     }
     pub fn range(&self, bullets: &[BulletDefinition]) -> f32 {
         bullets[self.bullet as usize].range
@@ -413,6 +464,9 @@ impl Weapon {
         if let WeaponBehavior::Mine(config) = &self.behavior {
             config.before_update(self, unit, mount, world, unit_type, rules, rules.editor);
         }
+        if let WeaponBehavior::Build(config) = &self.behavior {
+            config.before_update(self, unit, mount, world, unit_type, rules, rules.editor);
+        }
         self.update_mount(
             unit, mount, other, count, unit_type, world, combat, targets, rules, statuses, delta,
             units,
@@ -438,26 +492,6 @@ impl Weapon {
         delta: f32,
         units: &mut UnitCombatAccess<'_>,
     ) {
-        let pending = std::mem::take(&mut mount.pending_shots);
-        for queued in pending {
-            if queued.execute_at <= world.time {
-                let previous = mount.barrel_counter;
-                mount.barrel_counter = queued.barrel;
-                self.fire_bullet(
-                    unit,
-                    mount,
-                    unit_type,
-                    world,
-                    combat,
-                    rules,
-                    &queued.shot,
-                    units,
-                );
-                mount.barrel_counter = previous;
-            } else {
-                mount.pending_shots.push(queued);
-            }
-        }
         let bullet = &combat.bullet_types[self.bullet as usize].clone();
         let can = unit.can_shoot();
         let last_reload = mount.reload;
@@ -817,11 +851,17 @@ impl Weapon {
                 mount.total_shots = mount.total_shots.wrapping_add(1);
                 mount.barrel_counter = barrel.get();
                 if shot.delay > 0.0 {
-                    mount.pending_shots.push(QueuedShot {
-                        execute_at: world.time + shot.delay,
-                        barrel: barrel.get(),
-                        shot,
-                    });
+                    world.timers.schedule(
+                        shot.delay,
+                        crate::entities::simulation_timers::SimulationTask::Weapon(
+                            WeaponShotTask {
+                                unit: unit.id,
+                                mount_index: mount.weapon_index,
+                                barrel: barrel.get(),
+                                shot,
+                            },
+                        ),
+                    );
                 } else {
                     std::mem::swap(&mut world.rng, random);
                     self.fire_bullet(unit, mount, unit_type, world, combat, rules, &shot, units);

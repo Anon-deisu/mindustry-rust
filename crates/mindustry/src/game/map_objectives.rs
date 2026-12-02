@@ -74,7 +74,7 @@ impl MapObjectiveKind {
             Self::Flag { .. } => "Flag",
         }
     }
-    pub fn update(&mut self, context: &impl MapObjectiveContext, delta: f32) -> bool {
+    pub fn update(&mut self, context: &impl MapObjectiveUpdateContext, delta: f32) -> bool {
         match self {
             Self::Research { content } | Self::Produce { content } => context.unlocked(*content),
             Self::Item { item, amount } => context.core_items(*item) >= *amount,
@@ -356,7 +356,12 @@ impl MapObjectives {
             .filter(|&index| self.qualified(index))
             .collect()
     }
-    pub fn update(&mut self, context: &mut impl MapObjectiveContext, delta: f32, client: bool) {
+    pub fn update(
+        &mut self,
+        context: &mut impl MapObjectiveUpdateContext,
+        delta: f32,
+        client: bool,
+    ) {
         for index in 0..self.all.len() {
             if self.qualified(index) && self.all[index].kind.update(context, delta) && !client {
                 context.broadcast_completion(index);
@@ -364,7 +369,7 @@ impl MapObjectives {
             }
         }
     }
-    pub fn complete(&mut self, index: usize, context: &mut impl MapObjectiveContext) {
+    pub fn complete(&mut self, index: usize, context: &mut impl MapObjectiveUpdateContext) {
         let objective = &mut self.all[index];
         for flag in &objective.flags_removed {
             context.flags_mut().remove(flag);
@@ -377,7 +382,7 @@ impl MapObjectives {
     }
 }
 
-pub trait MapObjectiveContext {
+pub trait MapObjectiveUpdateContext {
     fn unlocked(&self, content: ContentKey) -> bool;
     fn core_items(&self, item: ContentId) -> i32;
     fn stats(&self) -> &GameStats;
@@ -389,11 +394,14 @@ pub trait MapObjectiveContext {
     fn selected_commanded_unit(&self) -> bool;
     fn flags(&self) -> &HashSet<String>;
     fn flags_mut(&mut self) -> &mut HashSet<String>;
+    fn broadcast_completion(&mut self, index: usize);
+    fn run_logic_script(&mut self, script: Option<&str>);
+}
+
+pub trait MapObjectiveContext: MapObjectiveUpdateContext {
     fn content_emoji(&self, content: ContentKey) -> &str;
     fn content_localized_name(&self, content: ContentKey) -> &str;
     fn map_locale(&self, key: &str) -> Option<&str>;
     fn format(&self, key: &str, args: &[String]) -> String;
     fn format_raw(&self, template: &str, args: &[String]) -> Result<String, String>;
-    fn broadcast_completion(&mut self, index: usize);
-    fn run_logic_script(&mut self, script: Option<&str>);
 }

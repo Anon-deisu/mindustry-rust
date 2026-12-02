@@ -31,9 +31,7 @@ impl LogisticsRuntime {
         let Some(definition) = world.logistics.definitions.get(&building.block) else {
             return false;
         };
-        let Some(state) = world.logistics.states.get(&building.tile) else {
-            return false;
-        };
+        let state = &world.logistics.states[&building.tile];
         let block = world.block(building.block);
         match (definition, state) {
             (LogisticsBlock::PowerNode(config), LogisticsState::PowerNode) => {
@@ -185,7 +183,10 @@ impl LogisticsRuntime {
                 );
                 true
             }
-            _ => LogisticsRuntime::draw_distribution(world, building, regions, draw)||LogisticsRuntime::draw_liquid(world,building,regions,draw),
+            _ => {
+                LogisticsRuntime::draw_distribution(world, building, regions, draw)
+                    || LogisticsRuntime::draw_liquid(world, building, regions, draw)
+            }
         }
     }
 }

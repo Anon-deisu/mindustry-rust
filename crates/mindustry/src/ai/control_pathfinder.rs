@@ -12,6 +12,7 @@ use crate::{
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::time::{Duration, Instant};
+use std::{cell::RefCell, rc::Rc};
 
 pub const CLUSTER_SIZE: i32 = 12;
 pub const WALL_IMPASSABLE_CAP: i32 = 1_000_000;
@@ -391,7 +392,7 @@ pub struct ControlPathfinder {
     pub clusters: BTreeMap<(TeamId, ControlPathCost, i32), Cluster>,
     pub clusters_to_update: BTreeSet<i32>,
     pub clusters_to_inner_update: BTreeSet<i32>,
-    pub fields: BTreeMap<i64, FieldCache>,
+    pub fields: BTreeMap<i64, Rc<RefCell<FieldCache>>>,
     pub requests: BTreeMap<EntityId, PathRequest>,
     pending_requests: BTreeSet<EntityId>,
     invalid_requests: BTreeSet<EntityId>,
@@ -748,7 +749,7 @@ pub struct PathRequest {
     pub last_update_id: i64,
     pub last_recompute_time: u64,
     pub not_found: bool,
-    pub old_cache: Option<FieldCache>,
+    pub old_cache: Option<Rc<RefCell<FieldCache>>>,
     pub last_raycast_result: bool,
     pub last_raycast_tile: i32,
     pub last_world_update: i32,
@@ -815,7 +816,7 @@ impl ControlPathfinder {
                 && units.units.get(id).is_some_and(|unit| unit.added)
         });
         self.fields
-            .retain(|_, field| field.last_update_id > state.update_id - 30);
+            .retain(|_, field| field.borrow().last_update_id > state.update_id - 30);
         let pending = std::mem::take(&mut self.pending_requests);
         for id in pending {
             let Some(mut request) = self.requests.remove(&id) else {
@@ -883,7 +884,7 @@ impl ControlPathfinder {
                         || self
                             .fields
                             .get(&key)
-                            .is_some_and(|field| field.fields.contains_key(&cluster))
+                            .is_some_and(|field| field.borrow().fields.contains_key(&cluster))
                     {
                         self.invalid_requests.insert(*id);
                     }
@@ -905,7 +906,7 @@ impl ControlPathfinder {
                 if self
                     .fields
                     .get(&key)
-                    .is_some_and(|field| !field.frontier.is_empty())
+                    .is_some_and(|field| !field.borrow().frontier.is_empty())
                 {
                     self.invalid_requests.insert(id);
                     continue;
@@ -1019,7 +1020,7 @@ impl ControlPathfinder {
                     .fields
                     .get(&FieldIndex::new(previous.destination, grid.path_cost, unit.team).0);
                 new.old_cache = match current {
-                    Some(field) if field.frontier.is_empty() => Some(field.clone()),
+                    Some(field) if field.borrow().frontier.is_empty() => Some(field.clone()),
                     _ => previous.old_cache.or_else(|| current.cloned()),
                 };
             }
@@ -1032,55 +1033,17 @@ impl ControlPathfinder {
         let key = FieldIndex::new(request.destination, grid.path_cost, unit.team).0;
         if let Some(initial_tile) = tile_on {
             let initial = (initial_tile.x as i32, initial_tile.y as i32);
-            let mut old = request.old_cache.take();
-            let current = self.fields.get_mut(&key);
-            let clear_old = current
-                .as_ref()
-                .is_some_and(|cache| cache.frontier.is_empty())
-                && old.is_some();
-            if let Some(cache) = current {
-                cache.last_update_id = update_id;
-                if let Some(old_cache) = old.as_mut() {
-                    result = steer_request(
-                        &mut request,
-                        old_cache,
-                        false,
-                        grid,
-                        self.cluster_width,
-                        self.cluster_height,
-                        unit,
-                        definition,
-                        initial,
-                        actual_position,
-                        goal_position,
-                        initial_cost,
-                        rectangle_size,
-                        &dangerous,
-                    );
-                } else {
-                    result = steer_request(
-                        &mut request,
-                        cache,
-                        true,
-                        grid,
-                        self.cluster_width,
-                        self.cluster_height,
-                        unit,
-                        definition,
-                        initial,
-                        actual_position,
-                        goal_position,
-                        initial_cost,
-                        rectangle_size,
-                        &dangerous,
-                    );
-                }
-            } else if let Some(cache) = old.as_mut() {
-                cache.last_update_id = update_id;
+            let old = request.old_cache.take();
+            let current = self.fields.get(&key).cloned().or_else(|| old.clone());
+            if let Some(current) = current {
+                let clear_old = old.as_ref().is_some_and(|old| !Rc::ptr_eq(&current, old))
+                    && current.borrow().frontier.is_empty();
+                current.borrow_mut().last_update_id = update_id;
+                let target = old.as_ref().unwrap_or(&current);
                 result = steer_request(
                     &mut request,
-                    cache,
-                    false,
+                    &mut target.borrow_mut(),
+                    old.is_none(),
                     grid,
                     self.cluster_width,
                     self.cluster_height,
@@ -1093,9 +1056,9 @@ impl ControlPathfinder {
                     rectangle_size,
                     &dangerous,
                 );
-            }
-            if !clear_old {
-                request.old_cache = old;
+                if !clear_old {
+                    request.old_cache = old;
+                }
             }
         }
         if !result.move_unit {
@@ -1510,8 +1473,9 @@ impl ControlPathfinder {
         let cache = self.fields.entry(key.0).or_insert_with(|| {
             let mut cache = FieldCache::new(grid.team, grid.path_cost, position, update_id);
             cache.frontier.push_front(position);
-            cache
+            Rc::new(RefCell::new(cache))
         });
+        let mut cache = cache.borrow_mut();
         cache.add_flow_cluster(
             grid.width,
             self.cluster_width,
@@ -1552,7 +1516,9 @@ impl ControlPathfinder {
         budget: Option<Duration>,
     ) {
         for cache in self.fields.values_mut() {
-            cache.update_fields(width, height, tiles, self.cluster_width, budget);
+            cache
+                .borrow_mut()
+                .update_fields(width, height, tiles, self.cluster_width, budget);
         }
     }
 }

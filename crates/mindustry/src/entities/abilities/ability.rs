@@ -4,6 +4,7 @@ use super::{
     ShieldRegenFieldAbility,
 };
 use super::{SpawnDeathAbility, SpawnDeathWorld, MoveEffectAbility, MoveEffectUnit, MoveEffectWorld};
+use super::{StatusFieldAbility, StatusFieldUnit, StatusFieldWorld};
 use crate::{ContentId, EntityId, TeamId, TilePosition, arc::graphics::Color};
 
 #[derive(Clone, Debug)]
@@ -101,6 +102,7 @@ pub enum Ability {
     ForceField(ForceFieldAbility),
     SpawnDeath(SpawnDeathAbility),
     MoveEffect(MoveEffectAbility),
+    StatusField(StatusFieldAbility),
 }
 impl Ability {
     pub const DESCRIPTION_WIDTH: f32 = 350.0;
@@ -114,6 +116,7 @@ impl Ability {
             Self::ForceField(a) => &a.base,
             Self::SpawnDeath(a) => &a.base,
             Self::MoveEffect(a) => &a.base,
+            Self::StatusField(a) => &a.base,
         }
     }
     pub fn data_mut(&mut self) -> &mut AbilityData {
@@ -126,6 +129,7 @@ impl Ability {
             Self::ForceField(a) => &mut a.base,
             Self::SpawnDeath(a) => &mut a.base,
             Self::MoveEffect(a) => &mut a.base,
+            Self::StatusField(a) => &mut a.base,
         }
     }
     pub fn bundle(&self) -> &'static str {
@@ -138,12 +142,13 @@ impl Ability {
             Self::ForceField(_) => "ability.forcefield",
             Self::SpawnDeath(_) => "ability.spawndeath",
             Self::MoveEffect(_) => "ability.moveeffect",
+            Self::StatusField(_) => "ability.statusfield",
         }
     }
-    pub fn update(
+    pub fn update<U: MoveEffectUnit + StatusFieldUnit, W: MoveEffectWorld + StatusFieldWorld<Unit = U>>(
         &mut self,
-        unit: &mut impl MoveEffectUnit,
-        world: &mut impl MoveEffectWorld,
+        unit: &mut U,
+        world: &mut W,
         delta: f32,
     ) {
         match self {
@@ -153,6 +158,7 @@ impl Ability {
             Self::ShieldRegenField(a) => a.update(unit, world, delta),
             Self::ForceField(a) => a.update(unit, world, delta),
             Self::MoveEffect(a) => a.update(unit, world, delta),
+            Self::StatusField(a) => a.update(unit, world, delta),
             Self::LiquidExplode(_) | Self::SpawnDeath(_) => {}
         }
     }

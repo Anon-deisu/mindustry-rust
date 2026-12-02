@@ -125,6 +125,10 @@ impl RgbaImage {
         let height = (source.height as f32 * scale) as i32;
         let dx = self.width as i32 / 2 - width / 2;
         let dy = self.height as i32 / 2 - height / 2;
+        self.draw_scaled(source, dx, dy, width, height);
+    }
+    /// Arc Pixmap.draw's bilinear sampler shared by fitted unit and square block icons.
+    pub fn draw_scaled(&mut self, source: &Self, dx: i32, dy: i32, width: i32, height: i32) {
         if width == 0 || height == 0 {
             return;
         }
@@ -367,25 +371,48 @@ fn collect_replacements(part: &DrawPart, regions: &mut Vec<String>) {
 
 type Images = Vec<(String, RgbaImage)>;
 
+/// ImagePacker.get requires a real source pixmap at each composition read.
+#[derive(Clone, Debug)]
+pub struct MissingUnitRegion {
+    pub unit: String,
+    pub region: String,
+}
+impl std::fmt::Display for MissingUnitRegion {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Unit {} requires source icon region {}",
+            self.unit, self.region
+        )
+    }
+}
+impl std::error::Error for MissingUnitRegion {}
+
 /// CPU implementation of Generators' unit-icons body/full icon stage.
 /// The canonical UnitType and Weapon DrawPart graphs are resolved automatically.
 pub fn generate(
     unit: &UnitType,
-    read: impl Fn(&str) -> RgbaImage,
+    read: impl Fn(&str) -> Option<RgbaImage>,
     has: impl Fn(&str) -> bool,
-) -> Images {
+) -> Result<Images, MissingUnitRegion> {
     generate_with_parts(unit, read, has, &IconParts::from_unit(unit))
 }
 
 pub fn generate_with_parts(
     unit: &UnitType,
-    read: impl Fn(&str) -> RgbaImage,
+    read: impl Fn(&str) -> Option<RgbaImage>,
     has: impl Fn(&str) -> bool,
     parts: &IconParts,
-) -> Images {
+) -> Result<Images, MissingUnitRegion> {
     if unit.internal && !unit.internal_generate_sprites {
-        return Vec::new();
+        return Ok(Vec::new());
     }
+    let read = |name: &str| {
+        read(name).ok_or_else(|| MissingUnitRegion {
+            unit: unit.name.clone(),
+            region: name.into(),
+        })
+    };
     let mut output = Vec::new();
     let mut save = |name: String, image: RgbaImage| {
         output.push((name, image));
@@ -394,12 +421,12 @@ pub fn generate_with_parts(
     for name in &parts.regions_to_outline {
         save(
             format!("{name}-outline"),
-            read(name).outline(unit.outline_color, unit.outline_radius),
+            read(name)?.outline(unit.outline_color, unit.outline_radius),
         );
     }
     for name in &parts.replace_outline_regions {
         if has(name) {
-            save(name.clone(), outline(read(name)));
+            save(name.clone(), outline(read(name)?));
         }
     }
     let weapons: Vec<_> = unit
@@ -417,12 +444,12 @@ pub fn generate_with_parts(
                 } else {
                     weapon.name.clone()
                 },
-                outline(read(&weapon.name)),
+                outline(read(&weapon.name)?),
             );
         }
     }
     if unit.constructor == UnitEntityKind::Tank {
-        generate_treads(unit, &read, &mut save);
+        generate_treads(unit, &read(&format!("{}-treads", unit.name))?, &mut save);
     }
     let mut extra = vec![
         format!("{}-joint", unit.name),
@@ -442,21 +469,21 @@ pub fn generate_with_parts(
     }
     for name in extra {
         if has(&name) {
-            save(name.clone(), outline(read(&name)));
+            save(name.clone(), outline(read(&name)?));
         }
     }
 
     let preview = region_name(&format!("{}-preview", unit.name), &unit.name, &has);
     let mut image = if unit.segments > 0 {
-        read(&format!("{}-segment0", unit.name))
+        read(&format!("{}-segment0", unit.name))?
     } else if unit.draw_body {
-        outline(read(&preview))
+        outline(read(&preview)?)
     } else {
         RgbaImage::new(1, 1)
     };
     if is_crawl(unit) {
         for index in 0..unit.segments {
-            let region = read(&format!("{}-segment{index}", unit.name));
+            let region = read(&format!("{}-segment{index}", unit.name))?;
             save(
                 format!("{}-segment-outline{index}", unit.name),
                 outline(region.clone()),
@@ -470,7 +497,7 @@ pub fn generate_with_parts(
     if unit.needs_body_outline() {
         save(format!("{}-outline", unit.name), image.clone());
     } else if unit.segments == 0 && unit.draw_body {
-        save(unit.name.clone(), outline(read(&unit.name)));
+        save(unit.name.clone(), outline(read(&unit.name)?));
     }
     let weapon_region = |weapon: &Weapon| {
         read(&region_name(
@@ -479,8 +506,11 @@ pub fn generate_with_parts(
             &has,
         ))
     };
-    let draw_weapon = |image: &mut RgbaImage, weapon: &Weapon, pixmap: RgbaImage| {
-        let dimensions = read(&weapon.name);
+    let draw_weapon = |image: &mut RgbaImage,
+                       weapon: &Weapon,
+                       pixmap: RgbaImage|
+     -> Result<(), MissingUnitRegion> {
+        let dimensions = read(&weapon.name)?;
         let x = (weapon.x / 0.25 + image.width as f32 / 2.0 - dimensions.width as f32 / 2.0) as i32;
         let y =
             (-weapon.y / 0.25 + image.height as f32 / 2.0 - dimensions.height as f32 / 2.0) as i32;
@@ -490,40 +520,41 @@ pub fn generate_with_parts(
             pixmap
         };
         image.draw(&pixmap, x, y, true);
+        Ok(())
     };
     let mut any_under = false;
     for weapon in &weapons {
         if weapon.layer_offset < 0.0 {
-            draw_weapon(&mut image, weapon, outline(weapon_region(weapon)));
+            draw_weapon(&mut image, weapon, outline(weapon_region(weapon)?))?;
             any_under = true;
         }
     }
     if any_under {
-        image.draw(&outline(read(&preview)), 0, 0, true);
+        image.draw(&outline(read(&preview)?), 0, 0, true);
     }
     if unit.constructor == UnitEntityKind::Tank {
-        image.draw_center(&outline(read(&format!("{}-treads", unit.name))));
-        image.draw(&read(&preview), 0, 0, true);
+        image.draw_center(&outline(read(&format!("{}-treads", unit.name))?));
+        image.draw(&read(&preview)?, 0, 0, true);
     }
     if unit.constructor == UnitEntityKind::Mech {
-        image.draw_center(&read(&format!("{}-base", unit.name)));
-        let leg = read(&format!("{}-leg", unit.name));
+        image.draw_center(&read(&format!("{}-base", unit.name))?);
+        let leg = read(&format!("{}-leg", unit.name))?;
         image.draw_center(&leg);
         image.draw_center(&leg.flip_x());
-        image.draw(&read(&preview), 0, 0, true);
+        image.draw(&read(&preview)?, 0, 0, true);
     }
     for weapon in &weapons {
         if weapon.layer_offset >= 0.0 {
-            draw_weapon(&mut image, weapon, outline(weapon_region(weapon)));
+            draw_weapon(&mut image, weapon, outline(weapon_region(weapon)?))?;
         }
     }
     if unit.draw_cell {
-        image.draw(&read(&preview), 0, 0, true);
+        image.draw(&read(&preview)?, 0, 0, true);
         let mut cell = read(&region_name(
             &format!("{}-cell", unit.name),
             "power-cell",
             &has,
-        ));
+        ))?;
         cell.recolor_cell();
         image.draw_center(&cell);
     }
@@ -531,17 +562,17 @@ pub fn generate_with_parts(
         if weapon.layer_offset < 0.0 {
             continue;
         }
-        let region = weapon_region(weapon);
+        let region = weapon_region(weapon)?;
         draw_weapon(
             &mut image,
             weapon,
             if weapon.top { outline(region) } else { region },
-        );
+        )?;
         let cell_name = format!("{}-cell", weapon.name);
         if has(&cell_name) {
-            let mut cell = read(&cell_name);
+            let mut cell = read(&cell_name)?;
             cell.recolor_cell();
-            draw_weapon(&mut image, weapon, cell);
+            draw_weapon(&mut image, weapon, cell)?;
         }
     }
     if unit.generate_full_icon {
@@ -551,7 +582,7 @@ pub fn generate_with_parts(
     let mut ui = RgbaImage::new(maximum, maximum);
     ui.draw_scaled_fit(&image);
     save(format!("unit-{}-ui", unit.name), ui);
-    output
+    Ok(output)
 }
 
 fn is_crawl(unit: &UnitType) -> bool {
@@ -568,12 +599,7 @@ fn region_name(preferred: &str, other: &str, has: &impl Fn(&str) -> bool) -> Str
     }
 }
 
-fn generate_treads(
-    unit: &UnitType,
-    read: &impl Fn(&str) -> RgbaImage,
-    save: &mut impl FnMut(String, RgbaImage),
-) {
-    let pixmap = read(&format!("{}-treads", unit.name));
+fn generate_treads(unit: &UnitType, pixmap: &RgbaImage, save: &mut impl FnMut(String, RgbaImage)) {
     for (row, rect) in unit.tread_rects.iter().enumerate() {
         let slice = pixmap.crop(
             (rect.x + pixmap.width as f32 / 2.0) as i32,
@@ -691,7 +717,7 @@ pub fn create_icons(
         // The offline generator instead keeps ImagePacker's original immutable cache.
         let name = format!("{}-treads", unit.name);
         let tread = images.get(&name).cloned().unwrap_or_else(|| read(&name));
-        generate_treads(unit, &|_| tread.clone(), &mut |name, image| {
+        generate_treads(unit, &tread, &mut |name, image| {
             images.insert(name, image);
         });
     }

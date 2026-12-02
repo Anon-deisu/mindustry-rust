@@ -1,14 +1,21 @@
-﻿// Source: core/src/mindustry/entities/comp/BuildingComp.java
+// Source: core/src/mindustry/entities/comp/BuildingComp.java
 // Runtime ownership and dispatch for the translated distribution subclasses.
 
+use super::{BufferedItemBridge, BufferedItemBridgeBuild, ItemBridge, ItemBridgeBuild};
 use super::{
     Conveyor, ConveyorActivity, ConveyorBuild, ConveyorWorld, Duct, DuctBuild, DuctJunction,
     DuctJunctionBuild, DuctRouter, DuctRouterBuild, ItemWorld, Junction, JunctionBuild,
     OverflowDuct, OverflowDuctBuild, OverflowGate, OverflowGateBuild, Router, RouterBuild,
     RouterControl, Sorter, SorterBuild, TransportKind,
 };
+use super::{DirectionBridgeBuild, DirectionLiquidBridge, DuctBridge, DuctBridgeBuild};
+use super::{DirectionalUnloader, DirectionalUnloaderBuild};
+use crate::world::blocks::liquid::LiquidBridge;
+use crate::world::blocks::storage::{Unloader, UnloaderBuild};
 use crate::world::blocks::{
-    liquid::{Conduit, ConduitBuild, LiquidJunctionBuild, LiquidRouter, LiquidRouterBuild, LiquidWorld},
+    liquid::{
+        Conduit, ConduitBuild, LiquidJunctionBuild, LiquidRouter, LiquidRouterBuild, LiquidWorld,
+    },
     power::{
         Battery, ConsumeGenerator, ConsumeGeneratorBuild, GeneratorBuild, PowerEnvironment,
         PowerEvent, PowerGraph, PowerNode, PowerWorld, SolarGenerator, ThermalGenerator,
@@ -27,6 +34,11 @@ use std::io::{self, Read, Write};
 
 #[derive(Debug, Clone)]
 pub enum LogisticsBlock {
+    DuctBridge(DuctBridge),
+    DirectionLiquidBridge(DirectionLiquidBridge),
+    ItemBridge(ItemBridge),
+    BufferedItemBridge(BufferedItemBridge),
+    LiquidBridge(LiquidBridge),
     Conveyor(Conveyor),
     ArmoredConveyor(Conveyor),
     Router(Router),
@@ -48,10 +60,17 @@ pub enum LogisticsBlock {
     DuctJunction(DuctJunction),
     DuctRouter(DuctRouter),
     OverflowDuct(OverflowDuct),
+    Unloader(Unloader),
+    DirectionalUnloader(DirectionalUnloader),
 }
 
 #[derive(Debug, Clone)]
 pub enum LogisticsState {
+    DuctBridge(DuctBridgeBuild),
+    DirectionLiquidBridge(DirectionBridgeBuild),
+    ItemBridge(ItemBridgeBuild),
+    BufferedItemBridge(BufferedItemBridgeBuild),
+    LiquidBridge(ItemBridgeBuild),
     Conveyor(ConveyorBuild),
     Router(RouterBuild),
     Junction(JunctionBuild),
@@ -71,6 +90,8 @@ pub enum LogisticsState {
     DuctJunction(DuctJunctionBuild),
     DuctRouter(DuctRouterBuild),
     OverflowDuct(OverflowDuctBuild),
+    Unloader(UnloaderBuild),
+    DirectionalUnloader(DirectionalUnloaderBuild),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -107,39 +128,28 @@ pub struct LogisticsRuntime {
     pub power_events: Vec<PowerEvent>,
     pub pending_power_autolinks: BTreeSet<TilePosition>,
     pub core_spawn_events: Vec<crate::world::blocks::storage::core_block::CoreSpawnEvent>,
+    pub allow_core_unloaders: bool,
+    pub item_taken_events: Vec<(TilePosition, ContentId)>,
 }
 
 impl LogisticsRuntime {
+    pub fn create_payload_state(&self, block: &Block, item_count: usize) -> Option<LogisticsState> {
+        let definition = self.definitions.get(&block.id)?;
+        let mut state = definition.state(item_count);
+        if let LogisticsState::Core(core) = &mut state {
+            core.storage_capacity = block.item_capacity;
+        }
+        Some(state)
+    }
     pub fn remap_item_ids(
         &mut self,
         position: TilePosition,
-        mut map: impl FnMut(ContentId) -> Option<ContentId>,
+        map: impl FnMut(ContentId) -> Option<ContentId>,
     ) {
         let Some(state) = self.states.get_mut(&position) else {
             return;
         };
-        match state {
-            LogisticsState::Conveyor(state) => {
-                for id in &mut state.ids[..state.len] {
-                    *id = map(*id).unwrap_or(-1);
-                }
-            }
-            LogisticsState::Sorter(state) => state.sort_item = state.sort_item.and_then(&mut map),
-            LogisticsState::Router(state) => state.last_item = state.last_item.and_then(&mut map),
-            LogisticsState::Junction(state) => state.buffer.remap_items(map),
-            LogisticsState::Duct(state) => state.current = state.current.and_then(map),
-            LogisticsState::DuctRouter(state) => {
-                state.current = state.current.and_then(&mut map);
-                state.sort_item = state.sort_item.and_then(map);
-            }
-            LogisticsState::DuctJunction(state) => {
-                for item in &mut state.item_data {
-                    *item = item.and_then(&mut map);
-                }
-            }
-            LogisticsState::OverflowDuct(state) => state.current = state.current.and_then(map),
-            _ => {}
-        }
+        state.remap_item_ids(map);
     }
     pub fn read_state<R: Read>(
         &mut self,
@@ -151,45 +161,10 @@ impl LogisticsRuntime {
         if !self.definitions.contains_key(&block) {
             return Ok(false);
         }
-        match self.states.get_mut(&position).unwrap() {
-            LogisticsState::Conveyor(state) => state.read(input, revision as u8)?,
-            LogisticsState::Duct(state) => state.read(input, revision as u8, None)?,
-            LogisticsState::DuctRouter(state) => state.read(input, revision as u8)?,
-            LogisticsState::DuctJunction(state) => state.read(input)?,
-            LogisticsState::Junction(state) => state.read(input, revision as u8)?,
-            LogisticsState::Sorter(state) => {
-                state.read_current(input)?;
-                if revision == 1 {
-                    crate::world::directional_item_buffer::DirectionalItemBuffer::new(20)
-                        .read(input, false)?;
-                }
-            }
-            LogisticsState::Core(state) => state.read(input, revision as u8)?,
-            LogisticsState::SolarGenerator(state) => state.read(input, revision as u8)?,
-            LogisticsState::ThermalGenerator(state) => {
-                state.generator.read(input, revision as u8)?
-            }
-            LogisticsState::ConsumeGenerator(state) => {
-                state.generator.read(input, revision as u8)?
-            }
-            LogisticsState::OverflowGate => {
-                if revision == 1 {
-                    crate::world::directional_item_buffer::DirectionalItemBuffer::new(25)
-                        .read(input, false)?;
-                } else if revision == 3 {
-                    let mut bytes = [0; 4];
-                    input.read_exact(&mut bytes)?;
-                }
-                self.clear_items_after_read.insert(position);
-            }
-            LogisticsState::Router(_)
-            | LogisticsState::Conduit(_)
-            | LogisticsState::LiquidRouter
-            | LogisticsState::LiquidJunction
-            | LogisticsState::Storage { .. }
-            | LogisticsState::PowerNode
-            | LogisticsState::Battery
-            | LogisticsState::OverflowDuct(_) => {}
+        let state = self.states.get_mut(&position).unwrap();
+        state.read_saved(input, revision as u8)?;
+        if matches!(state, LogisticsState::OverflowGate) {
+            self.clear_items_after_read.insert(position);
         }
         Ok(true)
     }
@@ -202,57 +177,7 @@ impl LogisticsRuntime {
         let Some(state) = self.states.get(&position) else {
             return Ok(None);
         };
-        let revision = match state {
-            LogisticsState::Duct(state) => {
-                state.write(output)?;
-                DuctBuild::VERSION
-            }
-            LogisticsState::DuctRouter(state) => {
-                state.write(output)?;
-                DuctRouterBuild::VERSION
-            }
-            LogisticsState::DuctJunction(state) => {
-                state.write(output)?;
-                0
-            }
-            LogisticsState::Conveyor(state) => {
-                state.write(output)?;
-                ConveyorBuild::VERSION
-            }
-            LogisticsState::Junction(state) => {
-                state.write(output)?;
-                JunctionBuild::VERSION
-            }
-            LogisticsState::Sorter(state) => {
-                state.write(output)?;
-                SorterBuild::VERSION
-            }
-            LogisticsState::Core(state) => {
-                state.write(output)?;
-                CoreBuild::VERSION
-            }
-            LogisticsState::SolarGenerator(state) => {
-                state.write(output)?;
-                GeneratorBuild::VERSION
-            }
-            LogisticsState::ThermalGenerator(state) => {
-                state.generator.write(output)?;
-                GeneratorBuild::VERSION
-            }
-            LogisticsState::ConsumeGenerator(state) => {
-                state.generator.write(output)?;
-                GeneratorBuild::VERSION
-            }
-            LogisticsState::OverflowGate => OverflowGateBuild::VERSION,
-            LogisticsState::Router(_)
-            | LogisticsState::Conduit(_)
-            | LogisticsState::LiquidRouter
-            | LogisticsState::LiquidJunction
-            | LogisticsState::Storage { .. }
-            | LogisticsState::PowerNode
-            | LogisticsState::Battery
-            | LogisticsState::OverflowDuct(_) => 0,
-        };
+        let revision = state.write_saved(output)?;
         Ok(Some(revision))
     }
 }
@@ -261,6 +186,13 @@ impl LogisticsBlock {
     /// Constructor defaults, applied before content-specific overrides.
     pub fn apply(&self, block: &mut Block) {
         match self {
+            Self::DuctBridge(config) => config.apply(block),
+            Self::DirectionLiquidBridge(config) => config.apply(block),
+            Self::ItemBridge(config) => config.apply(block),
+            Self::BufferedItemBridge(config) => config.apply(block),
+            Self::LiquidBridge(config) => config.apply(block),
+            Self::Unloader(config) => config.apply(block),
+            Self::DirectionalUnloader(config) => config.apply(block),
             Self::Conveyor(_) | Self::ArmoredConveyor(_) => {
                 block.rotate = true;
                 block.update = true;
@@ -380,6 +312,19 @@ impl LogisticsBlock {
 
     pub fn state(&self, item_count: usize) -> LogisticsState {
         match self {
+            Self::DuctBridge(_) => LogisticsState::DuctBridge(DuctBridgeBuild::default()),
+            Self::DirectionLiquidBridge(_) => {
+                LogisticsState::DirectionLiquidBridge(DirectionBridgeBuild::default())
+            }
+            Self::ItemBridge(_) => LogisticsState::ItemBridge(ItemBridgeBuild::default()),
+            Self::LiquidBridge(_) => LogisticsState::LiquidBridge(ItemBridgeBuild::default()),
+            Self::BufferedItemBridge(config) => {
+                LogisticsState::BufferedItemBridge(BufferedItemBridgeBuild::new(config))
+            }
+            Self::Unloader(_) => LogisticsState::Unloader(UnloaderBuild::default()),
+            Self::DirectionalUnloader(_) => {
+                LogisticsState::DirectionalUnloader(DirectionalUnloaderBuild::default())
+            }
             Self::Duct(_) => LogisticsState::Duct(DuctBuild::default()),
             Self::DuctJunction(_) => LogisticsState::DuctJunction(DuctJunctionBuild::default()),
             Self::DuctRouter(_) => LogisticsState::DuctRouter(DuctRouterBuild::default()),
@@ -411,6 +356,11 @@ impl LogisticsBlock {
     }
     pub fn init(&mut self, block: &mut Block) {
         match self {
+            Self::DuctBridge(config) => config.bridge.init(block),
+            Self::DirectionLiquidBridge(config) => config.bridge.init(block),
+            Self::ItemBridge(config) => config.init(block),
+            Self::BufferedItemBridge(config) => config.bridge.init(block),
+            Self::LiquidBridge(config) => config.bridge.init(block),
             Self::PowerNode(config) => config.init(block),
             Self::Battery(config) => config.init(),
             Self::ThermalGenerator(config) => config.init(block),
@@ -510,6 +460,14 @@ impl World {
     pub fn logistics_proximity_changed(&mut self, position: TilePosition) {
         if let Some(mut state) = self.logistics.states.get(&position).cloned() {
             match &mut state {
+                LogisticsState::Unloader(state) => {
+                    let LogisticsBlock::Unloader(config) =
+                        &self.logistics.definitions[&self.build_at(position).unwrap().block]
+                    else {
+                        unreachable!()
+                    };
+                    state.on_proximity_update(config, self, position);
+                }
                 LogisticsState::Duct(state) => {
                     let bits = crate::world::blocks::autotiler::build_blending(
                         self,
@@ -606,7 +564,11 @@ impl World {
     }
 
     pub fn update_logistics_building(&mut self, position: TilePosition, delta: f32) {
-        if !self.logistics.states.contains_key(&position) {
+        if !self
+            .logistics
+            .definitions
+            .contains_key(&self.build_at(position).unwrap().block)
+        {
             return;
         }
         let b = self.build_at(position).unwrap();
@@ -620,6 +582,30 @@ impl World {
         let mut state = self.logistics.states[&position].clone();
         let mut explode = false;
         match (&config, &mut state) {
+            (LogisticsBlock::DuctBridge(config), LogisticsState::DuctBridge(state)) => {
+                state.update(config, self, position, delta)
+            }
+            (
+                LogisticsBlock::DirectionLiquidBridge(config),
+                LogisticsState::DirectionLiquidBridge(state),
+            ) => config.update(state, self, position),
+            (LogisticsBlock::ItemBridge(config), LogisticsState::ItemBridge(state)) => {
+                state.update(config, self, position, delta)
+            }
+            (
+                LogisticsBlock::BufferedItemBridge(config),
+                LogisticsState::BufferedItemBridge(state),
+            ) => state.update(config, self, position, delta),
+            (LogisticsBlock::LiquidBridge(config), LogisticsState::LiquidBridge(state)) => {
+                config.update(state, self, position, delta)
+            }
+            (LogisticsBlock::Unloader(config), LogisticsState::Unloader(state)) => {
+                state.update(config, self, position, delta)
+            }
+            (
+                LogisticsBlock::DirectionalUnloader(config),
+                LogisticsState::DirectionalUnloader(state),
+            ) => state.update(config, self, position, delta),
             (LogisticsBlock::Duct(config), LogisticsState::Duct(state)) => {
                 state.update(config, self, position, delta)
             }
@@ -996,7 +982,25 @@ impl ItemWorld for World {
         if let Some(accepted) = ProductionRuntime::accept_item(self, b) {
             return accepted;
         }
+        if let Some(accepted) =
+            crate::world::blocks::payloads::runtime::PayloadRuntime::accept_item(self, b.id, item)
+        {
+            return accepted;
+        }
+        if let (Some(config), Some(state)) = (
+            ItemBridge::definition(self, destination),
+            ItemBridge::state(self, destination),
+        ) {
+            return state.accept_item(config, self, destination, source);
+        }
         match self.logistics.states.get(&destination) {
+            Some(LogisticsState::DuctBridge(state)) => {
+                let LogisticsBlock::DuctBridge(config) = &self.logistics.definitions[&b.block]
+                else {
+                    unreachable!()
+                };
+                state.accept_item(config, self, destination, source)
+            }
             Some(LogisticsState::Conveyor(state)) => {
                 if matches!(
                     self.logistics.definitions.get(&b.block),
@@ -1202,7 +1206,22 @@ impl LiquidWorld for World {
         if let Some(accepted) = ProductionRuntime::accept_liquid(self, b, liquid) {
             return accepted;
         }
+        if let (Some(config), Some(state)) = (
+            ItemBridge::definition(self, destination),
+            ItemBridge::state(self, destination),
+        ) {
+            return self.block(b.block).has_liquids
+                && state.accept_liquid(config, self, destination, source, liquid);
+        }
         match self.logistics.states.get(&destination) {
+            Some(LogisticsState::DirectionLiquidBridge(state)) => {
+                let LogisticsBlock::DirectionLiquidBridge(config) =
+                    &self.logistics.definitions[&b.block]
+                else {
+                    unreachable!()
+                };
+                config.accept_liquid(state, self, destination, source, liquid)
+            }
             Some(LogisticsState::Conduit(state)) => {
                 if matches!(
                     self.logistics.definitions.get(&b.block),
@@ -1359,7 +1378,7 @@ impl PowerWorld for World {
             .cons_power
             .as_ref()
             .unwrap()
-            .requested_power(b, b.should_consume())
+            .requested_power(b, self.logistics.should_consume(b))
     }
     fn cheating(&self, position: TilePosition) -> bool {
         self.logistics
@@ -1401,4 +1420,3 @@ impl PowerWorld for World {
         result
     }
 }
-

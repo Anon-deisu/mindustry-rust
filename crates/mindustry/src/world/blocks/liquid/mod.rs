@@ -1,15 +1,17 @@
-pub mod conduit;
 pub mod armored_conduit;
+pub mod conduit;
 pub mod liquid_block;
+pub mod liquid_bridge;
+pub use liquid_bridge::LiquidBridge;
 pub mod liquid_junction;
 pub mod liquid_router;
-pub mod runtime;
 pub mod render;
+pub mod runtime;
 
 pub use conduit::{Conduit, ConduitBuild};
 pub use liquid_block::{LiquidTileDraw, tiled_frames};
 pub use liquid_junction::LiquidJunctionBuild;
-pub use liquid_router::{LiquidRouter,LiquidRouterBuild};
+pub use liquid_router::{LiquidRouter, LiquidRouterBuild};
 
 use crate::world::{Block, Building};
 use crate::{ContentId, TilePosition};

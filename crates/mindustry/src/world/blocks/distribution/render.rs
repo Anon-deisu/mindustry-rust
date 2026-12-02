@@ -1,4 +1,4 @@
-﻿// Source: core/src/mindustry/world/blocks/distribution/Conveyor.java
+// Source: core/src/mindustry/world/blocks/distribution/Conveyor.java
 // Source: core/src/mindustry/world/blocks/distribution/Duct.java
 // Source: core/src/mindustry/world/blocks/distribution/DuctJunction.java
 // Source: core/src/mindustry/world/blocks/distribution/DuctRouter.java
@@ -87,6 +87,70 @@ impl LogisticsRuntime {
         let block = world.block(building.block);
         let rotation = building.rotation;
         match (definition, state) {
+            (LogisticsBlock::Unloader(_), LogisticsState::Unloader(state)) => {
+                draw.z = Layer::BLOCK;
+                sprite(regions, draw, &block.name, building.x, building.y, 0.0);
+                draw.color = state
+                    .sort_item
+                    .map_or(Color::CLEAR, |item| world.items[item as usize].color);
+                let center = format!("{}-center", block.name);
+                sprite(
+                    regions,
+                    draw,
+                    if regions.has_region(&center) {
+                        &center
+                    } else {
+                        "unloader-center"
+                    },
+                    building.x,
+                    building.y,
+                    0.0,
+                );
+                draw.color = Color::WHITE;
+                true
+            }
+            (
+                LogisticsBlock::DirectionalUnloader(_),
+                LogisticsState::DirectionalUnloader(state),
+            ) => {
+                draw.z = Layer::BLOCK;
+                sprite(regions, draw, &block.name, building.x, building.y, 0.0);
+                sprite(
+                    regions,
+                    draw,
+                    &format!("{}-top", block.name),
+                    building.x,
+                    building.y,
+                    rotation as f32 * 90.0,
+                );
+                if let Some(item) = state.unload_item {
+                    draw.color = world.items[item as usize].color;
+                    let center = format!("{}-center", block.name);
+                    sprite(
+                        regions,
+                        draw,
+                        if regions.has_region(&center) {
+                            &center
+                        } else {
+                            "unloader-center"
+                        },
+                        building.x,
+                        building.y,
+                        0.0,
+                    );
+                    draw.color = Color::WHITE;
+                } else {
+                    sprite(
+                        regions,
+                        draw,
+                        &format!("{}-arrow", block.name),
+                        building.x,
+                        building.y,
+                        rotation as f32 * 90.0,
+                    );
+                }
+                true
+            }
             (
                 LogisticsBlock::Conveyor(config) | LogisticsBlock::ArmoredConveyor(config),
                 LogisticsState::Conveyor(state),
@@ -338,6 +402,19 @@ impl LogisticsRuntime {
         let config = world.logistics.definitions.get(&id)?;
         let block = world.block(id);
         let names = match config {
+            LogisticsBlock::DuctBridge(_) => {
+                vec![block.name.clone(), format!("{}-dir", block.name)]
+            }
+            LogisticsBlock::DirectionLiquidBridge(_) => vec![
+                format!("{}-bottom", block.name),
+                block.name.clone(),
+                format!("{}-dir", block.name),
+            ],
+            LogisticsBlock::DirectionalUnloader(_) => vec![
+                block.name.clone(),
+                format!("{}-top", block.name),
+                format!("{}-arrow", block.name),
+            ],
             LogisticsBlock::Conveyor(_) | LogisticsBlock::ArmoredConveyor(_) => {
                 vec![format!("{}-0-0", block.name)]
             }
@@ -377,4 +454,3 @@ fn duct_region(name: &str, bits: i32, under: bool, regions: &impl RegionSource) 
         requested
     }
 }
-

@@ -61,6 +61,7 @@ impl LogisticsRuntime {
         content: ConsumerContext<'_>,
         mut state: ConsumptionState,
     ) -> ConsumptionState {
+        state.should_consume = self.should_consume(building);
         if let Some(LogisticsState::ConsumeGenerator(generator)) =
             self.states.get_mut(&building.tile)
         {
@@ -467,5 +468,40 @@ pub fn generator_state(state: &LogisticsState) -> Option<&GeneratorBuild> {
         LogisticsState::ThermalGenerator(state) => Some(&state.generator),
         LogisticsState::ConsumeGenerator(state) => Some(&state.generator),
         _ => None,
+    }
+}
+
+impl LogisticsState {
+    pub fn should_consume(&self, building: &Building) -> bool {
+        match self {
+            Self::ItemBridge(state) | Self::LiquidBridge(state) => {
+                state.had_valid_link && building.enabled
+            }
+            Self::BufferedItemBridge(state) => state.bridge.had_valid_link && building.enabled,
+            _ => building.should_consume(),
+        }
+    }
+    pub fn generated_power(
+        &self,
+        config: &crate::world::blocks::distribution::runtime::LogisticsBlock,
+        building: &Building,
+    ) -> Option<f32> {
+        use crate::world::blocks::distribution::runtime::LogisticsBlock;
+        match (config, self) {
+            (LogisticsBlock::SolarGenerator(config), Self::SolarGenerator(state)) => {
+                Some(state.power_production(&config.generator, building.enabled))
+            }
+            (LogisticsBlock::ThermalGenerator(config), Self::ThermalGenerator(state)) => Some(
+                state
+                    .generator
+                    .power_production(&config.generator, building.enabled),
+            ),
+            (LogisticsBlock::ConsumeGenerator(config), Self::ConsumeGenerator(state)) => Some(
+                state
+                    .generator
+                    .power_production(&config.generator, building.enabled),
+            ),
+            _ => None,
+        }
     }
 }

@@ -18,10 +18,17 @@ pub struct Fx;
 impl Fx {
     pub const BUILTIN_COUNT: i32 = 267;
     pub fn load(system: &mut EffectSystem) {
-        let definitions: [(i32, &str, f32, EffectRenderer); 29] = [
+        let definitions: [(i32, &str, f32, EffectRenderer); 38] = [
             (0, "none", 0.0, none),
             (2, "trailFade", 400.0, trail_fade),
+            (3, "unitSpawn", 30.0, unit_spawn),
             (13, "lightning", 10.0, lightning),
+            (34, "spawn", 30.0, spawn),
+            (70, "healWaveDynamic", 22.0, heal_wave_dynamic),
+            (71, "healWave", 22.0, heal_wave),
+            (72, "heal", 11.0, heal),
+            (74, "shieldWave", 22.0, shield_wave),
+            (75, "shieldApply", 11.0, shield_apply),
             (77, "hitBulletSmall", 14.0, hit_bullet_small),
             (78, "hitBulletColor", 14.0, hit_bullet_color),
             (79, "hitSquaresColor", 14.0, hit_squares_color),
@@ -30,6 +37,7 @@ impl Fx {
             (83, "hitFlameSmall", 14.0, hit_flame_small),
             (88, "hitLancer", 12.0, hit_lancer),
             (100, "despawn", 12.0, despawn),
+            (114, "absorb", 12.0, absorb),
             (120, "fireHit", 35.0, fire_hit),
             (125, "drillSteam", 220.0, drill_steam),
             (128, "vapor", 110.0, vapor),
@@ -53,6 +61,7 @@ impl Fx {
             (218, "pulverizeSmall", 30.0, pulverize_small),
             (224, "smeltsmoke", 15.0, smeltsmoke),
             (226, "formsmoke", 40.0, formsmoke),
+            (257, "shieldBreak", 40.0, shield_break),
         ];
         for (id, name, lifetime, renderer) in definitions {
             let mut effect = Effect::new(
@@ -84,6 +93,94 @@ impl Fx {
 }
 
 fn none(_: &mut EffectContainer, _: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {}
+fn unit_spawn(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {
+    let Some(unit) = e.data::<std::sync::Arc<crate::type_::UnitType>>() else {
+        return;
+    };
+    let region = unit
+        .full_icon
+        .as_ref()
+        .expect("UnitType icons loaded before effect drawing");
+    let scale = (1.0 + e.fout() * 2.0) * region.scale;
+    d.color.a = e.fout();
+    d.mix = Color {
+        a: e.fin(),
+        ..Color::WHITE
+    };
+    d.sprite(
+        &region.name,
+        e.x,
+        e.y,
+        region.width * region.scale,
+        region.height * region.scale,
+        180.0,
+    );
+    d.reset();
+    d.color.a = e.fin();
+    d.sprite(
+        &region.name,
+        e.x,
+        e.y,
+        region.width * scale,
+        region.height * scale,
+        e.rotation - 90.0,
+    );
+}
+fn spawn(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {
+    d.stroke = 2.0 * e.fout();
+    d.color = Pal::ACCENT;
+    outline_poly(d, e.x, e.y, 4, 5.0 + e.fin() * 12.0, 0.0);
+}
+fn heal_wave_dynamic(
+    e: &mut EffectContainer,
+    d: &mut DrawList,
+    _: &mut LightRenderer,
+    _: &Lighting,
+) {
+    d.color = Pal::HEAL;
+    d.stroke = e.fout() * 2.0;
+    ring(d, e.x, e.y, 4.0 + e.finpow() * e.rotation);
+}
+fn heal_wave(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {
+    d.color = Pal::HEAL;
+    d.stroke = e.fout() * 2.0;
+    ring(d, e.x, e.y, 4.0 + e.finpow() * 60.0);
+}
+fn heal(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {
+    d.color = Pal::HEAL;
+    d.stroke = e.fout() * 2.0;
+    ring(d, e.x, e.y, 2.0 + e.finpow() * 7.0);
+}
+fn shield_wave(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {
+    d.color = Color { a: 0.7, ..e.color };
+    d.stroke = e.fout() * 2.0;
+    ring(d, e.x, e.y, 4.0 + e.finpow() * 60.0);
+}
+fn shield_apply(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {
+    d.color = Color { a: 0.7, ..e.color };
+    d.stroke = e.fout() * 2.0;
+    ring(d, e.x, e.y, 2.0 + e.finpow() * 7.0);
+}
+fn absorb(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {
+    d.color = Pal::ACCENT;
+    d.stroke = 2.0 * e.fout();
+    ring(d, e.x, e.y, 5.0 * e.fout());
+}
+fn shield_break(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {
+    use crate::entities::abilities::ShieldEffectData;
+    d.color = e.color;
+    d.stroke = 3.0 * e.fout();
+    let (sides, rotation) = if let Some(ShieldEffectData::ForceField { sides, rotation }) =
+        e.data::<ShieldEffectData>()
+    {
+        (*sides, *rotation)
+    } else if let Some(projector) = e.data::<crate::world::blocks::defense::ForceProjector>() {
+        (projector.sides, projector.shield_rotation)
+    } else {
+        (6, 6.0)
+    };
+    outline_poly(d, e.x, e.y, sides, e.rotation + e.fin(), rotation);
+}
 fn fire_hit(e: &mut EffectContainer, draw: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {
     draw.color = lerp(Pal::LIGHT_FLAME, Pal::DARK_FLAME, e.fin());
     Angles::rand_len_vectors(e.id as i64, 3, 2.0 + e.fin() * 10.0, |x, y| {
@@ -498,10 +595,13 @@ fn line_angle(d: &mut DrawList, x: f32, y: f32, angle: f32, length: f32) {
 }
 fn ring(d: &mut DrawList, x: f32, y: f32, radius: f32) {
     let count = 11 + (radius * 0.4) as i32;
+    outline_poly(d, x, y, count, radius, 0.0);
+}
+fn outline_poly(d: &mut DrawList, x: f32, y: f32, count: i32, radius: f32, rotation: f32) {
     let step = 360.0 / count as f32;
     let half = d.stroke / 2.0 / Mathf::cos_deg(step / 2.0);
     for i in 0..count {
-        let a = step * i as f32;
+        let a = step * i as f32 + rotation;
         let c = Mathf::cos_deg(a);
         let s = Mathf::sin_deg(a);
         let c2 = Mathf::cos_deg(a + step);

@@ -9,6 +9,61 @@ pub enum Payload {
     Build(BuildPayload),
 }
 impl Payload {
+    pub fn remove(&mut self, world: &mut crate::core::World) {
+        if let Self::Build(payload) = self {
+            payload.remove(world);
+        }
+    }
+    pub fn update(
+        self,
+        world: &mut crate::core::World,
+        rules: &crate::game::Rules,
+        unit_holder: Option<crate::EntityId>,
+        _building_holder: Option<crate::EntityId>,
+        delta: f32,
+    ) -> Result<Self, (super::runtime::PayloadRuntimeError, Self)> {
+        match self {
+            Self::Unit(payload) => Ok(Self::Unit(payload)), // UnitType.updatePayload has no built-in overrides.
+            Self::Build(mut payload) => {
+                let block = world.block(payload.build.block);
+                if unit_holder.is_some()
+                    && (!block.update_in_units
+                        || (!rules.unit_payload_update && !block.always_update_in_units))
+                {
+                    return Ok(Self::Build(payload));
+                }
+                let empty = i16::MAX as i32 - 20;
+                payload.build.tile = (empty << 16) | (empty & 0xffff);
+                if world.production.blocks.contains_key(&payload.build.block) {
+                    let (building,state)=crate::world::blocks::production::runtime::ProductionRuntime::update_payload(
+                        world,payload.build,payload.production.map(|state|*state),delta);
+                    payload.build = building;
+                    payload.production = Some(Box::new(state));
+                    Ok(Self::Build(payload))
+                } else if world.logistics.definitions.contains_key(&payload.build.block) {
+                    if payload.logistics.is_none() {
+                        payload.logistics = world.logistics.create_payload_state(
+                            world.block(payload.build.block), world.items.len()
+                        ).map(Box::new);
+                    }
+                    if crate::world::blocks::distribution::runtime::LogisticsRuntime::update_power_payload(
+                        world, &mut payload.build, payload.logistics.as_mut().unwrap(), delta
+                    ) {
+                        Ok(Self::Build(payload))
+                    } else {
+                        Err((super::runtime::PayloadRuntimeError::RuntimeUnavailable(payload.build.block), Self::Build(payload)))
+                    }
+                } else {
+                    Err((
+                        super::runtime::PayloadRuntimeError::RuntimeUnavailable(
+                            payload.build.block,
+                        ),
+                        Self::Build(payload),
+                    ))
+                }
+            }
+        }
+    }
     pub fn dump(
         self,
         world: &mut crate::core::World,

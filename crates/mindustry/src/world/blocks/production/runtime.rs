@@ -16,7 +16,6 @@ use crate::world::blocks::{
 };
 use crate::{
     ContentId, EntityId, TilePosition,
-    arc::math::Rand,
     core::World,
     world::{
         Block, Building,
@@ -83,6 +82,7 @@ pub enum ProductionState {
         warmup: f32,
         time_drilled: f32,
         last_drill_speed: f32,
+        dominant_items: i32,
         smooth_progress: f32,
         invert_time: f32,
     },
@@ -98,11 +98,13 @@ pub enum ProductionState {
         warmup: f32,
         time_drilled: f32,
         last_drill_speed: f32,
+        dominant_items: i32,
     },
     Pump {
         warmup: f32,
         total_progress: f32,
         cons_timer: f32,
+        liquid_drop: Option<ContentId>,
     },
     Separator {
         progress: f32,
@@ -132,12 +134,15 @@ pub enum ProductionState {
 pub enum ProductionEvent {
     WallDrill {
         building: EntityId,
+        effect_name: String,
         tile: TilePosition,
         x: f32,
         y: f32,
     },
     BurstDrill {
         building: EntityId,
+        effect_name: String,
+        sound_name: String,
         x: f32,
         y: f32,
         shake: f32,
@@ -158,6 +163,7 @@ pub enum ProductionEvent {
     },
     Effect {
         building: EntityId,
+        effect_name: String,
         effect: ProductionEffect,
         x: f32,
         y: f32,
@@ -173,7 +179,6 @@ pub struct ProductionRuntime {
     pub environment_attributes: Attributes,
     pub update_id: i64,
     dump_timers: BTreeMap<EntityId, f32>,
-    random: Rand,
 }
 /// Moves every production-owned transient field with a carried building.
 /// This is not a save-format snapshot: accumulators, heat cycles, and timers survive.
@@ -192,37 +197,372 @@ impl Default for ProductionRuntime {
             environment_attributes: Attributes::default(),
             update_id: 0,
             dump_timers: BTreeMap::new(),
-            random: Rand::new(0),
         }
     }
 }
 impl ProductionRuntime {
-    pub fn refresh_block_base(&mut self,id:ContentId,block:&Block){
-        let Some(definition)=self.blocks.get_mut(&id)else{return;};
-        let base=match definition{
-            ProductionBlock::Crafter(value)=>&mut value.block,ProductionBlock::Drill(value)=>&mut value.block,
-            ProductionBlock::Pump(value)=>&mut value.block,ProductionBlock::Separator(value)=>&mut value.block,
-            ProductionBlock::AttributeCrafter(value)=>&mut value.crafter.block,ProductionBlock::HeatCrafter(value)=>&mut value.crafter.block,
-            ProductionBlock::HeatProducer(value)=>&mut value.crafter.block,ProductionBlock::HeatConductor(value)=>&mut value.block,
-            ProductionBlock::SolidPump(value)=>&mut value.pump.block,ProductionBlock::Fracker(value)=>&mut value.pump.pump.block,
-            ProductionBlock::Incinerator(value)=>&mut value.block,ProductionBlock::ItemIncinerator(value)=>&mut value.block,
-            ProductionBlock::BeamDrill(value)=>&mut value.block,ProductionBlock::BurstDrill(value)=>&mut value.drill.block,
-            ProductionBlock::WallCrafter(value)=>&mut value.block,
-        };
-        *base=block.clone();
+    pub fn after_patch(&self,id:ContentId,block:&mut Block){
+        if let Some(crafter)=self.blocks.get(&id).and_then(ProductionBlock::crafter){
+            if crafter.output_items.is_some(){block.has_items=true;}
+            block.outputs_liquid=crafter.output_liquids.is_some();
+            if crafter.output_liquids.is_some(){block.has_liquids=true;}
+        }
+    }
+    pub fn payload_accept_item(&self,building:&Building,state:&ProductionPayloadState,item:ContentId)->bool{
+        match &self.blocks[&building.block]{
+            ProductionBlock::Incinerator(_)=>{let ProductionState::Incinerator{heat}=state.state else{unreachable!()};heat>0.5&&building.enabled},
+            ProductionBlock::ItemIncinerator(_)=>building.efficiency>0.0,
+            definition=>building.accept_item(definition.block(),item),
+        }
+    }
+    pub fn payload_accept_liquid(&self,building:&Building,state:&ProductionPayloadState,liquid:&crate::type_::Liquid)->bool{
+        match &self.blocks[&building.block]{
+            ProductionBlock::Incinerator(_)=>{let ProductionState::Incinerator{heat}=state.state else{unreachable!()};heat>0.5&&liquid.incinerable&&building.enabled},
+            definition=>building.accept_liquid(definition.block(),liquid.id),
+        }
+    }
+    pub fn handle_payload_item(world:&mut World,building:&mut Building,item:ContentId){
+        let chance=match &world.production.blocks[&building.block]{ProductionBlock::Incinerator(_)=>Some(0.3),ProductionBlock::ItemIncinerator(block)=>Some(block.effect_chance as f64),_=>None};
+        if let Some(chance)=chance{if chance>=1.0||(world.rng.next_float() as f64)<chance{
+            let effect_name=world.production.effect_name(building.block,ProductionEffect::Incinerate).to_owned();world.production.events.push(ProductionEvent::Effect{building:building.id,effect_name,effect:ProductionEffect::Incinerate,x:building.x,y:building.y,item:None});
+        }}else{building.handle_item(item);}
+    }
+    pub fn handle_payload_liquid(world:&mut World,building:&mut Building,liquid:ContentId,amount:f32){
+        if matches!(world.production.blocks[&building.block],ProductionBlock::Incinerator(_)){
+            if (world.rng.next_float() as f64)<0.02{let effect_name=world.production.effect_name(building.block,ProductionEffect::Incinerate).to_owned();world.production.events.push(ProductionEvent::Effect{building:building.id,effect_name,effect:ProductionEffect::Incinerate,x:building.x,y:building.y,item:None});}
+        }else{building.handle_liquid(liquid,amount);}
     }
 
-    pub fn take_payload_state(&mut self,id:EntityId,block:ContentId)->Option<ProductionPayloadState>{
-        let mut state=self.states.remove(&id)?;
-        if matches!(self.blocks.get(&block),Some(ProductionBlock::AttributeCrafter(_))){
-            if let ProductionState::Crafter{warmup,..}=&mut state{*warmup=0.0;}
-        }
-        Some(ProductionPayloadState{state,heat:self.heat_states.remove(&id),dump_timer:self.dump_timers.remove(&id)})
+    pub fn create_payload_state(
+        &self,
+        block: ContentId,
+        tile: TilePosition,
+    ) -> Option<ProductionPayloadState> {
+        let definition = self.blocks.get(&block)?;
+        Some(ProductionPayloadState {
+            state: initial_state(definition, tile),
+            heat: matches!(
+                definition,
+                ProductionBlock::HeatProducer(_)
+                    | ProductionBlock::HeatCrafter(_)
+                    | ProductionBlock::HeatConductor(_)
+            )
+            .then(crate::world::blocks::heat::runtime::HeatState::default),
+            dump_timer: None,
+        })
     }
-    pub fn restore_payload_state(&mut self,id:EntityId,state:ProductionPayloadState){
-        self.states.insert(id,state.state);
-        if let Some(heat)=state.heat{self.heat_states.insert(id,heat);}
-        if let Some(timer)=state.dump_timer{self.dump_timers.insert(id,timer);}
+    pub fn payload_should_consume(
+        &self,
+        building: &Building,
+        state: &ProductionPayloadState,
+    ) -> bool {
+        let definition = &self.blocks[&building.block];
+        if let Some(crafter) = definition.crafter() {
+            let mut modifiers = CrafterModifiers::default();
+            if let ProductionBlock::AttributeCrafter(attribute) = definition {
+                if attribute.output_scale > 0.0 {
+                    modifiers.output_multiplier = attribute.base_efficiency
+                        + self.environment_attributes.get(attribute.attribute);
+                }
+            }
+            if let ProductionBlock::HeatCrafter(heat) = definition {
+                if heat.heat_requirement > 0.0 && state.heat.as_ref().unwrap().heat <= 0.0 {
+                    return false;
+                }
+            }
+            return GenericCrafterBuild::should_consume_base(building, crafter, modifiers);
+        }
+        match (definition, &state.state) {
+            (ProductionBlock::Drill(_), ProductionState::Drill { .. }) => false,
+            (
+                ProductionBlock::BurstDrill(drill),
+                ProductionState::BurstDrill { dominant_items, .. },
+            ) => {
+                building.enabled
+                    && building.items.as_ref().unwrap().total()
+                        <= drill.drill.block.item_capacity - *dominant_items
+            }
+            (ProductionBlock::BeamDrill(drill), ProductionState::BeamDrill(state)) => {
+                building.enabled
+                    && state.facing.facing_amount > 0
+                    && building.items.as_ref().unwrap().total() < drill.block.item_capacity
+            }
+            (ProductionBlock::Pump(pump), ProductionState::Pump { liquid_drop, .. }) => liquid_drop
+                .is_some_and(|liquid| {
+                    building.enabled
+                        && building.liquids.as_ref().unwrap().get(liquid)
+                            < pump.block.liquid_capacity - 0.01
+                }),
+            (ProductionBlock::SolidPump(pump), _) => {
+                building.liquids.as_ref().unwrap().get(pump.result)
+                    < pump.pump.block.liquid_capacity - 0.01
+            }
+            (ProductionBlock::Fracker(fracker), _) => {
+                building.liquids.as_ref().unwrap().get(fracker.pump.result)
+                    < fracker.pump.pump.block.liquid_capacity - 0.01
+            }
+            (ProductionBlock::Separator(separator), _) => {
+                let items = building.items.as_ref().unwrap();
+                let total = items.total()
+                    - separator
+                        .consumed_items
+                        .iter()
+                        .map(|stack| items.get(stack.item))
+                        .sum::<i32>();
+                building.enabled && total < separator.block.item_capacity
+            }
+            (ProductionBlock::WallCrafter(crafter), _) => {
+                building.items.as_ref().unwrap().get(crafter.output) < crafter.block.item_capacity
+            }
+            (
+                ProductionBlock::Incinerator(_)
+                | ProductionBlock::ItemIncinerator(_)
+                | ProductionBlock::HeatConductor(_),
+                _,
+            ) => building.enabled,
+            _ => unreachable!("carried production state matches registered type"),
+        }
+    }
+
+    pub fn state_revision(&self, block: ContentId) -> Option<i8> {
+        self.blocks.get(&block).map(|definition| {
+            if matches!(
+                definition,
+                ProductionBlock::Drill(_)
+                    | ProductionBlock::BurstDrill(_)
+                    | ProductionBlock::BeamDrill(_)
+                    | ProductionBlock::Separator(_)
+            ) {
+                1
+            } else {
+                0
+            }
+        })
+    }
+    pub fn read_payload_state(
+        &self,
+        block: ContentId,
+        tile: TilePosition,
+        input: &mut dyn std::io::Read,
+        revision: i8,
+    ) -> std::io::Result<Option<ProductionPayloadState>> {
+        let Some(definition) = self.blocks.get(&block) else {
+            return Ok(None);
+        };
+        let mut reader = Self::default();
+        reader.blocks.insert(block, definition.clone());
+        reader.created(0, block, tile);
+        let mut input = input;
+        reader.read_state(0, block, &mut input, revision)?;
+        Ok(reader.detach_payload_state(0))
+    }
+    pub fn write_payload_state(
+        &self,
+        block: ContentId,
+        state: &ProductionPayloadState,
+        output: &mut dyn std::io::Write,
+    ) -> std::io::Result<bool> {
+        let Some(definition) = self.blocks.get(&block) else {
+            return Ok(false);
+        };
+        match &state.state {
+            ProductionState::Crafter {
+                progress, warmup, ..
+            } => {
+                output.write_all(&progress.to_be_bytes())?;
+                output.write_all(&warmup.to_be_bytes())?;
+                if definition.crafter().unwrap().legacy_read_warmup {
+                    output.write_all(&0.0_f32.to_be_bytes())?;
+                }
+                if matches!(definition, ProductionBlock::HeatProducer(_)) {
+                    output.write_all(&state.heat.as_ref().unwrap().heat.to_be_bytes())?;
+                }
+            }
+            ProductionState::Drill {
+                progress, warmup, ..
+            }
+            | ProductionState::BurstDrill {
+                progress, warmup, ..
+            } => {
+                output.write_all(&progress.to_be_bytes())?;
+                output.write_all(&warmup.to_be_bytes())?;
+            }
+            ProductionState::BeamDrill(state) => {
+                output.write_all(&state.time.to_be_bytes())?;
+                output.write_all(&state.warmup.to_be_bytes())?;
+            }
+            ProductionState::Separator {
+                progress,
+                warmup,
+                seed,
+                ..
+            } => {
+                output.write_all(&progress.to_be_bytes())?;
+                output.write_all(&warmup.to_be_bytes())?;
+                output.write_all(&seed.to_be_bytes())?;
+            }
+            ProductionState::Pump { .. }
+            | ProductionState::SolidPump { .. }
+            | ProductionState::Fracker { .. }
+            | ProductionState::Incinerator { .. }
+            | ProductionState::ItemIncinerator
+            | ProductionState::HeatConductor
+            | ProductionState::WallCrafter(_) => {}
+        }
+        Ok(true)
+    }
+
+    pub fn effect_name(&self, block: ContentId, effect: ProductionEffect) -> &str {
+        let definition = &self.blocks[&block];
+        if let Some(crafter) = definition.crafter() {
+            return match effect {
+                ProductionEffect::Craft => &crafter.craft_effect,
+                ProductionEffect::Update => &crafter.update_effect,
+                _ => unreachable!("crafter effect role"),
+            };
+        }
+        match (definition, effect) {
+            (ProductionBlock::Drill(drill), ProductionEffect::Drill) => &drill.drill_effect,
+            (ProductionBlock::Drill(drill), ProductionEffect::Update) => &drill.update_effect,
+            (ProductionBlock::BurstDrill(drill), ProductionEffect::Drill) => {
+                &drill.drill.drill_effect
+            }
+            (ProductionBlock::SolidPump(pump), ProductionEffect::Update) => &pump.update_effect,
+            (ProductionBlock::Fracker(fracker), ProductionEffect::Update) => {
+                &fracker.pump.update_effect
+            }
+            (ProductionBlock::WallCrafter(crafter), ProductionEffect::Update) => {
+                &crafter.update_effect
+            }
+            (ProductionBlock::Incinerator(incinerator), ProductionEffect::Incinerate) => {
+                &incinerator.effect
+            }
+            (ProductionBlock::ItemIncinerator(incinerator), ProductionEffect::Incinerate) => {
+                &incinerator.effect
+            }
+            _ => unreachable!("effect role matches its block subtype"),
+        }
+    }
+
+    pub fn ambient_volume(&self, world: &World, building: &Building) -> Option<f32> {
+        let definition = self.blocks.get(&building.block)?;
+        let block = definition.block();
+        let mut scale = building.efficiency;
+        let should = match definition {
+            ProductionBlock::Crafter(_)
+            | ProductionBlock::AttributeCrafter(_)
+            | ProductionBlock::HeatCrafter(_)
+            | ProductionBlock::HeatProducer(_)
+            | ProductionBlock::Separator(_) => building.efficiency > 0.0,
+            ProductionBlock::Drill(_) | ProductionBlock::BurstDrill(_) => {
+                scale *= (block.size * block.size) as f32 / 4.0;
+                if let ProductionBlock::BurstDrill(burst) = definition {
+                    let ProductionState::BurstDrill { progress, .. } = self.states[&building.id]
+                    else {
+                        unreachable!()
+                    };
+                    let fraction = burst
+                        .drill
+                        .count_ore(drill_samples(world, building, &burst.drill))
+                        .map_or(0.0, |(ore, _)| {
+                            (progress / burst.drill.get_drill_time(ore.item, ore.hardness))
+                                .clamp(0.0, 1.0)
+                        });
+                    scale *= crate::arc::math::Mathf::pow(fraction, 4.0);
+                }
+                building.efficiency > 0.01
+                    && building.items.as_ref().unwrap().total() < block.item_capacity
+            }
+            _ => {
+                use crate::world::meta::BlockStatus;
+                Self::building_status(world, building, 0.0).is_some_and(|status| {
+                    !matches!(status, BlockStatus::LogicDisable | BlockStatus::NoOutput)
+                })
+            }
+        };
+        Some(if should {
+            block.ambient_sound_volume * scale
+        } else {
+            0.0
+        })
+    }
+
+    pub fn refresh_block_base(&mut self, id: ContentId, block: &Block) {
+        let Some(definition) = self.blocks.get_mut(&id) else {
+            return;
+        };
+        let base = match definition {
+            ProductionBlock::Crafter(value) => &mut value.block,
+            ProductionBlock::Drill(value) => &mut value.block,
+            ProductionBlock::Pump(value) => &mut value.block,
+            ProductionBlock::Separator(value) => &mut value.block,
+            ProductionBlock::AttributeCrafter(value) => &mut value.crafter.block,
+            ProductionBlock::HeatCrafter(value) => &mut value.crafter.block,
+            ProductionBlock::HeatProducer(value) => &mut value.crafter.block,
+            ProductionBlock::HeatConductor(value) => &mut value.block,
+            ProductionBlock::SolidPump(value) => &mut value.pump.block,
+            ProductionBlock::Fracker(value) => &mut value.pump.pump.block,
+            ProductionBlock::Incinerator(value) => &mut value.block,
+            ProductionBlock::ItemIncinerator(value) => &mut value.block,
+            ProductionBlock::BeamDrill(value) => &mut value.block,
+            ProductionBlock::BurstDrill(value) => &mut value.drill.block,
+            ProductionBlock::WallCrafter(value) => &mut value.block,
+        };
+        *base = block.clone();
+    }
+
+    pub fn take_payload_state(
+        &mut self,
+        id: EntityId,
+        block: ContentId,
+    ) -> Option<ProductionPayloadState> {
+        let mut payload = self.detach_payload_state(id)?;
+        if matches!(
+            self.blocks.get(&block),
+            Some(ProductionBlock::AttributeCrafter(_))
+        ) {
+            if let ProductionState::Crafter { warmup, .. } = &mut payload.state {
+                *warmup = 0.0;
+            }
+        }
+        Some(payload)
+    }
+    fn detach_payload_state(&mut self, id: EntityId) -> Option<ProductionPayloadState> {
+        Some(ProductionPayloadState {
+            state: self.states.remove(&id)?,
+            heat: self.heat_states.remove(&id),
+            dump_timer: self.dump_timers.remove(&id),
+        })
+    }
+    pub fn restore_payload_state(&mut self, id: EntityId, state: ProductionPayloadState) {
+        self.states.insert(id, state.state);
+        if let Some(heat) = state.heat {
+            self.heat_states.insert(id, heat);
+        }
+        if let Some(timer) = state.dump_timer {
+            self.dump_timers.insert(id, timer);
+        }
+    }
+    pub fn update_payload(
+        world: &mut World,
+        mut building: Building,
+        state: Option<ProductionPayloadState>,
+        delta: f32,
+    ) -> (Building, ProductionPayloadState) {
+        let id = building.id;
+        let empty = i16::MAX as i32 - 20;
+        building.tile = (empty << 16) | (empty & 0xffff);
+        building.proximity.clear();
+        if let Some(state) = state {
+            world.production.restore_payload_state(id, state);
+        } else {
+            world.production.created(id, building.block, building.tile);
+        }
+        world.buildings.insert(id, building);
+        Self::update_one(world, id, delta);
+        let building = world.buildings.remove(&id).unwrap();
+        let state = world.production.detach_payload_state(id).unwrap();
+        (building, state)
     }
 
     pub fn can_place_on(
@@ -487,9 +827,14 @@ impl ProductionRuntime {
             _ => return false,
         };
         let (id, x, y) = (building.id, building.x, building.y);
-        if chance >= 1.0 || (world.production.random.next_float() as f64) < chance {
+        let effect_name = world
+            .production
+            .effect_name(building.block, ProductionEffect::Incinerate)
+            .to_owned();
+        if chance >= 1.0 || (world.rng.next_float() as f64) < chance {
             world.production.events.push(ProductionEvent::Effect {
                 building: id,
+                effect_name,
                 effect: ProductionEffect::Incinerate,
                 x,
                 y,
@@ -503,64 +848,7 @@ impl ProductionRuntime {
         let Some(definition) = self.blocks.get(&block) else {
             return;
         };
-        let state = match definition {
-            ProductionBlock::Crafter(_)
-            | ProductionBlock::AttributeCrafter(_)
-            | ProductionBlock::HeatCrafter(_)
-            | ProductionBlock::HeatProducer(_) => ProductionState::Crafter {
-                progress: 0.0,
-                total_progress: 0.0,
-                warmup: 0.0,
-                accumulator: Vec::new(),
-            },
-            ProductionBlock::Drill(_) => ProductionState::Drill {
-                progress: 0.0,
-                warmup: 0.0,
-                time_drilled: 0.0,
-                last_drill_speed: 0.0,
-            },
-            ProductionBlock::Pump(_) => ProductionState::Pump {
-                warmup: 0.0,
-                total_progress: 0.0,
-                cons_timer: 0.0,
-            },
-            ProductionBlock::Separator(_) => ProductionState::Separator {
-                progress: 0.0,
-                total_progress: 0.0,
-                warmup: 0.0,
-                seed: crate::arc::math::Mathf::random_seed_i32(
-                    tile_position as i64,
-                    0,
-                    i32::MAX - 1,
-                ),
-            },
-            ProductionBlock::SolidPump(_) => ProductionState::SolidPump {
-                warmup: 0.0,
-                pump_time: 0.0,
-                last_pump: 0.0,
-            },
-            ProductionBlock::Fracker(_) => ProductionState::Fracker {
-                warmup: 0.0,
-                pump_time: 0.0,
-                last_pump: 0.0,
-                accumulator: 0.0,
-            },
-            ProductionBlock::Incinerator(_) => ProductionState::Incinerator { heat: 0.0 },
-            ProductionBlock::ItemIncinerator(_) => ProductionState::ItemIncinerator,
-            ProductionBlock::HeatConductor(_) => ProductionState::HeatConductor,
-            ProductionBlock::BeamDrill(_) => ProductionState::BeamDrill(BeamDrillState::default()),
-            ProductionBlock::BurstDrill(_) => ProductionState::BurstDrill {
-                progress: 0.0,
-                warmup: 0.0,
-                time_drilled: 0.0,
-                last_drill_speed: 0.0,
-                smooth_progress: 0.0,
-                invert_time: 0.0,
-            },
-            ProductionBlock::WallCrafter(_) => {
-                ProductionState::WallCrafter(WallCrafterState::default())
-            }
-        };
+        let state = initial_state(definition, tile_position);
         if matches!(
             definition,
             ProductionBlock::HeatProducer(_)
@@ -786,6 +1074,9 @@ impl ProductionRuntime {
         {
             crate::world::blocks::heat::runtime::update_conductor(world, id);
         }
+        let placed = world
+            .tile_at(world.buildings[&id].tile)
+            .is_some_and(|tile| tile.build == Some(id));
         let mut base = world.buildings.remove(&id).unwrap();
         base.update_time_scale(delta);
         let definition = world.production.blocks[&base.block].clone();
@@ -944,14 +1235,18 @@ impl ProductionRuntime {
                     warmup,
                     time_drilled,
                     last_drill_speed,
+                    dominant_items,
                 }) = previous
                 {
                     build.progress = progress;
                     build.warmup = warmup;
                     build.time_drilled = time_drilled;
                     build.last_drill_speed = last_drill_speed;
+                    build.dominant_items = dominant_items;
                 }
-                build.on_proximity_update(block, samples);
+                if placed {
+                    build.on_proximity_update(block, samples);
+                }
                 let mut consumption = ConsumptionState::base(&build.base);
                 consumption.cheating = world.logistics.cheating_teams.contains(&build.base.team);
                 consumption.should_consume = build.should_consume(block);
@@ -973,6 +1268,7 @@ impl ProductionRuntime {
                     warmup,
                     time_drilled,
                     last_drill_speed,
+                    dominant_items,
                     ..
                 } = build;
                 (
@@ -982,6 +1278,7 @@ impl ProductionRuntime {
                         warmup,
                         time_drilled,
                         last_drill_speed,
+                        dominant_items,
                     },
                 )
             }
@@ -1003,13 +1300,17 @@ impl ProductionRuntime {
                     warmup,
                     total_progress,
                     cons_timer,
+                    liquid_drop,
                 }) = previous
                 {
                     build.warmup = warmup;
                     build.total_progress = total_progress;
                     build.cons_timer = cons_timer;
+                    build.liquid_drop = liquid_drop;
                 }
-                build.on_proximity_update(floors);
+                if placed {
+                    build.on_proximity_update(floors);
+                }
                 let mut consumption = ConsumptionState::base(&build.base);
                 consumption.cheating = world.logistics.cheating_teams.contains(&build.base.team);
                 consumption.should_consume = build.should_consume(block);
@@ -1029,6 +1330,7 @@ impl ProductionRuntime {
                     warmup,
                     total_progress,
                     cons_timer,
+                    liquid_drop,
                     ..
                 } = build;
                 (
@@ -1037,6 +1339,7 @@ impl ProductionRuntime {
                         warmup,
                         total_progress,
                         cons_timer,
+                        liquid_drop,
                     },
                 )
             }
@@ -1226,11 +1529,20 @@ impl ProductionRuntime {
             }
             ProductionBlock::HeatConductor(_) => (base, ProductionState::HeatConductor),
             ProductionBlock::BeamDrill(block) => {
-                let facing = block.scan(world, base.tile_x(), base.tile_y(), base.rotation);
                 let mut build = BeamDrillBuild::new(base);
                 if let Some(ProductionState::BeamDrill(state)) = previous {
                     build.state = state;
                 }
+                let facing = if placed || build.state.facing.lasers.is_empty() {
+                    block.scan(
+                        world,
+                        build.base.tile_x(),
+                        build.base.tile_y(),
+                        build.base.rotation,
+                    )
+                } else {
+                    block.scan_lasers(world, &build.state.facing.lasers, build.base.rotation)
+                };
                 if build.state.facing.lasers.is_empty() {
                     build.state.facing = facing.clone();
                 }
@@ -1261,6 +1573,7 @@ impl ProductionRuntime {
                     warmup,
                     time_drilled,
                     last_drill_speed,
+                    dominant_items,
                     smooth_progress,
                     invert_time,
                 }) = previous
@@ -1269,10 +1582,13 @@ impl ProductionRuntime {
                     build.drill.warmup = warmup;
                     build.drill.time_drilled = time_drilled;
                     build.drill.last_drill_speed = last_drill_speed;
+                    build.drill.dominant_items = dominant_items;
                     build.smooth_progress = smooth_progress;
                     build.invert_time = invert_time;
                 }
-                build.drill.on_proximity_update(&block.drill, samples);
+                if placed {
+                    build.drill.on_proximity_update(&block.drill, samples);
+                }
                 let mut consumption = ConsumptionState::base(&build.drill.base);
                 consumption.cheating = world
                     .logistics
@@ -1295,6 +1611,7 @@ impl ProductionRuntime {
                     warmup: build.drill.warmup,
                     time_drilled: build.drill.time_drilled,
                     last_drill_speed: build.drill.last_drill_speed,
+                    dominant_items: build.drill.dominant_items,
                     smooth_progress: build.smooth_progress,
                     invert_time: build.invert_time,
                 };
@@ -1450,13 +1767,19 @@ impl ProductionContext for WorldProductionContext<'_> {
         y: f32,
         spread: f32,
     ) {
-        let x = x + self.world.production.random.range(spread);
-        let y = y + self.world.production.random.range(spread);
+        let x = x + self.world.rng.range(spread);
+        let y = y + self.world.rng.range(spread);
+        let effect_name = self
+            .world
+            .production
+            .effect_name(building.block, ProductionEffect::Update)
+            .to_owned();
         self.world
             .production
             .events
             .push(ProductionEvent::WallDrill {
                 building: building.id,
+                effect_name,
                 tile,
                 x,
                 y,
@@ -1474,14 +1797,26 @@ impl ProductionContext for WorldProductionContext<'_> {
         spread: f32,
         item: ContentId,
     ) {
-        let pitch = 1.0 + self.world.production.random.range(pitch_range);
-        let effect_x = building.x + self.world.production.random.range(spread);
-        let effect_y = building.y + self.world.production.random.range(spread);
+        let pitch = 1.0 + self.world.rng.range(pitch_range);
+        let effect_x = building.x + self.world.rng.range(spread);
+        let effect_y = building.y + self.world.rng.range(spread);
+        let effect_name = self
+            .world
+            .production
+            .effect_name(building.block, ProductionEffect::Drill)
+            .to_owned();
+        let ProductionBlock::BurstDrill(block) = &self.world.production.blocks[&building.block]
+        else {
+            unreachable!()
+        };
+        let sound_name = block.drill_sound.clone();
         self.world
             .production
             .events
             .push(ProductionEvent::BurstDrill {
                 building: building.id,
+                effect_name,
+                sound_name,
                 x: building.x,
                 y: building.y,
                 shake,
@@ -1520,6 +1855,10 @@ impl ProductionContext for WorldProductionContext<'_> {
                 item,
                 amount: 1,
             });
+        if lease.proximity.is_empty() {
+            lease.handle_item(item);
+            return;
+        }
         let (id, position) = self.enter_world(lease);
         let build = self.world.build_at(position).unwrap();
         let proximity = build.proximity.clone();
@@ -1603,6 +1942,9 @@ impl ProductionContext for WorldProductionContext<'_> {
                 team: lease.team,
                 liquid,
             });
+        if lease.proximity.is_empty() {
+            return;
+        }
         let (id, position) = self.enter_world(lease);
         let build = self.world.build_at(position).unwrap();
         let proximity = build.proximity.clone();
@@ -1664,10 +2006,10 @@ impl ProductionContext for WorldProductionContext<'_> {
         building.was_visible
     }
     fn chance_delta(&mut self, chance: f64, delta: f32) -> bool {
-        (self.world.production.random.next_float() as f64) < chance * delta as f64
+        (self.world.rng.next_float() as f64) < chance * delta as f64
     }
     fn chance(&mut self, chance: f64) -> bool {
-        chance >= 1.0 || (self.world.production.random.next_float() as f64) < chance
+        chance >= 1.0 || (self.world.rng.next_float() as f64) < chance
     }
     fn effect(
         &mut self,
@@ -1680,16 +2022,82 @@ impl ProductionContext for WorldProductionContext<'_> {
             (building.x, building.y)
         } else {
             (
-                building.x + self.world.production.random.range(spread),
-                building.y + self.world.production.random.range(spread),
+                building.x + self.world.rng.range(spread),
+                building.y + self.world.rng.range(spread),
             )
         };
+        let effect_name = self
+            .world
+            .production
+            .effect_name(building.block, effect)
+            .to_owned();
         self.world.production.events.push(ProductionEvent::Effect {
             building: building.id,
+            effect_name,
             effect,
             x,
             y,
             item,
         });
+    }
+}
+
+fn initial_state(definition: &ProductionBlock, tile_position: TilePosition) -> ProductionState {
+    match definition {
+        ProductionBlock::Crafter(_)
+        | ProductionBlock::AttributeCrafter(_)
+        | ProductionBlock::HeatCrafter(_)
+        | ProductionBlock::HeatProducer(_) => ProductionState::Crafter {
+            progress: 0.0,
+            total_progress: 0.0,
+            warmup: 0.0,
+            accumulator: Vec::new(),
+        },
+        ProductionBlock::Drill(_) => ProductionState::Drill {
+            progress: 0.0,
+            warmup: 0.0,
+            time_drilled: 0.0,
+            last_drill_speed: 0.0,
+            dominant_items: 0,
+        },
+        ProductionBlock::Pump(_) => ProductionState::Pump {
+            warmup: 0.0,
+            total_progress: 0.0,
+            cons_timer: 0.0,
+            liquid_drop: None,
+        },
+        ProductionBlock::Separator(_) => ProductionState::Separator {
+            progress: 0.0,
+            total_progress: 0.0,
+            warmup: 0.0,
+            seed: crate::arc::math::Mathf::random_seed_i32(tile_position as i64, 0, i32::MAX - 1),
+        },
+        ProductionBlock::SolidPump(_) => ProductionState::SolidPump {
+            warmup: 0.0,
+            pump_time: 0.0,
+            last_pump: 0.0,
+        },
+        ProductionBlock::Fracker(_) => ProductionState::Fracker {
+            warmup: 0.0,
+            pump_time: 0.0,
+            last_pump: 0.0,
+            accumulator: 0.0,
+        },
+        ProductionBlock::Incinerator(_) => ProductionState::Incinerator { heat: 0.0 },
+        ProductionBlock::ItemIncinerator(_) => ProductionState::ItemIncinerator,
+        ProductionBlock::HeatConductor(_) => ProductionState::HeatConductor,
+        ProductionBlock::BeamDrill(_) => ProductionState::BeamDrill(BeamDrillState::default()),
+        ProductionBlock::BurstDrill(_) => ProductionState::BurstDrill {
+            progress: 0.0,
+            warmup: 0.0,
+            time_drilled: 0.0,
+            last_drill_speed: 0.0,
+            dominant_items: 0,
+            smooth_progress: 0.0,
+            invert_time: 0.0,
+        },
+        ProductionBlock::WallCrafter(_) => {
+            ProductionState::WallCrafter(WallCrafterState::default())
+        }
     }
 }

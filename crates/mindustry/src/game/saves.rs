@@ -9,7 +9,7 @@ use crate::{
     type_::{Planet, Sector, SectorId, SectorPreset},
 };
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
 };
@@ -17,8 +17,9 @@ use std::{
 /// The implementation must serialize and restore the canonical runtime, including entities/assets.
 /// A retained SaveDocument is not a SaveBackend implementation.
 pub trait SaveBackend {
-    fn load(&mut self, file: &Path) -> io::Result<()>;
-    fn save(&mut self, file: &Path, options: &SaveOptions) -> io::Result<()>;
+    fn load(&mut self, file: &Path) -> io::Result<SaveMeta>;
+    fn save(&mut self, file: &Path, options: &SaveOptions) -> io::Result<SaveMeta>;
+    fn write(&mut self, file: &Path, options: &SaveOptions) -> io::Result<()>;
 }
 pub trait SavePreviewBackend {
     type Texture;
@@ -155,8 +156,27 @@ pub struct SaveLoadReport {
     pub failures: Vec<(PathBuf, String)>,
     pub had_serpulo_remaps: bool,
 }
+
+#[derive(Clone, Copy, Debug)]
+pub struct SaveFrame {
+    pub is_game: bool,
+    pub is_paused: bool,
+    pub game_over: bool,
+    pub is_campaign: bool,
+}
+impl From<&GameState> for SaveFrame {
+    fn from(state: &GameState) -> Self {
+        Self {
+            is_game: state.is_game(),
+            is_paused: state.is_paused(),
+            game_over: state.game_over,
+            is_campaign: state.is_campaign(),
+        }
+    }
+}
 pub struct Saves {
     saves: Vec<SaveSlot>,
+    detached_slots: HashMap<i32, SaveSlot>,
     current: Option<i32>,
     last_sector_save: Option<i32>,
     saving: bool,
@@ -164,7 +184,7 @@ pub struct Saves {
     total_playtime: i64,
     last_timestamp: i64,
     next_id: i32,
-    saving_deadlines: Vec<f32>,
+    saving_deadlines: Vec<i64>,
     preview_queue: Vec<i32>,
     pub directory: PathBuf,
     pub preview_directory: PathBuf,
@@ -173,6 +193,7 @@ impl Saves {
     pub fn new(directory: PathBuf, preview_directory: PathBuf) -> Self {
         Self {
             saves: Vec::new(),
+            detached_slots: HashMap::new(),
             current: None,
             last_sector_save: None,
             saving: false,
@@ -212,10 +233,18 @@ impl Saves {
         self.saving
     }
     pub fn slot(&self, id: i32) -> &SaveSlot {
-        self.saves.iter().find(|slot| slot.id == id).unwrap()
+        self.saves
+            .iter()
+            .find(|slot| slot.id == id)
+            .or_else(|| self.detached_slots.get(&id))
+            .unwrap()
     }
     pub fn slot_mut(&mut self, id: i32) -> &mut SaveSlot {
-        self.saves.iter_mut().find(|slot| slot.id == id).unwrap()
+        self.saves
+            .iter_mut()
+            .find(|slot| slot.id == id)
+            .or_else(|| self.detached_slots.get_mut(&id))
+            .unwrap()
     }
     fn allocate(&mut self, file: PathBuf) -> i32 {
         let id = self.next_id;
@@ -248,8 +277,9 @@ impl Saves {
         planets: &mut [Planet],
         presets: &[SectorPreset],
     ) -> io::Result<SaveLoadReport> {
-        self.saves.clear();
-        self.next_id = 0;
+        for slot in self.saves.drain(..) {
+            self.detached_slots.insert(slot.id, slot);
+        }
         let mut report = SaveLoadReport::default();
         let mut files = Vec::new();
         walk(&self.directory, &mut files)?;
@@ -357,7 +387,8 @@ impl Saves {
                 presets
                     .iter()
                     .find(|preset| {
-                        preset.planet == source.planet && preset.original_position == source.id
+                        preset.planet == Some(source.planet)
+                            && preset.original_position == source.id
                     })
                     .filter(|preset| preset.sector != Some(source) && preset.require_unlock)
                     .and_then(|preset| preset.sector)
@@ -371,12 +402,16 @@ impl Saves {
                     .join(format!("sector-{name}-{}.msav", destination.id));
                 if slot.file != file {
                     let source_name = registry.name(ContentType::Planet, source.planet).unwrap();
-                    let value = settings
-                        .get_json(&format!("{source_name}-s-{}-info", source.id), || {
-                            serde_json::json!({})
-                        });
-                    let info =
-                        super::SectorInfo::from_json(&value, registry).map_err(io::Error::other)?;
+                    let info = settings.get_json_with(
+                        &format!("{source_name}-s-{}-info", source.id),
+                        |value| super::SectorInfo::from_json(&value, registry),
+                        || {
+                            super::SectorInfo::new(
+                                registry.count(ContentType::Item),
+                                crate::content::Blocks::CORE_SHARD,
+                            )
+                        },
+                    );
                     let temp = self
                         .directory
                         .join(format!("remap_{source_name}_{}.msav", source.id));
@@ -434,16 +469,9 @@ impl Saves {
         }
         Ok(report)
     }
-    pub fn load_slot(
-        &mut self,
-        id: i32,
-        backend: &mut impl SaveBackend,
-        registry: &ContentRegistry,
-        maps: Option<&[Map]>,
-    ) -> io::Result<()> {
+    pub fn load_slot(&mut self, id: i32, backend: &mut impl SaveBackend) -> io::Result<()> {
         let file = self.slot(id).file.clone();
-        backend.load(&file)?;
-        let meta = read_meta(&file, registry, maps)?;
+        let meta = backend.load(&file)?;
         self.total_playtime = meta.time_played;
         self.slot_mut(id).meta = Some(meta);
         self.current = Some(id);
@@ -453,16 +481,13 @@ impl Saves {
     pub fn save_slot(
         &mut self,
         id: i32,
-        state: &GameState,
+        is_game: bool,
         backend: &mut impl SaveBackend,
-        registry: &ContentRegistry,
-        maps: Option<&[Map]>,
     ) -> io::Result<()> {
         let previous = self.total_playtime;
         let file = self.slot(id).file.clone();
-        backend.save(&file, &SaveOptions::default())?;
-        self.slot_mut(id).meta = Some(read_meta(&file, registry, maps)?);
-        if state.is_game() {
+        self.slot_mut(id).meta = Some(backend.save(&file, &SaveOptions::default())?);
+        if is_game {
             self.current = Some(id);
         }
         self.total_playtime = previous;
@@ -472,11 +497,10 @@ impl Saves {
     pub fn save_sector(
         &mut self,
         sector: &mut Sector,
-        state: &GameState,
+        is_game: bool,
         settings: &mut Settings,
         backend: &mut impl SaveBackend,
         registry: &ContentRegistry,
-        maps: Option<&[Map]>,
     ) -> io::Result<()> {
         let id = match sector.save {
             Some(id) => id,
@@ -489,7 +513,7 @@ impl Saves {
             }
         };
         self.slot(id).set_autosave(true, settings);
-        self.save_slot(id, state, backend, registry, maps)?;
+        self.save_slot(id, is_game, backend)?;
         self.last_sector_save = Some(id);
         settings.put(
             "last-sector-save",
@@ -500,15 +524,13 @@ impl Saves {
     pub fn add_save(
         &mut self,
         name: String,
-        state: &GameState,
+        is_game: bool,
         settings: &mut Settings,
         backend: &mut impl SaveBackend,
-        registry: &ContentRegistry,
-        maps: Option<&[Map]>,
     ) -> io::Result<i32> {
         let id = self.allocate(self.get_next_slot_file());
         self.slot(id).set_name(name, settings);
-        self.save_slot(id, state, backend, registry, maps)?;
+        self.save_slot(id, is_game, backend)?;
         Ok(id)
     }
     pub fn import_save(
@@ -518,18 +540,21 @@ impl Saves {
         registry: &ContentRegistry,
         maps: Option<&[Map]>,
     ) -> io::Result<i32> {
-        let id = self.allocate(self.get_next_slot_file());
-        let target = self.slot(id).file.clone();
+        let target = self.get_next_slot_file();
+        let mut slot = SaveSlot::new(self.next_id, target.clone());
         fs::copy(from, &target)?;
-        let preview = self.slot(id).preview_file(&self.preview_directory);
+        let preview = slot.preview_file(&self.preview_directory);
         if preview.exists() {
             fs::remove_file(preview)?;
-            self.slot_mut(id).requested_preview = false;
+            slot.requested_preview = false;
         }
-        self.slot(id).set_name(
+        slot.set_name(
             from.file_stem().unwrap().to_string_lossy().into_owned(),
             settings,
         );
+        let id = slot.id;
+        self.next_id = self.next_id.wrapping_add(1);
+        self.saves.push(slot);
         self.slot_mut(id).meta = Some(read_meta(&target, registry, maps)?);
         self.current = Some(id);
         Ok(id)
@@ -542,7 +567,7 @@ impl Saves {
     ) -> io::Result<()> {
         let slot = self.slot(id);
         if self.current == Some(id) && slot.has_external_assets() {
-            backend.save(
+            backend.write(
                 target,
                 &SaveOptions {
                     embed_assets: true,
@@ -564,7 +589,9 @@ impl Saves {
         if previews.loaded(&asset) {
             previews.unload(&asset);
         }
-        self.saves.retain(|slot| slot.id != id);
+        let index = self.saves.iter().position(|slot| slot.id == id).unwrap();
+        let slot = self.saves.remove(index);
+        self.detached_slots.insert(id, slot);
         if self.current == Some(id) {
             self.current = None;
         }
@@ -583,46 +610,53 @@ impl Saves {
         Ok(())
     }
     pub fn flush_previews(&mut self, previews: &mut impl SavePreviewBackend) -> io::Result<()> {
+        let mut first_error = None;
         for id in std::mem::take(&mut self.preview_queue) {
             let slot = self.slot(id);
             let asset = slot.load_preview_file(&self.preview_directory);
             if previews.loaded(&asset) {
                 previews.unload(&asset);
             }
-            previews.save_preview(&slot.preview_file(&self.preview_directory))?;
-            self.slot_mut(id).requested_preview = false;
+            match previews.save_preview(&slot.preview_file(&self.preview_directory)) {
+                Ok(()) => self.slot_mut(id).requested_preview = false,
+                Err(error) => {
+                    if first_error.is_none() {
+                        first_error = Some(error);
+                    }
+                }
+            }
         }
-        Ok(())
+        match first_error {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
     }
     /// The returned playtime delta is added to the currently active planet's CampaignStats.
     pub fn update(
         &mut self,
         delta: f32,
         now_ms: i64,
-        state: &GameState,
+        state: SaveFrame,
         scene_has_dialog: bool,
         settings: &Settings,
         disable_save: bool,
         backend: &mut impl SaveBackend,
-        registry: &ContentRegistry,
-        maps: Option<&[Map]>,
     ) -> io::Result<i64> {
-        for deadline in &mut self.saving_deadlines {
-            *deadline -= delta;
-            if *deadline <= 0.0 {
+        for &deadline in &self.saving_deadlines {
+            if now_ms >= deadline {
                 self.saving = false;
             }
         }
-        self.saving_deadlines.retain(|deadline| *deadline > 0.0);
+        self.saving_deadlines.retain(|&deadline| now_ms < deadline);
         let mut change = 0;
-        if self.current.is_some() && state.is_game() && !(state.is_paused() && scene_has_dialog) {
+        if self.current.is_some() && state.is_game && !(state.is_paused && scene_has_dialog) {
             if self.last_timestamp != 0 {
                 change = now_ms.wrapping_sub(self.last_timestamp);
                 self.total_playtime = self.total_playtime.wrapping_add(change);
             }
             self.last_timestamp = now_ms;
         }
-        let eligible = state.is_game()
+        let eligible = state.is_game
             && !state.game_over
             && self
                 .current
@@ -631,15 +665,16 @@ impl Saves {
             self.time += delta;
             if self.time > settings.get_int("saveinterval") as f32 * 60.0 && !disable_save {
                 self.saving = true;
-                let result = self.save_slot(self.current.unwrap(), state, backend, registry, maps);
-                self.saving_deadlines.push(3.0);
+                let result = self.save_slot(self.current.unwrap(), state.is_game, backend);
+                // Time.runTask's tick argument is converted to wall-clock seconds by Arc Timer.
+                self.saving_deadlines.push(now_ms.wrapping_add(50));
                 self.time = 0.0;
                 result?;
             }
         } else {
             self.time = 0.0;
         }
-        Ok(if state.is_campaign() { change } else { 0 })
+        Ok(if state.is_campaign { change } else { 0 })
     }
 }
 fn walk(directory: &Path, files: &mut Vec<PathBuf>) -> io::Result<()> {
@@ -661,5 +696,5 @@ fn read_meta(
     registry: &ContentRegistry,
     maps: Option<&[Map]>,
 ) -> io::Result<SaveMeta> {
-    save_io::get_meta(&mut save_io::get_stream(path)?, registry, maps)
+    save_io::get_meta_file(path, registry, maps)
 }

@@ -10,17 +10,19 @@ use crate::{
             ShieldRegenFieldAbility, SpawnDeathAbility,
         },
         bullet::{
-            ArtilleryBulletType, BasicBulletType, BombBulletType, BulletType, LaserBoltBulletType,
-            LaserBulletType, LightningBulletType, MissileBulletType,
+            ArtilleryBulletType, BasicBulletType, BombBulletType, BulletType, FlakBulletType,
+            LaserBoltBulletType, LaserBulletType, LightningBulletType, LiquidBulletType,
+            MissileBulletType,
         },
         combat_world::CombatWorld,
         part::HoverPart,
-        pattern::{Pattern, ShootHelix, ShootPattern, ShootSpread},
+        pattern::{Pattern, ShootAlternate, ShootHelix, ShootPattern, ShootSpread},
     },
     graphics::Pal,
     type_::{
         ControllerFactory, ControllerSelection, UnitEngine, UnitEntityKind, UnitType, Weapon,
         unit::{ErekirUnitType, NeoplasmUnitType, TankUnitType},
+        weapons::{BuildWeapon, RepairBeamWeapon},
     },
     world::{
         TILE_SIZE,
@@ -190,13 +192,16 @@ impl UnitTypes {
             Self::horizon(registry, combat),
             Self::zenith(combat),
             Self::antumbra(registry, combat),
+            Self::eclipse(registry, combat),
             Self::mono(registry),
             Self::poly(registry, combat),
             Self::mega(registry, combat),
             Self::quad(combat),
             Self::oct(),
             Self::risso(combat),
+            Self::minke(combat),
             Self::bryde(registry, combat),
+            Self::sei(combat),
             Self::alpha(combat),
             Self::beta(combat),
             Self::gamma(combat),
@@ -208,11 +213,33 @@ impl UnitTypes {
             Self::avert(combat),
             Self::renale(),
             Self::latum(),
+            Self::evoke(combat),
+            Self::incite(combat),
+            Self::emanate(combat),
             Self::block(),
             Self::manifold(),
             Self::assembly_drone(),
         ];
         for unit in &mut all {
+            for weapon in &unit.weapons {
+                weapon.init_behavior(combat);
+            }
+            unit.init_gameplay(&combat.bullet_types);
+        }
+        Self { all }
+    }
+
+    /// Additional constructors whose source captures canonical liquid definitions.
+    pub fn load_liquid_units(
+        registry: &ContentRegistry,
+        combat: &mut CombatWorld,
+        liquids: &[crate::type_::Liquid],
+    ) -> Self {
+        let mut all = vec![Self::atrax(registry, combat, liquids)];
+        for unit in &mut all {
+            for weapon in &unit.weapons {
+                weapon.init_behavior(combat);
+            }
             unit.init_gameplay(&combat.bullet_types);
         }
         Self { all }
@@ -2012,6 +2039,470 @@ impl UnitTypes {
             Color::WHITE,
         ];
         weapon.bullet = combat.register_laser(bullet);
+        unit.weapons.push(weapon);
+        unit
+    }
+
+    fn minke(combat: &mut CombatWorld) -> UnitType {
+        let mut unit = UnitType::new(Self::MINKE, "minke");
+        unit.constructor = UnitEntityKind::WaterMove;
+        unit.health = 600.0;
+        unit.speed = 0.9;
+        unit.drag = 0.15;
+        unit.hit_size = 13.0;
+        unit.armor = 4.0;
+        unit.accel = 0.3;
+        unit.rotate_speed = 2.6;
+        unit.face_target = false;
+        unit.move_sound_volume = 0.55;
+        unit.move_sound_pitch_min = 0.9;
+        unit.move_sound_pitch_max = 0.9;
+        unit.move_sound = "shipMove".into();
+        unit.trail_length = 20;
+        unit.wave_trail_x = 5.5;
+        unit.wave_trail_y = -4.0;
+        unit.trail_scl = 1.9;
+        let mut weapon = Weapon::new("mount-weapon");
+        weapon.reload = 10.0;
+        weapon.x = 5.0;
+        weapon.y = 3.5;
+        weapon.rotate = true;
+        weapon.rotate_speed = 5.0;
+        weapon.inaccuracy = 8.0;
+        weapon.eject_effect = "casing1".into();
+        weapon.shoot_sound = "shootDuo".into();
+        let mut bullet = FlakBulletType::new(4.2, 3.0);
+        bullet.basic.base.lifetime = 52.5;
+        bullet.basic.base.ammo_multiplier = 4.0;
+        bullet.basic.base.shoot_effect = "shootSmall".into();
+        bullet.basic.width = 6.0;
+        bullet.basic.height = 8.0;
+        bullet.basic.base.hit_effect = "flakExplosion".into();
+        bullet.basic.base.splash_damage = 27.0 * 1.5;
+        bullet.basic.base.splash_damage_radius = 15.0;
+        weapon.bullet = combat.register_flak(bullet);
+        unit.weapons.push(weapon);
+        let mut weapon = Weapon::new("artillery-mount");
+        weapon.reload = 30.0;
+        weapon.x = 5.0;
+        weapon.y = -5.0;
+        weapon.rotate = true;
+        weapon.inaccuracy = 2.0;
+        weapon.rotate_speed = 2.0;
+        weapon.shake = 1.5;
+        weapon.eject_effect = "casing2".into();
+        weapon.shoot_sound = "shootArtillerySmall".into();
+        let mut bullet = ArtilleryBulletType::with_sprite(3.0, 20.0, "shell");
+        bullet.basic.base.hit_effect = "flakExplosion".into();
+        bullet.basic.base.knockback = 0.8;
+        bullet.basic.base.lifetime = 73.5;
+        bullet.basic.width = 11.0;
+        bullet.basic.height = 11.0;
+        bullet.basic.base.collides_tiles = false;
+        bullet.basic.base.splash_damage_radius = 30.0 * 0.75;
+        bullet.basic.base.splash_damage = 40.0;
+        weapon.bullet = combat.register_artillery(bullet);
+        unit.weapons.push(weapon);
+        unit
+    }
+
+    fn eclipse(registry: &ContentRegistry, combat: &mut CombatWorld) -> UnitType {
+        let mut unit = UnitType::new(Self::ECLIPSE, "eclipse");
+        unit.constructor = UnitEntityKind::Unit;
+        unit.speed = 0.54;
+        unit.accel = 0.04;
+        unit.drag = 0.04;
+        unit.rotate_speed = 1.0;
+        unit.flying = true;
+        unit.low_altitude = true;
+        unit.health = 22000.0;
+        unit.engine_offset = 38.0;
+        unit.engine_size = 7.3;
+        unit.hit_size = 58.0;
+        unit.armor = 22.0;
+        unit.target_flags = vec![
+            Some(BlockFlag::Reactor),
+            Some(BlockFlag::Battery),
+            Some(BlockFlag::Core),
+            None,
+        ];
+        unit.loop_sound = "loopHover".into();
+        let mut flak = FlakBulletType::new(4.0, 15.0);
+        flak.basic.base.shoot_effect = "shootBig".into();
+        flak.basic.base.ammo_multiplier = 4.0;
+        flak.basic.base.splash_damage = 65.0;
+        flak.basic.base.splash_damage_radius = 25.0;
+        flak.basic.base.collides_ground = true;
+        flak.basic.base.lifetime = 47.0;
+        flak.basic.base.status = registry
+            .id(ContentType::Status, "blasted")
+            .expect("status effects load before units");
+        flak.basic.base.status_duration = 60.0;
+        let flak_id = combat.register_flak(flak);
+        let mut weapon = Weapon::new("large-laser-mount");
+        weapon.shake = 4.0;
+        weapon.shoot_y = 9.0;
+        weapon.x = 18.0;
+        weapon.y = 5.0;
+        weapon.rotate_speed = 2.0;
+        weapon.reload = 45.0;
+        weapon.recoil = 4.0;
+        weapon.shoot_sound = "shootEclipse".into();
+        weapon.shadow = 20.0;
+        weapon.rotate = true;
+        let mut bullet = LaserBulletType::default();
+        bullet.base.damage = 115.0;
+        bullet.side_angle = 20.0;
+        bullet.side_width = 1.5;
+        bullet.side_length = 80.0;
+        bullet.width = 25.0;
+        bullet.length = 230.0;
+        bullet.base.shoot_effect = "shockwave".into();
+        bullet.colors = vec![
+            Color::rgba8888(0xec7458aa),
+            Color::rgba8888(0xff9c5aff),
+            Color::WHITE,
+        ];
+        weapon.bullet = combat.register_laser(bullet);
+        unit.weapons.push(weapon);
+        let mut weapon = Weapon::new("large-artillery");
+        weapon.x = 11.0;
+        weapon.y = 27.0;
+        weapon.rotate_speed = 2.0;
+        weapon.reload = 9.0;
+        weapon.shoot_sound = "shootCyclone".into();
+        weapon.shadow = 7.0;
+        weapon.rotate = true;
+        weapon.recoil = 0.5;
+        weapon.shoot_y = 7.25;
+        weapon.bullet = flak_id;
+        unit.weapons.push(weapon);
+        let mut weapon = Weapon::new("large-artillery");
+        weapon.y = -13.0;
+        weapon.x = 20.0;
+        weapon.reload = 12.0;
+        weapon.eject_effect = "casing1".into();
+        weapon.rotate_speed = 7.0;
+        weapon.shake = 1.0;
+        weapon.shoot_sound = "shootCyclone".into();
+        weapon.rotate = true;
+        weapon.shadow = 12.0;
+        weapon.shoot_y = 7.25;
+        weapon.bullet = flak_id;
+        unit.weapons.push(weapon);
+        unit
+    }
+
+    fn erekir_core(id: ContentId, name: &str) -> UnitType {
+        let mut unit = ErekirUnitType::new(id, name);
+        unit.constructor = UnitEntityKind::Payload;
+        unit.core_unit_dock = true;
+        unit.controller = ControllerSelection::Always(ControllerFactory::Builder {
+            always_flee: true,
+            flee_range: 500.0,
+            only_assist: false,
+        });
+        unit.is_enemy = false;
+        unit.env_disabled = 0;
+        unit.face_target = true;
+        unit.target_priority = -2.0;
+        unit.low_altitude = false;
+        unit.mine_walls = true;
+        unit.mine_floor = false;
+        unit.mine_hardness_scaling = false;
+        unit.flying = true;
+        unit.mine_tier = 3;
+        unit.drag = 0.08;
+        unit.payload_capacity = 4.0 * TILE_SIZE * TILE_SIZE;
+        unit.pickup_units = false;
+        unit.vulnerable_with_payloads = true;
+        unit.fog_radius = 0.0;
+        unit.targetable = false;
+        unit.hittable = false;
+        unit.aim_dst = 0.0;
+        unit
+    }
+    fn evoke(combat: &mut CombatWorld) -> UnitType {
+        let mut unit = Self::erekir_core(Self::EVOKE, "evoke");
+        unit.range = 60.0;
+        unit.mine_speed = 6.0;
+        unit.build_speed = 1.2;
+        unit.speed = 5.6;
+        unit.rotate_speed = 7.0;
+        unit.accel = 0.09;
+        unit.item_capacity = 60;
+        unit.health = 300.0;
+        unit.armor = 1.0;
+        unit.hit_size = 9.0;
+        unit.engine_size = 0.0;
+        unit.set_engines_mirror(&[
+            UnitEngine::new(21.0 / 4.0, 19.0 / 4.0, 2.2, 45.0),
+            UnitEngine::new(23.0 / 4.0, -22.0 / 4.0, 2.2, 315.0),
+        ]);
+        let config = RepairBeamWeapon {
+            width_sin_mag: 0.11,
+            beam_width: 0.7,
+            repair_speed: 3.1,
+            fraction_repair_speed: 0.06,
+            target_units: false,
+            target_buildings: true,
+            laser_color: Pal::ACCENT,
+            heal_color: Pal::ACCENT,
+            ..RepairBeamWeapon::default()
+        };
+        let mut weapon = Weapon::repair_beam("", config);
+        weapon.reload = 20.0;
+        weapon.x = 0.0;
+        weapon.y = 6.5;
+        weapon.rotate = false;
+        weapon.shoot_y = 0.0;
+        weapon.shoot_cone = 15.0;
+        weapon.mirror = false;
+        weapon.auto_target = false;
+        weapon.controllable = true;
+        let mut bullet = BulletType::default();
+        bullet.max_range = 60.0;
+        weapon.bullet = combat.register_type(bullet);
+        unit.weapons.push(weapon);
+        unit
+    }
+    fn incite(combat: &mut CombatWorld) -> UnitType {
+        let mut unit = Self::erekir_core(Self::INCITE, "incite");
+        unit.range = 60.0;
+        unit.mine_speed = 8.0;
+        unit.build_speed = 1.4;
+        unit.speed = 7.0;
+        unit.rotate_speed = 8.0;
+        unit.accel = 0.09;
+        unit.item_capacity = 90;
+        unit.health = 500.0;
+        unit.armor = 2.0;
+        unit.hit_size = 11.0;
+        unit.engine_offset = 7.2;
+        unit.engine_size = 3.1;
+        unit.set_engines_mirror(&[UnitEngine::new(25.0 / 4.0, -1.0 / 4.0, 2.4, 300.0)]);
+        let config = RepairBeamWeapon {
+            width_sin_mag: 0.11,
+            beam_width: 0.7,
+            repair_speed: 3.3,
+            fraction_repair_speed: 0.06,
+            target_units: false,
+            target_buildings: true,
+            laser_color: Pal::ACCENT,
+            heal_color: Pal::ACCENT,
+            ..RepairBeamWeapon::default()
+        };
+        let mut weapon = Weapon::repair_beam("", config);
+        weapon.reload = 20.0;
+        weapon.x = 0.0;
+        weapon.y = 7.5;
+        weapon.rotate = false;
+        weapon.shoot_y = 0.0;
+        weapon.shoot_cone = 15.0;
+        weapon.mirror = false;
+        weapon.auto_target = false;
+        weapon.controllable = true;
+        let mut bullet = BulletType::default();
+        bullet.max_range = 60.0;
+        weapon.bullet = combat.register_type(bullet);
+        unit.weapons.push(weapon);
+        unit.draw_build_beam = false;
+        let mut weapon = Weapon::build("build-weapon", BuildWeapon);
+        weapon.rotate = true;
+        weapon.rotate_speed = 7.0;
+        weapon.x = 14.0 / 4.0;
+        weapon.y = 15.0 / 4.0;
+        weapon.layer_offset = -0.001;
+        weapon.shoot_y = 3.0;
+        weapon.bullet = combat.register_type(BulletType::default());
+        unit.weapons.push(weapon);
+        unit
+    }
+
+    fn emanate(combat: &mut CombatWorld) -> UnitType {
+        let mut unit = Self::erekir_core(Self::EMANATE, "emanate");
+        unit.range = 65.0;
+        unit.mine_speed = 9.0;
+        unit.build_speed = 1.5;
+        unit.speed = 7.5;
+        unit.rotate_speed = 8.0;
+        unit.accel = 0.08;
+        unit.item_capacity = 110;
+        unit.health = 700.0;
+        unit.armor = 3.0;
+        unit.hit_size = 12.0;
+        unit.build_beam_offset = 8.0;
+        unit.engine_offset = 7.5;
+        unit.engine_size = 3.4;
+        unit.set_engines_mirror(&[
+            UnitEngine::new(35.0 / 4.0, -13.0 / 4.0, 2.7, 315.0),
+            UnitEngine::new(28.0 / 4.0, -35.0 / 4.0, 2.7, 315.0),
+        ]);
+        let config = RepairBeamWeapon {
+            width_sin_mag: 0.11,
+            beam_width: 0.7,
+            repair_speed: 3.6 / 2.0,
+            fraction_repair_speed: 0.03,
+            target_units: false,
+            target_buildings: true,
+            laser_color: Pal::ACCENT,
+            heal_color: Pal::ACCENT,
+            ..RepairBeamWeapon::default()
+        };
+        let mut weapon = Weapon::repair_beam("", config);
+        weapon.reload = 20.0;
+        weapon.x = 19.0 / 4.0;
+        weapon.y = 19.0 / 4.0;
+        weapon.rotate = false;
+        weapon.shoot_y = 0.0;
+        weapon.shoot_cone = 40.0;
+        weapon.mirror = true;
+        weapon.auto_target = false;
+        weapon.controllable = true;
+        let mut bullet = BulletType::default();
+        bullet.max_range = 65.0;
+        weapon.bullet = combat.register_type(bullet);
+        unit.weapons.push(weapon);
+        unit
+    }
+
+    fn sei(combat: &mut CombatWorld) -> UnitType {
+        let mut unit = UnitType::new(Self::SEI, "sei");
+        unit.constructor = UnitEntityKind::WaterMove;
+        unit.health = 11000.0;
+        unit.armor = 12.0;
+        unit.speed = 0.73;
+        unit.drag = 0.17;
+        unit.hit_size = 39.0;
+        unit.accel = 0.2;
+        unit.rotate_speed = 1.3;
+        unit.face_target = false;
+        unit.move_sound_volume = 1.0;
+        unit.move_sound = "shipMoveBig".into();
+        unit.move_sound_pitch_min = 0.95;
+        unit.move_sound_pitch_max = 0.95;
+        unit.trail_length = 50;
+        unit.wave_trail_x = 18.0;
+        unit.wave_trail_y = -21.0;
+        unit.trail_scl = 3.0;
+        let mut weapon = Weapon::new("sei-launcher");
+        weapon.x = 0.0;
+        weapon.y = 0.0;
+        weapon.rotate = true;
+        weapon.rotate_speed = 4.0;
+        weapon.mirror = false;
+        weapon.shadow = 20.0;
+        weapon.shoot_y = 4.5;
+        weapon.recoil = 4.0;
+        weapon.reload = 45.0;
+        weapon.velocity_rnd = 0.4;
+        weapon.inaccuracy = 7.0;
+        weapon.eject_effect = "none".into();
+        weapon.shake = 1.0;
+        weapon.shoot_sound = "shootMissileLong".into();
+        let mut shoot = ShootAlternate::new(4.0);
+        shoot.base.shots = 6;
+        shoot.base.shot_delay = 1.5;
+        shoot.barrels = 3;
+        weapon.shoot = Pattern::Alternate(shoot);
+        let mut bullet = MissileBulletType::new(4.2, 42.0);
+        bullet.basic.base.homing_power = 0.12;
+        bullet.basic.width = 8.0;
+        bullet.basic.height = 8.0;
+        bullet.basic.shrink_x = 0.0;
+        bullet.basic.shrink_y = 0.0;
+        bullet.basic.base.drag = -0.003;
+        bullet.basic.base.homing_range = 80.0;
+        bullet.basic.base.keep_velocity = false;
+        bullet.basic.base.splash_damage_radius = 35.0;
+        bullet.basic.base.splash_damage = 45.0;
+        bullet.basic.base.lifetime = 62.0;
+        bullet.basic.base.trail_color = Pal::BULLET_YELLOW_BACK;
+        bullet.basic.back_color = Pal::BULLET_YELLOW_BACK;
+        bullet.basic.front_color = Pal::BULLET_YELLOW;
+        bullet.basic.base.hit_effect = "blastExplosion".into();
+        bullet.basic.base.despawn_effect = "blastExplosion".into();
+        bullet.basic.base.weave_scale = 8.0;
+        bullet.basic.base.weave_mag = 2.0;
+        weapon.bullet = combat.register_missile(bullet);
+        unit.weapons.push(weapon);
+        let mut weapon = Weapon::new("large-bullet-mount");
+        weapon.reload = 60.0;
+        weapon.cooldown_time = 90.0;
+        weapon.x = 70.0 / 4.0;
+        weapon.y = -66.0 / 4.0;
+        weapon.rotate_speed = 4.0;
+        weapon.rotate = true;
+        weapon.shoot_y = 7.0;
+        weapon.shake = 2.0;
+        weapon.recoil = 3.0;
+        weapon.shadow = 12.0;
+        weapon.eject_effect = "casing3".into();
+        weapon.shoot_sound = "shootSpectre".into();
+        weapon.shoot = Pattern::Single(ShootPattern {
+            shots: 3,
+            shot_delay: 4.0,
+            ..ShootPattern::default()
+        });
+        weapon.inaccuracy = 1.0;
+        let mut bullet = BasicBulletType::new(7.0, 57.0);
+        bullet.width = 13.0;
+        bullet.height = 19.0;
+        bullet.base.shoot_effect = "shootBig".into();
+        bullet.base.lifetime = 35.0;
+        weapon.bullet = combat.register_basic(bullet);
+        unit.weapons.push(weapon);
+        unit
+    }
+
+    fn atrax(
+        registry: &ContentRegistry,
+        combat: &mut CombatWorld,
+        liquids: &[crate::type_::Liquid],
+    ) -> UnitType {
+        let mut unit = UnitType::new(Self::ATRAX, "atrax");
+        unit.constructor = UnitEntityKind::Legs;
+        unit.speed = 0.6;
+        unit.drag = 0.4;
+        unit.hit_size = 13.0;
+        unit.rotate_speed = 3.0;
+        unit.target_air = false;
+        unit.health = 600.0;
+        unit.immunities.extend(["burning", "melting"].map(|name| {
+            registry
+                .id(ContentType::Status, name)
+                .expect("status effects load before units")
+        }));
+        unit.step_sound = "walkerStepSmall".into();
+        unit.step_sound_pitch = 1.0;
+        unit.step_sound_volume = 0.25;
+        unit.leg_count = 4;
+        unit.leg_length = 9.0;
+        unit.leg_forward_scl = 0.6;
+        unit.leg_move_space = 1.4;
+        unit.hovering = true;
+        unit.armor = 3.0;
+        unit.shadow_elevation = 0.2;
+        unit.ground_layer = crate::graphics::layer::Layer::LEG_UNIT - 1.0;
+        let mut weapon = Weapon::new("atrax-weapon");
+        weapon.top = false;
+        weapon.shoot_y = 3.0;
+        weapon.reload = 9.0;
+        weapon.eject_effect = "none".into();
+        weapon.recoil = 1.0;
+        weapon.x = 7.0;
+        weapon.shoot_sound = "shootAtrax".into();
+        let slag = registry
+            .id(ContentType::Liquid, "slag")
+            .expect("liquids load before units");
+        let mut bullet = LiquidBulletType::new(Some(&liquids[slag as usize]));
+        bullet.base.damage = 13.0;
+        bullet.base.speed = 2.5;
+        bullet.base.drag = 0.009;
+        bullet.base.shoot_effect = "shootSmall".into();
+        bullet.base.lifetime = 57.0;
+        bullet.base.collides_air = false;
+        weapon.bullet = combat.register_liquid(bullet);
         unit.weapons.push(weapon);
         unit
     }

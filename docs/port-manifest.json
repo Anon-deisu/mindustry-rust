@@ -14,52 +14,55 @@
       }
     }
   },
-  "rust_source_files": 629,
+  "rust_source_files": 682,
   "rust_source_scope": {
     "mode": "explicit_snapshot",
-    "snapshot": "target/verification/snapshot03-src.json",
-    "sha256": "431fd276b0df3dc07dbc0e845fb0f44a92fb96b57458b53efc7f2119d71a4edb",
+    "snapshot": "target/verification/snapshot04a-src.json",
+    "sha256": "4bac60c64ffb50b71dd3968ba9e55520e0d7dde24129a11ed5278b105b178180",
     "files": {
-      "Cargo.toml": "2def3c0e1c4b0729e380d813299bc7d2a6584c5b6b5c5eaa448830842dbf3607",
       "Cargo.lock": "90f40a98f715c551337ba3315041f2f790bd23db4634a184c7186e5b83d43276",
+      "Cargo.toml": "2def3c0e1c4b0729e380d813299bc7d2a6584c5b6b5c5eaa448830842dbf3607",
       "crates/desktop/Cargo.toml": "d7518db75440aba0c19baa8ac51eac5722f08629e5bb655090c832ecd59ddd98",
-      "crates/desktop/src/audio_backend.rs": "ad1ad7956584e4647d1fb4b6e559635b798fcf0092d0ca27000d303ec33c2130",
+      "crates/desktop/src/audio_backend.rs": "1d10065cafefba7e9e583494cd8a9b2fe36648968fc8ff094dfad7335d0182ff",
       "crates/desktop/src/camera.rs": "d652ee1823e39b1d63dec4bc12dba853e8f5b251aa8096ee0ee28286e39941e9",
       "crates/desktop/src/construct_gpu.rs": "ef7d2f835bce8e08d2cf56fe5d0cc947fab6fb65787c5aac376c061e2c1b4d52",
       "crates/desktop/src/desktop_launcher.rs": "4c651d80efac1defe74fa7bd9f0874671b87fcaec02286d6937ea9e62d93f433",
-      "crates/desktop/src/effects.rs": "e2e0e1916e6646eaef6a0b26cfa3b3267125129ce1024100f1146d4f884d7f2f",
+      "crates/desktop/src/effects.rs": "904ed2ebd8f350bebcde5ba2d2c654a0776602845f5aca6924a4eb2b5895238c",
       "crates/desktop/src/fog_gpu.rs": "fb97b0114ddddf0f63abd3eb77d19fb55869f0dfd115a0d7cb532cdca3d768cb",
       "crates/desktop/src/font.rs": "01ba0a76b85b35d46d0d28896f4802e0b07d4dd5d9b0277c4d6c6af3f485a06f",
       "crates/desktop/src/inspection.rs": "65631b32cd87e2d8751fc4bd1abf1ea1d45c621828bf2d6713ad16612fdf1e7d",
       "crates/desktop/src/light_gpu.rs": "3f77e25f724cb03ce00d7e170443d72957279094a17856017aa342c2efc7cab1",
-      "crates/desktop/src/main.rs": "f445dd24861bcd23e6567c2bee813da4e6a5ce6816655a9e8512bf040ba85b42",
-      "crates/desktop/src/renderer.rs": "50ee816d20baede8d6c3c23ca06c409aa8f18f1c8d9c03756477e6024c91d8cb",
+      "crates/desktop/src/main.rs": "58235ff2393a0b0061f09a4721956ded402afaed59ab80a4f03d768cc7d3dfd5",
+      "crates/desktop/src/renderer.rs": "a1d7261cbba7c110f845e660c4689a0f6fac90bfbaa39c84fb7c17052506dc2d",
       "crates/mindustry/Cargo.toml": "623995abaa534a51666b363a045c2e2e4591f01b99bba8255394bfb8f631a6bd",
       "crates/mindustry/src/ai/astar.rs": "96a1e87cfa64ef2399938c9aa475f2ea33aa7e0357aed4e6af110de18dbd3c36",
-      "crates/mindustry/src/ai/control_pathfinder.rs": "428441ebd9c7df27c422fcf6d50cc7984ee8f5edcad19d9c6584293ed3b001ca",
+      "crates/mindustry/src/ai/block_indexer.rs": "bf04f8ea08fe6b53770b91c317d23f3ac8f0a540bec79c45ee87a3e4e54e63e9",
+      "crates/mindustry/src/ai/control_pathfinder.rs": "33065737f17c3331c6a1a2e05ed00aca7f9b7c25d7b1dea88a4b93b4659c227a",
       "crates/mindustry/src/ai/item_unit_stance.rs": "6e4ec5fb90474cef236b9710b4b267decdc910854e5519a58cd72ff5d3cb9536",
-      "crates/mindustry/src/ai/mod.rs": "6d002bf4a4368d4208f8c8c0f899e3899dbee7da582ef1a6f5398cb4723009b9",
+      "crates/mindustry/src/ai/mod.rs": "2dd1742751a3e2423f4f95476115d8616288f0cd689967df8b67efb812deae4f",
       "crates/mindustry/src/ai/pathfind_queue.rs": "7d57db7e3e925f4d67b53e88bf671598b6c1ca0c0009c15e37a46d156564c0a7",
       "crates/mindustry/src/ai/pathfinder.rs": "8d4e7c50d92b09ee1ffd93c84ffd24a10ce7c4af1b4813692775f0a6cd7e5836",
-      "crates/mindustry/src/ai/types/command_ai.rs": "0148d622cb0645f298e2d13d205142be00743d728c3f6cdf33e4d7e7e58fcb05",
-      "crates/mindustry/src/ai/types/command_runtime.rs": "5f512185a4adecc700e434af660cbe5c6cda222f370ce76ac5a1a112f2fafee4",
+      "crates/mindustry/src/ai/types/assembler_ai.rs": "4c0c1135c6cde0a7ffc958ab410b9c587676b6238983fac61a956b61e513d7ee",
+      "crates/mindustry/src/ai/types/command_ai.rs": "c26b11416263ac47b669e8065f10d902bc88047948f2a40ff3ec2ac71156824d",
+      "crates/mindustry/src/ai/types/command_runtime.rs": "e296c9d4de2b3746f88e49c053304d830b3058f3a704780971d40fd989bc5978",
       "crates/mindustry/src/ai/types/defender_ai.rs": "94ae7e5bd5fcf33be551a0cae7734981de7acc1a6d5e4389922e0418e560d5f2",
       "crates/mindustry/src/ai/types/flying_ai.rs": "48f64dbb7c0762da0677dfcfe90698e8f8594f529d9157ea9de1f4b546976bf7",
       "crates/mindustry/src/ai/types/flying_follow_ai.rs": "c622790fca3d4d243bcb2a72fc765351daafe8d35a2980f387fc739d01fc9e86",
       "crates/mindustry/src/ai/types/ground_ai.rs": "20b67dc68226d31ca5755f5f43a1ad8e05aec96e53e096f5343e211e2e6408ef",
       "crates/mindustry/src/ai/types/hug_ai.rs": "729f420257efc7e0db9364b90660067635231adf9fcffc4640796a7c1431d69e",
-      "crates/mindustry/src/ai/types/logic_ai.rs": "f0f843b3b8b22a8976863944ed0cea9d20efca22cdce3c54d62cf1027f82ea65",
-      "crates/mindustry/src/ai/types/missile_ai.rs": "0e748aa531bfbb4cca72daaa9cde6a18e20644a768c3dc8f0cb186dcaaf303bf",
-      "crates/mindustry/src/ai/types/mod.rs": "0ff80b0a4be80d254c8f54fb558f6f6aa481b66ec24f71b9c8c2d6650200d3eb",
+      "crates/mindustry/src/ai/types/logic_ai.rs": "181acc79715bdddc1e940d9a4784bf96e6f88588738d987b978c680a0bee2e79",
+      "crates/mindustry/src/ai/types/miner_ai.rs": "69805b4108d8ef34d861db431ae4ef7aa376737b318b33fe401fda3d4477ca9d",
+      "crates/mindustry/src/ai/types/missile_ai.rs": "3cc8f4b09468f6777b0dca92b0589ac7c77fca4e80cea3c8398ac95d0750a48d",
+      "crates/mindustry/src/ai/types/mod.rs": "139a87041e453f73500a1cdb1d9b6a03be774063d622324e281ba2fff1020126",
       "crates/mindustry/src/ai/types/no_ai.rs": "0d0628b90365752b2c66291006370d015130f7a720b69529df7c01f9fd848613",
       "crates/mindustry/src/ai/types/repair_ai.rs": "7d59116707fad372eea9df41f94257834271d1bc821ac08af671669f18226475",
-      "crates/mindustry/src/ai/types/runtime.rs": "5d9667883db0fcace2235e9e1718e39fb049f836e50af9d7270906dd0a5cb31a",
+      "crates/mindustry/src/ai/types/runtime.rs": "75ce0cd580647c102a21f603b5990cd038cffb2b3d1f77070b086168533dba5a",
       "crates/mindustry/src/ai/types/suicide_ai.rs": "744f8680f8658fceaa05b0b88fe60f168d171fcac03176e1a4766e466d5c1708",
       "crates/mindustry/src/ai/unit_command.rs": "1053ec11f159f0299c70b3ea26e2193b295a61e7f50888b151466293083100c0",
       "crates/mindustry/src/ai/unit_group.rs": "f15c9c1d7c247759bcf8fedb056f4fd6782ab60d1842aeef34ee94a9fde01b7d",
       "crates/mindustry/src/ai/unit_stance.rs": "9300e61d9580032db648612cf9de9f18740a6da7795760d00f1d9e864552a38f",
-      "crates/mindustry/src/ai/unit_wave_spawn_host.rs": "8b66d3340c87011619f910636cece1a120a7f6858d2d9b6d607edd6aadfb2bb6",
-      "crates/mindustry/src/ai/wave_spawner.rs": "c1113c1b4efb96bc9486839648354820e8d1312bf505fc3ac5b61741856a03c4",
+      "crates/mindustry/src/ai/unit_wave_spawn_host.rs": "80321c5fa62f8bc9733533545e7f326cc50c08f77afceb56f5c8246d9b264440",
+      "crates/mindustry/src/ai/wave_spawner.rs": "953ed8e4da78747b2bdb07473723b0309378a4b4656858b552546c8b954ab6c0",
       "crates/mindustry/src/ai/world_adapter.rs": "4a72e41031ddf74b089445cbefe4fba08624898f2f51420e6bb5463b62215d84",
       "crates/mindustry/src/arc/graphics/color.rs": "10e2b3b1c027dbe94c42eb6de93bd0b4aee90bdeff30efce6b4065d70c1ae097",
       "crates/mindustry/src/arc/graphics/colors.rs": "a14961ed36e6f0b2c08549e9b77d19759240abe3288e79d2af60acd1af9e4fc2",
@@ -67,9 +70,10 @@
       "crates/mindustry/src/arc/math/angles.rs": "bc82d4d01feea017a113645b8e6370caeb1333adf6fdd5eeff32183d467a7c9e",
       "crates/mindustry/src/arc/math/geom/geometry.rs": "c5084e0a8e21abbf50a999774945d442dd919f768ef1f9e518b6b15e122af8f6",
       "crates/mindustry/src/arc/math/geom/intersector.rs": "9214d2e07f72b2848c2b750be64ae40adf835d9037cdabf4bb34bdc988c55050",
-      "crates/mindustry/src/arc/math/geom/mod.rs": "f0f7d54ee3fd0e7d2220e0898334e4a86a0919dc7bc04a761daa6165046abdf0",
+      "crates/mindustry/src/arc/math/geom/mod.rs": "e45a6d6e19e2e3be13b9ba4ee63a6e64b7e57a05340887bac9c8239a0702417c",
       "crates/mindustry/src/arc/math/geom/plane.rs": "8459149b4de3798d263a79e7af52567da727bae34282766fbf333504c08159b0",
       "crates/mindustry/src/arc/math/geom/point2.rs": "6e390def053246d24073aff9af6ffc258a193be3f005c3c51915abbb4bac9f12",
+      "crates/mindustry/src/arc/math/geom/quad_tree.rs": "555c3e0564bab40ca2e29d9d9f38f142a1ac3a093581d5625f7a714d7f770fcd",
       "crates/mindustry/src/arc/math/geom/rect.rs": "fbe11e25869cf821654338e99cdaf2589dc6b2f329bb910fcb20883bd534e07e",
       "crates/mindustry/src/arc/math/geom/vec2.rs": "461fe04c16104341a499387742478d3d58cb34ffacb75f7896f40b6449103618",
       "crates/mindustry/src/arc/math/geom/vec3.rs": "78459840a099f5b9815678e5eb7f9596035fa935e6fc85bac4dfc4771d59a85a",
@@ -80,15 +84,17 @@
       "crates/mindustry/src/arc/math/rand.rs": "5ab9e5bfc517c2a257ad479431337ac06c50d1b62850cf23ff7d08b46878cbad",
       "crates/mindustry/src/arc/math/windowed_mean.rs": "4d802a6b3b4024162072cf81ef636b9b5ec9db41f59b807d4d5b0ce6a47295c3",
       "crates/mindustry/src/arc/mod.rs": "93867388ca27dd74d8a23a1f50645e106df1849f60c02c58f5db6f18f60269ea",
-      "crates/mindustry/src/arc/settings.rs": "f0248bdba530881821325bb321c1099caa35e2c1e3127ca7d659542f49b3e924",
+      "crates/mindustry/src/arc/settings.rs": "1787e8d9a2b411abc5ce591b22bb0157ba5288e8c61bab213b55c366b77e1e49",
       "crates/mindustry/src/arc/util/interval.rs": "43f1f4941fb964991fc8eba58bef3442548a372e6a0a0f39a537b5a7cdf07ec0",
-      "crates/mindustry/src/arc/util/mod.rs": "e5be0c5c04d8bd2ec76758642424410e507a96beb35f4114e3b634df10c94ebe",
+      "crates/mindustry/src/arc/util/mod.rs": "03588f524ed9b9515fa99fe65ac756ab800c4a6edb12729cc3309ef235dea7b3",
       "crates/mindustry/src/arc/util/noise/mod.rs": "cd4cea0211958c33e05abe3893b2771d725054156ea16cb22d0aa412ce0f7598",
       "crates/mindustry/src/arc/util/noise/noise.rs": "17ec722c240f55702405469585d951720444d3410d34bb44b27ac42c4b95938d",
       "crates/mindustry/src/arc/util/noise/ridged.rs": "feb96d0b42901c8acdf56c564e4b31ef1e4557b58c11cc58ee1b613d5d39c537",
       "crates/mindustry/src/arc/util/noise/simplex.rs": "3820f4e01afbd91f6b00bddcba62a1b9404a9109cd9430a90f2ca738b116baa0",
       "crates/mindustry/src/arc/util/noise/vector_table.rs": "d1a6e94cad5f2e5e5c3b8633f9f7888bf0815f93111d969cc8b85d3f810922ab",
-      "crates/mindustry/src/arc/util/strings.rs": "1a06ac9eb866a1a10e274fd99d6c09fd8346bb925fc807c2f85c8abd62675b8a",
+      "crates/mindustry/src/arc/util/strings.rs": "47e76a02ddd5325b30bf9b24e5e5514dd99eb446f5638404c433c2ea96f4f5b8",
+      "crates/mindustry/src/arc/util/task_queue.rs": "4a6b4848452dfb51e5a19f6ce6630531360693511283c819f6aeab51ce4f000d",
+      "crates/mindustry/src/arc/util/time.rs": "fd06ed3deef69198a313b51d76007dda107c59d1814cd52383bd8b1ebc59c550",
       "crates/mindustry/src/asyncs/async_core.rs": "4f1be2d97f3969e0f5e8cd9af50abeed81b94dc1ee415f93733d2975bcbc25ab",
       "crates/mindustry/src/asyncs/async_process.rs": "4a92ebdcbad3b1156784fe8c7a4c01d46891ae49a63696a3de08ad158a11777e",
       "crates/mindustry/src/asyncs/avoidance_process.rs": "359dd4a9b86d26a2499eebbada72346ba2a0f8313bb90c54ac2030226fec480e",
@@ -102,82 +108,90 @@
       "crates/mindustry/src/audio/sound_control.rs": "a503379b254e9c1917444ec5aed9d205b80e404da5ad19780c95e86156fd78d8",
       "crates/mindustry/src/audio/sound_loop.rs": "2df7a83dc5304de8764d19d8db47b4319540b34b3ef903cee2c409e0ae84a4c5",
       "crates/mindustry/src/audio/sound_priority.rs": "13c01b0c6a8c1a6cf28e4c7673c519846bc676e2e7a20e8c3da42793af2ff4ac",
-      "crates/mindustry/src/content/blocks.rs": "b3862ef6f386c3282f9489937d945d7e3bbfb2686bc65f0eef6439bed242a011",
+      "crates/mindustry/src/content/blocks.rs": "389c53ccfabbd9b751ddd0be3947828d9dae937047b96680fd2d7eeddc894fa9",
       "crates/mindustry/src/content/bullets.rs": "0db908a519a33119b200a7016995668ea19182956785858c1d14cace03422c34",
-      "crates/mindustry/src/content/fx.rs": "cccac48b57472fbb58cf42edef058104e6f5b331e26123f92002d3131c35df5d",
+      "crates/mindustry/src/content/erekir_tech_tree.rs": "eefe4a53012f7d52badc82edbd3ed443c4fe798544835adb9de5618292f5258b",
+      "crates/mindustry/src/content/fx.rs": "6d9a61417e11292b2e611ab74437f696d2ee0adc46617907fc1f9d0f492acf6b",
       "crates/mindustry/src/content/items.rs": "8350b2ac04813784f2ba16bd59a7e6875d9b09fdb3486228442e91dd3ac41dc6",
       "crates/mindustry/src/content/liquids.rs": "c0a53866483a6b9d2af4bd9579052d1148c4bb5dd9569e3f810d4dd653c50a49",
-      "crates/mindustry/src/content/mod.rs": "086a51c7f84989457673e317b4325f143b19cdd825d969a8f684d3d38a8c87e0",
-      "crates/mindustry/src/content/planets.rs": "01763f16db602a9aacf461d06faa4ced00f4f314da5d765ce822a136ce2fcf52",
+      "crates/mindustry/src/content/loadouts.rs": "3cba74723afafc31211dc78a59a12f7764659e6364e244fcf6bdb0837903d58d",
+      "crates/mindustry/src/content/mod.rs": "57df758d8f5eefb2db23b60a46825501fa974ff3ba8c8b97ebe472f498d7d39d",
+      "crates/mindustry/src/content/planets.rs": "cb457cd0247cc65ae3fbb8b98c0848c47fd5af3e51f5ef8bcec613acb8570da0",
       "crates/mindustry/src/content/registry.rs": "030ce2b811d1ee718b4116727388eb402777f507fa8b932684c4d43afe055097",
-      "crates/mindustry/src/content/sector_presets.rs": "9406c67a4da57e2921d35143e78d2839a71eeca8b40ad1a89e1a5fb0e1cce762",
+      "crates/mindustry/src/content/sector_presets.rs": "43c5a62aa5629d57ce9e4378f1d9693c4491dfab977a22e04ee7c9cf277538c8",
+      "crates/mindustry/src/content/serpulo_tech_tree.rs": "59ab751f17e7f9eeb7ff4e803b7f6a63bd5b7627f1472c1eae96eb5c5108e525",
       "crates/mindustry/src/content/status_effects.rs": "52080876b38bc9cffadf88e32e5a4fa086ed0376ac17a178405eb17cbe53f68a",
       "crates/mindustry/src/content/tech_tree.rs": "020056612998908f758f24b2e4e366c76d019bf13b39fa5b5ec3892005dcb475",
-      "crates/mindustry/src/content/unit_types.rs": "6cbbf94981eff5b79e1db14d65114f03e9052aa7ebecba92ff44416631df3ceb",
+      "crates/mindustry/src/content/turret_drawers.rs": "136da24cdfb9d566a6d5e556055ea12d353439d48ab56690f94e86bacbbf1016",
+      "crates/mindustry/src/content/unit_types.rs": "8fd92bfba116a4328f160592fecee3030cde75fb5ebe109249bbd5f37325174a",
       "crates/mindustry/src/content/weathers.rs": "76b33c003b0e42704128dacfcdba114f27f89f800c49e44a385fc0bdf29883db",
       "crates/mindustry/src/core/content_loader.rs": "edf758395d775c6e84272eb164d26c7b26526637cfc257c8296578708e42ffce",
       "crates/mindustry/src/core/file_tree.rs": "4990e968b2dbb2e6c67a19b2622d0cea691651975413518fdce39a9935c4f436",
-      "crates/mindustry/src/core/logic.rs": "0012a2ef6d73bd0208e7da6df1d3c4c8f070ef76d365fc08ed09bcdae48666a9",
+      "crates/mindustry/src/core/logic.rs": "0a3f411351bb3d976f863306f0fe7c9831d33609a58d11066532d697b70c2b59",
       "crates/mindustry/src/core/mod.rs": "36655137cad58f9fb5df1241dbec6609ce9db2b50a2246997b2cd835990505a7",
       "crates/mindustry/src/core/perf_counter.rs": "d60427ed83ede5a6678ebb999f3d8057d92467a7a6b7d5c48a39a82e73e85ff6",
       "crates/mindustry/src/core/version.rs": "b90370cf9273e6cf452e59b4b955e0499441b80b50c717902ee8e9af6b1ae56b",
-      "crates/mindustry/src/core/world.rs": "90d31ff2655d759f37b160cded3f8ca841ace76c28ec160ab25486f7623f3b44",
+      "crates/mindustry/src/core/world.rs": "252b2e59caa0cc02b219d4b975965df3c2de9bbdbb5a2b80c33710bd2f7ca824",
       "crates/mindustry/src/ctype/content.rs": "a7ea3d0db4d9c50bba2d2ec19a1001b913f84d5a494a9fc59612edb84fc91493",
       "crates/mindustry/src/ctype/content_type.rs": "fa713e9226b04cf260547ccdc32301876065b632628c882aac6187deb429e2e3",
       "crates/mindustry/src/ctype/mappable_content.rs": "7b29a5d3008707733d4d98cc334bbed0dd76716dc645736bfe1570b5cf0eb0bd",
       "crates/mindustry/src/ctype/mod.rs": "35d063a33d61dba938ee32bcc4229f2d50b66f1bec4799399b64d822071d7ced",
-      "crates/mindustry/src/ctype/unlockable_content.rs": "d831230250aeda3093be8b9c1c553f34eb65042cf5fa6816992996f01cbf58d6",
+      "crates/mindustry/src/ctype/unlockable_content.rs": "cb94c928d1303292f4ec79e3bf38afe5461d9d07440f4ccf85e795fba32d8c91",
       "crates/mindustry/src/editor/draw_operation.rs": "89c53381eedf3b97b70cb537feeac3ecacbf0c97786b35e68108a1440faa650a",
       "crates/mindustry/src/editor/editor_tile.rs": "97224a3c245e806b6fcc3b965bbc783615a4a9840c1d87e4bf811df0d3655c61",
       "crates/mindustry/src/editor/map_editor.rs": "d768bb217f3b91d28515d9397436b4479928d98c4bc76841884e9c1f49c8f3de",
       "crates/mindustry/src/editor/mod.rs": "563244c2d6eea47168b9920677d9ecf9ccf31aeb498efc5345fe696afc42374f",
       "crates/mindustry/src/editor/operation_stack.rs": "ee2f2589c930839abbd602d5fcff0c8adcfb37e01da05b1f75f8647b1be17337",
       "crates/mindustry/src/editor/world_operation_target.rs": "bac7606726c0bd3c2fc21b3a32334dd3fe75bd070b784cb2c3f7feda5d4d967c",
-      "crates/mindustry/src/entities/abilities/ability.rs": "e834e1929330d6d7a547ff35d4db234c3cb811a10703b404b09e41d0b8ad26ff",
+      "crates/mindustry/src/entities/abilities/ability.rs": "2e81d81e014c3b818466dff8959176b495ae349ad95fb1e4d19fd1e3e25d2430",
       "crates/mindustry/src/entities/abilities/force_field_ability.rs": "9f843d4529f49389577ce10ea69a02fd10b51bfb21bf663b821f201d5558415d",
       "crates/mindustry/src/entities/abilities/liquid_explode_ability.rs": "94042ff575ffa872bedda73fa6b2933e8c0c7b2bcb8e4374ceeca78f8211d8e1",
       "crates/mindustry/src/entities/abilities/liquid_regen_ability.rs": "bb296ec22b45d914d245113f306f16ed6de5d97ea6884e60c95d63177619f322",
-      "crates/mindustry/src/entities/abilities/mod.rs": "5abfa2074041b6fa40d4d17e9ab76eb08103b98345f81e471771ea7d5d916e5f",
+      "crates/mindustry/src/entities/abilities/mod.rs": "2e600a38b5c7ff0a951226ec33b05165104dff0936a265ca015af19d0982f1a2",
       "crates/mindustry/src/entities/abilities/move_effect_ability.rs": "2d28ea67002d6e847224af01b2d7c374cb923e17db297ac30b7c38b6ed29b0dd",
       "crates/mindustry/src/entities/abilities/regen_ability.rs": "6f42601106fa99007045c0cdda281f3d92fb5cc9c108d71fc52d400d44f60ac3",
       "crates/mindustry/src/entities/abilities/repair_field_ability.rs": "1fd079a088437715dc95f92f9a141b2b92b2e841ad68a7f9aeb66cede22c626f",
       "crates/mindustry/src/entities/abilities/shield_regen_field_ability.rs": "b845e38bae30ee1e3d6fe8b003b62b180c6aff1e53a2b8da47f91518607ed3da",
       "crates/mindustry/src/entities/abilities/spawn_death_ability.rs": "cdd5b9f8d7d1c7e37ea66cc9bbecc2a9d2d8c84bf8d6a0034a44e87049818e84",
+      "crates/mindustry/src/entities/abilities/status_field_ability.rs": "41a3778100d66aca95f54105832287d8f048df6680f10c2061d868ea3821d0ac",
       "crates/mindustry/src/entities/bullet/artillery_bullet_type.rs": "9023440e936a7104fc47afdd671e55e49cc213c0994c74b783afee8df84453c4",
       "crates/mindustry/src/entities/bullet/basic_bullet_type.rs": "da7cfac79295d5dd40b65342705a1342f8a4eb49b203aa64c12511449d9b9ea5",
       "crates/mindustry/src/entities/bullet/bomb_bullet_type.rs": "4025731b937251b43889d6a8f6262be88ca517cfcf22b1a834f4aae647502e96",
-      "crates/mindustry/src/entities/bullet/bullet_definition.rs": "372640b7c03059db362ad81655e742f96cf7c3bcdfd653238dc9618820f035e2",
-      "crates/mindustry/src/entities/bullet/bullet_type.rs": "380bab86b91ce6c18d252d4d5bcdd34a2ec44c7eed4435b31ce93d5f1c40161c",
+      "crates/mindustry/src/entities/bullet/bullet_definition.rs": "c1ee5b8cb497436ba5c8d75154649a453ebeea2c33563fa7131151e4e02b9c3d",
+      "crates/mindustry/src/entities/bullet/bullet_type.rs": "5439093e8c07ea02349a590dd71e43d36f9ea5ec31a00bf17f87a66813bab940",
       "crates/mindustry/src/entities/bullet/defense_adapter.rs": "4df5f0ad828f576c6a705b7798d287432e113639b3d33c03ce934d02c27a8b03",
       "crates/mindustry/src/entities/bullet/fire_bullet_type.rs": "6ca3a89312634b7c207046f5df4bfd5bca9e5a2d38e2180a618081c86031c70e",
-      "crates/mindustry/src/entities/bullet/flak_bullet_type.rs": "23f503476a538ca289fe8e8f5bb5a7e0372b54bb147a18f841bce06092427374",
+      "crates/mindustry/src/entities/bullet/flak_bullet_type.rs": "0ba3ccac536a1455c0d335b1b966b88416f6a9d65bc7f6e8025557a8a13007c4",
       "crates/mindustry/src/entities/bullet/laser_bolt_bullet_type.rs": "5ab832e05fbfa7495c23a6636042105cbab4ada1b55d822e7f53c123a41ade04",
       "crates/mindustry/src/entities/bullet/laser_bullet_type.rs": "3883b33d58e4a93ecac33bd604f6ba35bcfe3ac335c27ba961a8d156a983742c",
       "crates/mindustry/src/entities/bullet/lightning_bullet_type.rs": "b055d5147623465c34cd510bb89a1bbb393439afa07ce964c0b68d76941aaf5f",
-      "crates/mindustry/src/entities/bullet/liquid_bullet_type.rs": "00f50034b389a6f02788964f8fd4b25c62954e0e5ea5b74b3087a819054ec307",
+      "crates/mindustry/src/entities/bullet/liquid_bullet_type.rs": "f4e65b5feea8ead448240670a10e54c7cbedc20fb67df99b8463d192671bf199",
       "crates/mindustry/src/entities/bullet/missile_bullet_type.rs": "720effde199a1282a94fb3dbeb230b82c507e4e94546be497787f73747462bd2",
       "crates/mindustry/src/entities/bullet/mod.rs": "1a6d404bee45097f1fd16f307dc11d9b7fd26749e4f7de97187a2d2858caac59",
       "crates/mindustry/src/entities/bullet/space_liquid_bullet_type.rs": "562c019eb7d71f1ad806c55fb2644fb6ac5b3d5ddcbf4c9031b61ece48166220",
-      "crates/mindustry/src/entities/combat_world.rs": "899785eac726af8c0a4b21c2532e8384744ada57ca9a0b27debf30a13d26be53",
-      "crates/mindustry/src/entities/comp/builder_comp.rs": "fca2e6139eb78198d8f3afa2f64ccb12341289370bbf7fcc13184b840b3ed101",
-      "crates/mindustry/src/entities/comp/bullet_comp.rs": "5e83fae453995d3aeae374f10d7129e5c2d4516e4a5e6affd94fcefdce7c3318",
+      "crates/mindustry/src/entities/combat_world.rs": "f23d8d4360db39a3e99e22c58319ad83cc54275f76713b379c2113fff88f3407",
+      "crates/mindustry/src/entities/comp/block_unit_comp.rs": "31bb9acb0aa2d5a1a2f033616340189f144aaef2204914202cf6a5d7b056aaaa",
+      "crates/mindustry/src/entities/comp/builder_comp.rs": "2b82c3b3d766cdd472509b0b90290c422c7ce4ce02cfb7672e5f57524394f1db",
+      "crates/mindustry/src/entities/comp/bullet_comp.rs": "16350f86a702159d823d46ff9d67022fa044f984eb80a44bc036ad82d831cf86",
       "crates/mindustry/src/entities/comp/child_comp.rs": "7eac38f9e7c3aca8653fc1916810dad7aa15073727700f6375d410954a1de5b4",
       "crates/mindustry/src/entities/comp/damage_comp.rs": "f195e5e9c226c8f2b2011c7ccc38ea12e293ec610bd873b174f439997ce02aa4",
       "crates/mindustry/src/entities/comp/fire_comp.rs": "76435172bf57f607d0235c6821745eeba568e8f49dd6af1ec3becf9ef3acb862",
       "crates/mindustry/src/entities/comp/health_comp.rs": "8792721c4b81e2491d0d01197ddcf0494754163d77ca51bd51e85d220b0604b7",
       "crates/mindustry/src/entities/comp/hitbox_comp.rs": "3338f931fc87f6aac9c72fbfa9740fe56de6e271b48c64fe4a6f3f2ee9817fc8",
       "crates/mindustry/src/entities/comp/legs_comp.rs": "a898c7c70f6514bdb70a330b0c71f32293a2fc24da88f39a537fda8d19209deb",
-      "crates/mindustry/src/entities/comp/mod.rs": "f179ec5e6523dd321c56948c79c829914b4552292271c522ae7ca1ff2ce2416e",
+      "crates/mindustry/src/entities/comp/mech_comp.rs": "24c81a0b4acf2126cad9a50a0190998e9694b24a683b6cea17daa08e35162585",
+      "crates/mindustry/src/entities/comp/miner_comp.rs": "24946f73ec2ac1da298f5f8140845a467b16c0308afc313f57e8fa06f799c903",
+      "crates/mindustry/src/entities/comp/mod.rs": "5938999b771dc0a0a0ce26458e6eb7a0984847f4f98978263076cbf4ec987b2c",
       "crates/mindustry/src/entities/comp/owner_comp.rs": "4fea557e4bd1d0cc3618618cabc13a8955d9ab4d5d04374e917fc4a8a9d60a4d",
-      "crates/mindustry/src/entities/comp/payload_comp.rs": "2d37d08a72523bbf80a92acb0a120fda35c586a85f28921bdad75e7782926d81",
+      "crates/mindustry/src/entities/comp/payload_comp.rs": "80d7289577d905e510d8a79a93ac7f1767d93665bd964a6f95ea7d30eb28c76e",
       "crates/mindustry/src/entities/comp/physics_comp.rs": "2b4daa3cd46128634704079036f113e4a2ac4c4b1d446d94c63d44adecb85a9b",
       "crates/mindustry/src/entities/comp/player_comp.rs": "253a8055540758cc4dde4ed1de1edf67d4b8fb96d3c617f9ac510c2201af7104",
-      "crates/mindustry/src/entities/comp/puddle_comp.rs": "62e083ab76467d26b2398ef9fe3f192cc76bbd02db0cdfc3f3cb0ef84f6a5342",
+      "crates/mindustry/src/entities/comp/puddle_comp.rs": "efe59b56eff792033aa96750e4748e97fb273fee4e5f43fa625ce38c3b9afca4",
       "crates/mindustry/src/entities/comp/rot_comp.rs": "8c733af0af36bd40f60eeae6aec0814f34f5f2a7ffc1fbc38f3aa0e1e73ee5ea",
       "crates/mindustry/src/entities/comp/shield_comp.rs": "5c55d4b68146bb20e39a568bf99d9f9254d51a3ba228a07f8fde2f2b9e917e10",
       "crates/mindustry/src/entities/comp/status_comp.rs": "cccb2dfbe84e9b1f0133d47a5aba2cef408361a52223f2284c5befdc4d0126c9",
       "crates/mindustry/src/entities/comp/timed_comp.rs": "39c5810035f904a1f83e55d072556ec65751eee22083c91be9466b131be35118",
-      "crates/mindustry/src/entities/comp/unit_comp.rs": "5b03665107ee01e1c61e2029bfbef988ae9f1eedaf0cb675c2e481a4258cc92d",
+      "crates/mindustry/src/entities/comp/unit_comp.rs": "7fcb68897876524a0c64db318bab8a898d3f59475dbccd3a45b4695d9aa8f9be",
       "crates/mindustry/src/entities/comp/vel_comp.rs": "676525c06144456dc210c0bf2641df17021a3b1e070b54bd16eb18daad559c98",
       "crates/mindustry/src/entities/comp/weather_comp.rs": "3d7280f232d3b28ca35aec0e054c83ef4262cb1560cf64922d2e79ad34abd55f",
       "crates/mindustry/src/entities/damage.rs": "5fcd46671777aea20aa77d73d5c704ac6bfebef168ebe45e420281f7500ab696",
@@ -185,10 +199,10 @@
       "crates/mindustry/src/entities/effect/effect_state.rs": "7c863095eb94e119e161e24e4768221fc559435077fd6fba0a08476145b6d13c",
       "crates/mindustry/src/entities/effect.rs": "54fee2ec70c069cc5f6b4b524d603deedd4c317c64661b87ae780bd33074d2b3",
       "crates/mindustry/src/entities/entity_collisions.rs": "04b53a878d8a79ab6f79cb670733b1c5d4238565e613e1b3f7b523953c487716",
-      "crates/mindustry/src/entities/entity_group.rs": "0df60919703701f50333208d6d1f272db7fd9f98270d7729db996492968889e7",
+      "crates/mindustry/src/entities/entity_group.rs": "16c98fb6b13eb5bb016cd8f1afa6e26c4ee94200d060cb5d3454e9a5cec48258",
       "crates/mindustry/src/entities/fires.rs": "c407e6b8f97617cfb16292e4a3af16244e88a28488ca368c599448b77ee2529b",
       "crates/mindustry/src/entities/lightning.rs": "b08d55f9bc1caa571a0cfffe74922ba305b5c4f7bd3d73d650fb0f6555d708ce",
-      "crates/mindustry/src/entities/mod.rs": "687fd4b867c51a13fcafdd9b5573832317b7eaeba1dcfe0fcada520d1899ae81",
+      "crates/mindustry/src/entities/mod.rs": "965dd7fe393fc424b2f0ead5dfc82aa5519ce819bb8e21784f4033bbad0866c5",
       "crates/mindustry/src/entities/mover.rs": "359353c80b5e9c18b08d4dfa536db62656b9020c490e806c9d480eb1952513ab",
       "crates/mindustry/src/entities/part/draw_part.rs": "976e5f493f41b37e010d97c76dc16b0353dd5858667c25df6282f0743594e967",
       "crates/mindustry/src/entities/part/effect_spawner_part.rs": "5baba6301722829a072124261a5a5cff53178bee933c6d1c107643941762d153",
@@ -209,18 +223,19 @@
       "crates/mindustry/src/entities/pattern/shoot_summon.rs": "fc4e1dc944f8d041c3a6d9551b71d19d07b125177a012b9e29662249e5b44662",
       "crates/mindustry/src/entities/predict.rs": "8f348b92e45de402cc1357d538ab1d4e973f4d12177dd2d0ad755bb99ed33189",
       "crates/mindustry/src/entities/puddles.rs": "0c9353808ae84e8793e98fd09cdc199d6c7991d788eaf367811827e5a598cb77",
+      "crates/mindustry/src/entities/simulation_timers.rs": "8701edcb156257a455c96920543605e8c03e97a8e9cf5f155b4eec950b00ba6e",
       "crates/mindustry/src/entities/target_priority.rs": "5fc787e2176d6ac1cc2e9b88543d0077bc78528b696c9b188336344274547701",
-      "crates/mindustry/src/entities/unit_abilities.rs": "9911affbad6f22d6dd55363c3afdc220729a8d1a7e13c888300f5acc089976d7",
-      "crates/mindustry/src/entities/unit_combat_access.rs": "6b155ace716dad059e4c54273bacdf056e972f5bea3114175f732c21a28d9a32",
+      "crates/mindustry/src/entities/unit_abilities.rs": "48a2d1fe3eb7db10f041cafa9d6455a4bf98911bf18bc7cc8f799681e08a8735",
+      "crates/mindustry/src/entities/unit_combat_access.rs": "5348fed4ce608ab35b26d02ae6ad5bdb24c72034259d177368f455521de07478",
       "crates/mindustry/src/entities/unit_sorts.rs": "1e67446a7b221f83420760f69d4464bc0302ac356dbdafd225ff5ba2d14842b4",
-      "crates/mindustry/src/entities/unit_world.rs": "5818315dae76635b07a27bb062f7e651b9d7b9dc250f8430acda59550560b60b",
+      "crates/mindustry/src/entities/unit_world.rs": "21b863e46774e67ef5adf93deb1e97487a7263fc8108160b011c467abec966c6",
       "crates/mindustry/src/entities/units/ai_controller.rs": "53ac29e329732c459cfe6a5ee70521c26844375be05ffa5fdc89fe23f20262f6",
-      "crates/mindustry/src/entities/units/build_plan.rs": "c31eb605a6ec5814e0ff37cfb80ba95f828fb0f228976bef6fe46abf261d3c3f",
-      "crates/mindustry/src/entities/units/mod.rs": "89be7d125b6e60dd8c7efda5ea68d64c334e25bc6e14ce41ae114669ea2bd861",
+      "crates/mindustry/src/entities/units/build_plan.rs": "4ec929218d6c89abb086aa6f0ca01400259229b3bed61e15b01ed4754a6c2c1c",
+      "crates/mindustry/src/entities/units/mod.rs": "e3d30a079adcce62f792ac12140257ef94d39d273dc7b69091e8284353c82354",
       "crates/mindustry/src/entities/units/status_entry.rs": "1fbb19e9c2f89b72b790c2e4e213d8054b3dad3ea046397719525ed253c881fd",
       "crates/mindustry/src/entities/units/unit_controller.rs": "c3d3941e5f56a3b3c2cb90faa2eb4204c19921d9e540696c9ff37d0bce3e56f6",
-      "crates/mindustry/src/entities/units/weapon_mount.rs": "151990dc4df78c101d0878ff442abcb6e3ad0e6eb77bc7f27bf8510f9cef900e",
-      "crates/mindustry/src/entities/weather_world.rs": "483bdc5b8d56643a795e7a3e2a1dc2b031f67b36ca4fbeb132154c18aadd4d02",
+      "crates/mindustry/src/entities/units/weapon_mount.rs": "8368d0395a807b003a0418b31b49c674d07695e098837d1a8a1c23bbea3bd885",
+      "crates/mindustry/src/entities/weather_world.rs": "18bc6424a4723e550bdf6cf504b4327e8f0371cbb7b79edfe33c27b5e24f7649",
       "crates/mindustry/src/game/attack_indicators.rs": "ac21b68538ef486fa95943271feb48f2ffa815d3e92f251d4440b180da942949",
       "crates/mindustry/src/game/campaign_rules.rs": "548306edff1c6132fb49374fc0a5174e5f4aa3927cea18aa99daa149e6c708c1",
       "crates/mindustry/src/game/campaign_stats.rs": "55ccec7a2077341b4bdb5704851053d54002fe003b7ad13ab524d96fb1e4cf23",
@@ -231,25 +246,27 @@
       "crates/mindustry/src/game/game_stats.rs": "ae6da9f6c25548becfcad6aa9a4934c44efb111ffa07a54ff38f155580ab05ac",
       "crates/mindustry/src/game/gamemode.rs": "d4cf18b7b4842883deb935183223766880ac044efae9ea0d0f6c85f9c08515e1",
       "crates/mindustry/src/game/map_markers.rs": "85bf8d08df1b50176aae210a7a63ebeefae49c75b54dd9119ba94037f7c7b895",
-      "crates/mindustry/src/game/map_objectives.rs": "5457f9fd7848e2b5febfeaf2e171290a840094c5441632b1a13ed14106af6c7f",
+      "crates/mindustry/src/game/map_objectives.rs": "bac9a84671c60724acbb803f830e9ab88da58d1e4f81f1fa80443a576b362409",
       "crates/mindustry/src/game/map_objectives_json.rs": "c9c77a8c5f748b892fdeb2bb2dfc7df9acc38c18dbd23f1bac4b9a6576d525ca",
-      "crates/mindustry/src/game/mod.rs": "f7cebb3df25272ed2c066088d99a6dd16daa140ebe33c39eacacc3d9d8026595",
+      "crates/mindustry/src/game/mod.rs": "ef0547c0c2cc9ce8f1a918cc0c3174fa6cbc7f05d9b01f99b44af08b290d9251",
       "crates/mindustry/src/game/objective_markers.rs": "8a136819c4a25101497a3131b358e7693151326948fc963177853e52e5a1d11e",
+      "crates/mindustry/src/game/objective_runtime.rs": "bfdded9c559b5de1495c544b65532def23210551d753cc8b1098f4e04f5e8440",
       "crates/mindustry/src/game/objectives.rs": "e5fd40581de8c444d59ce5ba857f0609ea566d2c3d35279243801435e2cc1687",
       "crates/mindustry/src/game/rules.rs": "54ff4a8f7a1b336dcbba8829b1ca11876618ddf6eebf76f5a539d7382a4c93d3",
       "crates/mindustry/src/game/rules_json.rs": "addc7fc2d7680a34a6f7dc16025571ccf91fd19961e15069ff3f8d2127287265",
-      "crates/mindustry/src/game/saves.rs": "9a0c518eddc9e892bd5a7776f51876fe0c03e6ac46a8d1b968cd159b49b57cf3",
+      "crates/mindustry/src/game/saves.rs": "2f8ef542bb30b379edfb02eb0b84936c203ef664abe9160d4a8587864d98029e",
       "crates/mindustry/src/game/schematic.rs": "4e6946f30c60b7d4fed2dea3650581c6d84076eaf34a68f592249fd4ce5a2aea",
       "crates/mindustry/src/game/schematics.rs": "1e49b2593990f86283e54a5928090862ddb16d346bb3e607e76c18110175332c",
-      "crates/mindustry/src/game/sector_info.rs": "44bd439dadb4a4ccb21c3c3c12d1ee50702c527f1fe969dcde24ab29b69b6d56",
+      "crates/mindustry/src/game/sector_info.rs": "209db9f0bcf88d22367e33ba43e3d3b81a777a7186e359c41c98cd0f0c4984c5",
       "crates/mindustry/src/game/spawn_group.rs": "427f701ae0f182cb18a3d2a1e2295fbcebf9d0a4d32df44851bdf3a14da8de36",
       "crates/mindustry/src/game/stats_json.rs": "5d2a267d585b363d60819c5c3694cd40a76f5d3e9d49fd912a4e36df02cb72fb",
       "crates/mindustry/src/game/team.rs": "fea7db816b7cac2b1614ee64998737fca6ba0eccbfcb9a029983e5932e3cfa19",
       "crates/mindustry/src/game/teams.rs": "958f61b815d50b3a37814f8258f709e2d394f1e33f240b04e45a19b2d535d3c5",
-      "crates/mindustry/src/game/universe.rs": "a2c56e711e68418473a8a33d412bfd186d21f22a5e172788baf49f3d969623cc",
+      "crates/mindustry/src/game/universe.rs": "4a579146f24e488871df34439ed8a1472034d2d864670496ad27877e1d1338b2",
       "crates/mindustry/src/game/waves.rs": "9cdb03d1676fc034c50e5f96687859bf720e47834f3dfc4ceee30365927c68d3",
       "crates/mindustry/src/graphics/atlas.rs": "d418829b395488de83de8581861b959a9435bee8f9668ab899edc22c00cb7711",
-      "crates/mindustry/src/graphics/block_renderer.rs": "3a7cecd9b0370c5d8d184d1c6a2eafcde606560563fcb559bb9ac83dd05c1b52",
+      "crates/mindustry/src/graphics/block_icons.rs": "8bbe388b6067487580926bae5485cd8be27644038dc3fe327fb34858702923a5",
+      "crates/mindustry/src/graphics/block_renderer.rs": "650bd2c69b236fe5d95ae10b1c9fd611976662b5e6e86ab1b88919c5b38c41c0",
       "crates/mindustry/src/graphics/building_cache_layer.rs": "98704206ce5d54137cede84b0b1ca4fcc9791745f2f2090754386115720d74da",
       "crates/mindustry/src/graphics/cache_layer.rs": "cddcd4f8a801539590a3c07f9932028d8939998dbf57019e4aa345cebad59545",
       "crates/mindustry/src/graphics/draw.rs": "db58ea85118a2fff0685deeddacd25804c096cd28ac3deac4a4dff7dc85aedbc",
@@ -257,44 +274,49 @@
       "crates/mindustry/src/graphics/floor_renderer.rs": "75b2bd01601889dacee86dfe8c11d7cc990033038e882596185a19e369c02642",
       "crates/mindustry/src/graphics/fog_renderer.rs": "317879a88e93618ee804576358e6299d92d619e6b1b9d38a38c7b9ca59a57dc6",
       "crates/mindustry/src/graphics/g3d/mod.rs": "b2e9c7dcd9873e945250191480b538f66bd456153489702c4a2dbbea4ad9e2eb",
-      "crates/mindustry/src/graphics/g3d/planet_grid.rs": "fe4b09c77e54e552d34ed1183c4163f016ebc21688b990e631a3d5da6b414abf",
+      "crates/mindustry/src/graphics/g3d/planet_grid.rs": "5ff03209704ddc71fb023a9894b3bef6b5a81131f023bebcc95b3a589b054199",
       "crates/mindustry/src/graphics/g3d/planet_params.rs": "fce19c8fd083ab2554362c4b9ac96621e3110b885c1bc4ebb6a77ea7bc601af7",
       "crates/mindustry/src/graphics/inverse_kinematics.rs": "9e725a796869d40159d1136955145c60489c6de04ba0f53c8059affbdf633cff",
       "crates/mindustry/src/graphics/layer.rs": "601ff93dedc4d56ab508b413cb03d2a0d7cd3f23548cea7e491e8f8ca3b8b515",
       "crates/mindustry/src/graphics/light_renderer.rs": "5b8c7cd91f7d1440bda085bb87255cc0c509f591aaff5827d63fbc6af813d8e9",
       "crates/mindustry/src/graphics/lod.rs": "20e2c3d1607dc39f2b9624f225ace391a5fb042b2a556011d45123aa39e56e8c",
       "crates/mindustry/src/graphics/menu_renderer.rs": "c7206c6256b0c1952d192e1ea890501b6aa5978e0b1f165b16dd741b8f3f7e37",
-      "crates/mindustry/src/graphics/mod.rs": "451da417c84bf0715a2fc9562d670141c484ffb3fc870ddbb9eb33244dab09b1",
+      "crates/mindustry/src/graphics/mod.rs": "1853a25a13ae3a19676785a8fb5df36d82502b669462a3fb1f056f9dd750e70a",
       "crates/mindustry/src/graphics/pal.rs": "dddffd95a4f8bde7189d67c6e34d3da27b67887ea46bbf349c89b53f5c980b0c",
       "crates/mindustry/src/graphics/trail.rs": "155f26592bdacac7bf2fc46fdf0536ed788f037efbd2b18841d7188ddc3dc88e",
-      "crates/mindustry/src/graphics/unit_icons.rs": "e338db9f8663d4ca330181121585404ee7cc0f34266bf2b27bf2a94129c70971",
-      "crates/mindustry/src/graphics/unit_renderer.rs": "e60fffdc108398489a8bff539ae99b955c72d9234b758b869ae157365977e9f2",
+      "crates/mindustry/src/graphics/unit_icons.rs": "fbe9656eb5dd14cf5b25ec15d92a232ed0bb468d14966fd92b4dc3c9abfbcbca",
+      "crates/mindustry/src/graphics/unit_renderer.rs": "430bb044b08f7ad71126e6c40f4e5c269ce1fcbcf893d6d13ad44dca8c26e7d8",
       "crates/mindustry/src/input/binding.rs": "b7bc95a0f4e9e6bb3984f6489f8ca5cd2bfc9dc39116b2dbbdf0561aa1516c36",
-      "crates/mindustry/src/input/desktop_input.rs": "18cf3a4dca0d7f79dacecee5e1e2319c6848f4d6ce7fcddafa3cc034584dddba",
-      "crates/mindustry/src/input/input_handler.rs": "761d343f1f085cfe23f4de08c461c5dbd8af1a9fd2e97c6bc2008b3f8e8f40d4",
+      "crates/mindustry/src/input/desktop_input.rs": "7c65e1939d1696bac3ae095996c3e8a34f42356058a382c4dd1b2802dd7ef9ef",
+      "crates/mindustry/src/input/input_handler.rs": "2832be39e3c09ff7114057a9a01995e87e92dbfdd83a9d8bb0321a99f37209fa",
       "crates/mindustry/src/input/mod.rs": "6687dca238971a296027e996f446a034c94e4bed31842e39531f969055d7d0f5",
       "crates/mindustry/src/input/place_mode.rs": "6f243d7c49f051ed60c72fbde04b50e8a5866d285618eaf1deac5fbf311ec392",
-      "crates/mindustry/src/input/placement.rs": "2433449020895bb135b291fd3fc97a67104650e60f7422c5085cc8199f82b4fc",
+      "crates/mindustry/src/input/placement.rs": "6bdc6237cac3328cd4c1786ee707499288af1bc06dcb821635e3fe118f5f4823",
+      "crates/mindustry/src/io/building_save.rs": "c952f452b83aac08c452d6b7a49e2b317e546ce2a8352281cf2986a578640bdd",
       "crates/mindustry/src/io/data.rs": "a69e1e87dab9e7c0213c460b4f9ae2240210126efdb941a50f9908705c0ff2d9",
       "crates/mindustry/src/io/data_patches.rs": "7aa1f25e2de339a717f42808a9efbc5004e2c8bc0560be65481b6399c7739e9f",
+      "crates/mindustry/src/io/entity_save.rs": "96a154773c190bb50e4fc8559f04196220da4c0e1aec365dac91d0dfbd3bf75e",
+      "crates/mindustry/src/io/entity_schema.rs": "1f7a1c27842b64c5956778335853eebd010a0c4b406c4268c71e61e039af541e",
       "crates/mindustry/src/io/json_io.rs": "cffcb8001e7cbeacc7dc07c0d30d7e07d7b7b3a02489b358f92a77ed48ee0f03",
       "crates/mindustry/src/io/json_reader.rs": "66072351ec692adbabacbb9c3d7efac90b8dc508568a00120e1119a8ce8fe8f9",
-      "crates/mindustry/src/io/map_io.rs": "181625862b0146431a4158d5ba18f8b84e733f78e61bee220db205eb63aad46d",
-      "crates/mindustry/src/io/mod.rs": "e66a4925cbe22e50b85e7114ed6361c52e675af2efb6ab9d24dea40b3393b6f8",
+      "crates/mindustry/src/io/map_io.rs": "481c257434b477000cef8a6b40b381fd42e9d9fe597e5f1403fadd12c3a82c15",
+      "crates/mindustry/src/io/mod.rs": "a34cf4262845b8ffd976d2f1c1bb5244b32a0761897089fa5ad568c3a35d1806",
       "crates/mindustry/src/io/save_file_reader.rs": "a861c76a6c53f829a659862c2ec10a310f13a28370adc9ae06ce7ca354e775f1",
-      "crates/mindustry/src/io/save_io.rs": "5a5921d218f2a4710528c03ffa6106c864ac4b32074339632eed107a1081d333",
+      "crates/mindustry/src/io/save_io.rs": "d09c6d5ddbba5f9c84502ba5c1bbf6a5461f482319c0511b3c742093b84e3fe0",
       "crates/mindustry/src/io/save_meta.rs": "c35b63f3bd9ce4a33052026b206ac6270a2e8822f28d6efb017a94c56c9909e7",
       "crates/mindustry/src/io/save_options.rs": "15c1a6f4d408e9b9aebfb8e67ba57fad94bac61a4cab26d615fc45ccde6c6848",
-      "crates/mindustry/src/io/save_version.rs": "c24364bac07ec6a7a75acdf089c98b72219097c22aa965c384328198cdf62947",
+      "crates/mindustry/src/io/save_runtime_meta.rs": "5d61d6e17c73049ba7702c5a3036e7058d343317426e597cd2234a40105e0582",
+      "crates/mindustry/src/io/save_version.rs": "c6a64d91fce214ef97bc4e35ce3fe951092a39eb8407cd94e1cf69387dfcc231",
       "crates/mindustry/src/io/type_io.rs": "b5cdc950ce064dcd29d606ce1672509ca981c5f4bac5d497b7697f2b77b684fc",
       "crates/mindustry/src/lib.rs": "36237fc5cf637e165b359535ca146d45df15de80444df8f4f3dc50662d5a4133",
       "crates/mindustry/src/logic/condition_op.rs": "12f9b038c0e53bda9e316788e65a93f5b62af720e3ab03c190bb49dadbc5a01a",
       "crates/mindustry/src/logic/controllable.rs": "642d09f9ce17508606e9d59de8aedc50faa251b0ede6ef704902abd946141f8a",
       "crates/mindustry/src/logic/cutscene_action.rs": "0ac4253c3b75461139eaf3163e2e667a623a81560d1c1dc290d97ba0feaf05f7",
+      "crates/mindustry/src/logic/execution_error.rs": "dbdeae6d4c612e1319843ebde9042ba3f861f964b952e7c9d34976d7516222ad",
       "crates/mindustry/src/logic/fetch_type.rs": "acf86ce95653de7373189caa4287cc1eb1a75c964d8445c849a45e44d6e28052",
       "crates/mindustry/src/logic/global_vars.rs": "bbe05fdd20584d972c69f786bfc8b0aed48a4590aba79a0308d79c77a82d9edb",
       "crates/mindustry/src/logic/l_access.rs": "445cab90b887623c8eb78191edfcc758528db5b755d946df88d000d7fcd73c02",
-      "crates/mindustry/src/logic/l_assembler.rs": "e9f18d2d4d171b87750cfca1a190503382570d62d961fabf08be8ff6a7fb174a",
+      "crates/mindustry/src/logic/l_assembler.rs": "336ddd139739e8e0116d464e2c6446b786f82ebf039efb2ee0b5a6294fc2e8bb",
       "crates/mindustry/src/logic/l_category.rs": "ecf78aa2f88687af58db741b402dee786e642ecc9833e0f14132258a32d009fa",
       "crates/mindustry/src/logic/l_drawable.rs": "09960c7c8240db543b2045dba9a8c92b5a751c741c816e2cb09027570f4ddb08",
       "crates/mindustry/src/logic/l_executor.rs": "032d98fdd70a09a4ea0a0df633637fa7551045baf1f8d8794dfafe7bd1568a07",
@@ -312,8 +334,9 @@
       "crates/mindustry/src/logic/logic_rule.rs": "f222190734709154990f92977d9c7d96e869f2e91bebb779fc27f7ccef9b1831",
       "crates/mindustry/src/logic/logic_script.rs": "87949049a713be27dc8dbc1adaf97dee9ac12dd2dfd1f1502541b046d23027c3",
       "crates/mindustry/src/logic/message_type.rs": "e807721c2dbc2504a6736754c8396305c4f5b03980a5077fe406288cf0a0b713",
-      "crates/mindustry/src/logic/mod.rs": "50ab5ffd963f536e9d3d409521bf462236cc81bf780f68c6d8a880e60948d044",
+      "crates/mindustry/src/logic/mod.rs": "e7957e2be90659469f48c2c33d044d3c254660d12b333a9c3654b894ac86cfa4",
       "crates/mindustry/src/logic/noise.rs": "daddb2cc225f113650492c3b99e2dea479c9b60051cf8ac1334ce7ee7b1a4639",
+      "crates/mindustry/src/logic/payload_control.rs": "2cca634f1b3513128d291716bd19e632ff14884a3e68fa7a0208579f887138fd",
       "crates/mindustry/src/logic/query_shape.rs": "1e0543a4049ae81d85f368b5436ebcce3b5c0e454cb0b5341acd2cb69fd61df8",
       "crates/mindustry/src/logic/query_type.rs": "26983a7e10381e36e6ff5cff3ddd86aebd2e0c577cfe2b3afc99c18e0b5944a1",
       "crates/mindustry/src/logic/radar_sort.rs": "3c1b44fda49801618e2567bf04fb3279da55eb3e4b179ac61d1c0cd5dea44e4c",
@@ -322,8 +345,8 @@
       "crates/mindustry/src/logic/senseable.rs": "c4fac1742c2cd5979ac2fe45e384e7bbc2d61c198a8ef2a8d9474d433a47ab5c",
       "crates/mindustry/src/logic/settable.rs": "b926dea9305d62cfaf26b161906291674fbd0674150c1f7023c169ead160a33b",
       "crates/mindustry/src/logic/tile_layer.rs": "9ef03a0d99c832d36209e33ce97a4e560585d89ce5b88cbbb533f804644f7dcf",
-      "crates/mindustry/src/logic/unit_control.rs": "511ab42f155d9a557115dedb20e2a92f5a609bc756923faf0422a0ec83b51a1f",
-      "crates/mindustry/src/logic/unit_sense.rs": "0f77fbe3d938ed548de42d3af813c49432550d497c463849f315cc17f5f9edbb",
+      "crates/mindustry/src/logic/unit_control.rs": "78b4b0400ff26db815909a5d9874de0e1228b3f03354a1adfa705c58b77c5070",
+      "crates/mindustry/src/logic/unit_sense.rs": "b211be37695eea14e3aa58d75559e5f67ead1d0db8eba297dd643fcb1e3c2e64",
       "crates/mindustry/src/logic/value_io.rs": "214af5f67dbd08afd6446e7af93a17571a461f5070a236c92dd0a9c3edb06d29",
       "crates/mindustry/src/maps/filters/blend_filter.rs": "f64114af70b28d2af1934f9034aca52127c82a5a9805b02d0ec347c271d8593c",
       "crates/mindustry/src/maps/filters/clear_filter.rs": "eaa1ce65d544a052ada4c909c936c0fc42f390edd106a6c742dcabf95bd66bb2",
@@ -345,13 +368,17 @@
       "crates/mindustry/src/maps/filters/scatter_filter.rs": "08ff80940f7704decda048fb4b3fa04aeae0af7356675337741e0decfe456045",
       "crates/mindustry/src/maps/filters/spawn_path_filter.rs": "54f08db6f81e8ea861b8d8867f1309a88920ffb04fcd30b81895f8aaebd32b98",
       "crates/mindustry/src/maps/filters/terrain_filter.rs": "45a4bcd1a4f9b67e57706feb046fe914aac07b5fb5cd114ae88a116e3cbd46b4",
-      "crates/mindustry/src/maps/generators/file_map_generator.rs": "aae7f21acecb53306d19bf4277872d0fa919127fe3951cfa0237dad036f39cf1",
+      "crates/mindustry/src/maps/generators/basic_generator.rs": "35068cc943fc7f9f8e211e759b666d98be508bd9b7c9e29d9821ab6c4e546968",
+      "crates/mindustry/src/maps/generators/file_map_generator.rs": "bd9410b716cb0be74952cf54c93b4898390c207684c0c95d6db4f78efe155de9",
       "crates/mindustry/src/maps/generators/mod.rs": "391b68b50e2e2febfff88982d16984946d21b066c0638d9bd45617fa80eeb2b4",
+      "crates/mindustry/src/maps/generators/planet_generator.rs": "f8daca0f7bf8864d71b2d1ace152cde2c295fb50b72cc9cd7512bf7ab204dbd2",
       "crates/mindustry/src/maps/map.rs": "0f90b13d82b0527677ab195b9139c99440f8206c9d82922cdc0da6a1d17c2387",
       "crates/mindustry/src/maps/map_exception.rs": "0159c4b32c2bdc5dc144bf97b7b4b8a4439479e41b21a45ea9b6fa709899fcad",
       "crates/mindustry/src/maps/maps.rs": "2678587024d9a0adf37845e95fac90021771825fb77d50c04486e57ce125f7f3",
-      "crates/mindustry/src/maps/mod.rs": "12861252e0a17abce3f6f875deb2b7aa4cedc2fe4ab2f42912d322e05ce25b77",
-      "crates/mindustry/src/maps/sector_submissions.rs": "af8798dd12a4dfb828a9924ffa9ccad8f0c75356da54fcbb653430821a0afe18",
+      "crates/mindustry/src/maps/mod.rs": "d8ab38feb455cace985b599f04ff2c760136692e9944ecec9dd74b847922d7b3",
+      "crates/mindustry/src/maps/planet/erekir_planet_generator.rs": "76e7bb634075ddaf28fb59912f3f97653295fdc7426e98f967eb89fc6d271bd2",
+      "crates/mindustry/src/maps/sector_submissions.rs": "c939f44a434edbb4b13e5b27911eef7db34bffd16de0858200eb85bc7335094e",
+      "crates/mindustry/src/modding/content_parser.rs": "87c4e09d5da557dafd870f62ed554e240e442f9a267a84c2c5967d45d13af67b",
       "crates/mindustry/src/modding/data/bundle_asset.rs": "75555923eb100ad597c362ae3f8adae848e813c639e8505ea564ea04cb3c64c0",
       "crates/mindustry/src/modding/data/content_asset.rs": "41d84b1b060198681d555693f4d9b7ba2c75e6416be958df7b104ddd790c5b02",
       "crates/mindustry/src/modding/data/data_asset.rs": "eea03a29e70fdf06279a12b9749551adeb1f5badbc0d39afdd504914f4756b63",
@@ -362,13 +389,14 @@
       "crates/mindustry/src/modding/data/patch_asset.rs": "71620f6b7b42f4cee943784b79b7c0cb0d0d77c466f6249928f9eb89aa97503a",
       "crates/mindustry/src/modding/data/sound_asset.rs": "c789798f39a7187011f42169c81bf6c97f81629cffc15d8f05b47994bab8ad4e",
       "crates/mindustry/src/modding/data_asset_cache.rs": "d85a5d1b02310f77f75c7401224bfa33f5aac8c0b50d4c9fdbe3ca52424ea783",
-      "crates/mindustry/src/modding/data_patcher.rs": "6e9160051cd6bfd0f78d622e383508760193b2413abe317feac544505f4fc091",
-      "crates/mindustry/src/modding/mod.rs": "5ef3abe123c400704c2e440e7fa0c1d273750fde60de5a579c0c910b0befeb76",
+      "crates/mindustry/src/modding/data_patcher.rs": "6a09bca1afc4d51bdc9d7c1796f0d243ed7bd87371ec8747f65955ddbf0e5fb0",
+      "crates/mindustry/src/modding/mod.rs": "6a26a88c212d866e004b019efcfb206882c34276c53f8f481a836836e9dec1f2",
       "crates/mindustry/src/modding/mod_listing.rs": "217bc111cde61d914eeffe9f7634091004689b675d715761bff156209e25b5ca",
       "crates/mindustry/src/modding/mods.rs": "16084d1d40f9da475a139d820ad9a3c89359ce9e264e24aa5a419eb182265772",
-      "crates/mindustry/src/modding/patch_bullets.rs": "ec7f14e2230f1dc687dd07d9676f54ca9599c6052abd32cb4be3b92ad24efb60",
-      "crates/mindustry/src/modding/patch_fields.rs": "30333bff7656fd3a727344a9412dba13331031cce54e40672370540547ccb2f7",
-      "crates/mindustry/src/modding/patch_objects.rs": "e79ee64167307dd325b3b0d82af9fa8d6aa0448347362d8e6fe794bdeb1e0afd",
+      "crates/mindustry/src/modding/patch_assets.rs": "4a0f380b6b89bdb3e167151cc0d60f998c890d38662a84e5b26ed38d64974c37",
+      "crates/mindustry/src/modding/patch_bullets.rs": "ad8c064d05513d3a2dfe05e6c24fbe14d29ca66b28d59844f224dbebd7a62219",
+      "crates/mindustry/src/modding/patch_fields.rs": "733b798435329a77df439f4e03dc8d7d00a137e2ea37d1f5b4dfa697908044da",
+      "crates/mindustry/src/modding/patch_objects.rs": "f42a1cd395ec95f3f24d70b071b3f8506a710c283cf62ee9c139554bdde5ea12",
       "crates/mindustry/src/net/arc_net_provider.rs": "8eb1e5e525b990fc49ff88eda6906f6e3250d2cc2ccdd48b33d6f9b6dbf0a413",
       "crates/mindustry/src/net/host.rs": "9e32cfb6ea20a4faca4087c9a38e9e39e763ba2302fbdfe717c5694111f763af",
       "crates/mindustry/src/net/mod.rs": "718b5cba38acf9b6326edacd5fb9ce7474cdfa6f82c28fc95fa2a75934ee6afb",
@@ -390,53 +418,59 @@
       "crates/mindustry/src/type_/liquid.rs": "d44ea3f6db3cd79b18d667a0b9e333bc54cd4abae9cd7ee4475a45fd12b8b90a",
       "crates/mindustry/src/type_/liquid_stack.rs": "84a8359096d2222e9d144d70eb17a1af01c07e6b715c93ec62a62c4b48d69245",
       "crates/mindustry/src/type_/map_locales.rs": "caaddd3fd912787fe6c5e63ff0e7a0f8fecac0943520d0c83469041dd2115e4f",
-      "crates/mindustry/src/type_/mod.rs": "84c4df8f4538357ba6f33933fe6dec5925d1e5ce121fc64b46bbd0c4f63ffebf",
+      "crates/mindustry/src/type_/mod.rs": "e9fb539711e4413f593fbc40b6a33ca390ce1019b647f74328f1969f4f9253a9",
       "crates/mindustry/src/type_/payload_seq.rs": "02a702e64b0d14a4f8238ff671aba605e7fbf3ed06a4da3db594a08522fdd7d4",
       "crates/mindustry/src/type_/payload_stack.rs": "faef438af4352a0025aa60fa622eb73437bd3cc3455ac772dbf2f5d88c5d8c9b",
-      "crates/mindustry/src/type_/planet.rs": "9966c1f233bd7bfa949f35b38004a145a68976ec570e4d8b0c0713c82a8b0a5d",
+      "crates/mindustry/src/type_/planet.rs": "b8f1baeb7fd7163f4efa9057a35129ae97efe6395a4e008b0956fbc2567b1647",
       "crates/mindustry/src/type_/publishable.rs": "c70151e7aa9226479edd52bb5fbe6b3c2fa70dbd2cf83dee2bf1d01ac6696af9",
       "crates/mindustry/src/type_/sector.rs": "e5f255042e6ecd9ad65ab10f79bf9f48daa7598cdfef94fb75ed84ba4a9ded2d",
       "crates/mindustry/src/type_/sector_difficulty.rs": "7dd39107b22971fe76d5101cf2b6d0f569a077068fab32715a595529c544add9",
-      "crates/mindustry/src/type_/sector_model.rs": "07ea541c746a87b07b7f1783e9592a67a3cdf8eddde0314180f1379c4c3593c8",
-      "crates/mindustry/src/type_/sector_preset.rs": "c76ee4572514952a86f6f57bf992ae4b9935fbe2187194884964f82b56a194bc",
+      "crates/mindustry/src/type_/sector_model.rs": "bea0bc9c04cfec380da51fdab1b29bb9d29dafd04afdf328d9cd77dfefb49f0f",
+      "crates/mindustry/src/type_/sector_preset.rs": "1dbba5b80a15ad279c0ba10da3cd55c63aef7039204a85fd2d54bfd4e849cf93",
       "crates/mindustry/src/type_/status_effect.rs": "19986105d5eaf4589f0083174e91389ecc337fc4b198ccd01b617e5b1e13357e",
       "crates/mindustry/src/type_/unit/erekir_unit_type.rs": "a8dbba76c24bc6dd6f6c4ebdc4336e938f0caa57240341d545dfe26c7522920d",
       "crates/mindustry/src/type_/unit/missile_unit_type.rs": "4f7562bb4d392c192dbc30ede8e82814e94c6f9487733c69c57e6d9b2df54629",
       "crates/mindustry/src/type_/unit/mod.rs": "b5c1d34c317c26ddc3bbbdc5f000cc61254d00514ac6a042c79efcb119bccc2b",
       "crates/mindustry/src/type_/unit/neoplasm_unit_type.rs": "5f2d76f6ef8f19d51bfe733b0de53df0ba621c61c7ff6ff91d2d8b0385566f35",
       "crates/mindustry/src/type_/unit/tank_unit_type.rs": "4a23e71e56efc62ee76f9dd56b7e1c5c33f34eb55059c83cf624a971b000e3e7",
-      "crates/mindustry/src/type_/unit_type.rs": "4de9a93774fbf389e7a9a33ac3fcc6992c88b68c19c1c34045d9c2b62f5c12b9",
-      "crates/mindustry/src/type_/weapon.rs": "72b7d38758bc606d8d8019f1245560550c3ee57abc27e01ca7e385c657b3dcb3",
+      "crates/mindustry/src/type_/unit_type.rs": "e5b44f8abcb1ae357a0d321bb04b0b8b7082d053586810bf6f124d147d01dfd9",
+      "crates/mindustry/src/type_/weapon.rs": "c243e26a7d03ec7b04ec37cc6ed3da58bff7a4744bf6f7aea3866f1f1c497c0a",
+      "crates/mindustry/src/type_/weapons/build_weapon.rs": "24a0a9cd6e93b5236d92cf5b79324bed0a09bda4b05ef36f99cb45431e7bac50",
       "crates/mindustry/src/type_/weapons/mine_weapon.rs": "6d60f19a2b2aea334278a0c2b457ae760537964c9498ed983bd51c4e267d9361",
-      "crates/mindustry/src/type_/weapons/mod.rs": "9bc455111faa9459d7caed36cf2b33f9d7d9c6617348aaf08cba63697afefb77",
+      "crates/mindustry/src/type_/weapons/mod.rs": "81ee89b38c5497e897439756ea8bc1c0f5fce0b0a1d65ec351f425d77de5fd00",
       "crates/mindustry/src/type_/weapons/point_defense_weapon.rs": "64174f50ae1d26d98b1233a2242ba99e281974c994ff024f757221350a248b46",
       "crates/mindustry/src/type_/weapons/repair_beam_weapon.rs": "66314e92b728f51b27c410e92c7548a1319dd3fd496f8d5b8ab1fb90c714af74",
       "crates/mindustry/src/type_/weather/particle_weather.rs": "395e6c9623d274609713f3ee106e39f5a048ec98ce79346d58db5283aecf92db",
       "crates/mindustry/src/type_/weather/rain_weather.rs": "fc3a27f55c60bdc0411576dd5f065254422dd9d01192822c6110910040ededc1",
+      "crates/mindustry/src/type_/weather/render.rs": "24f53acc4d15660777023a62755f3efb0abfb2c2bbc6322b6990195c229e4727",
       "crates/mindustry/src/type_/weather.rs": "651d2144b8abe97730da5f631b4441660972b6d9126bdab76b71bc076cfd9a68",
       "crates/mindustry/src/ui/bar.rs": "a53e9dde56f06fd5e57f6e5970b0992be6036d0ace514dcb36960a93f0f7b44f",
       "crates/mindustry/src/ui/bundle.rs": "18da245707fd6b7a29a9a391a0524021fefa90c0855edd89e6aae3ca336c9f07",
       "crates/mindustry/src/ui/core_items_display.rs": "5be68fb2a7d6521e0c75badfff5183a613e9c47f6050a063aa5b2af4e2c09cd3",
       "crates/mindustry/src/ui/dialogs/about_dialog.rs": "7b2558bad283afb67294435c7cb16c79595a2f598c2e2e6f452bdfbfb8cfba58",
-      "crates/mindustry/src/ui/dialogs/content_info_dialog.rs": "93858a3cf6d36b309251da4edd51f20519d079f5956881a1d5095c62fea8580c",
-      "crates/mindustry/src/ui/dialogs/custom_game_dialog.rs": "6bfe77770e6674610dfc690dafdccea36012763b2127d0d047ad324ffc3595e5",
-      "crates/mindustry/src/ui/dialogs/custom_rules_dialog.rs": "158e5c65502beae053c9888cbfff06cf1e46f5e8be12e86102ed0dbe89e1e3bd",
+      "crates/mindustry/src/ui/dialogs/content_info_dialog.rs": "f807b31fab8dc3daea5566cd931cf464ebc1ab69dd3db1d3933a3b94f5785d2a",
+      "crates/mindustry/src/ui/dialogs/custom_game_dialog.rs": "1a66ebee99e03008446ae6fbbc8b355e8cf8a6cfdd8e622ebaf90b42a7331247",
+      "crates/mindustry/src/ui/dialogs/custom_rules_dialog.rs": "2c06b1f51bcb6c36677ac655defc978735265225b29e641d223279faa832d7ce",
       "crates/mindustry/src/ui/dialogs/discord_dialog.rs": "7162a72fbce94d161d4f7b3af68853a0b164a5d2bdd359370148de6f24186695",
       "crates/mindustry/src/ui/dialogs/language_dialog.rs": "5c2e1341951d5e07a68fce85ce698bd9b01dcf9340f96b879265d8cd4212f733",
+      "crates/mindustry/src/ui/dialogs/load_dialog.rs": "9b2df1e53a0c4349a932dd25dd873a69c8f519e4e43078c4a75adb2bb3ae5ad3",
       "crates/mindustry/src/ui/dialogs/map_filters_dialog.rs": "052a629647b5c6dcd80a182d3b3fec16a060ff6f10ba2d4b816d423891e2b976",
       "crates/mindustry/src/ui/dialogs/map_list_dialog.rs": "110e2f3a498b666e08aae6518939437e2b4710f15594be93beea29b8a21809ac",
-      "crates/mindustry/src/ui/dialogs/map_play_dialog.rs": "f24deff5a212caf3f01aaf1240b5ab2ca4a088c5338b47dfc04ecea822fe54ce",
-      "crates/mindustry/src/ui/dialogs/mod.rs": "1d7fc00d10053d6c15319d17e5a1af6b54ded621c4fe8d1b787f17febdb70ce5",
+      "crates/mindustry/src/ui/dialogs/map_play_dialog.rs": "f6e368f146d11844f2ee267b344cc6ce295a77b914104a7c810734262cc7b6b8",
+      "crates/mindustry/src/ui/dialogs/mod.rs": "d928308c75f26c8d34047e186b6f8e1b207ff351faa6ec85040514f5513a5170",
       "crates/mindustry/src/ui/dialogs/paused_dialog.rs": "b9654ae424e8f5521176ef70e355fb117360de89f53d5e5e21a5092062ef9404",
+      "crates/mindustry/src/ui/dialogs/save_dialog.rs": "6272aee783259bdecb7ef6fa40c7de4a641aeb115ae4457d8ea0f12d915f7859",
       "crates/mindustry/src/ui/dialogs/settings_menu_dialog.rs": "cfe285f3d484c59de852b353f02718b59f21c39eafe610bfd632d00fef36e530",
       "crates/mindustry/src/ui/element.rs": "af36b06c39ce58802633940fa9c9f9540dd19e0811f91d66bb0012aff1681aa3",
-      "crates/mindustry/src/ui/fonts.rs": "46e3b38bf74b125e434ec9bb0a60b1be42558783cb93bb8ea51755017d23a3e6",
-      "crates/mindustry/src/ui/format.rs": "f49182dd2e4ff15d7c3d910fc9a6869c3b5090e285f269d7e524f2aeb195343d",
-      "crates/mindustry/src/ui/fragments/block_config_fragment.rs": "f1ab6142dfe69fe219d68e0ba1810b218a022d12e55df644eb063253f24698ac",
+      "crates/mindustry/src/ui/file_chooser.rs": "0021e58f754878c21b68ae2de95c273fd52ec491163d30d3b2301ed427ac7029",
+      "crates/mindustry/src/ui/fonts.rs": "6e518ea55d19205b718a1c882f1183f16542ad0f2148e04d6bf90cc485d5c21f",
+      "crates/mindustry/src/ui/format.rs": "fb1b0916d0f8c15487c0973632a7e9f161aa43a827c2d565cca6be10367c399f",
+      "crates/mindustry/src/ui/fragments/block_config_fragment.rs": "51b89f40a696ec46cfda464b7e4d6cb60cfccf052ab2ba1ec64ae975b7475e6b",
+      "crates/mindustry/src/ui/fragments/block_inventory_fragment.rs": "51cec52f0f37f8b6a5987f38eea175db71f0a0f4696b92586b37472a7ace0012",
       "crates/mindustry/src/ui/fragments/hud_fragment.rs": "1c5fcd2dd884316f75d6ff4735d7a64931c2b3788b2a065ea87a0fe29305e951",
       "crates/mindustry/src/ui/fragments/menu_fragment.rs": "75ef782f30cc819d91d9e588fb339e1a0537d54678a5930a3721f1e982155dbd",
-      "crates/mindustry/src/ui/fragments/mod.rs": "650dcb1bee4df4d763b4e139e53564808ed82ce3c921e7b97aaa42e6d2232e51",
-      "crates/mindustry/src/ui/fragments/placement_fragment.rs": "dbdeea74790e7effa7016a961bb79361ad43de71e925e7f79aa341cd73508853",
+      "crates/mindustry/src/ui/fragments/mod.rs": "07f7dcae4d1acc8715d2b821c833f32733b6e4a1e37ff50fb4272b31b82a0c10",
+      "crates/mindustry/src/ui/fragments/placement_fragment.rs": "1e9637760a033e74c8e8f9301311ffff97e62449d71475611b1ef3c418489129",
       "crates/mindustry/src/ui/grid_image.rs": "d18943c9e26ee22645b8b96846dbd252d371d8ab4ad7d6fcd645c5d9660d488f",
       "crates/mindustry/src/ui/int_format.rs": "d07308407677d8e91308de20f1a144a75c6832741f4088f615dbed1a04539013",
       "crates/mindustry/src/ui/item_selection.rs": "125bf62edf2a6b527bf95fae4fe26f201d6e81e2721a6df732aa3fb62e1ce083",
@@ -447,60 +481,71 @@
       "crates/mindustry/src/ui/layout/row_tree_layout.rs": "b0f96b9d1e152dacd1a48248c160680b3c83d41a3b36675c37804cb41fd6eff1",
       "crates/mindustry/src/ui/layout/tree_layout.rs": "58888861fb030525a7e4e80534a84ae38c58d69721a7ef479e1dcbd35bdcfb1f",
       "crates/mindustry/src/ui/links.rs": "c47e130277192624cdfed0c9ed7fc2383d60e43eccc04061b1ce4b261606dc8a",
-      "crates/mindustry/src/ui/mod.rs": "b8f948ef37f49a6d3f7cfa405722811f84f3d01443ad611a0ba611c7b4636aae",
+      "crates/mindustry/src/ui/mod.rs": "e37b2124e0580d965c1e482585fc96a4ff385d72eff6053f1d72eb77272561d5",
       "crates/mindustry/src/ui/multi_req_image.rs": "8a5a2b2aad20c1bb98a2dbe14f1e773035311f4214111de1d205e9d80b7b1e16",
       "crates/mindustry/src/ui/notifications.rs": "ce83e956201e134394b65764b56ba9a71291a18884135fc0e4ae8300803b68d4",
       "crates/mindustry/src/ui/req_image.rs": "432b8b8c0cda9390553ad456f01cb3ae275f08db60d8315ee9bb0c2f71175254",
       "crates/mindustry/src/ui/styles.rs": "1946a724694a85b18f497ab13a32e9e10d4c08c8ed1fd2c566a04c5441294f91",
       "crates/mindustry/src/ui/warning_bar.rs": "7e7361f49592a767cbc0d2281e0a14d760fab1ac4909471aa70e2f26b7ea2331",
-      "crates/mindustry/src/world/block.rs": "3a753ee64e5a58cb931099edee0d65ae7ab0158ee9da66fa6d7bac92b86e6380",
+      "crates/mindustry/src/world/block.rs": "5603d7a0adcc969e433db651373359d5f04aa9d6a10997ee694a8b305b979df0",
+      "crates/mindustry/src/world/block_research.rs": "aa5f9782c5f9dbd1a83bf846a5a61939c3833c70b77f87c21be007cb383a78f5",
       "crates/mindustry/src/world/blocks/attributes.rs": "86961d5540ee29523dd7ef3eb21141f1bb16f04707890324e324fa7e5fa578f2",
       "crates/mindustry/src/world/blocks/autotiler.rs": "0a686f2a6739d0b62605c34e881c6f4c75f279ce53f9c261b047da5ad972124a",
-      "crates/mindustry/src/world/blocks/construct_block.rs": "94665d7b86273d85b70a1e6865c3cc11f216df0eadab167042f195735b3ba313",
+      "crates/mindustry/src/world/blocks/construct_block.rs": "7511b3d73c059fd4fed363b62d04d09e94e8d802ea2d364868a9270bb511afe1",
       "crates/mindustry/src/world/blocks/defense/force_projector.rs": "9200e00868c8c8105f138e2377b3c29c0624ad419d111c79bee30a770cb43399",
       "crates/mindustry/src/world/blocks/defense/mend_projector.rs": "7250a359b29259f963b554a7c78de151073f80a7cca717282fa215de9c58c4ca",
       "crates/mindustry/src/world/blocks/defense/mod.rs": "5bd57f5c2e9cf456cca270181a33a18087c130f71a6232181a95ef8c66c34632",
       "crates/mindustry/src/world/blocks/defense/overdrive_projector.rs": "b41808bc3de6912d5aed0c7ba6b67c856335098482a021b5cb7052b207f073af",
-      "crates/mindustry/src/world/blocks/defense/runtime.rs": "c071c683a1cc71a8aa4874fccdf94f393f8bf0c707c27398a64dac7226fafc36",
+      "crates/mindustry/src/world/blocks/defense/runtime.rs": "a5ad3f8b50fc4a5b814e0db768125ca3901cb0c8f2310947cd99411fa2df95c1",
       "crates/mindustry/src/world/blocks/defense/shield_wall.rs": "9c1b1240c7387f840925c3544ca8ef187d904c29515017f5d44358c427a3dc04",
       "crates/mindustry/src/world/blocks/defense/turrets/base_turret.rs": "443111e24d1764a754aabcf6cae260e1bcb237fed5856af66db2d8e385dae0f2",
       "crates/mindustry/src/world/blocks/defense/turrets/item_turret.rs": "7699afa35c8210dde85778097bded0cb4e6f59e47408482f20c14be789ce7158",
       "crates/mindustry/src/world/blocks/defense/turrets/liquid_turret.rs": "12db152009c115cd7b9373e19c8aa497fdb05e14391b9343463627e9be361f90",
-      "crates/mindustry/src/world/blocks/defense/turrets/mod.rs": "bfe45f4e1a8cdf31029d7f7d5c411670b426c3611d64708a5c8324f1d9ffed8e",
+      "crates/mindustry/src/world/blocks/defense/turrets/mod.rs": "42c0a47877102ae123a92913aeb26c10696c3eb80b462f28afd3f683aa743a41",
+      "crates/mindustry/src/world/blocks/defense/turrets/point_defense_turret.rs": "8ceee2c0aa5115e739bd234e5667116e892642def00b15b685a1ab24090c24f9",
       "crates/mindustry/src/world/blocks/defense/turrets/power_turret.rs": "f60bcd6576aadaed2684528751b84bdd623a8cd10ff9ed89e0f7b5f12d9af663",
       "crates/mindustry/src/world/blocks/defense/turrets/reload_turret.rs": "d01ba822057ec0900019bba0aec6b9fff8b6dac9f7589fca480b5e0f92ef4a1c",
-      "crates/mindustry/src/world/blocks/defense/turrets/runtime.rs": "5788ba0e5f0b2fb7cd22ea5b961b16952b887f52370ddc0d73b6c06306110a04",
-      "crates/mindustry/src/world/blocks/defense/turrets/turret.rs": "0382676e95f327a10ba8f8df60f08a2424e7d6c9b99c7a7c725501dff73d40d9",
+      "crates/mindustry/src/world/blocks/defense/turrets/runtime.rs": "9561e5c44bf2e2b635487a30668a0e5d2327a5950a3c9db979e72850d7886ddb",
+      "crates/mindustry/src/world/blocks/defense/turrets/turret.rs": "dfa2b5994307d7fe894a79d5252eb7ee63ca44cd247369bfc173e836db33e95c",
       "crates/mindustry/src/world/blocks/defense/wall.rs": "c51e4d6dc5db578324a44733d8f4353b873e6f2a979348bbe76c6f060087fa4d",
       "crates/mindustry/src/world/blocks/distribution/armored_conveyor.rs": "cd8410557c624a565ace38b8a507f1c4d29bb8f6baad977164c557671fe5135c",
+      "crates/mindustry/src/world/blocks/distribution/bridge_render.rs": "da447aa9c713892497dae94010e085577ce5374ca94094a86f3b2a505e6a01bd",
+      "crates/mindustry/src/world/blocks/distribution/bridge_runtime.rs": "70e8ee39b60282186b16cd35c398a870f442613bad773ed68f2babf70edf891e",
+      "crates/mindustry/src/world/blocks/distribution/buffered_item_bridge.rs": "7ce99a8278e99b115e38a30527e36d4e76582720db4ba331b421092db7bfc03c",
       "crates/mindustry/src/world/blocks/distribution/conveyor.rs": "2bc32ea1f9dd8d2c6d3ed5ab3337df5bb82557b8a4dc0e57efb3a9176d7fefba",
+      "crates/mindustry/src/world/blocks/distribution/direction_bridge.rs": "99a4b121846f1ee9e8430d549a5c996f2dfe83b4c1fdd4bc1f1eb728f6ee7aae",
+      "crates/mindustry/src/world/blocks/distribution/direction_liquid_bridge.rs": "3b35e945ea346ae0e9263888f2133dfc9e9ab5da5bc5767451aee825ef6521f5",
+      "crates/mindustry/src/world/blocks/distribution/directional_unloader.rs": "77068b4e4e4105f9f64c39282bd6856ff56e4cc8787d1e8ab9e5eb0b73f451fc",
       "crates/mindustry/src/world/blocks/distribution/duct.rs": "7cca8b4a15e27fdc102aa12415fc9012bcbb100cecccfbeb33887490a289ac3c",
+      "crates/mindustry/src/world/blocks/distribution/duct_bridge.rs": "cf39663f12ac977b9decd18ddb118879bd89d46eb199219ae48abad69a17dd4a",
       "crates/mindustry/src/world/blocks/distribution/duct_junction.rs": "e0208ed5dab17ee726e2996ec4aa22e1cb4c1cb8ea8829731b48910f37cfd357",
       "crates/mindustry/src/world/blocks/distribution/duct_router.rs": "45de0c6a512fd8d049aa6795ae69bb5b637f9d0046a5870cac37db2585e8d3ec",
+      "crates/mindustry/src/world/blocks/distribution/item_bridge.rs": "36743cc80ad573441adfe194e9f2d72fcdff5f5659a58784dc2633517300a104",
       "crates/mindustry/src/world/blocks/distribution/junction.rs": "8bf56b05e1629ce67d2d2b16423f81f15a3d6791da42cfc54d53f2fcf806b746",
-      "crates/mindustry/src/world/blocks/distribution/metadata.rs": "95f19db2cae526b2426ee7cf0626e7a681feeac0e5c9f3e849b3eab02c9df5e1",
-      "crates/mindustry/src/world/blocks/distribution/mod.rs": "5882abd5f86ef20af7941fb08ffae1f31396dd926fb39fecf1707880b39854fb",
+      "crates/mindustry/src/world/blocks/distribution/metadata.rs": "4b99fcba29af301918516e72db20ea72af02489a8601294efe35a0e54a4ec00f",
+      "crates/mindustry/src/world/blocks/distribution/mod.rs": "d76f30613443e1bfbd7e23df134818bd572118a1a78c9da6b96159de1ec04040",
       "crates/mindustry/src/world/blocks/distribution/overflow_duct.rs": "eb3b8427b70e65af8156eca691c62879f267f41918cfd706104a1f0b303ff636",
       "crates/mindustry/src/world/blocks/distribution/overflow_gate.rs": "5739c5e996de7cfb7c5d21876d00530e9918b2965102a725287e2da6fb7110ea",
-      "crates/mindustry/src/world/blocks/distribution/payload_runtime.rs": "0a391b1d6fae9593fe75d0734622ed3d0a6837a4fcc32f14d19841080fca775d",
-      "crates/mindustry/src/world/blocks/distribution/render.rs": "d96a3597071f4aa62703858e515d42c41ae49c70d4888ae7813b3c518fc49c4a",
+      "crates/mindustry/src/world/blocks/distribution/payload_runtime.rs": "501b3f36a13c5b851c9afb38b182f6c3984ed588e5bada263af6f91817535210",
+      "crates/mindustry/src/world/blocks/distribution/render.rs": "fdf82147c3c9138f4bce762d16491a11aa8d571153558fd9db6be5a54a4517cf",
       "crates/mindustry/src/world/blocks/distribution/router.rs": "cb1a1c629c3a88afa4c648789addd9a6bed0b12e0d71bd785ac34cb6105f6cd9",
-      "crates/mindustry/src/world/blocks/distribution/runtime.rs": "23ce27333bd0740aa338fff1529d4b31fcba3727fa02fa86ec82712629b60d1f",
-      "crates/mindustry/src/world/blocks/distribution/sorter.rs": "11349f3a6c3ce625bc0e2fdd97cf84c0d904cdba270a97a9c6286bec1a591974",
-      "crates/mindustry/src/world/blocks/distribution/stack_runtime.rs": "bc18e0193f884a8d79c1c84d542344351b18c1f9592fb0b6c4985dac7bd078c8",
+      "crates/mindustry/src/world/blocks/distribution/runtime.rs": "a3d070a8ee47699c278f11681c1a1c917b24be444028132a88a83809384aa065",
+      "crates/mindustry/src/world/blocks/distribution/sorter.rs": "0d061e4ca9821109693d273b5f04963039522eaba220619d1490e9049448cb89",
+      "crates/mindustry/src/world/blocks/distribution/stack_runtime.rs": "55827beb2b674aa9b7352078127579f77e145c91641a4da610a83cad6cf6a4e3",
+      "crates/mindustry/src/world/blocks/distribution/state_io.rs": "7daa714892edb86258f2b57df2c67a879705474e89c9195819844d16175de1b9",
       "crates/mindustry/src/world/blocks/environment/air_block.rs": "c8088f515fdf1a3ed9e8ef8e5b64027848f3f3652f0c50262a7bb99e27cda3cc",
-      "crates/mindustry/src/world/blocks/environment/character_overlay.rs": "8e839d526da0d6e01189a6f15d7e824b3287cc7c2d0a1e2db51033a875a055d0",
-      "crates/mindustry/src/world/blocks/environment/cliff.rs": "0bc4de252e4f4dc787659d4854a2df4454636b81eb610783391ec98e77e02945",
+      "crates/mindustry/src/world/blocks/environment/character_overlay.rs": "60ba6a7408806f4a0b89c1ef44de417ed794d1761cec8d3884db76a66e686560",
+      "crates/mindustry/src/world/blocks/environment/cliff.rs": "f7d0a148138ca0c01fe9d8d24e3fa464a632407828afb05fc84c026c636533d7",
       "crates/mindustry/src/world/blocks/environment/empty_floor.rs": "a48bedbcd261fe7923cb4d387678fab88c1393697e7616472c6347073c3e1ec2",
       "crates/mindustry/src/world/blocks/environment/floor.rs": "5565ecce076b5c151029c96ba6b7af9c909198c005a3430b04c04695125fa1fa",
-      "crates/mindustry/src/world/blocks/environment/mod.rs": "b81d7a027d9b9759bff19c25a380aa9b2fe43ede2afd3df1343ce87c5301ddb1",
-      "crates/mindustry/src/world/blocks/environment/ore_block.rs": "9f7e60610d7b1bce5619513f7ccd7a8a5363980f18e880a49d3c09691f958bb5",
+      "crates/mindustry/src/world/blocks/environment/mod.rs": "222ad837fb0833f556992b9357ee6fd35364b32562834e0cf812e5b7ddaa9ee3",
+      "crates/mindustry/src/world/blocks/environment/ore_block.rs": "a6cd1d972af9fb722f06022d619ddd6da6efc38892dbe0a88d787542c267c734",
       "crates/mindustry/src/world/blocks/environment/overlay_floor.rs": "e4583fa642de041061bbefa6f9136f5a8c37a35b7bdf06be2aac15555f534d88",
       "crates/mindustry/src/world/blocks/environment/prop.rs": "7bfa04b3c2e756c6215e80a7c09a2b939bccddaef8bde14ca24a43e4e30c61f6",
-      "crates/mindustry/src/world/blocks/environment/remove_ore.rs": "711c3dcb0adb33b33e1e24540935db7f4cf7bf4e45a90c3d4fbda8d800fe3e3d",
-      "crates/mindustry/src/world/blocks/environment/remove_wall.rs": "6ae34cdfc6831364f8d9e8b28c6ca93cdae6aa3b60043508bccd9077db68470d",
-      "crates/mindustry/src/world/blocks/environment/rune_overlay.rs": "1650417513763341ed774bd3f22fbdb44de49f541788a7b190d757b48fbc07e3",
-      "crates/mindustry/src/world/blocks/environment/runtime.rs": "85f56d4de94eedfd507e00d4853edb8a36c93bb8c87ee1e809218a0eaadbc5c9",
+      "crates/mindustry/src/world/blocks/environment/remove_ore.rs": "b226c547d350c2e02eaff0a0fbf033d27270e9006f7638c7ec6d99ebcc8024fe",
+      "crates/mindustry/src/world/blocks/environment/remove_wall.rs": "75c27a966ec5300e8b5f513f6f17239761c39073478c4628565d095a9f523d14",
+      "crates/mindustry/src/world/blocks/environment/rune_overlay.rs": "6223a9b06cc6ad07a0280e30610c5f3b78a0e06f387667dfe82d047a391d3b81",
+      "crates/mindustry/src/world/blocks/environment/runtime.rs": "917a6db92c731241f011698e12d445082ee72b45cfac005a236a83feef92efd9",
       "crates/mindustry/src/world/blocks/environment/shallow_liquid.rs": "d3fa120c7e095b4947ad0c3626527e06530c4212727709b2a8688701b2d2eb17",
       "crates/mindustry/src/world/blocks/environment/spawn_block.rs": "67c6898eddf488d2e3a22536a58a652aff12cab6a38d1f0e94bf4d92df6ba62a",
       "crates/mindustry/src/world/blocks/environment/static_prop.rs": "17a081b51560ec792ca5d2ab1c1f07bd09417886fa2ae8c2a7cc477a6ddb3ed3",
@@ -515,67 +560,74 @@
       "crates/mindustry/src/world/blocks/liquid/armored_conduit.rs": "af8e668ab43800290232c09135489aee1647af0bba5c47854942725bdc050bcc",
       "crates/mindustry/src/world/blocks/liquid/conduit.rs": "320841ceacf6cab6766990709f8ab3333ce610f455d2a65274ba70eabfaead15",
       "crates/mindustry/src/world/blocks/liquid/liquid_block.rs": "0271105b157fb49867e7aaf4a6e22f3de2e3cdd37268d8e4675f13adc8cd8ae7",
+      "crates/mindustry/src/world/blocks/liquid/liquid_bridge.rs": "ad84e2f8a3a7859c57051c92289f4a10a7f7e381a6bf6257933a5bcb10261fe4",
       "crates/mindustry/src/world/blocks/liquid/liquid_junction.rs": "9656af38110c3e2d74c8dddf30be45c53ccc9a9d43d6976175b983732cda7a3d",
-      "crates/mindustry/src/world/blocks/liquid/liquid_router.rs": "31de5794d26b0a8da01f8acf3ccd5136cfa971fb4727bb26b1d45342b04e6992",
-      "crates/mindustry/src/world/blocks/liquid/mod.rs": "410a281167272ef6fbc6f50841664b32b21b2b0893b94a1ef1febb31693e0072",
-      "crates/mindustry/src/world/blocks/liquid/render.rs": "8e59f3e8d36b11cc3bee8c28013c5c66ae79c5c8c4aa5546fa62295666448170",
+      "crates/mindustry/src/world/blocks/liquid/liquid_router.rs": "7508775ebfd4ca38b2c8c65297d019b648625bd254edf71c71fe95cdb2006c6e",
+      "crates/mindustry/src/world/blocks/liquid/mod.rs": "2eeab0c4ce269f5d4aa00917b7daeda99432123e4a66c80656502c019e626b12",
+      "crates/mindustry/src/world/blocks/liquid/render.rs": "154f924e24904254071f74ead9d44120b2127987a0addbbb60f5139fb163b357",
       "crates/mindustry/src/world/blocks/liquid/runtime.rs": "58d43b0d94639bc1d9ca22f65bf41307f0b6de34e1eadba3ed4dca8e1d712dab",
       "crates/mindustry/src/world/blocks/logic/logic_block.rs": "3831de678da7e3ae87892fe3044dffe9a7f360243c253558385065a19c69f9e8",
       "crates/mindustry/src/world/blocks/logic/logic_display.rs": "9dc4defd214e6ea3cd988fbf100059f867d6c738fe1c64e8ddf1f912d83156e6",
       "crates/mindustry/src/world/blocks/logic/memory_block.rs": "0a5d73c6f5ec8482a426627a1cbffdd419d8a61da7d846513198fbf8bf0b1cba",
       "crates/mindustry/src/world/blocks/logic/message_block.rs": "99f0177b8342c4e393585681ad61fbdcbb06a42b2482196ec3c8a69bc16f9403",
-      "crates/mindustry/src/world/blocks/logic/mod.rs": "d626f07678b2699b2b66e256055982a8bf3e00737d95f5c253d1df4bfe328c7a",
-      "crates/mindustry/src/world/blocks/logic/runtime.rs": "7a0c55fd5827ba28fde57e4ed5018fdfb9b0fd082f8cc65302f63c7a49018464",
+      "crates/mindustry/src/world/blocks/logic/mod.rs": "3abf4bd0223cb5b1c668c9ff9f90e622da63a114b4edba7666229491f2fe4d39",
+      "crates/mindustry/src/world/blocks/logic/runtime.rs": "e7a00902d00cd0ffd040726fcd95cbdc184d979c28acb3b523e28b5b78b7b75b",
+      "crates/mindustry/src/world/blocks/logic/state_io.rs": "c3b4b56ea566e928a2508c45190142756d28d92e20f6605bb8d8140fcfc44ae6",
       "crates/mindustry/src/world/blocks/logic/switch_block.rs": "ff85608a343b21b6920d995ce88484e0d58b22c8fafaa63687d64b5f83e66e70",
       "crates/mindustry/src/world/blocks/mod.rs": "fec04fcfa58dc7ac5da2161b93c9185da3e553577dd0727c47cd62650f16eae7",
-      "crates/mindustry/src/world/blocks/payloads/block_producer.rs": "fa6458607187ffbc24b0db4b96478b231e0e364cada0327a6b1781e9cc81137f",
-      "crates/mindustry/src/world/blocks/payloads/build_payload.rs": "0278256403e5c1d95cb64aceaba0059a130d7d7089903551049cf49b6d2e5edf",
-      "crates/mindustry/src/world/blocks/payloads/mod.rs": "2699ea79ca38d8ca142cdba8361977da34ee09e26f1d2d1bab36ef7dbd0c5c7b",
-      "crates/mindustry/src/world/blocks/payloads/payload.rs": "852688ceed7cd31f08c2009dc9c5b9e54feb5ae3977564b6e8dab58bd951ed9e",
-      "crates/mindustry/src/world/blocks/payloads/payload_block.rs": "36ffd014442d3457e6e706feb2c6ba6954113b4898d399d70a3efd2c40ac576b",
-      "crates/mindustry/src/world/blocks/payloads/payload_conveyor.rs": "5bd1a7dfdfa910d5dc97269cc02ca1cd7db07d81ab2de68d2f84ebc892c4d4a0",
+      "crates/mindustry/src/world/blocks/payloads/block_producer.rs": "786bf83ead35dd839dab40c83a6a4575c13d28a0ac9d6c7fb3d41e88afbfa509",
+      "crates/mindustry/src/world/blocks/payloads/build_payload.rs": "9e5d6dc05e9d9e604e015eaaaaf8cd471815a5a6d67251666a8e5a63c892c76a",
+      "crates/mindustry/src/world/blocks/payloads/constructor.rs": "0f45e22b60dd77e0aedb389160cb0620763888e9786fa08d519a1dfb87a55142",
+      "crates/mindustry/src/world/blocks/payloads/mod.rs": "575788af5d9705fe7653d020d454dff74d6795f405fd577531cb160a7453daa4",
+      "crates/mindustry/src/world/blocks/payloads/payload.rs": "d391987e18398ed6653b69169e4bdd026f9e5ba79d57debff4492b6ff16760f9",
+      "crates/mindustry/src/world/blocks/payloads/payload_block.rs": "44069ed747593d313eb23eafe193ca90b67a5f3735e90cd319913b56d393a38b",
+      "crates/mindustry/src/world/blocks/payloads/payload_conveyor.rs": "97ca01237161b322d5f5e0d88745d7446a5c059cff23ba7a07686b5ee5efdbcb",
       "crates/mindustry/src/world/blocks/payloads/payload_loader.rs": "896fd31de13262b270a746fcf2afd243956dd271c1a0243291e9e644b4d3d906",
-      "crates/mindustry/src/world/blocks/payloads/payload_router.rs": "eaa04992e0d85ce54a9da7800b8ab972dfce2fe2c75c3c8493dd61b2e3431703",
-      "crates/mindustry/src/world/blocks/payloads/payload_void.rs": "18070be49d1982fb7385395138b1f7f2d2b123b7489cc663c521bf97f73129ef",
-      "crates/mindustry/src/world/blocks/payloads/runtime.rs": "23324fbf0a594e72479fb8fa354c8e967b0e7666b018c2a749469e788bd341c3",
+      "crates/mindustry/src/world/blocks/payloads/payload_router.rs": "8668dbde3922c12451d6552698c79ef1caf511752c2d405f7c82977f42978c56",
+      "crates/mindustry/src/world/blocks/payloads/payload_void.rs": "9dbbcd60fbd8085490ea8b1cad65210ee50c775fd6d92d92f1505ee32f58cc4d",
+      "crates/mindustry/src/world/blocks/payloads/runtime.rs": "e694d3aced71cfa7584a3a3977657711e3a78275ee753c2c362d3cf971949283",
+      "crates/mindustry/src/world/blocks/payloads/state_io.rs": "a29e93896ee0f6ead95949c0683125530c730c3eda7fef555219a1dc072f8720",
       "crates/mindustry/src/world/blocks/payloads/unit_payload.rs": "75a45d86c3f28adb5f6572e0764cec4c8835bb1573c23c42b16035c6caecbb8e",
+      "crates/mindustry/src/world/blocks/payloads/update.rs": "7dc64af9b80014dc8bbeb31b1e5f798f0157e4b95c27ce66adb769b9a88fd6b7",
       "crates/mindustry/src/world/blocks/power/battery.rs": "02cd1f4b48f1ecdbde8f09fdaf86cb529803a7a93085fcfaf8e04e8ef74d185e",
       "crates/mindustry/src/world/blocks/power/consume_generator.rs": "3e94cbf181656facc09161380f62f81a55e51d93da3e836c8042eab292e73e98",
-      "crates/mindustry/src/world/blocks/power/mod.rs": "d25d761547783938e94ed4855bbc1e544ce0a3b39ed7c4a24221e2b6fb937163",
+      "crates/mindustry/src/world/blocks/power/mod.rs": "d6793e01c8e214cee55e3cbbc15fd1b04c368985a5ce6673b78152d2001d025c",
+      "crates/mindustry/src/world/blocks/power/payload.rs": "b8712cd72413c5d1d1600c3e57b3bbd93bc54d559d858abcb3e5f0dd57789a6c",
       "crates/mindustry/src/world/blocks/power/power_block.rs": "f89dd47eab820a8c5f9938fbab5268c0cad1a4f96784ec20d96d11e2208bc04f",
       "crates/mindustry/src/world/blocks/power/power_diode.rs": "afc3a563226757786b02c466f4237fde2aca9cc27d502793939af93a27db3ee9",
       "crates/mindustry/src/world/blocks/power/power_distributor.rs": "64a3984a90be392ae9f72bab3341fd62178051ab7fff2d01da5280e89c8b686d",
       "crates/mindustry/src/world/blocks/power/power_generator.rs": "580a7f85474a8198ff8dea6fb45f5a59f5ed0db3d22155533044526f330e9032",
       "crates/mindustry/src/world/blocks/power/power_graph.rs": "5ba537c83c5f281ca88d7976de16b0456d04ad16254e672728fcb23e81a65b7e",
       "crates/mindustry/src/world/blocks/power/power_node.rs": "0f8d322040b4cc5d9e1d0e36fd7904d7364cf362c20c67887a290fa962280c59",
-      "crates/mindustry/src/world/blocks/power/render.rs": "7d3b5b275d486b3bcbae5e66ef3ffbe018e23caaf20bf23c3cbcb424f9f9fef2",
-      "crates/mindustry/src/world/blocks/power/runtime.rs": "b6259aa0575f6aa542b5475999859cd20e8b64796225a313a2c13b78ba202db8",
+      "crates/mindustry/src/world/blocks/power/render.rs": "9ae85f41b3293479db3c3edfbf764f3fece567f4384091f6477ff82aa4170063",
+      "crates/mindustry/src/world/blocks/power/runtime.rs": "f8d274ff360c714ffc7740c25fddc95d4eba009ee6168081d1eeb6a18bb1e690",
       "crates/mindustry/src/world/blocks/power/solar_generator.rs": "6f92cdaad67133112734698952549d3199b9e5e03c6585ad9bcd862e3c04d7e2",
       "crates/mindustry/src/world/blocks/power/thermal_generator.rs": "69d14f43e8ec003dafa6805cd183865f086dbea96945bf26d578e0a25358ff2e",
       "crates/mindustry/src/world/blocks/production/attribute_crafter.rs": "5bad90ba95d4780f9b4691ae526cacb60c1f738c1c3a96117281d9afcefdd3cb",
-      "crates/mindustry/src/world/blocks/production/beam_drill.rs": "632f7e105b67878a22def7dca7b47f76748746131e3eafe7d470d87e5d1c32f7",
-      "crates/mindustry/src/world/blocks/production/burst_drill.rs": "e481220c85f3c49f5a921ec0eca943f71ec1b5d4d514b7e2781c43def334bb3a",
-      "crates/mindustry/src/world/blocks/production/drill.rs": "96a5ccc4f31e8662d5ae6cce8b88ed1201d53a6c5a73d4d3aedadee6b3d3aad1",
+      "crates/mindustry/src/world/blocks/production/beam_drill.rs": "91b9e6efb6ceb241cea50300dd42dca7586486b051f072a6d1f8152575511147",
+      "crates/mindustry/src/world/blocks/production/burst_drill.rs": "b49947f9fd0b5c3c2a71eae7ebd3f2c059820aa48de34621acfe0078208b2d45",
+      "crates/mindustry/src/world/blocks/production/drill.rs": "1f8fa64263554a8658fb711781735f6ed767bf10fae2212fc0354996fb4402ca",
       "crates/mindustry/src/world/blocks/production/fracker.rs": "f71429bdea34f71c766c18cea2bda14044d91a84b7cd9b127bb1a4dbcea60de5",
-      "crates/mindustry/src/world/blocks/production/generic_crafter.rs": "424d4a54ef950b412af2b0c5fb6094049fe937e07421b1d849a2b822f4acf81d",
+      "crates/mindustry/src/world/blocks/production/generic_crafter.rs": "c8df354fa6058b15226de36b5f22df6693530148d2e764c36b3ad99b73b91360",
       "crates/mindustry/src/world/blocks/production/heat_crafter.rs": "dd626db4d8cec5b0dd738d40f1bd8bbc1c922eb8aba6f0f38fb87365f181cf6c",
-      "crates/mindustry/src/world/blocks/production/incinerator.rs": "a36ea9086bd8fce2c8fcee22cc074bf4d7e1e7826b2662fdb417339ebdeaabda",
-      "crates/mindustry/src/world/blocks/production/item_incinerator.rs": "3cd67a65ea91d8b71fd52b8ebf079bbcc1873b47d2248def78a5b77c75f2d7df",
-      "crates/mindustry/src/world/blocks/production/mod.rs": "1b9cd3378873d992f82f60a2f8bab22273dfe8fc265735517bcaed80919cbdb0",
+      "crates/mindustry/src/world/blocks/production/incinerator.rs": "b7b998bbcab298f9b0a52703dc9b66ee255204669ef851216ed79db036b6dd79",
+      "crates/mindustry/src/world/blocks/production/item_incinerator.rs": "047f56f103021efed177c79166690e4b4ea11d6256fab3b7d20b1bfbe63d1b80",
+      "crates/mindustry/src/world/blocks/production/mod.rs": "4aacfd4c6d6bf66914305869ee1607d9de50c6ecc26dd5ad4fd18f98f6bbac07",
       "crates/mindustry/src/world/blocks/production/pump.rs": "c0246d93c90a44bbe0538139e6d7054e89b9be2beb36c39f9eaded95cbcdf1ad",
-      "crates/mindustry/src/world/blocks/production/render.rs": "e9c310bf93691c8289760dce0db9b959dba3e156a2050b20a330307a6560f4a2",
-      "crates/mindustry/src/world/blocks/production/runtime.rs": "2e18d17eee69843453733bde4ea1925085063c9aed4db1554704cf9af5f09a0f",
+      "crates/mindustry/src/world/blocks/production/render.rs": "f2f9dd4735cabcb919c448007269598c18761991d8147982cfc6c3791caec068",
+      "crates/mindustry/src/world/blocks/production/runtime.rs": "c866e6fd3ad4a573f6e4ae3686274f3c9d15d9801447d19b8cad88f02fb8f8bd",
       "crates/mindustry/src/world/blocks/production/separator.rs": "3dc157019ec1c6c6ca9a2d7c3a71894fa22c56903ca1963d0c2dc05bda6bf354",
-      "crates/mindustry/src/world/blocks/production/single_block_producer.rs": "f998fdfcdea92deed6312bbc0d823b973ebfada05f2f8f9f3c903ecf1996d87b",
-      "crates/mindustry/src/world/blocks/production/solid_pump.rs": "85a27540df518328e4cf9b3657aa9423b239194bf61621dea3a1401dcf739762",
+      "crates/mindustry/src/world/blocks/production/single_block_producer.rs": "048601d53d17843a8c20c4d0d520be641988e8ecf96f0f22a08ff292f1352b86",
+      "crates/mindustry/src/world/blocks/production/solid_pump.rs": "1307b598fdbf966172fa249bd6c0058c885dac158fba28fa9f1d93de201da649",
       "crates/mindustry/src/world/blocks/production/stats.rs": "556a692eed5fd910d17afa767fba053b2358d0395352744598cde33c8ea4d50b",
-      "crates/mindustry/src/world/blocks/production/wall_crafter.rs": "ac0d8db6e5ffd7a65a898a0d635443d0a19199b1229af158600445ea31d89e3f",
+      "crates/mindustry/src/world/blocks/production/wall_crafter.rs": "d910028ecb0cc046b3230baf5f46352d2b6db78639e6e325a82263d1432f225f",
       "crates/mindustry/src/world/blocks/storage/core_block.rs": "7288cdc9c9538b772bffc3c63af2b4aa65122ccc3285d6fe250e174f22df1969",
-      "crates/mindustry/src/world/blocks/storage/mod.rs": "a745ae7b8547f366017cf3fb67c88fe8a764e3b410c1072d8f2a7cdb1c7682ea",
+      "crates/mindustry/src/world/blocks/storage/mod.rs": "4e5350ee272baf8631a18ae219b7bc94ffa42387b30e549fdd29c7532ef6136a",
       "crates/mindustry/src/world/blocks/storage/storage_block.rs": "5b8a73ba6e09d05a8d5d7e71df48d17e553240ef888f268796149137c39103de",
+      "crates/mindustry/src/world/blocks/storage/unloader.rs": "df9d1af4fe8d8b33e0c6e0a78f8a72b1f58022354d4ad31bff64129a8000b734",
       "crates/mindustry/src/world/blocks/tile_bitmask.rs": "84e813b68604dc9647f8d81464036811da95fd9c6a953a353a5d1772d24a0838",
       "crates/mindustry/src/world/build.rs": "5399b078fb2feb6b1fcb70e3174f08b9daad8910651ff38d4cfd10ca5d13e42d",
-      "crates/mindustry/src/world/building.rs": "67f71deb4e7d9a6fe6f99041c09a858902e690beab72241ee0e8d9a0884f598c",
+      "crates/mindustry/src/world/building.rs": "fd801d87f29c91093790cc9b34941b8be349a8280e8ed272b57dabe9cfcaddbd",
       "crates/mindustry/src/world/consumers/consume.rs": "2296ff2e507d83855a1288ee935000674ec5c751ffbc9e22b3d7f22520474879",
       "crates/mindustry/src/world/consumers/consume_coolant.rs": "804dd6d5c104fb2da8bbebf55b6b9f95b0d1fdfb539bab6feaca10969c6f6029",
       "crates/mindustry/src/world/consumers/consume_item_efficiency.rs": "9fe21aeef199127523cd839a4393ba40c45ebf33c4451d56669f1aa1d52d3a60",
@@ -629,7 +681,7 @@
       "crates/mindustry/src/world/draw/draw_weave.rs": "3cb27e649ca4306560f211af09b28c67cd6a4ea678cd4e0a21a5daf9509931e4",
       "crates/mindustry/src/world/draw/mod.rs": "f547f2711eb1b6e41042233b1aafa1fb9ddb709abef681cd53a6c1ef0438b1a7",
       "crates/mindustry/src/world/edges.rs": "5c09d034c7d5f60929541f882e6aab5feb813a484f3afefbb26bd2311a0ad176",
-      "crates/mindustry/src/world/item_buffer.rs": "da2b15653bf3d9ef2c6064df1174048aa67dd90088724a1b65fadb958750914f",
+      "crates/mindustry/src/world/item_buffer.rs": "b4847a7f87a05f3f6fe170730977ae56df9a7a30395f65525bbf46fb0637700c",
       "crates/mindustry/src/world/meta/attribute.rs": "a54de9a8df489f2d8ae47e73b641e0f16ab40f5f917ae9bf61480b7e6c2a0354",
       "crates/mindustry/src/world/meta/block_flag.rs": "67bafde705777c20417acf6fe7350126592ac6091b00a441c7ae6c50da9104a5",
       "crates/mindustry/src/world/meta/block_group.rs": "d85628e8d36f73d4c5e28d34ac536bd3ddbf84b66d813b0708f74eb44d439975",
@@ -643,7 +695,7 @@
       "crates/mindustry/src/world/meta/stat_value.rs": "7d15223a65fb303453bddecd313393c0c6e69e9e865de43ba31c24f4040bea0b",
       "crates/mindustry/src/world/meta/stat_values.rs": "bad78fba7e5e4304cc66257b19c552863a7fd6c7ce231d39efb94c2c4270e32c",
       "crates/mindustry/src/world/meta/stats.rs": "3aaefa79bf66b4e54e3de02c97339a58d30b74db87e694054d1614b8656d28f9",
-      "crates/mindustry/src/world/mod.rs": "6172f4fdb1e6e68d39e10b6334e2bb79b1a1cc5aa27df6e9a172bd22a3bf20ef",
+      "crates/mindustry/src/world/mod.rs": "b836e6bb1f5073648c8e9b87911c5874c66908956a4ef6496a89f3d60022f040",
       "crates/mindustry/src/world/modules/block_module.rs": "8d5828a7ad7e52aaa4a9bd4a65b51c16758c4fec74890f20e440b368cd61640a",
       "crates/mindustry/src/world/modules/flow.rs": "c2f77d0ddf15857c83011288c0b4b091c79457bfb8fb3ac96bae68616a556d4a",
       "crates/mindustry/src/world/modules/item_module.rs": "6388c8f14e8aba85aea424948a41270704ce55c6fd9ff4cd08e2dab27c5720a1",
@@ -651,10 +703,11 @@
       "crates/mindustry/src/world/modules/mod.rs": "b58a12c413e953eeba054c574319b625f523c6aa1f5a7ab53600a765158aeac6",
       "crates/mindustry/src/world/modules/power_module.rs": "82ca27c980bc9bf4bc88fe8641224f5ffb8d4a5418ddfa00d44d543447a7f591",
       "crates/mindustry/src/world/tile.rs": "68f0e16f8bed126a86321a7ec8d2f9cf4c1b1f401d1ca5c6856fb520d8ef2bfc",
+      "crates/mindustry/src/world/tile_gen.rs": "49f2debefbeabfd61257026d294c13ac759c1a0c20449543811c3927c48e404a",
       "crates/mindustry/src/world/tiles.rs": "dbc8c48c5408817c93abcc69b4cc00c3a3eab7cedd57c925365197c849f4fede",
       "crates/mindustry/src/world/world_params.rs": "6341cba03b145e5b6f31f55fff47fd3e18e57dcaa8f6b4b372577526b645926a"
     },
-    "source_root": "D:\\MDT\\mindustryrust\\target\\verification\\snapshot03-src"
+    "source_root": "D:\\MDT\\mindustryrust\\target\\verification\\snapshot04a-src"
   },
   "files": [
     {
@@ -1137,9 +1190,11 @@
       "git_blob_sha1": "8b1e2a8c7b4e07f3611b347c5720f78e8c57fb7f",
       "source_state": "matching",
       "sha256": "aa284c7f707956202cb5a6a0d9ef685352055af64a0452786038de0fad467747",
-      "status": "unported",
+      "status": "partial",
       "suggested_rust_target": "crates/annotations/src/main/java/mindustry/annotations/impl/assets_process.rs",
-      "rust_sources": []
+      "rust_sources": [
+        "crates/mindustry/src/modding/patch_assets.rs"
+      ]
     },
     {
       "path": "annotations/src/main/java/mindustry/annotations/impl/StructProcess.java",
@@ -30017,9 +30072,11 @@
       "git_blob_sha1": "11ea76bfd28357d517dc8851069662e6d3e0beb9",
       "source_state": "matching",
       "sha256": "845fc007966840e26691f7781a2d62e05b3a966fbe4200cf10564294f1ae2088",
-      "status": "unported",
+      "status": "partial",
       "suggested_rust_target": "crates/mindustry/src/ai/block_indexer.rs",
-      "rust_sources": []
+      "rust_sources": [
+        "crates/mindustry/src/ai/block_indexer.rs"
+      ]
     },
     {
       "path": "core/src/mindustry/ai/ControlPathfinder.java",
@@ -30145,9 +30202,11 @@
       "git_blob_sha1": "c3db6f264b69030ec7cf311e6599dfa23cc9f615",
       "source_state": "matching",
       "sha256": "26250614b8872dbf222127e415fea35c1f2292c2146fbfbdf06b62f2172d8123",
-      "status": "unported",
+      "status": "partial",
       "suggested_rust_target": "crates/mindustry/src/ai/types/assembler_ai.rs",
-      "rust_sources": []
+      "rust_sources": [
+        "crates/mindustry/src/ai/types/assembler_ai.rs"
+      ]
     },
     {
       "path": "core/src/mindustry/ai/types/BoostAI.java",
@@ -30281,9 +30340,11 @@
       "git_blob_sha1": "14f3e7623afef754e9346fea5f55ffa886611cab",
       "source_state": "matching",
       "sha256": "d19da4cad453b07858314e3ce46fb4649c0e6acc0ac30f10a6d81d3b2253c795",
-      "status": "unported",
+      "status": "partial",
       "suggested_rust_target": "crates/mindustry/src/ai/types/miner_ai.rs",
-      "rust_sources": []
+      "rust_sources": [
+        "crates/mindustry/src/ai/types/miner_ai.rs"
+      ]
     },
     {
       "path": "core/src/mindustry/ai/types/MissileAI.java",
@@ -30477,7 +30538,8 @@
       "status": "partial",
       "suggested_rust_target": "crates/mindustry/src/content/blocks.rs",
       "rust_sources": [
-        "crates/mindustry/src/content/blocks.rs"
+        "crates/mindustry/src/content/blocks.rs",
+        "crates/mindustry/src/content/turret_drawers.rs"
       ]
     },
     {
@@ -30500,9 +30562,11 @@
       "git_blob_sha1": "75060b4c93b9d66fbed9c7880d75c82aa8eae70f",
       "source_state": "matching",
       "sha256": "95446b47adb2ac53869276b99a9ceaa75a094cf60ae58a5746f4a540670057f6",
-      "status": "unported",
+      "status": "partial",
       "suggested_rust_target": "crates/mindustry/src/content/erekir_tech_tree.rs",
-      "rust_sources": []
+      "rust_sources": [
+        "crates/mindustry/src/content/erekir_tech_tree.rs"
+      ]
     },
     {
       "path": "core/src/mindustry/content/Fx.java",
@@ -30550,9 +30614,11 @@
       "git_blob_sha1": "7724c89b6f0509ef10a489195398697f72df99f1",
       "source_state": "matching",
       "sha256": "bf7b6e040b45c3738e44fbaf3c12c026b2f969d4c6ea30cb0544a21e1d26ba97",
-      "status": "unported",
+      "status": "partial",
       "suggested_rust_target": "crates/mindustry/src/content/loadouts.rs",
-      "rust_sources": []
+      "rust_sources": [
+        "crates/mindustry/src/content/loadouts.rs"
+      ]
     },
     {
       "path": "core/src/mindustry/content/Planets.java",
@@ -30587,9 +30653,11 @@
       "git_blob_sha1": "5e5fe779bd2a70c627f7b1ae10bb4038c9d42e08",
       "source_state": "matching",
       "sha256": "0aa0465f289d7070ede998adb4e93aba3cd05397bcf361209e332a0e00f87fb9",
-      "status": "unported",
+      "status": "partial",
       "suggested_rust_target": "crates/mindustry/src/content/serpulo_tech_tree.rs",
-      "rust_sources": []
+      "rust_sources": [
+        "crates/mindustry/src/content/serpulo_tech_tree.rs"
+      ]
     },
     {
       "path": "core/src/mindustry/content/StatusEffects.java",
@@ -31397,9 +31465,11 @@
       "git_blob_sha1": "2ccd5bf36b35365a1987b9eb726245ec3fd80ee5",
       "source_state": "matching",
       "sha256": "ca736e7d398c466072ad5d431392a73b2466820be262edb27912db0df9d97e8c",
-      "status": "unported",
+      "status": "partial",
       "suggested_rust_target": "crates/mindustry/src/entities/units.rs",
-      "rust_sources": []
+      "rust_sources": [
+        "crates/mindustry/src/logic/payload_control.rs"
+      ]
     },
     {
       "path": "core/src/mindustry/entities/abilities/Ability.java",
@@ -31581,9 +31651,11 @@
       "git_blob_sha1": "fcf04eaba34aecf2701bcaf60f73accf045e24f3",
       "source_state": "matching",
       "sha256": "3f9ad9ff7febae1796066040754c5caf707e40d50fdac4429486fe30859c92f5",
-      "status": "unported",
+      "status": "partial",
       "suggested_rust_target": "crates/mindustry/src/entities/abilities/status_field_ability.rs",
-      "rust_sources": []
+      "rust_sources": [
+        "crates/mindustry/src/entities/abilities/status_field_ability.rs"
+      ]
     },
     {
       "path": "core/src/mindustry/entities/abilities/SuppressionFieldAbility.java",
@@ -31925,9 +31997,11 @@
       "git_blob_sha1": "5995bb7987c5ea788b4c69061db41f456db77022",
       "source_state": "matching",
       "sha256": "2ef60f63fe381820dacd263d63c8c119658a4d1d80a26070c42b2187b4976fa8",
-      "status": "unported",
+      "status": "partial",
       "suggested_rust_target": "crates/mindustry/src/entities/comp/block_unit_comp.rs",
-      "rust_sources": []
+      "rust_sources": [
+        "crates/mindustry/src/entities/comp/block_unit_comp.rs"
+      ]
     },
     {
       "path": "core/src/mindustry/entities/comp/BuilderComp.java",
@@ -31954,11 +32028,13 @@
       "rust_sources": [
         "crates/mindustry/src/graphics/block_renderer.rs",
         "crates/mindustry/src/world/blocks/defense/runtime.rs",
+        "crates/mindustry/src/world/blocks/distribution/bridge_runtime.rs",
         "crates/mindustry/src/world/blocks/distribution/payload_runtime.rs",
         "crates/mindustry/src/world/blocks/distribution/runtime.rs",
         "crates/mindustry/src/world/blocks/distribution/stack_runtime.rs",
         "crates/mindustry/src/world/blocks/heat/runtime.rs",
         "crates/mindustry/src/world/blocks/liquid/runtime.rs",
+        "crates/mindustry/src/world/blocks/power/payload.rs",
         "crates/mindustry/src/world/blocks/production/runtime.rs",
         "crates/mindustry/src/world/building.rs"
       ]
@@ -32170,9 +32246,11 @@
       "git_blob_sha1": "ce5430fb7cadd9eb59dddc0e1c56861a6aaf9fd9",
       "source_state": "matching",
       "sha256": "e653e537c3ff94bba8499771bcc359c83229aadc7af4ca5b64519871dd0a9b19",
-      "status": "unported",
+      "status": "partial",
       "suggested_rust_target": "crates/mindustry/src/entities/comp/mech_comp.rs",
-      "rust_sources": []
+      "rust_sources": [
+        "crates/mindustry/src/entities/comp/mech_comp.rs"
+      ]
     },
     {
       "path": "core/src/mindustry/entities/comp/MinerComp.java",
@@ -32181,9 +32259,11 @@
       "git_blob_sha1": "85230def1b4349eb80f54cd41c7a93a44752fb6f",
       "source_state": "matching",
       "sha256": "c509595bf62747e2b1c2dfad5e2369c3d8ff58b7148707fc7ae30d2b3d315b0d",
-      "status": "unported",
+      "status": "partial",
       "suggested_rust_target": "crates/mindustry/src/entities/comp/miner_comp.rs",
-      "rust_sources": []
+      "rust_sources": [
+        "crates/mindustry/src/entities/comp/miner_comp.rs"
+      ]
     },
     {
       "path": "core/src/mindustry/entities/comp/OwnerComp.java",
@@ -32559,9 +32639,11 @@
       "git_blob_sha1": "0ed273940d219110467567758d98a56f4354240c",
       "source_state": "matching",
       "sha256": "c9a28bfb3b6ae6015ff1080fe0e17d7cb197b93540e4669fa453db34693d2baa",
-      "status": "unported",
+      "status": "partial",
       "suggested_rust_target": "crates/mindustry/src/entities/effect/noise_effect.rs",
-      "rust_sources": []
+      "rust_sources": [
+        "crates/mindustry/src/type_/weather/render.rs"
+      ]
     },
     {
       "path": "core/src/mindustry/entities/effect/ParticleEffect.java",
@@ -33038,7 +33120,8 @@
       "rust_sources": [
         "crates/mindustry/src/game/map_objectives.rs",
         "crates/mindustry/src/game/map_objectives_json.rs",
-        "crates/mindustry/src/game/objective_markers.rs"
+        "crates/mindustry/src/game/objective_markers.rs",
+        "crates/mindustry/src/game/objective_runtime.rs"
       ]
     },
     {
@@ -33341,27 +33424,27 @@
         },
         "module_tree_sha256": {
           "crates/mindustry/src/lib.rs": "36237fc5cf637e165b359535ca146d45df15de80444df8f4f3dc50662d5a4133",
-          "crates/mindustry/src/graphics/mod.rs": "451da417c84bf0715a2fc9562d670141c484ffb3fc870ddbb9eb33244dab09b1"
+          "crates/mindustry/src/graphics/mod.rs": "1853a25a13ae3a19676785a8fb5df36d82502b669462a3fb1f056f9dd750e70a"
         },
         "reviewed_by": "/root",
         "evidence": {
           "source_comparison": "All 35 f32 layer constants reviewed against the official source, including corrected OVERLAY_UI and expression offsets.",
           "review_record": "docs/REVIEWS.md",
           "module_inclusion": "lib.rs pub mod graphics -> graphics/mod.rs pub mod layer",
-          "build_command": "cargo check --manifest-path target/verification/snapshot03-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot03",
-          "build_log": "target/verification/snapshot03-check.log",
-          "build_log_sha256": "810faf51b82b9dd8112b273bb7467538abf3d3b7e0214ac43a73c1dc01bee395",
+          "build_command": "cargo build --manifest-path target/verification/snapshot04a-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot04a",
+          "build_log": "target/verification/snapshot04a-build.log",
+          "build_log_sha256": "aa92de614afa93c51cf5d96ca0b16d887e3dded67ec2403acbc4c213a9c2c21e",
           "build_exit_code": 0,
           "scope": "Only this source file; no claim of complete rendering, UI, or gameplay.",
           "initial_approval_build_log": "target/verification/workspace-check-09.log",
           "initial_approval_build_log_sha256": "463d3edb2b0563d1dbec89fed1b7cce86da5263a91eefa33365cbe4686f25284",
-          "executable_build_command": "cargo build --manifest-path target/verification/snapshot03-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot03",
-          "executable_build_log": "target/verification/snapshot03-build.log",
-          "executable_build_log_sha256": "882a10e4f02f684cc61394b5ea012fff2ae621d59602566f7f3eb68eb570d545",
+          "executable_build_command": "cargo build --manifest-path target/verification/snapshot04a-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot04a",
+          "executable_build_log": "target/verification/snapshot04a-build.log",
+          "executable_build_log_sha256": "aa92de614afa93c51cf5d96ca0b16d887e3dded67ec2403acbc4c213a9c2c21e",
           "executable_build_exit_code": 0,
-          "module_chain_reapproval": "Root authorized snapshot03 path verification without scope expansion; original six implementation hashes unchanged; original pub mod/re-export chains confirmed in the immutable source root.",
-          "compiled_snapshot": "target/verification/snapshot03-src.json",
-          "compiled_snapshot_sha256": "431fd276b0df3dc07dbc0e845fb0f44a92fb96b57458b53efc7f2119d71a4edb",
+          "module_chain_reapproval": "Root authorized snapshot04a module-chain verification without adding approvals; all six implementation SHA256 values remain unchanged and their public module/re-export paths were verified in the immutable source root.",
+          "compiled_snapshot": "target/verification/snapshot04a-src.json",
+          "compiled_snapshot_sha256": "4bac60c64ffb50b71dd3968ba9e55520e0d7dde24129a11ed5278b105b178180",
           "snapshot02_build_evidence": {
             "check": "target/verification/workspace-check-14.log",
             "check_sha256": "9ca08c1792eaad01eac52835ab8ca7992431aa3755040452372d077730a3cd3b",
@@ -33369,6 +33452,18 @@
             "build_sha256": "49542f3bf910d28328ea9565d30ff435fe2b541fc02fccba37b8336e5482abc8",
             "snapshot": "target/verification/snapshot-02.sha256",
             "snapshot_sha256": "8e2c563e37a004ffb0665b8a232a6c45e5afe809916d6f65d14257cc14de2cb0"
+          },
+          "snapshot03_build_evidence": {
+            "build_command": "cargo check --manifest-path target/verification/snapshot03-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot03",
+            "build_log": "target/verification/snapshot03-check.log",
+            "build_log_sha256": "810faf51b82b9dd8112b273bb7467538abf3d3b7e0214ac43a73c1dc01bee395",
+            "build_exit_code": 0,
+            "executable_build_command": "cargo build --manifest-path target/verification/snapshot03-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot03",
+            "executable_build_log": "target/verification/snapshot03-build.log",
+            "executable_build_log_sha256": "882a10e4f02f684cc61394b5ea012fff2ae621d59602566f7f3eb68eb570d545",
+            "executable_build_exit_code": 0,
+            "compiled_snapshot": "target/verification/snapshot03-src.json",
+            "compiled_snapshot_sha256": "431fd276b0df3dc07dbc0e845fb0f44a92fb96b57458b53efc7f2119d71a4edb"
           }
         }
       }
@@ -33417,27 +33512,27 @@
         },
         "module_tree_sha256": {
           "crates/mindustry/src/lib.rs": "36237fc5cf637e165b359535ca146d45df15de80444df8f4f3dc50662d5a4133",
-          "crates/mindustry/src/graphics/mod.rs": "451da417c84bf0715a2fc9562d670141c484ffb3fc870ddbb9eb33244dab09b1"
+          "crates/mindustry/src/graphics/mod.rs": "1853a25a13ae3a19676785a8fb5df36d82502b669462a3fb1f056f9dd750e70a"
         },
         "reviewed_by": "/root",
         "evidence": {
           "source_comparison": "Initial values, disable reset, scale ratio, thresholds 1.4/0.8, fade 0.2, alpha clamp, and >= 1/255 comparisons reviewed line by line.",
           "review_record": "docs/REVIEWS.md",
           "module_inclusion": "lib.rs pub mod graphics -> graphics/mod.rs pub mod lod",
-          "build_command": "cargo check --manifest-path target/verification/snapshot03-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot03",
-          "build_log": "target/verification/snapshot03-check.log",
-          "build_log_sha256": "810faf51b82b9dd8112b273bb7467538abf3d3b7e0214ac43a73c1dc01bee395",
+          "build_command": "cargo build --manifest-path target/verification/snapshot04a-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot04a",
+          "build_log": "target/verification/snapshot04a-build.log",
+          "build_log_sha256": "aa92de614afa93c51cf5d96ca0b16d887e3dded67ec2403acbc4c213a9c2c21e",
           "build_exit_code": 0,
           "scope": "Only this source file; no claim of complete rendering, UI, or gameplay.",
           "initial_approval_build_log": "target/verification/workspace-check-09.log",
           "initial_approval_build_log_sha256": "463d3edb2b0563d1dbec89fed1b7cce86da5263a91eefa33365cbe4686f25284",
-          "executable_build_command": "cargo build --manifest-path target/verification/snapshot03-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot03",
-          "executable_build_log": "target/verification/snapshot03-build.log",
-          "executable_build_log_sha256": "882a10e4f02f684cc61394b5ea012fff2ae621d59602566f7f3eb68eb570d545",
+          "executable_build_command": "cargo build --manifest-path target/verification/snapshot04a-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot04a",
+          "executable_build_log": "target/verification/snapshot04a-build.log",
+          "executable_build_log_sha256": "aa92de614afa93c51cf5d96ca0b16d887e3dded67ec2403acbc4c213a9c2c21e",
           "executable_build_exit_code": 0,
-          "module_chain_reapproval": "Root authorized snapshot03 path verification without scope expansion; original six implementation hashes unchanged; original pub mod/re-export chains confirmed in the immutable source root.",
-          "compiled_snapshot": "target/verification/snapshot03-src.json",
-          "compiled_snapshot_sha256": "431fd276b0df3dc07dbc0e845fb0f44a92fb96b57458b53efc7f2119d71a4edb",
+          "module_chain_reapproval": "Root authorized snapshot04a module-chain verification without adding approvals; all six implementation SHA256 values remain unchanged and their public module/re-export paths were verified in the immutable source root.",
+          "compiled_snapshot": "target/verification/snapshot04a-src.json",
+          "compiled_snapshot_sha256": "4bac60c64ffb50b71dd3968ba9e55520e0d7dde24129a11ed5278b105b178180",
           "snapshot02_build_evidence": {
             "check": "target/verification/workspace-check-14.log",
             "check_sha256": "9ca08c1792eaad01eac52835ab8ca7992431aa3755040452372d077730a3cd3b",
@@ -33445,6 +33540,18 @@
             "build_sha256": "49542f3bf910d28328ea9565d30ff435fe2b541fc02fccba37b8336e5482abc8",
             "snapshot": "target/verification/snapshot-02.sha256",
             "snapshot_sha256": "8e2c563e37a004ffb0665b8a232a6c45e5afe809916d6f65d14257cc14de2cb0"
+          },
+          "snapshot03_build_evidence": {
+            "build_command": "cargo check --manifest-path target/verification/snapshot03-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot03",
+            "build_log": "target/verification/snapshot03-check.log",
+            "build_log_sha256": "810faf51b82b9dd8112b273bb7467538abf3d3b7e0214ac43a73c1dc01bee395",
+            "build_exit_code": 0,
+            "executable_build_command": "cargo build --manifest-path target/verification/snapshot03-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot03",
+            "executable_build_log": "target/verification/snapshot03-build.log",
+            "executable_build_log_sha256": "882a10e4f02f684cc61394b5ea012fff2ae621d59602566f7f3eb68eb570d545",
+            "executable_build_exit_code": 0,
+            "compiled_snapshot": "target/verification/snapshot03-src.json",
+            "compiled_snapshot_sha256": "431fd276b0df3dc07dbc0e845fb0f44a92fb96b57458b53efc7f2119d71a4edb"
           }
         }
       }
@@ -33772,6 +33879,7 @@
       "status": "partial",
       "suggested_rust_target": "crates/mindustry/src/input/input_handler.rs",
       "rust_sources": [
+        "crates/mindustry/src/entities/comp/miner_comp.rs",
         "crates/mindustry/src/input/input_handler.rs"
       ]
     },
@@ -33816,16 +33924,16 @@
           "initial_approval_build_log_sha256": "80e467fe91f538338c2d66725176cb19f9562c4f43cfb479eb00e6410d5549c5",
           "source_identity": "Root verified git show 16051693 matches current Rust file byte-for-byte.",
           "scope": "Only this enum file; no claim of complete input, construction, UI, or gameplay.",
-          "build_command": "cargo check --manifest-path target/verification/snapshot03-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot03",
-          "build_log": "target/verification/snapshot03-check.log",
-          "build_log_sha256": "810faf51b82b9dd8112b273bb7467538abf3d3b7e0214ac43a73c1dc01bee395",
+          "build_command": "cargo build --manifest-path target/verification/snapshot04a-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot04a",
+          "build_log": "target/verification/snapshot04a-build.log",
+          "build_log_sha256": "aa92de614afa93c51cf5d96ca0b16d887e3dded67ec2403acbc4c213a9c2c21e",
           "build_exit_code": 0,
-          "executable_build_command": "cargo build --manifest-path target/verification/snapshot03-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot03",
-          "executable_build_log": "target/verification/snapshot03-build.log",
-          "executable_build_log_sha256": "882a10e4f02f684cc61394b5ea012fff2ae621d59602566f7f3eb68eb570d545",
+          "executable_build_command": "cargo build --manifest-path target/verification/snapshot04a-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot04a",
+          "executable_build_log": "target/verification/snapshot04a-build.log",
+          "executable_build_log_sha256": "aa92de614afa93c51cf5d96ca0b16d887e3dded67ec2403acbc4c213a9c2c21e",
           "executable_build_exit_code": 0,
-          "compiled_snapshot": "target/verification/snapshot03-src.json",
-          "compiled_snapshot_sha256": "431fd276b0df3dc07dbc0e845fb0f44a92fb96b57458b53efc7f2119d71a4edb",
+          "compiled_snapshot": "target/verification/snapshot04a-src.json",
+          "compiled_snapshot_sha256": "4bac60c64ffb50b71dd3968ba9e55520e0d7dde24129a11ed5278b105b178180",
           "snapshot02_build_evidence": {
             "check": "target/verification/workspace-check-14.log",
             "check_sha256": "9ca08c1792eaad01eac52835ab8ca7992431aa3755040452372d077730a3cd3b",
@@ -33834,7 +33942,19 @@
             "snapshot": "target/verification/snapshot-02.sha256",
             "snapshot_sha256": "8e2c563e37a004ffb0665b8a232a6c45e5afe809916d6f65d14257cc14de2cb0"
           },
-          "module_chain_reapproval": "Root authorized snapshot03 path verification without scope expansion; original six implementation hashes unchanged; original pub mod/re-export chains confirmed in the immutable source root."
+          "module_chain_reapproval": "Root authorized snapshot04a module-chain verification without adding approvals; all six implementation SHA256 values remain unchanged and their public module/re-export paths were verified in the immutable source root.",
+          "snapshot03_build_evidence": {
+            "build_command": "cargo check --manifest-path target/verification/snapshot03-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot03",
+            "build_log": "target/verification/snapshot03-check.log",
+            "build_log_sha256": "810faf51b82b9dd8112b273bb7467538abf3d3b7e0214ac43a73c1dc01bee395",
+            "build_exit_code": 0,
+            "executable_build_command": "cargo build --manifest-path target/verification/snapshot03-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot03",
+            "executable_build_log": "target/verification/snapshot03-build.log",
+            "executable_build_log_sha256": "882a10e4f02f684cc61394b5ea012fff2ae621d59602566f7f3eb68eb570d545",
+            "executable_build_exit_code": 0,
+            "compiled_snapshot": "target/verification/snapshot03-src.json",
+            "compiled_snapshot_sha256": "431fd276b0df3dc07dbc0e845fb0f44a92fb96b57458b53efc7f2119d71a4edb"
+          }
         }
       }
     },
@@ -33952,9 +34072,11 @@
       "git_blob_sha1": "d029322eb28dc1e929ed8554e3bf4e6e7d4390ec",
       "source_state": "matching",
       "sha256": "db448e13bd7f73b934af94cb67bf0886e6030a43edb2eb3edc85c36deedde79a",
-      "status": "unported",
+      "status": "partial",
       "suggested_rust_target": "crates/mindustry/src/io/save_read_state.rs",
-      "rust_sources": []
+      "rust_sources": [
+        "crates/mindustry/src/io/save_runtime_meta.rs"
+      ]
     },
     {
       "path": "core/src/mindustry/io/SaveVersion.java",
@@ -33967,6 +34089,7 @@
       "suggested_rust_target": "crates/mindustry/src/io/save_version.rs",
       "rust_sources": [
         "crates/mindustry/src/io/data_patches.rs",
+        "crates/mindustry/src/io/save_runtime_meta.rs",
         "crates/mindustry/src/io/save_version.rs"
       ]
     },
@@ -33980,6 +34103,7 @@
       "status": "partial",
       "suggested_rust_target": "crates/mindustry/src/io/type_io.rs",
       "rust_sources": [
+        "crates/mindustry/src/io/entity_save.rs",
         "crates/mindustry/src/io/type_io.rs",
         "crates/mindustry/src/logic/value_io.rs"
       ]
@@ -34335,7 +34459,10 @@
       "status": "partial",
       "suggested_rust_target": "crates/mindustry/src/logic/l_executor.rs",
       "rust_sources": [
+        "crates/mindustry/src/game/objective_runtime.rs",
+        "crates/mindustry/src/logic/execution_error.rs",
         "crates/mindustry/src/logic/l_executor.rs",
+        "crates/mindustry/src/logic/payload_control.rs",
         "crates/mindustry/src/logic/unit_control.rs"
       ]
     },
@@ -34972,9 +35099,11 @@
       "git_blob_sha1": "9ec4023f74f1a6ceb050cdd58385ba402b76923f",
       "source_state": "matching",
       "sha256": "54b1cdfb4e2216d94a3c8325aa6e94aad98e3fed8208fb1d34716797a97367b2",
-      "status": "unported",
+      "status": "partial",
       "suggested_rust_target": "crates/mindustry/src/maps/generators/basic_generator.rs",
-      "rust_sources": []
+      "rust_sources": [
+        "crates/mindustry/src/maps/generators/basic_generator.rs"
+      ]
     },
     {
       "path": "core/src/mindustry/maps/generators/BlankPlanetGenerator.java",
@@ -35007,9 +35136,11 @@
       "git_blob_sha1": "11821a77a0894fedefac385cb38a12a49cb05e71",
       "source_state": "matching",
       "sha256": "de9105a17da0ee3886d1f623d38257bfca565cebb129b7dec187de512136bf43",
-      "status": "unported",
+      "status": "partial",
       "suggested_rust_target": "crates/mindustry/src/maps/generators/planet_generator.rs",
-      "rust_sources": []
+      "rust_sources": [
+        "crates/mindustry/src/maps/generators/planet_generator.rs"
+      ]
     },
     {
       "path": "core/src/mindustry/maps/generators/WorldGenerator.java",
@@ -35040,9 +35171,11 @@
       "git_blob_sha1": "b78ef75bcf540ed49ee37a5a7b7a0e4e9bbb8dfa",
       "source_state": "matching",
       "sha256": "1061756c6344e42008d58691eb51d4a39dabc5fee4bef40f8335d6f0070fc8be",
-      "status": "unported",
+      "status": "partial",
       "suggested_rust_target": "crates/mindustry/src/maps/planet/erekir_planet_generator.rs",
-      "rust_sources": []
+      "rust_sources": [
+        "crates/mindustry/src/maps/planet/erekir_planet_generator.rs"
+      ]
     },
     {
       "path": "core/src/mindustry/maps/planet/SerpuloPlanetGenerator.java",
@@ -35098,6 +35231,7 @@
       "status": "partial",
       "suggested_rust_target": "crates/mindustry/src/modding/content_parser.rs",
       "rust_sources": [
+        "crates/mindustry/src/modding/content_parser.rs",
         "crates/mindustry/src/modding/patch_bullets.rs",
         "crates/mindustry/src/modding/patch_fields.rs",
         "crates/mindustry/src/modding/patch_objects.rs"
@@ -35598,7 +35732,7 @@
         },
         "module_tree_sha256": {
           "crates/mindustry/src/lib.rs": "36237fc5cf637e165b359535ca146d45df15de80444df8f4f3dc50662d5a4133",
-          "crates/mindustry/src/type_/mod.rs": "84c4df8f4538357ba6f33933fe6dec5925d1e5ce121fc64b46bbd0c4f63ffebf"
+          "crates/mindustry/src/type_/mod.rs": "e9fb539711e4413f593fbc40b6a33ca390ce1019b647f74328f1969f4f9253a9"
         },
         "reviewed_by": "/root",
         "evidence": {
@@ -35609,16 +35743,16 @@
           "initial_approval_build_log_sha256": "80e467fe91f538338c2d66725176cb19f9562c4f43cfb479eb00e6410d5549c5",
           "source_identity": "Root verified git show 16051693 matches current Rust file byte-for-byte.",
           "scope": "Only this enum file; no claim of complete input, construction, UI, or gameplay.",
-          "build_command": "cargo check --manifest-path target/verification/snapshot03-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot03",
-          "build_log": "target/verification/snapshot03-check.log",
-          "build_log_sha256": "810faf51b82b9dd8112b273bb7467538abf3d3b7e0214ac43a73c1dc01bee395",
+          "build_command": "cargo build --manifest-path target/verification/snapshot04a-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot04a",
+          "build_log": "target/verification/snapshot04a-build.log",
+          "build_log_sha256": "aa92de614afa93c51cf5d96ca0b16d887e3dded67ec2403acbc4c213a9c2c21e",
           "build_exit_code": 0,
-          "executable_build_command": "cargo build --manifest-path target/verification/snapshot03-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot03",
-          "executable_build_log": "target/verification/snapshot03-build.log",
-          "executable_build_log_sha256": "882a10e4f02f684cc61394b5ea012fff2ae621d59602566f7f3eb68eb570d545",
+          "executable_build_command": "cargo build --manifest-path target/verification/snapshot04a-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot04a",
+          "executable_build_log": "target/verification/snapshot04a-build.log",
+          "executable_build_log_sha256": "aa92de614afa93c51cf5d96ca0b16d887e3dded67ec2403acbc4c213a9c2c21e",
           "executable_build_exit_code": 0,
-          "compiled_snapshot": "target/verification/snapshot03-src.json",
-          "compiled_snapshot_sha256": "431fd276b0df3dc07dbc0e845fb0f44a92fb96b57458b53efc7f2119d71a4edb",
+          "compiled_snapshot": "target/verification/snapshot04a-src.json",
+          "compiled_snapshot_sha256": "4bac60c64ffb50b71dd3968ba9e55520e0d7dde24129a11ed5278b105b178180",
           "snapshot02_build_evidence": {
             "check": "target/verification/workspace-check-14.log",
             "check_sha256": "9ca08c1792eaad01eac52835ab8ca7992431aa3755040452372d077730a3cd3b",
@@ -35627,7 +35761,19 @@
             "snapshot": "target/verification/snapshot-02.sha256",
             "snapshot_sha256": "8e2c563e37a004ffb0665b8a232a6c45e5afe809916d6f65d14257cc14de2cb0"
           },
-          "module_chain_reapproval": "Root authorized snapshot03 path verification without scope expansion; original six implementation hashes unchanged; original pub mod/re-export chains confirmed in the immutable source root."
+          "module_chain_reapproval": "Root authorized snapshot04a module-chain verification without adding approvals; all six implementation SHA256 values remain unchanged and their public module/re-export paths were verified in the immutable source root.",
+          "snapshot03_build_evidence": {
+            "build_command": "cargo check --manifest-path target/verification/snapshot03-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot03",
+            "build_log": "target/verification/snapshot03-check.log",
+            "build_log_sha256": "810faf51b82b9dd8112b273bb7467538abf3d3b7e0214ac43a73c1dc01bee395",
+            "build_exit_code": 0,
+            "executable_build_command": "cargo build --manifest-path target/verification/snapshot03-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot03",
+            "executable_build_log": "target/verification/snapshot03-build.log",
+            "executable_build_log_sha256": "882a10e4f02f684cc61394b5ea012fff2ae621d59602566f7f3eb68eb570d545",
+            "executable_build_exit_code": 0,
+            "compiled_snapshot": "target/verification/snapshot03-src.json",
+            "compiled_snapshot_sha256": "431fd276b0df3dc07dbc0e845fb0f44a92fb96b57458b53efc7f2119d71a4edb"
+          }
         }
       }
     },
@@ -35822,22 +35968,22 @@
         },
         "module_tree_sha256": {
           "crates/mindustry/src/lib.rs": "36237fc5cf637e165b359535ca146d45df15de80444df8f4f3dc50662d5a4133",
-          "crates/mindustry/src/type_/mod.rs": "84c4df8f4538357ba6f33933fe6dec5925d1e5ce121fc64b46bbd0c4f63ffebf"
+          "crates/mindustry/src/type_/mod.rs": "e9fb539711e4413f593fbc40b6a33ca390ce1019b647f74328f1969f4f9253a9"
         },
         "reviewed_by": "/root",
         "evidence": {
           "source_comparison": "Root reviewed all six sector difficulty values and thresholds 0/3/5/8/10/13; public module inclusion confirmed.",
           "review_record": "docs/REVIEWS.md",
-          "build_command": "cargo check --manifest-path target/verification/snapshot03-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot03",
-          "build_log": "target/verification/snapshot03-check.log",
-          "build_log_sha256": "810faf51b82b9dd8112b273bb7467538abf3d3b7e0214ac43a73c1dc01bee395",
+          "build_command": "cargo build --manifest-path target/verification/snapshot04a-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot04a",
+          "build_log": "target/verification/snapshot04a-build.log",
+          "build_log_sha256": "aa92de614afa93c51cf5d96ca0b16d887e3dded67ec2403acbc4c213a9c2c21e",
           "build_exit_code": 0,
-          "executable_build_command": "cargo build --manifest-path target/verification/snapshot03-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot03",
-          "executable_build_log": "target/verification/snapshot03-build.log",
-          "executable_build_log_sha256": "882a10e4f02f684cc61394b5ea012fff2ae621d59602566f7f3eb68eb570d545",
+          "executable_build_command": "cargo build --manifest-path target/verification/snapshot04a-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot04a",
+          "executable_build_log": "target/verification/snapshot04a-build.log",
+          "executable_build_log_sha256": "aa92de614afa93c51cf5d96ca0b16d887e3dded67ec2403acbc4c213a9c2c21e",
           "executable_build_exit_code": 0,
-          "compiled_snapshot": "target/verification/snapshot03-src.json",
-          "compiled_snapshot_sha256": "431fd276b0df3dc07dbc0e845fb0f44a92fb96b57458b53efc7f2119d71a4edb",
+          "compiled_snapshot": "target/verification/snapshot04a-src.json",
+          "compiled_snapshot_sha256": "4bac60c64ffb50b71dd3968ba9e55520e0d7dde24129a11ed5278b105b178180",
           "scope": "Only this difficulty enum and its thresholds; no claim of complete campaign behavior.",
           "snapshot02_build_evidence": {
             "check": "target/verification/workspace-check-14.log",
@@ -35847,7 +35993,19 @@
             "snapshot": "target/verification/snapshot-02.sha256",
             "snapshot_sha256": "8e2c563e37a004ffb0665b8a232a6c45e5afe809916d6f65d14257cc14de2cb0"
           },
-          "module_chain_reapproval": "Root authorized snapshot03 path verification without scope expansion; original six implementation hashes unchanged; original pub mod/re-export chains confirmed in the immutable source root."
+          "module_chain_reapproval": "Root authorized snapshot04a module-chain verification without adding approvals; all six implementation SHA256 values remain unchanged and their public module/re-export paths were verified in the immutable source root.",
+          "snapshot03_build_evidence": {
+            "build_command": "cargo check --manifest-path target/verification/snapshot03-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot03",
+            "build_log": "target/verification/snapshot03-check.log",
+            "build_log_sha256": "810faf51b82b9dd8112b273bb7467538abf3d3b7e0214ac43a73c1dc01bee395",
+            "build_exit_code": 0,
+            "executable_build_command": "cargo build --manifest-path target/verification/snapshot03-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot03",
+            "executable_build_log": "target/verification/snapshot03-build.log",
+            "executable_build_log_sha256": "882a10e4f02f684cc61394b5ea012fff2ae621d59602566f7f3eb68eb570d545",
+            "executable_build_exit_code": 0,
+            "compiled_snapshot": "target/verification/snapshot03-src.json",
+            "compiled_snapshot_sha256": "431fd276b0df3dc07dbc0e845fb0f44a92fb96b57458b53efc7f2119d71a4edb"
+          }
         }
       }
     },
@@ -35931,7 +36089,8 @@
       "rust_sources": [
         "crates/mindustry/src/entities/comp/weather_comp.rs",
         "crates/mindustry/src/entities/weather_world.rs",
-        "crates/mindustry/src/type_/weather.rs"
+        "crates/mindustry/src/type_/weather.rs",
+        "crates/mindustry/src/type_/weather/render.rs"
       ]
     },
     {
@@ -35993,9 +36152,11 @@
       "git_blob_sha1": "002b26c1ea41b3e9eeb428ffd657181d8c2bc3cf",
       "source_state": "matching",
       "sha256": "d629ee7779c3882f209f473bd03088b9c0bad75ae909ad04f980287de2f9d20d",
-      "status": "unported",
+      "status": "partial",
       "suggested_rust_target": "crates/mindustry/src/type_/weapons/build_weapon.rs",
-      "rust_sources": []
+      "rust_sources": [
+        "crates/mindustry/src/type_/weapons/build_weapon.rs"
+      ]
     },
     {
       "path": "core/src/mindustry/type/weapons/MineWeapon.java",
@@ -36069,7 +36230,8 @@
       "suggested_rust_target": "crates/mindustry/src/type_/weather/particle_weather.rs",
       "rust_sources": [
         "crates/mindustry/src/entities/weather_world.rs",
-        "crates/mindustry/src/type_/weather/particle_weather.rs"
+        "crates/mindustry/src/type_/weather/particle_weather.rs",
+        "crates/mindustry/src/type_/weather/render.rs"
       ]
     },
     {
@@ -36082,7 +36244,8 @@
       "status": "partial",
       "suggested_rust_target": "crates/mindustry/src/type_/weather/rain_weather.rs",
       "rust_sources": [
-        "crates/mindustry/src/type_/weather/rain_weather.rs"
+        "crates/mindustry/src/type_/weather/rain_weather.rs",
+        "crates/mindustry/src/type_/weather/render.rs"
       ]
     },
     {
@@ -36162,9 +36325,11 @@
       "git_blob_sha1": "4dd14822106a6fcf29e89219baae75281a618523",
       "source_state": "matching",
       "sha256": "9e037202d3f812aa8a4012cdfb5376fe47fd75cb0dce0308746b5255530ccbaa",
-      "status": "unported",
+      "status": "partial",
       "suggested_rust_target": "crates/mindustry/src/ui/file_chooser.rs",
-      "rust_sources": []
+      "rust_sources": [
+        "crates/mindustry/src/ui/file_chooser.rs"
+      ]
     },
     {
       "path": "core/src/mindustry/ui/Fonts.java",
@@ -36701,9 +36866,11 @@
       "git_blob_sha1": "aeaddaef2db5023f1f69001e76fe35966541aab5",
       "source_state": "matching",
       "sha256": "7ccc1e232baf620b24338448ca298d77ecf044733b647a046d6426fca7df0cfd",
-      "status": "unported",
+      "status": "partial",
       "suggested_rust_target": "crates/mindustry/src/ui/dialogs/load_dialog.rs",
-      "rust_sources": []
+      "rust_sources": [
+        "crates/mindustry/src/ui/dialogs/load_dialog.rs"
+      ]
     },
     {
       "path": "core/src/mindustry/ui/dialogs/LoadoutDialog.java",
@@ -36818,9 +36985,11 @@
       "git_blob_sha1": "a29a2069f7a97e97eb1f6666540da6f54245ec49",
       "source_state": "matching",
       "sha256": "f5e5c682d9ea5f43737dbf37a2878137a7d82a9a712497b6fae78f518f0cd2c7",
-      "status": "unported",
+      "status": "partial",
       "suggested_rust_target": "crates/mindustry/src/ui/dialogs/save_dialog.rs",
-      "rust_sources": []
+      "rust_sources": [
+        "crates/mindustry/src/ui/dialogs/save_dialog.rs"
+      ]
     },
     {
       "path": "core/src/mindustry/ui/dialogs/SchematicsDialog.java",
@@ -36888,9 +37057,11 @@
       "git_blob_sha1": "7013d0acdf6fd29e0fd616892cdc46145cd71688",
       "source_state": "matching",
       "sha256": "dac714a229184383762e0a4838a34fd694e42323ec4e9a74e4f1ab40a87083ae",
-      "status": "unported",
+      "status": "partial",
       "suggested_rust_target": "crates/mindustry/src/ui/fragments/block_inventory_fragment.rs",
-      "rust_sources": []
+      "rust_sources": [
+        "crates/mindustry/src/ui/fragments/block_inventory_fragment.rs"
+      ]
     },
     {
       "path": "core/src/mindustry/ui/fragments/ChatFragment.java",
@@ -37092,8 +37263,10 @@
       "status": "partial",
       "suggested_rust_target": "crates/mindustry/src/world/block.rs",
       "rust_sources": [
+        "crates/mindustry/src/graphics/block_icons.rs",
         "crates/mindustry/src/graphics/block_renderer.rs",
-        "crates/mindustry/src/world/block.rs"
+        "crates/mindustry/src/world/block.rs",
+        "crates/mindustry/src/world/block_research.rs"
       ]
     },
     {
@@ -37192,9 +37365,11 @@
       "git_blob_sha1": "f05d8167d7be5ee758610f14a802aad01d13a33c",
       "source_state": "matching",
       "sha256": "b12e08f83deefda1b767a9ccc8794130d31e5e437804bc6b8d85ecf73506d38e",
-      "status": "unported",
+      "status": "partial",
       "suggested_rust_target": "crates/mindustry/src/world/tile_gen.rs",
-      "rust_sources": []
+      "rust_sources": [
+        "crates/mindustry/src/world/tile_gen.rs"
+      ]
     },
     {
       "path": "core/src/mindustry/world/Tiles.java",
@@ -37655,9 +37830,11 @@
       "git_blob_sha1": "786854125ca27c2f52d097eeb2d8cf1935d614b5",
       "source_state": "matching",
       "sha256": "665b1dcde9fc25601e9c826f43546cc51f0b76e625c4cefaf34c3964caa313c9",
-      "status": "unported",
+      "status": "partial",
       "suggested_rust_target": "crates/mindustry/src/world/blocks/defense/turrets/point_defense_turret.rs",
-      "rust_sources": []
+      "rust_sources": [
+        "crates/mindustry/src/world/blocks/defense/turrets/point_defense_turret.rs"
+      ]
     },
     {
       "path": "core/src/mindustry/world/blocks/defense/turrets/PowerTurret.java",
@@ -37707,6 +37884,7 @@
       "status": "partial",
       "suggested_rust_target": "crates/mindustry/src/world/blocks/defense/turrets/turret.rs",
       "rust_sources": [
+        "crates/mindustry/src/content/turret_drawers.rs",
         "crates/mindustry/src/world/blocks/defense/turrets/runtime.rs",
         "crates/mindustry/src/world/blocks/defense/turrets/turret.rs"
       ]
@@ -37731,9 +37909,11 @@
       "git_blob_sha1": "f14c73a48307a043a7562f0015f6240e50425c9d",
       "source_state": "matching",
       "sha256": "77b8049139241fc17dbcd41d15b5aa8dc0fe19028829f4bfdd6a2b165e1c6d5d",
-      "status": "unported",
+      "status": "partial",
       "suggested_rust_target": "crates/mindustry/src/world/blocks/distribution/buffered_item_bridge.rs",
-      "rust_sources": []
+      "rust_sources": [
+        "crates/mindustry/src/world/blocks/distribution/buffered_item_bridge.rs"
+      ]
     },
     {
       "path": "core/src/mindustry/world/blocks/distribution/ChainedBuilding.java",
@@ -37759,7 +37939,8 @@
         "crates/mindustry/src/world/blocks/distribution/conveyor.rs",
         "crates/mindustry/src/world/blocks/distribution/metadata.rs",
         "crates/mindustry/src/world/blocks/distribution/render.rs",
-        "crates/mindustry/src/world/blocks/distribution/stack_runtime.rs"
+        "crates/mindustry/src/world/blocks/distribution/stack_runtime.rs",
+        "crates/mindustry/src/world/blocks/distribution/state_io.rs"
       ]
     },
     {
@@ -37769,9 +37950,11 @@
       "git_blob_sha1": "04c2fd62b73511419fbfaa0dfa093517bee08a8a",
       "source_state": "matching",
       "sha256": "99d6283c6f2b869bd99d0401d89ea4f6add6c3b6c788ecf07033fc49c5a3cb54",
-      "status": "unported",
+      "status": "partial",
       "suggested_rust_target": "crates/mindustry/src/world/blocks/distribution/direction_bridge.rs",
-      "rust_sources": []
+      "rust_sources": [
+        "crates/mindustry/src/world/blocks/distribution/direction_bridge.rs"
+      ]
     },
     {
       "path": "core/src/mindustry/world/blocks/distribution/DirectionLiquidBridge.java",
@@ -37780,9 +37963,11 @@
       "git_blob_sha1": "8c10057362540cfd687103d844a6ba3fd85e8f9c",
       "source_state": "matching",
       "sha256": "0d4217cf93ecebee7275d5ac5101ed0bafeedea614cbd8957da4c333f3b238b8",
-      "status": "unported",
+      "status": "partial",
       "suggested_rust_target": "crates/mindustry/src/world/blocks/distribution/direction_liquid_bridge.rs",
-      "rust_sources": []
+      "rust_sources": [
+        "crates/mindustry/src/world/blocks/distribution/direction_liquid_bridge.rs"
+      ]
     },
     {
       "path": "core/src/mindustry/world/blocks/distribution/DirectionalUnloader.java",
@@ -37791,9 +37976,11 @@
       "git_blob_sha1": "ea582c7271f00e880e6e038841686e209f0d7a0c",
       "source_state": "matching",
       "sha256": "325d5cbe6f21a187bd9f0c3a24b9709df78985a7c09f49d964efaf75d5efc7e0",
-      "status": "unported",
+      "status": "partial",
       "suggested_rust_target": "crates/mindustry/src/world/blocks/distribution/directional_unloader.rs",
-      "rust_sources": []
+      "rust_sources": [
+        "crates/mindustry/src/world/blocks/distribution/directional_unloader.rs"
+      ]
     },
     {
       "path": "core/src/mindustry/world/blocks/distribution/Duct.java",
@@ -37816,9 +38003,11 @@
       "git_blob_sha1": "e225796b7092caa3a0c88ad689231f796a75c85c",
       "source_state": "matching",
       "sha256": "6893b2f2d4387e14891057517041b56d6a18daf3e8fe77517d8bb13552ac4c5e",
-      "status": "unported",
+      "status": "partial",
       "suggested_rust_target": "crates/mindustry/src/world/blocks/distribution/duct_bridge.rs",
-      "rust_sources": []
+      "rust_sources": [
+        "crates/mindustry/src/world/blocks/distribution/duct_bridge.rs"
+      ]
     },
     {
       "path": "core/src/mindustry/world/blocks/distribution/DuctJunction.java",
@@ -37855,9 +38044,14 @@
       "git_blob_sha1": "acec537fca12c6208a01065a56042e35e3b029e4",
       "source_state": "matching",
       "sha256": "0b30060bffcb99380c1ffd0172c74400185a308c27e9164574a03a1cca55ba89",
-      "status": "unported",
+      "status": "partial",
       "suggested_rust_target": "crates/mindustry/src/world/blocks/distribution/item_bridge.rs",
-      "rust_sources": []
+      "rust_sources": [
+        "crates/mindustry/src/world/blocks/distribution/bridge_render.rs",
+        "crates/mindustry/src/world/blocks/distribution/bridge_runtime.rs",
+        "crates/mindustry/src/world/blocks/distribution/item_bridge.rs",
+        "crates/mindustry/src/world/blocks/distribution/state_io.rs"
+      ]
     },
     {
       "path": "core/src/mindustry/world/blocks/distribution/Junction.java",
@@ -38425,9 +38619,11 @@
       "git_blob_sha1": "984688a468d004bf06c928b4fc42c525bfbce64c",
       "source_state": "matching",
       "sha256": "f3eb6f4c86959c6414fc3fe139029ff5eef2d6b5dfc4157029332c44cfe4b6ea",
-      "status": "unported",
+      "status": "partial",
       "suggested_rust_target": "crates/mindustry/src/world/blocks/liquid/liquid_bridge.rs",
-      "rust_sources": []
+      "rust_sources": [
+        "crates/mindustry/src/world/blocks/liquid/liquid_bridge.rs"
+      ]
     },
     {
       "path": "core/src/mindustry/world/blocks/liquid/LiquidJunction.java",
@@ -38479,7 +38675,8 @@
       "rust_sources": [
         "crates/mindustry/src/logic/value_io.rs",
         "crates/mindustry/src/world/blocks/logic/logic_block.rs",
-        "crates/mindustry/src/world/blocks/logic/runtime.rs"
+        "crates/mindustry/src/world/blocks/logic/runtime.rs",
+        "crates/mindustry/src/world/blocks/logic/state_io.rs"
       ]
     },
     {
@@ -38493,7 +38690,8 @@
       "suggested_rust_target": "crates/mindustry/src/world/blocks/logic/logic_display.rs",
       "rust_sources": [
         "crates/mindustry/src/world/blocks/logic/logic_display.rs",
-        "crates/mindustry/src/world/blocks/logic/runtime.rs"
+        "crates/mindustry/src/world/blocks/logic/runtime.rs",
+        "crates/mindustry/src/world/blocks/logic/state_io.rs"
       ]
     },
     {
@@ -38508,7 +38706,8 @@
       "rust_sources": [
         "crates/mindustry/src/logic/value_io.rs",
         "crates/mindustry/src/world/blocks/logic/memory_block.rs",
-        "crates/mindustry/src/world/blocks/logic/runtime.rs"
+        "crates/mindustry/src/world/blocks/logic/runtime.rs",
+        "crates/mindustry/src/world/blocks/logic/state_io.rs"
       ]
     },
     {
@@ -38522,7 +38721,8 @@
       "suggested_rust_target": "crates/mindustry/src/world/blocks/logic/message_block.rs",
       "rust_sources": [
         "crates/mindustry/src/world/blocks/logic/message_block.rs",
-        "crates/mindustry/src/world/blocks/logic/runtime.rs"
+        "crates/mindustry/src/world/blocks/logic/runtime.rs",
+        "crates/mindustry/src/world/blocks/logic/state_io.rs"
       ]
     },
     {
@@ -38559,7 +38759,8 @@
       "status": "partial",
       "suggested_rust_target": "crates/mindustry/src/world/blocks/payloads/block_producer.rs",
       "rust_sources": [
-        "crates/mindustry/src/world/blocks/payloads/block_producer.rs"
+        "crates/mindustry/src/world/blocks/payloads/block_producer.rs",
+        "crates/mindustry/src/world/blocks/payloads/state_io.rs"
       ]
     },
     {
@@ -38582,9 +38783,12 @@
       "git_blob_sha1": "b05d9eac802ee1ff709b264fcef78c468a630049",
       "source_state": "matching",
       "sha256": "b46c7e52fe5c99ba8ef6478f3150761d1c9b8e6573df411a15166988d1147063",
-      "status": "unported",
+      "status": "partial",
       "suggested_rust_target": "crates/mindustry/src/world/blocks/payloads/constructor.rs",
-      "rust_sources": []
+      "rust_sources": [
+        "crates/mindustry/src/world/blocks/payloads/constructor.rs",
+        "crates/mindustry/src/world/blocks/payloads/state_io.rs"
+      ]
     },
     {
       "path": "core/src/mindustry/world/blocks/payloads/Payload.java",
@@ -38610,7 +38814,9 @@
       "suggested_rust_target": "crates/mindustry/src/world/blocks/payloads/payload_block.rs",
       "rust_sources": [
         "crates/mindustry/src/world/blocks/payloads/payload_block.rs",
-        "crates/mindustry/src/world/blocks/payloads/runtime.rs"
+        "crates/mindustry/src/world/blocks/payloads/runtime.rs",
+        "crates/mindustry/src/world/blocks/payloads/state_io.rs",
+        "crates/mindustry/src/world/blocks/payloads/update.rs"
       ]
     },
     {
@@ -38624,7 +38830,9 @@
       "suggested_rust_target": "crates/mindustry/src/world/blocks/payloads/payload_conveyor.rs",
       "rust_sources": [
         "crates/mindustry/src/world/blocks/payloads/payload_conveyor.rs",
-        "crates/mindustry/src/world/blocks/payloads/runtime.rs"
+        "crates/mindustry/src/world/blocks/payloads/runtime.rs",
+        "crates/mindustry/src/world/blocks/payloads/state_io.rs",
+        "crates/mindustry/src/world/blocks/payloads/update.rs"
       ]
     },
     {
@@ -38673,7 +38881,9 @@
       "suggested_rust_target": "crates/mindustry/src/world/blocks/payloads/payload_router.rs",
       "rust_sources": [
         "crates/mindustry/src/world/blocks/payloads/payload_router.rs",
-        "crates/mindustry/src/world/blocks/payloads/runtime.rs"
+        "crates/mindustry/src/world/blocks/payloads/runtime.rs",
+        "crates/mindustry/src/world/blocks/payloads/state_io.rs",
+        "crates/mindustry/src/world/blocks/payloads/update.rs"
       ]
     },
     {
@@ -38708,7 +38918,8 @@
       "status": "partial",
       "suggested_rust_target": "crates/mindustry/src/world/blocks/payloads/payload_void.rs",
       "rust_sources": [
-        "crates/mindustry/src/world/blocks/payloads/payload_void.rs"
+        "crates/mindustry/src/world/blocks/payloads/payload_void.rs",
+        "crates/mindustry/src/world/blocks/payloads/update.rs"
       ]
     },
     {
@@ -38761,6 +38972,7 @@
       "suggested_rust_target": "crates/mindustry/src/world/blocks/power/consume_generator.rs",
       "rust_sources": [
         "crates/mindustry/src/world/blocks/power/consume_generator.rs",
+        "crates/mindustry/src/world/blocks/power/payload.rs",
         "crates/mindustry/src/world/blocks/power/runtime.rs"
       ]
     },
@@ -38912,6 +39124,7 @@
       "status": "partial",
       "suggested_rust_target": "crates/mindustry/src/world/blocks/power/solar_generator.rs",
       "rust_sources": [
+        "crates/mindustry/src/world/blocks/power/payload.rs",
         "crates/mindustry/src/world/blocks/power/solar_generator.rs"
       ]
     },
@@ -38927,6 +39140,7 @@
       "rust_sources": [
         "crates/mindustry/src/world/blocks/distribution/metadata.rs",
         "crates/mindustry/src/world/blocks/distribution/payload_runtime.rs",
+        "crates/mindustry/src/world/blocks/power/payload.rs",
         "crates/mindustry/src/world/blocks/power/runtime.rs",
         "crates/mindustry/src/world/blocks/power/thermal_generator.rs"
       ]
@@ -39222,6 +39436,7 @@
       "rust_sources": [
         "crates/mindustry/src/world/blocks/distribution/metadata.rs",
         "crates/mindustry/src/world/blocks/distribution/stack_runtime.rs",
+        "crates/mindustry/src/world/blocks/distribution/state_io.rs",
         "crates/mindustry/src/world/blocks/storage/core_block.rs"
       ]
     },
@@ -39245,9 +39460,11 @@
       "git_blob_sha1": "a35cee2a5166e2fa63fa95f27a1423c0c4350f8d",
       "source_state": "matching",
       "sha256": "f8ffbd64b6993e6f5c103fee6cd2efa5c8ac8431ddcee9e0e3212cbf30f26ff5",
-      "status": "unported",
+      "status": "partial",
       "suggested_rust_target": "crates/mindustry/src/world/blocks/storage/unloader.rs",
-      "rust_sources": []
+      "rust_sources": [
+        "crates/mindustry/src/world/blocks/storage/unloader.rs"
+      ]
     },
     {
       "path": "core/src/mindustry/world/blocks/units/Reconstructor.java",
@@ -40153,7 +40370,7 @@
         },
         "module_tree_sha256": {
           "crates/mindustry/src/lib.rs": "36237fc5cf637e165b359535ca146d45df15de80444df8f4f3dc50662d5a4133",
-          "crates/mindustry/src/world/mod.rs": "6172f4fdb1e6e68d39e10b6334e2bb79b1a1cc5aa27df6e9a172bd22a3bf20ef",
+          "crates/mindustry/src/world/mod.rs": "b836e6bb1f5073648c8e9b87911c5874c66908956a4ef6496a89f3d60022f040",
           "crates/mindustry/src/world/meta/mod.rs": "2b78b65d2ad31957edd1566c858eaf0e8c8b6e3a38537cb0058316d5a7934af4"
         },
         "reviewed_by": "/root",
@@ -40165,16 +40382,16 @@
           "initial_approval_build_log_sha256": "80e467fe91f538338c2d66725176cb19f9562c4f43cfb479eb00e6410d5549c5",
           "source_identity": "Root verified git show 16051693 matches current Rust file byte-for-byte.",
           "scope": "Only this enum file; no claim of complete input, construction, UI, or gameplay.",
-          "build_command": "cargo check --manifest-path target/verification/snapshot03-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot03",
-          "build_log": "target/verification/snapshot03-check.log",
-          "build_log_sha256": "810faf51b82b9dd8112b273bb7467538abf3d3b7e0214ac43a73c1dc01bee395",
+          "build_command": "cargo build --manifest-path target/verification/snapshot04a-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot04a",
+          "build_log": "target/verification/snapshot04a-build.log",
+          "build_log_sha256": "aa92de614afa93c51cf5d96ca0b16d887e3dded67ec2403acbc4c213a9c2c21e",
           "build_exit_code": 0,
-          "executable_build_command": "cargo build --manifest-path target/verification/snapshot03-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot03",
-          "executable_build_log": "target/verification/snapshot03-build.log",
-          "executable_build_log_sha256": "882a10e4f02f684cc61394b5ea012fff2ae621d59602566f7f3eb68eb570d545",
+          "executable_build_command": "cargo build --manifest-path target/verification/snapshot04a-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot04a",
+          "executable_build_log": "target/verification/snapshot04a-build.log",
+          "executable_build_log_sha256": "aa92de614afa93c51cf5d96ca0b16d887e3dded67ec2403acbc4c213a9c2c21e",
           "executable_build_exit_code": 0,
-          "compiled_snapshot": "target/verification/snapshot03-src.json",
-          "compiled_snapshot_sha256": "431fd276b0df3dc07dbc0e845fb0f44a92fb96b57458b53efc7f2119d71a4edb",
+          "compiled_snapshot": "target/verification/snapshot04a-src.json",
+          "compiled_snapshot_sha256": "4bac60c64ffb50b71dd3968ba9e55520e0d7dde24129a11ed5278b105b178180",
           "snapshot02_build_evidence": {
             "check": "target/verification/workspace-check-14.log",
             "check_sha256": "9ca08c1792eaad01eac52835ab8ca7992431aa3755040452372d077730a3cd3b",
@@ -40183,7 +40400,19 @@
             "snapshot": "target/verification/snapshot-02.sha256",
             "snapshot_sha256": "8e2c563e37a004ffb0665b8a232a6c45e5afe809916d6f65d14257cc14de2cb0"
           },
-          "module_chain_reapproval": "Root authorized snapshot03 path verification without scope expansion; original six implementation hashes unchanged; original pub mod/re-export chains confirmed in the immutable source root."
+          "module_chain_reapproval": "Root authorized snapshot04a module-chain verification without adding approvals; all six implementation SHA256 values remain unchanged and their public module/re-export paths were verified in the immutable source root.",
+          "snapshot03_build_evidence": {
+            "build_command": "cargo check --manifest-path target/verification/snapshot03-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot03",
+            "build_log": "target/verification/snapshot03-check.log",
+            "build_log_sha256": "810faf51b82b9dd8112b273bb7467538abf3d3b7e0214ac43a73c1dc01bee395",
+            "build_exit_code": 0,
+            "executable_build_command": "cargo build --manifest-path target/verification/snapshot03-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot03",
+            "executable_build_log": "target/verification/snapshot03-build.log",
+            "executable_build_log_sha256": "882a10e4f02f684cc61394b5ea012fff2ae621d59602566f7f3eb68eb570d545",
+            "executable_build_exit_code": 0,
+            "compiled_snapshot": "target/verification/snapshot03-src.json",
+            "compiled_snapshot_sha256": "431fd276b0df3dc07dbc0e845fb0f44a92fb96b57458b53efc7f2119d71a4edb"
+          }
         }
       }
     },
@@ -42067,6 +42296,7 @@
       "status": "partial",
       "suggested_rust_target": "crates/tools/src/tools/generators.rs",
       "rust_sources": [
+        "crates/mindustry/src/graphics/block_icons.rs",
         "crates/mindustry/src/graphics/unit_icons.rs"
       ]
     },
@@ -42102,6 +42332,7 @@
       "status": "partial",
       "suggested_rust_target": "crates/tools/src/tools/image_packer.rs",
       "rust_sources": [
+        "crates/mindustry/src/graphics/block_icons.rs",
         "crates/mindustry/src/graphics/unit_icons.rs"
       ]
     },

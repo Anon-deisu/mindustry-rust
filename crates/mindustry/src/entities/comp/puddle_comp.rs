@@ -43,6 +43,10 @@ impl Puddle {
         time: f32,
         random: &mut Rand,
     ) -> Self {
+        // BaseProcessor.write sorts generated fields by name before emitting
+        // their Java initializers, so effectTime consumes randomness first.
+        let effect_time = random.random_max(50.0);
+        let last_ripple = time + random.random_max(40.0);
         Self {
             id,
             x,
@@ -50,8 +54,8 @@ impl Puddle {
             added: false,
             accepting: 0.0,
             update_time: 0.0,
-            last_ripple: time + random.random_max(40.0),
-            effect_time: random.random_max(50.0),
+            last_ripple,
+            effect_time,
             amount,
             tile,
             liquid,
@@ -136,33 +140,32 @@ impl Puddle {
         if amount >= Puddles::MAX_LIQUID / 2.0 && puddle.update_time <= 0.0 {
             let size = (amount / (Puddles::MAX_LIQUID / 1.5)).clamp(0.0, 1.0) * 10.0;
             let rect = Rect::new(x - size / 2.0, y - size / 2.0, size, size);
-            let nearby: Vec<_> = units
-                .units
-                .values()
-                .filter_map(|unit| {
-                    let definition = &units.unit_types[&unit.type_id];
-                    (unit.is_grounded()
-                        && !definition.hovering
-                        && rect.overlaps(unit.hitbox.hitbox(unit.x, unit.y)))
-                    .then_some((
-                        unit.id,
-                        unit.x,
-                        unit.y,
-                        definition.ripple_scale,
-                        unit.vel.len2(),
-                    ))
-                })
-                .collect();
-            for (unit, unit_x, unit_y, ripple_scale, velocity2) in nearby {
+            for unit_id in units.units_in_rect(None, rect) {
+                let unit = &units.units[&unit_id];
+                let definition = &units.unit_types[&unit.type_id];
+                if !unit.is_grounded()
+                    || definition.hovering
+                    || !rect.overlaps(unit.hitbox.hitbox(unit.x, unit.y))
+                {
+                    continue;
+                }
                 units.apply_status(
-                    unit,
+                    unit_id,
                     liquid.effect,
                     120.0,
                     context.wave_team,
                     &mut world.rng,
                 );
-                if velocity2 > 0.1 * 0.1 {
-                    Puddles::effect(world, "ripple", unit_x, unit_y, ripple_scale, liquid.color);
+                let unit = &units.units[&unit_id];
+                if unit.vel.len2() > 0.1 * 0.1 {
+                    Puddles::effect(
+                        world,
+                        "ripple",
+                        unit.x,
+                        unit.y,
+                        units.unit_types[&unit.type_id].ripple_scale,
+                        liquid.color,
+                    );
                 }
             }
             if liquid.temperature > 0.7 && tile.build.is_some() && chance(&mut world.rng, 0.5) {

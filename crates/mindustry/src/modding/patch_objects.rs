@@ -4,7 +4,7 @@
 use super::patch_fields::{Field, PatchObject, unlockable_field};
 use crate::{
     ctype::ContentType,
-    type_::{CellLiquid, Item, Liquid, StatusEffect, UnitType, Weapon},
+    type_::{CellLiquid, Item, Liquid, StatusEffect, UnitEngine, UnitType, Weapon},
     world::{Block, blocks::environment::Floor},
 };
 
@@ -106,6 +106,9 @@ impl PatchObject for StatusEffect {
 impl PatchObject for UnitType {
     fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
         Ok(match name {
+            "type" | "constructor" => Field::UnitKind(&mut self.constructor),
+            "controller" => Field::Controller(&mut self.controller),
+            "aiController" => Field::AiController(&mut self.ai_controller),
             "envRequired" => Field::I32(&mut self.env_required),
             "envEnabled" => Field::I32(&mut self.env_enabled),
             "envDisabled" => Field::I32(&mut self.env_disabled),
@@ -133,7 +136,7 @@ impl PatchObject for UnitType {
             "circleTargetRadius" => Field::F32(&mut self.circle_target_radius),
             "crashDamageMultiplier" => Field::F32(&mut self.crash_damage_multiplier),
             "wreckHealthMultiplier" => Field::F32(&mut self.wreck_health_multiplier),
-            "dpsEstimate" => Field::F32(&mut self.dps_estimate),
+            "dpsEstimate" => Field::F32Cell(&self.dps_estimate),
             "clipSize" => Field::F32(&mut self.clip_size),
             "drownTimeMultiplier" => Field::F32(&mut self.drown_time_multiplier),
             "strafePenalty" => Field::F32(&mut self.strafe_penalty),
@@ -292,17 +295,18 @@ impl PatchObject for UnitType {
             "lifetime" => Field::F32(&mut self.lifetime),
             "homingDelay" => Field::F32(&mut self.homing_delay),
             "weapons" => Field::Weapons(&mut self.weapons),
+            "engines" => Field::Engines(&mut self.engines),
             "immunities" => Field::ContentSet(&mut self.immunities, ContentType::Status),
             "healColor" => Field::Color(&mut self.heal_color),
             "lightColor" => Field::Color(&mut self.light_color),
             "shieldColor" => Field::OptionalColor(&mut self.shield_color),
-            "deathSound" => Field::Text(&mut self.death_sound),
-            "wreckSound" => Field::Text(&mut self.wreck_sound),
-            "loopSound" => Field::Text(&mut self.loop_sound),
-            "stepSound" => Field::Text(&mut self.step_sound),
-            "tankMoveSound" => Field::Text(&mut self.tank_move_sound),
-            "moveSound" => Field::Text(&mut self.move_sound),
-            "mineSound" => Field::Text(&mut self.mine_sound),
+            "deathSound" => Field::SoundName(&mut self.death_sound),
+            "wreckSound" => Field::SoundName(&mut self.wreck_sound),
+            "loopSound" => Field::SoundName(&mut self.loop_sound),
+            "stepSound" => Field::SoundName(&mut self.step_sound),
+            "tankMoveSound" => Field::SoundName(&mut self.tank_move_sound),
+            "moveSound" => Field::SoundName(&mut self.move_sound),
+            "mineSound" => Field::SoundName(&mut self.mine_sound),
             "fallEffect" => Field::Text(&mut self.fall_effect),
             "fallEngineEffect" => Field::Text(&mut self.fall_engine_effect),
             "deathExplosionEffect" => Field::Text(&mut self.death_explosion_effect),
@@ -330,11 +334,25 @@ impl PatchObject for UnitType {
     }
 }
 
+impl PatchObject for UnitEngine {
+    fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
+        Ok(match name {
+            "x" => Field::F32(&mut self.x),
+            "y" => Field::F32(&mut self.y),
+            "radius" => Field::F32(&mut self.radius),
+            "rotation" => Field::F32(&mut self.rotation),
+            "color" => Field::OptionalColor(&mut self.color),
+            _ => return Err(format!("Unknown UnitEngine field '{name}'")),
+        })
+    }
+}
+
 impl PatchObject for Block {
     fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
         Ok(match name {
-            "placeSound" => Field::Text(&mut self.place_sound),
-            "breakSound" => Field::Text(&mut self.break_sound),
+            "ambientSound" => Field::SoundName(&mut self.ambient_sound),
+            "placeSound" => Field::SoundName(&mut self.place_sound),
+            "breakSound" => Field::SoundName(&mut self.break_sound),
             "cacheLayer" => Field::I32(&mut self.cache_layer),
             "subclass" => Field::OptionalText(&mut self.subclass),
             "requirements" => Field::ItemStacks(&mut self.requirements),
@@ -515,7 +533,7 @@ impl PatchObject for Floor {
             "damageTaken" => Field::F32(&mut self.damage_taken),
             "drownTime" => Field::F32(&mut self.drown_time),
             "walkEffect" => Field::Text(&mut self.walk_effect),
-            "walkSound" => Field::Text(&mut self.walk_sound),
+            "walkSound" => Field::SoundName(&mut self.walk_sound),
             "drownUpdateEffect" => Field::Text(&mut self.drown_update_effect),
             "walkSoundVolume" => Field::F32(&mut self.walk_sound_volume),
             "walkSoundPitchMin" => Field::F32(&mut self.walk_sound_pitch_min),
@@ -612,12 +630,12 @@ impl PatchObject for Weapon {
             "parentizeEffects" => Field::Bool(&mut self.parentize_effects),
             "otherSide" => Field::I32(&mut self.other_side),
             "layerOffset" => Field::F32(&mut self.layer_offset),
-            "activeSound" => Field::Text(&mut self.active_sound),
+            "activeSound" => Field::SoundName(&mut self.active_sound),
             "activeSoundVolume" => Field::F32(&mut self.active_sound_volume),
-            "shootSound" => Field::Text(&mut self.shoot_sound),
+            "shootSound" => Field::SoundName(&mut self.shoot_sound),
             "shootSoundVolume" => Field::F32(&mut self.shoot_sound_volume),
-            "initialShootSound" => Field::Text(&mut self.initial_shoot_sound),
-            "chargeSound" => Field::Text(&mut self.charge_sound),
+            "initialShootSound" => Field::SoundName(&mut self.initial_shoot_sound),
+            "chargeSound" => Field::SoundName(&mut self.charge_sound),
             "heatColor" => Field::Color(&mut self.heat_color),
             "shootStatus" => Field::Content(&mut self.shoot_status, ContentType::Status),
             "shootStatusDuration" => Field::F32(&mut self.shoot_status_duration),

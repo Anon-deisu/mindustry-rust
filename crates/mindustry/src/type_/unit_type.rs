@@ -107,7 +107,7 @@ pub struct UnitType {
     pub circle_target_radius: f32,
     pub crash_damage_multiplier: f32,
     pub wreck_health_multiplier: f32,
-    pub dps_estimate: f32,
+    pub dps_estimate: std::cell::Cell<f32>,
     pub clip_size: f32,
     pub drown_time_multiplier: f32,
     pub strafe_penalty: f32,
@@ -338,6 +338,19 @@ impl std::fmt::Debug for UnitType {
     }
 }
 impl UnitType {
+    pub fn estimate_dps(
+        &self,
+        bullets: &[crate::entities::bullet::BulletDefinition],
+        unit_dps: &dyn Fn(ContentId) -> f32,
+    ) -> f32 {
+        if self.dps_estimate.get() < 0.0 {
+            self.dps_estimate.set(self.weapons.iter().map(|weapon| weapon.dps(bullets, unit_dps)).sum());
+            if self.weapons.iter().any(|weapon| bullets[weapon.bullet as usize].kill_shooter) {
+                self.dps_estimate.set(self.dps_estimate.get() / 15.0);
+            }
+        }
+        self.dps_estimate.get()
+    }
     pub const SHADOW_TX: f32 = -12.0;
     pub const SHADOW_TY: f32 = -13.0;
     pub fn new(id: ContentId, name: impl Into<String>) -> Self {
@@ -372,7 +385,7 @@ impl UnitType {
             circle_target_radius: 80.0,
             crash_damage_multiplier: 1.0,
             wreck_health_multiplier: 0.25,
-            dps_estimate: -1.0,
+            dps_estimate: std::cell::Cell::new(-1.0),
             clip_size: -1.0,
             drown_time_multiplier: 1.0,
             strafe_penalty: 0.5,
@@ -703,15 +716,24 @@ impl UnitType {
             self.engines.push(mirror);
         }
     }
-    pub fn get_regions_to_outline(&self, regions: &dyn crate::graphics::draw::RegionSource) -> Vec<crate::graphics::draw::TextureRegion> {
+    pub fn get_regions_to_outline(
+        &self,
+        regions: &dyn crate::graphics::draw::RegionSource,
+    ) -> Vec<crate::graphics::draw::TextureRegion> {
         let mut result = Vec::new();
         for weapon in &self.weapons {
-            for part in &weapon.parts { result.extend(part.get_outlines(regions)); }
+            for part in &weapon.parts {
+                result.extend(part.get_outlines(regions));
+            }
         }
-        for part in &self.parts { result.extend(part.get_outlines(regions)); }
+        for part in &self.parts {
+            result.extend(part.get_outlines(regions));
+        }
         result
     }
-    pub fn needs_body_outline(&self) -> bool { self.always_create_outline }
+    pub fn needs_body_outline(&self) -> bool {
+        self.always_create_outline
+    }
     /// Resolves actual atlas regions after load_icon and content initialization.
     pub fn load_regions(
         &mut self,
@@ -719,8 +741,12 @@ impl UnitType {
         linear_filter: bool,
     ) {
         let name = self.name.clone();
-        for part in &mut self.parts { part.load(&name); }
-        for weapon in &mut self.weapons { weapon.load_parts(); }
+        for part in &mut self.parts {
+            part.load(&name);
+        }
+        for weapon in &mut self.weapons {
+            weapon.load_parts();
+        }
         self.region = Some(atlas.region(&name));
         let preview = format!("{name}-preview");
         self.preview_region = Some(atlas.region(if atlas.has_region(&preview) {

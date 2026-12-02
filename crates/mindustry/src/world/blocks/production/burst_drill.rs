@@ -11,6 +11,7 @@ pub struct BurstDrill {
     pub arrow_offset: f32,
     pub arrows: i32,
     pub drill_sound_volume: f32,
+    pub drill_sound: String,
     pub drill_sound_pitch_rand: f32,
     pub arrow_color: crate::arc::graphics::Color,
     pub base_arrow_color: crate::arc::graphics::Color,
@@ -20,6 +21,7 @@ impl BurstDrill {
     pub fn new(mut drill: Drill) -> Self {
         drill.hardness_drill_multiplier = 0.0;
         drill.drill_effect_rnd = 0.0;
+        drill.drill_effect = "shockwave".into();
         drill.block.ambient_sound_volume = 0.18;
         Self {
             drill,
@@ -30,6 +32,7 @@ impl BurstDrill {
             arrow_offset: 0.0,
             arrows: 3,
             drill_sound_volume: 0.6,
+            drill_sound: "drillImpact".into(),
             drill_sound_pitch_rand: 0.1,
             arrow_color: crate::arc::graphics::Color::rgba8888(0xfeb380ff),
             base_arrow_color: crate::arc::graphics::Color::rgba8888(0x6e7080ff),

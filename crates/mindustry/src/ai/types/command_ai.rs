@@ -332,10 +332,12 @@ impl CommandAI {
         }
     }
     pub fn after_read(&mut self, context: &AiContext<'_>) {
+        self.after_read_units(context.units);
+    }
+    pub fn after_read_units(&mut self, units: &crate::entities::unit_world::UnitWorld) {
         if self.read_attack_target != -1 {
             let id = self.read_attack_target as EntityId;
-            self.attack_target = context
-                .units
+            self.attack_target = units
                 .units
                 .contains_key(&id)
                 .then_some(WeaponTargetId::Unit(id));

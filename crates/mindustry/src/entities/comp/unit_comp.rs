@@ -16,6 +16,9 @@ use crate::{
     world::blocks::payloads::{Payload, UnitPayload},
 };
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static NEXT_UNIT_OBJECT: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Debug)]
 pub enum UnitEvent {
@@ -24,6 +27,11 @@ pub enum UnitEvent {
     Removed(EntityId),
     Killed(EntityId),
     Destroyed(EntityId),
+    StatisticsDestroyed {
+        unit: EntityId,
+        team: TeamId,
+        type_id: ContentId,
+    },
     Drowned(EntityId),
     Unloaded(EntityId),
     StatusRemoved {
@@ -67,11 +75,18 @@ pub enum UnitEvent {
 /// Canonical live unit. Component state is owned once, including payload units.
 pub struct Unit {
     pub id: EntityId,
+    /// Runtime object identity survives the source's network-ID reassignment.
+    pub object_id: u64,
     pub type_id: ContentId,
     pub team: TeamId,
     pub x: f32,
     pub y: f32,
     pub rotation: f32,
+    pub base_rotation: f32,
+    pub walk_time: f32,
+    pub walk_extension: f32,
+    pub(crate) walked: bool,
+    pub(crate) is_mech: bool,
     pub vel: Vec2,
     pub elevation: f32,
     pub hit_size: f32,
@@ -89,10 +104,10 @@ pub struct Unit {
     pub shadow_alpha: f32,
     pub mine_tile: Option<crate::TilePosition>,
     pub mine_timer: f32,
-    pub plans: std::collections::VecDeque<crate::entities::units::BuildPlan>,
+    pub plans: std::collections::VecDeque<crate::entities::units::BuildPlanRef>,
     pub update_building: bool,
     pub build_counter: f32,
-    pub last_active_plan: Option<crate::entities::units::BuildPlan>,
+    pub last_active_plan: Option<crate::entities::units::BuildPlanRef>,
     pub last_build_size: i32,
     pub build_alpha: f32,
     pub builder_events: Vec<super::builder_comp::BuilderEvent>,
@@ -112,6 +127,7 @@ pub struct Unit {
     pub stack: ItemStack,
     pub item_time: f32,
     pub payloads: Vec<Payload>,
+    pub payload_power: Option<crate::world::blocks::power::PowerGraph>,
     pub statuses: Vec<StatusEntry>,
     pub applied: HashSet<ContentId>,
     pub speed_multiplier: f32,
@@ -131,6 +147,7 @@ pub struct Unit {
     pub was_flying: bool,
     pub has_target: bool,
     pub target_dummy_building: Option<EntityId>,
+    pub tether_building: Option<EntityId>,
     pub time: f32,
     pub lifetime: f32,
     pub parent_segment: Option<EntityId>,
@@ -144,11 +161,17 @@ impl Unit {
     pub fn new(id: EntityId, def: &UnitType, team: TeamId) -> Self {
         Self {
             id,
+            object_id: NEXT_UNIT_OBJECT.fetch_add(1, Ordering::Relaxed),
             type_id: def.id,
             team,
             x: 0.0,
             y: 0.0,
             rotation: 0.0,
+            base_rotation: 0.0,
+            walk_time: 0.0,
+            walk_extension: 0.0,
+            walked: false,
+            is_mech: def.constructor == crate::type_::UnitEntityKind::Mech,
             vel: Vec2::new(0.0, 0.0),
             elevation: if def.flying { 1.0 } else { 0.0 },
             hit_size: def.hit_size,
@@ -206,6 +229,7 @@ impl Unit {
             stack: ItemStack::default(),
             item_time: 0.0,
             payloads: Vec::new(),
+            payload_power: None,
             statuses: Vec::new(),
             applied: HashSet::new(),
             speed_multiplier: 1.0,
@@ -225,6 +249,7 @@ impl Unit {
             was_flying: false,
             has_target: false,
             target_dummy_building: None,
+            tether_building: None,
             time: 0.0,
             lifetime: def.lifetime,
             parent_segment: None,
@@ -263,6 +288,10 @@ impl Unit {
                 .map(|(i, w)| WeaponMount::new(i, w))
                 .collect();
         }
+    }
+    /// UnitComp.afterRead type-derived state; controller restoration is owned by AiRuntime.
+    pub fn after_read(&mut self, def: &UnitType) {
+        self.set_type(def);
     }
     pub fn is_valid(&self) -> bool {
         self.added && !self.dead
@@ -392,6 +421,9 @@ impl Unit {
         PhysicsComp::impulse(&mut self.vel, self.hit_size, impulse.x, impulse.y);
     }
     pub fn move_at(&mut self, vector: Vec2, acceleration: f32, delta: f32) {
+        if self.is_mech && vector.len2() != 0.0 {
+            self.walked = true;
+        }
         let mut change = Vec2::new(vector.x - self.vel.x, vector.y - self.vel.y);
         change.limit(acceleration * vector.len() * delta);
         self.vel.x += change.x;
@@ -400,6 +432,8 @@ impl Unit {
     pub fn move_pref(&mut self, vector: Vec2, def: &UnitType, delta: f32) {
         if def.omni_movement {
             self.move_at(vector, def.accel, delta);
+        } else if self.is_mech {
+            self.mech_rotate_move(vector, def, delta);
         } else {
             let movement = Vec2::new(
                 Angles::trnsx(self.rotation, vector.len()),
@@ -497,7 +531,7 @@ impl Unit {
     }
     pub fn pref_rotation(&self, def: &UnitType, world: &crate::core::World) -> f32 {
         if def.rotate_to_building {
-            if let Some(plan) = self.plans.front() {
+            if let Some(plan) = self.build_plan() {
                 return Angles::angle(plan.draw_x(world) - self.x, plan.draw_y(world) - self.y);
             }
         }

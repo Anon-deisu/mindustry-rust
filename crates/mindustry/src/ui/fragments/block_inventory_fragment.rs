@@ -1,0 +1,447 @@
+// Source: core/src/mindustry/ui/fragments/BlockInventoryFragment.java
+//! The live building inventory; withdrawal uses the canonical InputHandler/Player/UnitWorld chain.
+//! Non-uniform Arc table animation and network snapshot transport are separate consumers.
+use crate::ui::{
+    Bundle, UiInput,
+    element::{Bounds, WHITE},
+};
+use crate::{
+    ContentId, EntityId, TilePosition,
+    core::World,
+    entities::{UnitWorld, comp::Player},
+    game::GameState,
+    graphics::draw::{DrawList, FontKind, align},
+    input::InputHandler,
+    world::TILE_SIZE,
+};
+use std::collections::BTreeSet;
+
+pub struct BlockInventoryFragment {
+    pub build: Option<EntityId>,
+    pub visible: bool,
+    pub touchable: bool,
+    pub scale_x: f32,
+    /// Call.requestBlockSnapshot positions to be sent by the actual networking owner when connected.
+    pub snapshot_requests: Vec<TilePosition>,
+    display_build: Option<EntityId>,
+    items: Vec<ContentId>,
+    container: BTreeSet<ContentId>,
+    shrink_hold_times: Vec<f32>,
+    hold_time: f32,
+    empty_time: f32,
+    holding: bool,
+    held: bool,
+    last_item: Option<ContentId>,
+    pressed: Option<ContentId>,
+    pointer: [f32; 2],
+    bounds: Bounds,
+    scale: f32,
+    hiding: bool,
+    elapsed: f32,
+}
+impl Default for BlockInventoryFragment {
+    fn default() -> Self {
+        Self {
+            build: None,
+            visible: false,
+            touchable: false,
+            scale_x: 1.0,
+            snapshot_requests: Vec::new(),
+            display_build: None,
+            items: Vec::new(),
+            container: BTreeSet::new(),
+            shrink_hold_times: Vec::new(),
+            hold_time: 0.0,
+            empty_time: 0.0,
+            holding: false,
+            held: false,
+            last_item: None,
+            pressed: None,
+            pointer: [0.0, 0.0],
+            bounds: Bounds::default(),
+            scale: 1.0,
+            hiding: false,
+            elapsed: 0.0,
+        }
+    }
+}
+impl BlockInventoryFragment {
+    pub const HOLD_WITHDRAW: f32 = 20.0;
+    pub const HOLD_SHRINK: f32 = 120.0;
+    pub const ITEM_TRANSFER_RANGE: f32 = 220.0;
+    pub fn show_for(&mut self, world: &World, id: EntityId, accessible: bool) -> bool {
+        if self.build == Some(id) {
+            self.hide();
+            return false;
+        }
+        self.build = Some(id);
+        let build = &world.buildings[&id];
+        self.snapshot_requests.push(build.tile);
+        if !accessible || build.items.as_ref().is_none_or(|items| items.total() == 0) {
+            return false;
+        }
+        self.rebuild(world, true);
+        true
+    }
+    pub fn hide(&mut self) {
+        self.hiding = true;
+        self.elapsed = 0.0;
+        self.touchable = false;
+        self.build = None;
+    }
+    pub fn force_hide(&mut self) {
+        self.hide();
+        self.visible = false;
+        self.display_build = None;
+        self.items.clear();
+        self.container.clear();
+        self.holding = false;
+        self.last_item = None;
+    }
+    fn rebuild(&mut self, world: &World, actions: bool) {
+        let id = self.build.unwrap();
+        let build = &world.buildings[&id];
+        let block = &world.blocks[build.block as usize];
+        self.shrink_hold_times = vec![0.0; world.items.len()];
+        self.hold_time = 0.0;
+        self.empty_time = 0.0;
+        self.items.clear();
+        self.container.clear();
+        if block.has_items {
+            let inventory = build.items.as_ref().unwrap();
+            for item in &world.items {
+                if inventory.has(item.id) {
+                    self.items.push(item.id);
+                    self.container.insert(item.id);
+                }
+            }
+        }
+        self.visible = true;
+        self.touchable = true;
+        self.display_build = Some(id);
+        self.hiding = false;
+        self.elapsed = 0.0;
+        self.scale_x = if actions { 0.0 } else { 1.0 };
+    }
+    fn can_pick(
+        &self,
+        item: ContentId,
+        world: &World,
+        units: &UnitWorld,
+        player: &Player,
+        state: &GameState,
+    ) -> bool {
+        let Some(id) = self.build else {
+            return false;
+        };
+        let Some(build) = world.buildings.get(&id) else {
+            return false;
+        };
+        if player.dead(units) || state.is_paused() {
+            return false;
+        }
+        let unit = &units.units[&player.unit.unwrap()];
+        let definition = units.unit_type(unit.type_id);
+        unit.accepts_item(item, definition)
+            && (player.x - build.x).powi(2) + (player.y - build.y).powi(2)
+                <= Self::ITEM_TRANSFER_RANGE.powi(2)
+    }
+    fn valid_click(
+        &self,
+        item: ContentId,
+        world: &World,
+        units: &UnitWorld,
+        player: &Player,
+        state: &GameState,
+    ) -> bool {
+        self.can_pick(item, world, units, player, state)
+            && self
+                .build
+                .and_then(|id| world.buildings.get(&id))
+                .is_some_and(|build| {
+                    !build.dead
+                        && world
+                            .tile_at(build.tile)
+                            .is_some_and(|tile| tile.build == Some(build.id))
+                        && build.items.as_ref().is_some_and(|items| items.has(item))
+                })
+    }
+    fn take_item(
+        &mut self,
+        requested: i32,
+        can_withdraw: bool,
+        handler: &mut InputHandler,
+        world: &mut World,
+        units: &mut UnitWorld,
+        player: &Player,
+    ) {
+        if !can_withdraw {
+            return;
+        }
+        let item = self.last_item.unwrap();
+        let unit = &units.units[&player.unit.unwrap()];
+        let amount = requested.min(unit.max_accepted(item, units.unit_type(unit.type_id)));
+        if amount > 0 {
+            handler.request_item(world, units, player, self.build.unwrap(), item, amount);
+            self.holding = false;
+            self.hold_time = 0.0;
+            self.held = true;
+        }
+    }
+    fn update_position(
+        &mut self,
+        world: &World,
+        scale: f32,
+        margins: [f32; 2],
+        world_to_screen: &impl Fn(f32, f32) -> [f32; 2],
+    ) {
+        let build = &world.buildings[&self.build.unwrap()];
+        let block = &world.blocks[build.block as usize];
+        let position = world_to_screen(
+            build.x + block.size as f32 * TILE_SIZE / 2.0,
+            build.y + block.size as f32 * TILE_SIZE / 2.0,
+        );
+        self.scale = scale;
+        let (width, height) = if self.items.is_empty() {
+            (0.0, 0.0)
+        } else {
+            (
+                (self.items.len().min(3) as f32 * 48.0 + 8.0) * scale,
+                (self.items.len().div_ceil(3) as f32 * 48.0 + 8.0) * scale,
+            )
+        };
+        self.bounds = Bounds::new(
+            position[0] - margins[0],
+            position[1]
+                - margins[1]
+                - if block.diagonal_config_inventory {
+                    0.0
+                } else {
+                    height
+                },
+            width,
+            height,
+        );
+    }
+    pub fn update(
+        &mut self,
+        delta_ticks: f32,
+        state: &GameState,
+        player: &Player,
+        handler: &mut InputHandler,
+        world: &mut World,
+        units: &mut UnitWorld,
+        accessible: bool,
+        can_withdraw: bool,
+        scale: f32,
+        margins: [f32; 2],
+        world_to_screen: impl Fn(f32, f32) -> [f32; 2],
+    ) {
+        if !self.visible {
+            return;
+        }
+        self.elapsed += delta_ticks / 60.0;
+        let duration = if self.hiding { 0.06 } else { 0.07 };
+        let progress = (self.elapsed / duration).clamp(0.0, 1.0);
+        let interpolation = 1.0 - (1.0 - progress).powi(3);
+        self.scale_x = if self.hiding {
+            1.0 - interpolation
+        } else {
+            interpolation
+        };
+        if self.hiding {
+            if progress >= 1.0 {
+                self.visible = false;
+                self.display_build = None;
+                self.items.clear();
+                self.container.clear();
+            }
+            return;
+        }
+        let invalid = self
+            .build
+            .and_then(|id| world.buildings.get(&id))
+            .is_none_or(|build| {
+                build.dead
+                    || world
+                        .tile_at(build.tile)
+                        .is_none_or(|tile| tile.build != Some(build.id))
+            });
+        if state.is_menu() || invalid || !accessible || self.empty_time >= Self::HOLD_SHRINK {
+            self.hide();
+            return;
+        }
+        let id = self.build.unwrap();
+        if world.buildings[&id].items.as_ref().unwrap().total() == 0 {
+            self.empty_time += delta_ticks;
+        } else {
+            self.empty_time = 0.0;
+        }
+        if self.holding && self.last_item.is_some() {
+            self.hold_time += delta_ticks;
+            if self.hold_time >= Self::HOLD_WITHDRAW {
+                self.hold_time = 0.0;
+                self.take_item(1, can_withdraw, handler, world, units, player);
+            }
+        }
+        self.update_position(world, scale, margins, &world_to_screen);
+        let build = &world.buildings[&id];
+        if world.blocks[build.block as usize].has_items {
+            if self.shrink_hold_times.len() != world.items.len() {
+                self.shrink_hold_times = vec![0.0; world.items.len()];
+            }
+            let mut dirty = false;
+            let inventory = build.items.as_ref().unwrap();
+            for item in &world.items {
+                let has = inventory.has(item.id);
+                let had = self.container.contains(&item.id);
+                let time = &mut self.shrink_hold_times[item.id as usize];
+                if has {
+                    *time = 0.0;
+                    dirty |= !had;
+                } else if had {
+                    *time += delta_ticks;
+                    dirty |= *time >= Self::HOLD_SHRINK;
+                }
+            }
+            if dirty {
+                self.rebuild(world, false);
+                self.update_position(world, scale, margins, &world_to_screen);
+            }
+        }
+        if self.items.is_empty() {
+            self.hide();
+        }
+    }
+    fn cell(&self, index: usize) -> Bounds {
+        Bounds::new(
+            self.bounds.x + 8.0 * self.scale + (index % 3) as f32 * 48.0 * self.scale,
+            self.bounds.y + self.bounds.height
+                - 8.0 * self.scale
+                - (index / 3) as f32 * 48.0 * self.scale
+                - 40.0 * self.scale,
+            40.0 * self.scale,
+            40.0 * self.scale,
+        )
+    }
+    fn hit(&self) -> Option<ContentId> {
+        self.items
+            .iter()
+            .enumerate()
+            .find(|(index, _)| self.cell(*index).contains(self.pointer[0], self.pointer[1]))
+            .map(|(_, id)| *id)
+    }
+    pub fn has_mouse(&self, point: [f32; 2]) -> bool {
+        self.visible && self.touchable && self.bounds.contains(point[0], point[1])
+    }
+    pub fn input(
+        &mut self,
+        event: UiInput,
+        state: &GameState,
+        player: &Player,
+        handler: &mut InputHandler,
+        world: &mut World,
+        units: &mut UnitWorld,
+        can_withdraw: bool,
+    ) -> bool {
+        if !self.visible || !self.touchable {
+            return false;
+        }
+        match event {
+            UiInput::PointerMoved { x, y } => self.pointer = [x, y],
+            UiInput::PointerDown => {
+                self.held = false;
+                self.pressed = self.hit();
+                if let Some(item) = self.pressed {
+                    if self.valid_click(item, world, units, player, state) {
+                        self.last_item = Some(item);
+                        self.holding = true;
+                    }
+                }
+            }
+            UiInput::PointerUp => {
+                let pressed = self.pressed.take();
+                if pressed == self.hit() {
+                    if let Some(item) = pressed {
+                        if self.valid_click(item, world, units, player, state) && !self.held {
+                            self.last_item = Some(item);
+                            let requested = world.buildings[&self.build.unwrap()]
+                                .items
+                                .as_ref()
+                                .unwrap()
+                                .get(item);
+                            self.take_item(requested, can_withdraw, handler, world, units, player);
+                        }
+                    }
+                }
+                self.holding = false;
+                self.last_item = None;
+            }
+            _ => {}
+        }
+        self.has_mouse(self.pointer)
+    }
+    pub fn draw(&self, list: &mut DrawList, world: &World, bundle: &Bundle) {
+        if !self.visible {
+            return;
+        }
+        let Some(id) = self.display_build else {
+            return;
+        };
+        let Some(build) = world.buildings.get(&id) else {
+            return;
+        };
+        list.z = crate::graphics::Layer::MAX + 1.0;
+        list.color = WHITE;
+        list.nine_patch("inventory", self.bounds.rect(), self.scale);
+        for (index, id) in self.items.iter().enumerate() {
+            let item = &world.items[*id as usize];
+            let icon = item
+                .ui_icon
+                .as_ref()
+                .expect("Inventory item icon is loaded");
+            let bounds = self.cell(index);
+            list.color = WHITE;
+            list.sprite(
+                &icon.name,
+                bounds.x + bounds.width / 2.0,
+                bounds.y + bounds.height / 2.0,
+                bounds.width,
+                bounds.height,
+                0.0,
+            );
+            let text = if self.build.is_some() {
+                Self::round(build.items.as_ref().unwrap().get(*id) as f32, bundle)
+            } else {
+                String::new()
+            };
+            list.text(
+                text,
+                [bounds.x, bounds.y],
+                self.scale,
+                0.0,
+                align::LEFT | align::BOTTOM,
+                FontKind::Default,
+            );
+        }
+        list.reset();
+    }
+    pub fn round(value: f32, bundle: &Bundle) -> String {
+        let value = value as i32 as f32;
+        if value >= 1_000_000.0 {
+            format!(
+                "{}[gray]{}",
+                (value / 1_000_000.0) as i32,
+                bundle.get("unit.millions").unwrap()
+            )
+        } else if value >= 1000.0 {
+            format!(
+                "{}{}",
+                (value / 1000.0) as i32,
+                bundle.get("unit.thousands").unwrap()
+            )
+        } else {
+            (value as i32).to_string()
+        }
+    }
+}

@@ -18,6 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub struct World {
     pub tiles: Tiles,
     pub buildings: BTreeMap<EntityId, Building>,
+    pub block_indexer: crate::ai::BlockIndexer,
     /// Active BuildingComp membership: insertion order with EntityGroup swap removal.
     pub building_group: crate::entities::entity_group::EntityIdGroup,
     pub all_entities: crate::entities::entity_group::EntityIdGroup,
@@ -35,6 +36,7 @@ pub struct World {
     pub rng: crate::arc::math::Rand,
     pub default_team: TeamId,
     pub time: f32,
+    pub timers:crate::arc::util::time::DelayQueue<crate::entities::simulation_timers::SimulationTask>,
     pub tile_changes: i32,
     pub floor_changes: i32,
     pub logistics: LogisticsRuntime,
@@ -78,6 +80,7 @@ impl World {
         Self {
             tiles: Tiles::new(0, 0),
             buildings: BTreeMap::new(),
+            block_indexer: crate::ai::BlockIndexer::default(),
             building_group: crate::entities::entity_group::EntityIdGroup::new(),
             all_entities: crate::entities::entity_group::EntityIdGroup::new(),
             building_updates_enabled: true,
@@ -99,6 +102,7 @@ impl World {
             ),
             default_team: 1,
             time: 0.0,
+            timers:crate::arc::util::time::DelayQueue::default(),
             tile_changes: 1,
             floor_changes: 1,
             logistics: LogisticsRuntime::default(),
@@ -247,6 +251,16 @@ impl World {
     pub fn is_invalid_map(&self) -> bool {
         self.invalid_map
     }
+    /// World.getQuadBounds uses Vars.finalWorldBounds (250 world units).
+    pub fn get_quad_bounds(&self) -> crate::arc::math::Rect {
+        const FINAL_WORLD_BOUNDS: f32 = 250.0;
+        crate::arc::math::Rect::new(
+            -FINAL_WORLD_BOUNDS,
+            -FINAL_WORLD_BOUNDS,
+            self.width() as f32 * TILE_SIZE + FINAL_WORLD_BOUNDS * 2.0,
+            self.height() as f32 * TILE_SIZE + FINAL_WORLD_BOUNDS * 2.0,
+        )
+    }
     pub fn conv(coord: f32) -> f32 {
         coord / TILE_SIZE
     }
@@ -310,6 +324,9 @@ impl World {
         self.generating = false;
         self.tile_changes = -1;
         self.floor_changes = -1;
+        let mut indexer = std::mem::take(&mut self.block_indexer);
+        indexer.world_loaded(self);
+        self.block_indexer = indexer;
         self.events.push(WorldEvent::Loaded);
     }
 
@@ -334,7 +351,7 @@ impl World {
     )->Option<EntityId>{
         let old = self.tiles.getn(x, y).build;
         if let Some(id) = old {
-            self.remove_building(id);
+            let _ = self.take_building_for_change(id, Some(self.tiles.getn(x, y).pos()));
         }
         let block = &self.blocks[block_id as usize];
         let size = block.size;
@@ -396,6 +413,9 @@ impl World {
                 .created(id, block_id, self.blocks[block_id as usize].privileged);
         }
         if !self.generating {
+            let mut indexer = std::mem::take(&mut self.block_indexer);
+            indexer.add_index(self, self.tiles.getn(x, y));
+            self.block_indexer = indexer;
             self.tile_changes = self.tile_changes.wrapping_add(1);
             self.events.push(WorldEvent::TileChanged(position));
             self.rebuild_proximity();
@@ -407,6 +427,24 @@ impl World {
     }
     /// Removes world membership while returning the unique building instance.
     pub fn take_building(&mut self, id: EntityId) -> Option<Building> {
+        self.take_building_for_change(id, None)
+    }
+    fn take_building_for_change(&mut self, id: EntityId, changing: Option<TilePosition>) -> Option<Building> {
+        let mut changed_tiles = Vec::new();
+        if !self.generating {
+            if let Some(building) = self.buildings.get(&id) {
+                let block = self.block(building.block);
+                for dx in 0..block.size { for dy in 0..block.size {
+                    if let Some(tile) = self.tile(building.tile_x() + dx + block.size_offset, building.tile_y() + dy + block.size_offset) {
+                        if Some(tile.pos()) != changing && tile.pos() != building.tile { changed_tiles.push(tile.pos()); }
+                    }
+                }}
+                if Some(building.tile) != changing { changed_tiles.push(building.tile); }
+                let mut indexer = std::mem::take(&mut self.block_indexer);
+                indexer.remove_index(self, self.tile_at(building.tile).unwrap());
+                self.block_indexer = indexer;
+            }
+        }
         self.payloads.states.remove(&id);
         self.building_group.remove(id);
         if let Some(building) = self.buildings.get(&id) {
@@ -438,6 +476,11 @@ impl World {
                     power.links.retain(|pos| *pos != building.tile);
                 }
             }
+            if !self.generating {
+                let mut indexer = std::mem::take(&mut self.block_indexer);
+                for position in changed_tiles { indexer.add_index(self, self.tile_at(position).unwrap()); }
+                self.block_indexer = indexer;
+            }
             self.events.push(WorldEvent::BuildingRemoved(id));
             Some(building)
         } else {
@@ -461,6 +504,7 @@ impl World {
         }
         building.last_damage_time = self.time;
         building.health -= damage;
+        self.block_indexer.notify_health_changed(building);
         self.events.push(WorldEvent::BuildingDamaged {
             id: building.id,
             damage,
@@ -478,9 +522,15 @@ impl World {
         let previous = tile.floor;
         tile.floor = id;
         if !self.generating {
+            let position = tile.pos();
+            let mut indexer = std::mem::take(&mut self.block_indexer);
+            let tile = self.tile_at(position).unwrap();
+            indexer.remove_floor_index(self, tile, previous);
+            indexer.add_floor_index(self, tile, id);
+            self.block_indexer = indexer;
             self.floor_changes = self.floor_changes.wrapping_add(1);
             self.events.push(WorldEvent::FloorChanged {
-                tile: tile.pos(),
+                tile: position,
                 previous,
                 current: id,
             });

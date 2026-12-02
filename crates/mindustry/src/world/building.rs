@@ -45,6 +45,11 @@ pub struct Building {
     pub timers: Vec<f32>,
 }
 impl Building {
+    /// BuildingComp.canWithdraw; no source building subclass overrides this.
+    pub fn can_withdraw(&self) -> bool {
+        true
+    }
+
     pub fn new(block: &Block, team: TeamId, content_counts: (usize, usize), graph_id: i32) -> Self {
         Self {
             id: 0,

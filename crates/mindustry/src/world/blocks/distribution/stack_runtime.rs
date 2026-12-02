@@ -8,6 +8,19 @@ use super::{
 use crate::{ContentId, TeamId, TilePosition, core::World};
 
 impl World {
+    pub fn can_unload_items(&self, position: TilePosition) -> bool {
+        let building = self.build_at(position).unwrap();
+        let block = self.block(building.block);
+        match self.logistics.states.get(&position) {
+            Some(LogisticsState::Core(_)) => {
+                block.unloadable && self.logistics.allow_core_unloaders
+            }
+            Some(LogisticsState::Storage {
+                linked_core: Some(core),
+            }) => self.can_unload_items(*core),
+            _ => block.unloadable,
+        }
+    }
     pub fn maximum_accepted(&self, position: TilePosition, item: ContentId) -> i32 {
         let building = self.build_at(position).unwrap();
         match self.logistics.states.get(&position) {

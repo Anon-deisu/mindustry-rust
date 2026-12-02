@@ -6,27 +6,27 @@
     },
     "module_tree_sha256": {
       "crates/mindustry/src/lib.rs": "36237fc5cf637e165b359535ca146d45df15de80444df8f4f3dc50662d5a4133",
-      "crates/mindustry/src/graphics/mod.rs": "451da417c84bf0715a2fc9562d670141c484ffb3fc870ddbb9eb33244dab09b1"
+      "crates/mindustry/src/graphics/mod.rs": "1853a25a13ae3a19676785a8fb5df36d82502b669462a3fb1f056f9dd750e70a"
     },
     "reviewed_by": "/root",
     "evidence": {
       "source_comparison": "All 35 f32 layer constants reviewed against the official source, including corrected OVERLAY_UI and expression offsets.",
       "review_record": "docs/REVIEWS.md",
       "module_inclusion": "lib.rs pub mod graphics -> graphics/mod.rs pub mod layer",
-      "build_command": "cargo check --manifest-path target/verification/snapshot03-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot03",
-      "build_log": "target/verification/snapshot03-check.log",
-      "build_log_sha256": "810faf51b82b9dd8112b273bb7467538abf3d3b7e0214ac43a73c1dc01bee395",
+      "build_command": "cargo build --manifest-path target/verification/snapshot04a-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot04a",
+      "build_log": "target/verification/snapshot04a-build.log",
+      "build_log_sha256": "aa92de614afa93c51cf5d96ca0b16d887e3dded67ec2403acbc4c213a9c2c21e",
       "build_exit_code": 0,
       "scope": "Only this source file; no claim of complete rendering, UI, or gameplay.",
       "initial_approval_build_log": "target/verification/workspace-check-09.log",
       "initial_approval_build_log_sha256": "463d3edb2b0563d1dbec89fed1b7cce86da5263a91eefa33365cbe4686f25284",
-      "executable_build_command": "cargo build --manifest-path target/verification/snapshot03-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot03",
-      "executable_build_log": "target/verification/snapshot03-build.log",
-      "executable_build_log_sha256": "882a10e4f02f684cc61394b5ea012fff2ae621d59602566f7f3eb68eb570d545",
+      "executable_build_command": "cargo build --manifest-path target/verification/snapshot04a-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot04a",
+      "executable_build_log": "target/verification/snapshot04a-build.log",
+      "executable_build_log_sha256": "aa92de614afa93c51cf5d96ca0b16d887e3dded67ec2403acbc4c213a9c2c21e",
       "executable_build_exit_code": 0,
-      "module_chain_reapproval": "Root authorized snapshot03 path verification without scope expansion; original six implementation hashes unchanged; original pub mod/re-export chains confirmed in the immutable source root.",
-      "compiled_snapshot": "target/verification/snapshot03-src.json",
-      "compiled_snapshot_sha256": "431fd276b0df3dc07dbc0e845fb0f44a92fb96b57458b53efc7f2119d71a4edb",
+      "module_chain_reapproval": "Root authorized snapshot04a module-chain verification without adding approvals; all six implementation SHA256 values remain unchanged and their public module/re-export paths were verified in the immutable source root.",
+      "compiled_snapshot": "target/verification/snapshot04a-src.json",
+      "compiled_snapshot_sha256": "4bac60c64ffb50b71dd3968ba9e55520e0d7dde24129a11ed5278b105b178180",
       "snapshot02_build_evidence": {
         "check": "target/verification/workspace-check-14.log",
         "check_sha256": "9ca08c1792eaad01eac52835ab8ca7992431aa3755040452372d077730a3cd3b",
@@ -34,6 +34,18 @@
         "build_sha256": "49542f3bf910d28328ea9565d30ff435fe2b541fc02fccba37b8336e5482abc8",
         "snapshot": "target/verification/snapshot-02.sha256",
         "snapshot_sha256": "8e2c563e37a004ffb0665b8a232a6c45e5afe809916d6f65d14257cc14de2cb0"
+      },
+      "snapshot03_build_evidence": {
+        "build_command": "cargo check --manifest-path target/verification/snapshot03-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot03",
+        "build_log": "target/verification/snapshot03-check.log",
+        "build_log_sha256": "810faf51b82b9dd8112b273bb7467538abf3d3b7e0214ac43a73c1dc01bee395",
+        "build_exit_code": 0,
+        "executable_build_command": "cargo build --manifest-path target/verification/snapshot03-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot03",
+        "executable_build_log": "target/verification/snapshot03-build.log",
+        "executable_build_log_sha256": "882a10e4f02f684cc61394b5ea012fff2ae621d59602566f7f3eb68eb570d545",
+        "executable_build_exit_code": 0,
+        "compiled_snapshot": "target/verification/snapshot03-src.json",
+        "compiled_snapshot_sha256": "431fd276b0df3dc07dbc0e845fb0f44a92fb96b57458b53efc7f2119d71a4edb"
       }
     }
   },
@@ -44,27 +56,27 @@
     },
     "module_tree_sha256": {
       "crates/mindustry/src/lib.rs": "36237fc5cf637e165b359535ca146d45df15de80444df8f4f3dc50662d5a4133",
-      "crates/mindustry/src/graphics/mod.rs": "451da417c84bf0715a2fc9562d670141c484ffb3fc870ddbb9eb33244dab09b1"
+      "crates/mindustry/src/graphics/mod.rs": "1853a25a13ae3a19676785a8fb5df36d82502b669462a3fb1f056f9dd750e70a"
     },
     "reviewed_by": "/root",
     "evidence": {
       "source_comparison": "Initial values, disable reset, scale ratio, thresholds 1.4/0.8, fade 0.2, alpha clamp, and >= 1/255 comparisons reviewed line by line.",
       "review_record": "docs/REVIEWS.md",
       "module_inclusion": "lib.rs pub mod graphics -> graphics/mod.rs pub mod lod",
-      "build_command": "cargo check --manifest-path target/verification/snapshot03-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot03",
-      "build_log": "target/verification/snapshot03-check.log",
-      "build_log_sha256": "810faf51b82b9dd8112b273bb7467538abf3d3b7e0214ac43a73c1dc01bee395",
+      "build_command": "cargo build --manifest-path target/verification/snapshot04a-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot04a",
+      "build_log": "target/verification/snapshot04a-build.log",
+      "build_log_sha256": "aa92de614afa93c51cf5d96ca0b16d887e3dded67ec2403acbc4c213a9c2c21e",
       "build_exit_code": 0,
       "scope": "Only this source file; no claim of complete rendering, UI, or gameplay.",
       "initial_approval_build_log": "target/verification/workspace-check-09.log",
       "initial_approval_build_log_sha256": "463d3edb2b0563d1dbec89fed1b7cce86da5263a91eefa33365cbe4686f25284",
-      "executable_build_command": "cargo build --manifest-path target/verification/snapshot03-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot03",
-      "executable_build_log": "target/verification/snapshot03-build.log",
-      "executable_build_log_sha256": "882a10e4f02f684cc61394b5ea012fff2ae621d59602566f7f3eb68eb570d545",
+      "executable_build_command": "cargo build --manifest-path target/verification/snapshot04a-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot04a",
+      "executable_build_log": "target/verification/snapshot04a-build.log",
+      "executable_build_log_sha256": "aa92de614afa93c51cf5d96ca0b16d887e3dded67ec2403acbc4c213a9c2c21e",
       "executable_build_exit_code": 0,
-      "module_chain_reapproval": "Root authorized snapshot03 path verification without scope expansion; original six implementation hashes unchanged; original pub mod/re-export chains confirmed in the immutable source root.",
-      "compiled_snapshot": "target/verification/snapshot03-src.json",
-      "compiled_snapshot_sha256": "431fd276b0df3dc07dbc0e845fb0f44a92fb96b57458b53efc7f2119d71a4edb",
+      "module_chain_reapproval": "Root authorized snapshot04a module-chain verification without adding approvals; all six implementation SHA256 values remain unchanged and their public module/re-export paths were verified in the immutable source root.",
+      "compiled_snapshot": "target/verification/snapshot04a-src.json",
+      "compiled_snapshot_sha256": "4bac60c64ffb50b71dd3968ba9e55520e0d7dde24129a11ed5278b105b178180",
       "snapshot02_build_evidence": {
         "check": "target/verification/workspace-check-14.log",
         "check_sha256": "9ca08c1792eaad01eac52835ab8ca7992431aa3755040452372d077730a3cd3b",
@@ -72,6 +84,18 @@
         "build_sha256": "49542f3bf910d28328ea9565d30ff435fe2b541fc02fccba37b8336e5482abc8",
         "snapshot": "target/verification/snapshot-02.sha256",
         "snapshot_sha256": "8e2c563e37a004ffb0665b8a232a6c45e5afe809916d6f65d14257cc14de2cb0"
+      },
+      "snapshot03_build_evidence": {
+        "build_command": "cargo check --manifest-path target/verification/snapshot03-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot03",
+        "build_log": "target/verification/snapshot03-check.log",
+        "build_log_sha256": "810faf51b82b9dd8112b273bb7467538abf3d3b7e0214ac43a73c1dc01bee395",
+        "build_exit_code": 0,
+        "executable_build_command": "cargo build --manifest-path target/verification/snapshot03-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot03",
+        "executable_build_log": "target/verification/snapshot03-build.log",
+        "executable_build_log_sha256": "882a10e4f02f684cc61394b5ea012fff2ae621d59602566f7f3eb68eb570d545",
+        "executable_build_exit_code": 0,
+        "compiled_snapshot": "target/verification/snapshot03-src.json",
+        "compiled_snapshot_sha256": "431fd276b0df3dc07dbc0e845fb0f44a92fb96b57458b53efc7f2119d71a4edb"
       }
     }
   },
@@ -82,7 +106,7 @@
     },
     "module_tree_sha256": {
       "crates/mindustry/src/lib.rs": "36237fc5cf637e165b359535ca146d45df15de80444df8f4f3dc50662d5a4133",
-      "crates/mindustry/src/type_/mod.rs": "84c4df8f4538357ba6f33933fe6dec5925d1e5ce121fc64b46bbd0c4f63ffebf"
+      "crates/mindustry/src/type_/mod.rs": "e9fb539711e4413f593fbc40b6a33ca390ce1019b647f74328f1969f4f9253a9"
     },
     "reviewed_by": "/root",
     "evidence": {
@@ -93,16 +117,16 @@
       "initial_approval_build_log_sha256": "80e467fe91f538338c2d66725176cb19f9562c4f43cfb479eb00e6410d5549c5",
       "source_identity": "Root verified git show 16051693 matches current Rust file byte-for-byte.",
       "scope": "Only this enum file; no claim of complete input, construction, UI, or gameplay.",
-      "build_command": "cargo check --manifest-path target/verification/snapshot03-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot03",
-      "build_log": "target/verification/snapshot03-check.log",
-      "build_log_sha256": "810faf51b82b9dd8112b273bb7467538abf3d3b7e0214ac43a73c1dc01bee395",
+      "build_command": "cargo build --manifest-path target/verification/snapshot04a-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot04a",
+      "build_log": "target/verification/snapshot04a-build.log",
+      "build_log_sha256": "aa92de614afa93c51cf5d96ca0b16d887e3dded67ec2403acbc4c213a9c2c21e",
       "build_exit_code": 0,
-      "executable_build_command": "cargo build --manifest-path target/verification/snapshot03-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot03",
-      "executable_build_log": "target/verification/snapshot03-build.log",
-      "executable_build_log_sha256": "882a10e4f02f684cc61394b5ea012fff2ae621d59602566f7f3eb68eb570d545",
+      "executable_build_command": "cargo build --manifest-path target/verification/snapshot04a-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot04a",
+      "executable_build_log": "target/verification/snapshot04a-build.log",
+      "executable_build_log_sha256": "aa92de614afa93c51cf5d96ca0b16d887e3dded67ec2403acbc4c213a9c2c21e",
       "executable_build_exit_code": 0,
-      "compiled_snapshot": "target/verification/snapshot03-src.json",
-      "compiled_snapshot_sha256": "431fd276b0df3dc07dbc0e845fb0f44a92fb96b57458b53efc7f2119d71a4edb",
+      "compiled_snapshot": "target/verification/snapshot04a-src.json",
+      "compiled_snapshot_sha256": "4bac60c64ffb50b71dd3968ba9e55520e0d7dde24129a11ed5278b105b178180",
       "snapshot02_build_evidence": {
         "check": "target/verification/workspace-check-14.log",
         "check_sha256": "9ca08c1792eaad01eac52835ab8ca7992431aa3755040452372d077730a3cd3b",
@@ -111,7 +135,19 @@
         "snapshot": "target/verification/snapshot-02.sha256",
         "snapshot_sha256": "8e2c563e37a004ffb0665b8a232a6c45e5afe809916d6f65d14257cc14de2cb0"
       },
-      "module_chain_reapproval": "Root authorized snapshot03 path verification without scope expansion; original six implementation hashes unchanged; original pub mod/re-export chains confirmed in the immutable source root."
+      "module_chain_reapproval": "Root authorized snapshot04a module-chain verification without adding approvals; all six implementation SHA256 values remain unchanged and their public module/re-export paths were verified in the immutable source root.",
+      "snapshot03_build_evidence": {
+        "build_command": "cargo check --manifest-path target/verification/snapshot03-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot03",
+        "build_log": "target/verification/snapshot03-check.log",
+        "build_log_sha256": "810faf51b82b9dd8112b273bb7467538abf3d3b7e0214ac43a73c1dc01bee395",
+        "build_exit_code": 0,
+        "executable_build_command": "cargo build --manifest-path target/verification/snapshot03-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot03",
+        "executable_build_log": "target/verification/snapshot03-build.log",
+        "executable_build_log_sha256": "882a10e4f02f684cc61394b5ea012fff2ae621d59602566f7f3eb68eb570d545",
+        "executable_build_exit_code": 0,
+        "compiled_snapshot": "target/verification/snapshot03-src.json",
+        "compiled_snapshot_sha256": "431fd276b0df3dc07dbc0e845fb0f44a92fb96b57458b53efc7f2119d71a4edb"
+      }
     }
   },
   "core/src/mindustry/input/PlaceMode.java": {
@@ -132,16 +168,16 @@
       "initial_approval_build_log_sha256": "80e467fe91f538338c2d66725176cb19f9562c4f43cfb479eb00e6410d5549c5",
       "source_identity": "Root verified git show 16051693 matches current Rust file byte-for-byte.",
       "scope": "Only this enum file; no claim of complete input, construction, UI, or gameplay.",
-      "build_command": "cargo check --manifest-path target/verification/snapshot03-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot03",
-      "build_log": "target/verification/snapshot03-check.log",
-      "build_log_sha256": "810faf51b82b9dd8112b273bb7467538abf3d3b7e0214ac43a73c1dc01bee395",
+      "build_command": "cargo build --manifest-path target/verification/snapshot04a-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot04a",
+      "build_log": "target/verification/snapshot04a-build.log",
+      "build_log_sha256": "aa92de614afa93c51cf5d96ca0b16d887e3dded67ec2403acbc4c213a9c2c21e",
       "build_exit_code": 0,
-      "executable_build_command": "cargo build --manifest-path target/verification/snapshot03-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot03",
-      "executable_build_log": "target/verification/snapshot03-build.log",
-      "executable_build_log_sha256": "882a10e4f02f684cc61394b5ea012fff2ae621d59602566f7f3eb68eb570d545",
+      "executable_build_command": "cargo build --manifest-path target/verification/snapshot04a-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot04a",
+      "executable_build_log": "target/verification/snapshot04a-build.log",
+      "executable_build_log_sha256": "aa92de614afa93c51cf5d96ca0b16d887e3dded67ec2403acbc4c213a9c2c21e",
       "executable_build_exit_code": 0,
-      "compiled_snapshot": "target/verification/snapshot03-src.json",
-      "compiled_snapshot_sha256": "431fd276b0df3dc07dbc0e845fb0f44a92fb96b57458b53efc7f2119d71a4edb",
+      "compiled_snapshot": "target/verification/snapshot04a-src.json",
+      "compiled_snapshot_sha256": "4bac60c64ffb50b71dd3968ba9e55520e0d7dde24129a11ed5278b105b178180",
       "snapshot02_build_evidence": {
         "check": "target/verification/workspace-check-14.log",
         "check_sha256": "9ca08c1792eaad01eac52835ab8ca7992431aa3755040452372d077730a3cd3b",
@@ -150,7 +186,19 @@
         "snapshot": "target/verification/snapshot-02.sha256",
         "snapshot_sha256": "8e2c563e37a004ffb0665b8a232a6c45e5afe809916d6f65d14257cc14de2cb0"
       },
-      "module_chain_reapproval": "Root authorized snapshot03 path verification without scope expansion; original six implementation hashes unchanged; original pub mod/re-export chains confirmed in the immutable source root."
+      "module_chain_reapproval": "Root authorized snapshot04a module-chain verification without adding approvals; all six implementation SHA256 values remain unchanged and their public module/re-export paths were verified in the immutable source root.",
+      "snapshot03_build_evidence": {
+        "build_command": "cargo check --manifest-path target/verification/snapshot03-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot03",
+        "build_log": "target/verification/snapshot03-check.log",
+        "build_log_sha256": "810faf51b82b9dd8112b273bb7467538abf3d3b7e0214ac43a73c1dc01bee395",
+        "build_exit_code": 0,
+        "executable_build_command": "cargo build --manifest-path target/verification/snapshot03-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot03",
+        "executable_build_log": "target/verification/snapshot03-build.log",
+        "executable_build_log_sha256": "882a10e4f02f684cc61394b5ea012fff2ae621d59602566f7f3eb68eb570d545",
+        "executable_build_exit_code": 0,
+        "compiled_snapshot": "target/verification/snapshot03-src.json",
+        "compiled_snapshot_sha256": "431fd276b0df3dc07dbc0e845fb0f44a92fb96b57458b53efc7f2119d71a4edb"
+      }
     }
   },
   "core/src/mindustry/world/meta/BlockGroup.java": {
@@ -160,7 +208,7 @@
     },
     "module_tree_sha256": {
       "crates/mindustry/src/lib.rs": "36237fc5cf637e165b359535ca146d45df15de80444df8f4f3dc50662d5a4133",
-      "crates/mindustry/src/world/mod.rs": "6172f4fdb1e6e68d39e10b6334e2bb79b1a1cc5aa27df6e9a172bd22a3bf20ef",
+      "crates/mindustry/src/world/mod.rs": "b836e6bb1f5073648c8e9b87911c5874c66908956a4ef6496a89f3d60022f040",
       "crates/mindustry/src/world/meta/mod.rs": "2b78b65d2ad31957edd1566c858eaf0e8c8b6e3a38537cb0058316d5a7934af4"
     },
     "reviewed_by": "/root",
@@ -172,16 +220,16 @@
       "initial_approval_build_log_sha256": "80e467fe91f538338c2d66725176cb19f9562c4f43cfb479eb00e6410d5549c5",
       "source_identity": "Root verified git show 16051693 matches current Rust file byte-for-byte.",
       "scope": "Only this enum file; no claim of complete input, construction, UI, or gameplay.",
-      "build_command": "cargo check --manifest-path target/verification/snapshot03-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot03",
-      "build_log": "target/verification/snapshot03-check.log",
-      "build_log_sha256": "810faf51b82b9dd8112b273bb7467538abf3d3b7e0214ac43a73c1dc01bee395",
+      "build_command": "cargo build --manifest-path target/verification/snapshot04a-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot04a",
+      "build_log": "target/verification/snapshot04a-build.log",
+      "build_log_sha256": "aa92de614afa93c51cf5d96ca0b16d887e3dded67ec2403acbc4c213a9c2c21e",
       "build_exit_code": 0,
-      "executable_build_command": "cargo build --manifest-path target/verification/snapshot03-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot03",
-      "executable_build_log": "target/verification/snapshot03-build.log",
-      "executable_build_log_sha256": "882a10e4f02f684cc61394b5ea012fff2ae621d59602566f7f3eb68eb570d545",
+      "executable_build_command": "cargo build --manifest-path target/verification/snapshot04a-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot04a",
+      "executable_build_log": "target/verification/snapshot04a-build.log",
+      "executable_build_log_sha256": "aa92de614afa93c51cf5d96ca0b16d887e3dded67ec2403acbc4c213a9c2c21e",
       "executable_build_exit_code": 0,
-      "compiled_snapshot": "target/verification/snapshot03-src.json",
-      "compiled_snapshot_sha256": "431fd276b0df3dc07dbc0e845fb0f44a92fb96b57458b53efc7f2119d71a4edb",
+      "compiled_snapshot": "target/verification/snapshot04a-src.json",
+      "compiled_snapshot_sha256": "4bac60c64ffb50b71dd3968ba9e55520e0d7dde24129a11ed5278b105b178180",
       "snapshot02_build_evidence": {
         "check": "target/verification/workspace-check-14.log",
         "check_sha256": "9ca08c1792eaad01eac52835ab8ca7992431aa3755040452372d077730a3cd3b",
@@ -190,7 +238,19 @@
         "snapshot": "target/verification/snapshot-02.sha256",
         "snapshot_sha256": "8e2c563e37a004ffb0665b8a232a6c45e5afe809916d6f65d14257cc14de2cb0"
       },
-      "module_chain_reapproval": "Root authorized snapshot03 path verification without scope expansion; original six implementation hashes unchanged; original pub mod/re-export chains confirmed in the immutable source root."
+      "module_chain_reapproval": "Root authorized snapshot04a module-chain verification without adding approvals; all six implementation SHA256 values remain unchanged and their public module/re-export paths were verified in the immutable source root.",
+      "snapshot03_build_evidence": {
+        "build_command": "cargo check --manifest-path target/verification/snapshot03-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot03",
+        "build_log": "target/verification/snapshot03-check.log",
+        "build_log_sha256": "810faf51b82b9dd8112b273bb7467538abf3d3b7e0214ac43a73c1dc01bee395",
+        "build_exit_code": 0,
+        "executable_build_command": "cargo build --manifest-path target/verification/snapshot03-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot03",
+        "executable_build_log": "target/verification/snapshot03-build.log",
+        "executable_build_log_sha256": "882a10e4f02f684cc61394b5ea012fff2ae621d59602566f7f3eb68eb570d545",
+        "executable_build_exit_code": 0,
+        "compiled_snapshot": "target/verification/snapshot03-src.json",
+        "compiled_snapshot_sha256": "431fd276b0df3dc07dbc0e845fb0f44a92fb96b57458b53efc7f2119d71a4edb"
+      }
     }
   },
   "core/src/mindustry/type/SectorDifficulty.java": {
@@ -200,22 +260,22 @@
     },
     "module_tree_sha256": {
       "crates/mindustry/src/lib.rs": "36237fc5cf637e165b359535ca146d45df15de80444df8f4f3dc50662d5a4133",
-      "crates/mindustry/src/type_/mod.rs": "84c4df8f4538357ba6f33933fe6dec5925d1e5ce121fc64b46bbd0c4f63ffebf"
+      "crates/mindustry/src/type_/mod.rs": "e9fb539711e4413f593fbc40b6a33ca390ce1019b647f74328f1969f4f9253a9"
     },
     "reviewed_by": "/root",
     "evidence": {
       "source_comparison": "Root reviewed all six sector difficulty values and thresholds 0/3/5/8/10/13; public module inclusion confirmed.",
       "review_record": "docs/REVIEWS.md",
-      "build_command": "cargo check --manifest-path target/verification/snapshot03-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot03",
-      "build_log": "target/verification/snapshot03-check.log",
-      "build_log_sha256": "810faf51b82b9dd8112b273bb7467538abf3d3b7e0214ac43a73c1dc01bee395",
+      "build_command": "cargo build --manifest-path target/verification/snapshot04a-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot04a",
+      "build_log": "target/verification/snapshot04a-build.log",
+      "build_log_sha256": "aa92de614afa93c51cf5d96ca0b16d887e3dded67ec2403acbc4c213a9c2c21e",
       "build_exit_code": 0,
-      "executable_build_command": "cargo build --manifest-path target/verification/snapshot03-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot03",
-      "executable_build_log": "target/verification/snapshot03-build.log",
-      "executable_build_log_sha256": "882a10e4f02f684cc61394b5ea012fff2ae621d59602566f7f3eb68eb570d545",
+      "executable_build_command": "cargo build --manifest-path target/verification/snapshot04a-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot04a",
+      "executable_build_log": "target/verification/snapshot04a-build.log",
+      "executable_build_log_sha256": "aa92de614afa93c51cf5d96ca0b16d887e3dded67ec2403acbc4c213a9c2c21e",
       "executable_build_exit_code": 0,
-      "compiled_snapshot": "target/verification/snapshot03-src.json",
-      "compiled_snapshot_sha256": "431fd276b0df3dc07dbc0e845fb0f44a92fb96b57458b53efc7f2119d71a4edb",
+      "compiled_snapshot": "target/verification/snapshot04a-src.json",
+      "compiled_snapshot_sha256": "4bac60c64ffb50b71dd3968ba9e55520e0d7dde24129a11ed5278b105b178180",
       "scope": "Only this difficulty enum and its thresholds; no claim of complete campaign behavior.",
       "snapshot02_build_evidence": {
         "check": "target/verification/workspace-check-14.log",
@@ -225,7 +285,19 @@
         "snapshot": "target/verification/snapshot-02.sha256",
         "snapshot_sha256": "8e2c563e37a004ffb0665b8a232a6c45e5afe809916d6f65d14257cc14de2cb0"
       },
-      "module_chain_reapproval": "Root authorized snapshot03 path verification without scope expansion; original six implementation hashes unchanged; original pub mod/re-export chains confirmed in the immutable source root."
+      "module_chain_reapproval": "Root authorized snapshot04a module-chain verification without adding approvals; all six implementation SHA256 values remain unchanged and their public module/re-export paths were verified in the immutable source root.",
+      "snapshot03_build_evidence": {
+        "build_command": "cargo check --manifest-path target/verification/snapshot03-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot03",
+        "build_log": "target/verification/snapshot03-check.log",
+        "build_log_sha256": "810faf51b82b9dd8112b273bb7467538abf3d3b7e0214ac43a73c1dc01bee395",
+        "build_exit_code": 0,
+        "executable_build_command": "cargo build --manifest-path target/verification/snapshot03-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot03",
+        "executable_build_log": "target/verification/snapshot03-build.log",
+        "executable_build_log_sha256": "882a10e4f02f684cc61394b5ea012fff2ae621d59602566f7f3eb68eb570d545",
+        "executable_build_exit_code": 0,
+        "compiled_snapshot": "target/verification/snapshot03-src.json",
+        "compiled_snapshot_sha256": "431fd276b0df3dc07dbc0e845fb0f44a92fb96b57458b53efc7f2119d71a4edb"
+      }
     }
   }
 }

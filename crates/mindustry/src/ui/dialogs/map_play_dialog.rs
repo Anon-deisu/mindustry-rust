@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/ui/dialogs/MapPlayDialog.java
-//! Map/mode selection and play dispatch. CustomRulesDialog controls are a separate pending port.
+//! Map/mode selection, real map Rules customization, and play dispatch.
 use crate::ui::{
     Bundle, Styles, UiAction, UiInput,
     element::{Bounds, WHITE, rgba},
@@ -11,6 +11,9 @@ use crate::{
 };
 
 pub struct MapPlayDialog {
+    pub custom_rules: super::custom_rules_dialog::CustomRulesDialog,
+    prepared_rules: Option<crate::game::Rules>,
+    reset_rules: Option<crate::game::Rules>,
     pub shown: bool,
     pub selected_gamemode: Gamemode,
     pub last_map: Option<Map>,
@@ -27,6 +30,9 @@ pub struct MapPlayDialog {
 impl Default for MapPlayDialog {
     fn default() -> Self {
         Self {
+            custom_rules: super::custom_rules_dialog::CustomRulesDialog::new(true),
+            prepared_rules: None,
+            reset_rules: None,
             shown: false,
             selected_gamemode: Gamemode::Survival,
             last_map: None,
@@ -43,6 +49,10 @@ impl Default for MapPlayDialog {
 }
 impl MapPlayDialog {
     pub fn show(&mut self, map: Map, preview: Option<TextureRegion>) {
+        self.prepared_rules = None;
+        self.reset_rules = None;
+        self.custom_rules.changed = false;
+        self.custom_rules.shown = false;
         if !self.selected_gamemode.valid(map.spawns, map.teams.len()) {
             self.selected_gamemode = Gamemode::ALL
                 .into_iter()
@@ -58,13 +68,39 @@ impl MapPlayDialog {
         self.width = width;
         self.height = height;
         self.scale = scale;
+        self.custom_rules.resize(width, height, scale);
+    }
+    /// Prepares only from the real map tags/content registry, never from substitute defaults.
+    pub fn prepare_rules(
+        &mut self,
+        registry: &crate::content::ContentRegistry,
+        waves: &mut crate::game::Waves,
+    ) -> Result<(), String> {
+        if self.shown && self.prepared_rules.is_none() {
+            let rules = self.last_map.as_ref().unwrap().apply_rules(
+                self.selected_gamemode,
+                registry,
+                waves,
+            )?;
+            self.reset_rules = Some(rules.copy(registry)?);
+            self.prepared_rules = Some(rules);
+        }
+        Ok(())
+    }
+    /// Unedited maps use the control loader's standard applyRules path.
+    pub fn rules(&self) -> Option<&crate::game::Rules> {
+        if self.custom_rules.changed {
+            self.prepared_rules.as_ref()
+        } else {
+            None
+        }
     }
     fn panel(&self) -> Bounds {
         Bounds::new(
             (self.width - 460.0 * self.scale) / 2.0,
-            (self.height - 560.0 * self.scale) / 2.0,
+            (self.height - 620.0 * self.scale) / 2.0,
             460.0 * self.scale,
-            560.0 * self.scale,
+            620.0 * self.scale,
         )
     }
     fn buttons(&self) -> Vec<(usize, Bounds, String, bool)> {
@@ -118,6 +154,17 @@ impl MapPlayDialog {
             true,
         ));
         out.push((
+            103,
+            Bounds::new(
+                self.width / 2.0 - 115.0 * self.scale,
+                p.y + 374.0 * self.scale,
+                230.0 * self.scale,
+                50.0 * self.scale,
+            ),
+            "@customize".into(),
+            self.prepared_rules.is_some(),
+        ));
+        out.push((
             100,
             Bounds::new(
                 p.x + 15.0 * self.scale,
@@ -149,7 +196,16 @@ impl MapPlayDialog {
             })
             .map(|(index, _, _, _)| index)
     }
-    pub fn input(&mut self, event: UiInput) -> Vec<UiAction> {
+    pub fn input(&mut self, event: UiInput, bundle: &Bundle) -> Vec<UiAction> {
+        if self.custom_rules.shown {
+            self.custom_rules.input(
+                event,
+                self.prepared_rules.as_mut().unwrap(),
+                self.reset_rules.as_ref().unwrap(),
+                bundle,
+            );
+            return Vec::new();
+        }
         match event {
             UiInput::PointerMoved { x, y } => self.pointer = [x, y],
             UiInput::KeyEscape => {
@@ -173,7 +229,15 @@ impl MapPlayDialog {
                             }];
                         }
                         Some(102) => self.help_shown = !self.help_shown,
-                        Some(index) => self.selected_gamemode = Gamemode::ALL[index],
+                        Some(103) => self
+                            .custom_rules
+                            .show(self.prepared_rules.as_ref().unwrap()),
+                        Some(index) => {
+                            self.selected_gamemode = Gamemode::ALL[index];
+                            self.prepared_rules = None;
+                            self.reset_rules = None;
+                            self.custom_rules.changed = false;
+                        }
                         None => {}
                     }
                 }
@@ -316,5 +380,9 @@ impl MapPlayDialog {
             );
         }
         list.reset();
+        if self.custom_rules.shown {
+            self.custom_rules
+                .draw(list, self.prepared_rules.as_ref().unwrap(), bundle, styles);
+        }
     }
 }

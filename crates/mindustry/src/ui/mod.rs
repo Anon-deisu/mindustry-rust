@@ -4,6 +4,7 @@ pub mod bundle;
 pub mod core_items_display;
 pub mod dialogs;
 pub mod element;
+pub mod file_chooser;
 pub mod fonts;
 pub mod format;
 pub mod fragments;
@@ -76,6 +77,7 @@ pub struct Ui {
     pub placement: fragments::placement_fragment::PlacementFragment,
     pub content_info: dialogs::content_info_dialog::ContentInfoDialog,
     pub config: fragments::block_config_fragment::BlockConfigFragment,
+    pub inventory: fragments::block_inventory_fragment::BlockInventoryFragment,
     pub about: dialogs::about_dialog::AboutDialog,
     pub custom: dialogs::custom_game_dialog::CustomGameDialog,
     pub paused: bool,
@@ -106,6 +108,7 @@ impl Ui {
             placement: fragments::placement_fragment::PlacementFragment::default(),
             content_info: dialogs::content_info_dialog::ContentInfoDialog::default(),
             config: fragments::block_config_fragment::BlockConfigFragment::default(),
+            inventory: fragments::block_inventory_fragment::BlockInventoryFragment::default(),
             about,
             custom: dialogs::custom_game_dialog::CustomGameDialog::default(),
             paused: false,
@@ -140,6 +143,13 @@ impl Ui {
     }
     pub fn set_maps(&mut self, maps: Vec<crate::maps::Map>) {
         self.custom.set_maps(maps);
+    }
+    pub fn prepare_map_rules(
+        &mut self,
+        registry: &crate::content::ContentRegistry,
+        waves: &mut crate::game::Waves,
+    ) -> Result<(), String> {
+        self.custom.play.prepare_rules(registry, waves)
     }
     pub fn load_persistent_ui(&mut self) {
         self.custom.list.settings = self.settings.settings.get_json(
@@ -239,7 +249,7 @@ impl Ui {
             return self.about.input(event);
         }
         if self.custom.shown() {
-            let mut actions = self.custom.input(event);
+            let mut actions = self.custom.input(event, &self.bundle);
             if self.custom.list.filters.save_requested {
                 self.custom.list.filters.save_requested = false;
                 match self

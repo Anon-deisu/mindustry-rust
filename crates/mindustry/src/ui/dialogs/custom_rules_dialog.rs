@@ -258,7 +258,7 @@ impl CustomRulesDialog {
         result
     }
     fn row_height(&self, row: &Row) -> f32 {
-        match row {
+        (match row {
             Row::Heading(_) => 70.0,
             Row::Field(index) => {
                 if matches!(self.fields[*index].kind, RuleKind::Check) {
@@ -269,8 +269,7 @@ impl CustomRulesDialog {
             }
             Row::Team(_) => 57.0,
             Row::ChooseTeam(_) => 65.0,
-        }
-        *self.scale
+        }) * self.scale
     }
     fn row_bounds(&self, bundle: &Bundle) -> Vec<(Row, Bounds)> {
         let pane = self.pane();
@@ -813,7 +812,7 @@ impl CustomRulesDialog {
             None,
             |rules| rules.waves,
             |rules, value| rules.waves = value,
-            |rules, in_game| true,
+            |_rules, _in_game| true,
         ));
         fields.push(RuleField::check(
             "waves",
@@ -821,7 +820,7 @@ impl CustomRulesDialog {
             None,
             |rules| rules.wave_sending,
             |rules, value| rules.wave_sending = value,
-            |rules, in_game| rules.waves,
+            |rules, _in_game| rules.waves,
         ));
         fields.push(RuleField::check(
             "waves",
@@ -829,7 +828,7 @@ impl CustomRulesDialog {
             None,
             |rules| rules.wave_timer,
             |rules, value| rules.wave_timer = value,
-            |rules, in_game| rules.waves,
+            |rules, _in_game| rules.waves,
         ));
         fields.push(RuleField::check(
             "waves",
@@ -837,7 +836,7 @@ impl CustomRulesDialog {
             None,
             |rules| rules.wait_enemies,
             |rules, value| rules.wait_enemies = value,
-            |rules, in_game| rules.waves && rules.wave_timer,
+            |rules, _in_game| rules.waves && rules.wave_timer,
         ));
         fields.push(RuleField::check(
             "waves",
@@ -845,7 +844,7 @@ impl CustomRulesDialog {
             None,
             |rules| rules.random_wave_ai,
             |rules, value| rules.random_wave_ai = value,
-            |rules, in_game| rules.waves,
+            |rules, _in_game| rules.waves,
         ));
         fields.push(RuleField::check(
             "waves",
@@ -853,7 +852,7 @@ impl CustomRulesDialog {
             None,
             |rules| rules.waves_spawn_at_cores,
             |rules, value| rules.waves_spawn_at_cores = value,
-            |rules, in_game| rules.waves,
+            |rules, _in_game| rules.waves,
         ));
         fields.push(RuleField::check(
             "waves",
@@ -861,7 +860,7 @@ impl CustomRulesDialog {
             None,
             |rules| rules.air_use_spawns,
             |rules, value| rules.air_use_spawns = value,
-            |rules, in_game| rules.waves,
+            |rules, _in_game| rules.waves,
         ));
         fields.push(RuleField::integer(
             "waves",
@@ -869,9 +868,9 @@ impl CustomRulesDialog {
             None,
             0,
             2147483647,
-            |rules| (rules.win_wave),
+            |rules| rules.win_wave,
             |rules, value| rules.win_wave = value,
-            |rules, in_game| rules.waves,
+            |rules, _in_game| rules.waves,
         ));
         fields.push(RuleField::number(
             "waves",
@@ -882,7 +881,7 @@ impl CustomRulesDialog {
             f32::MAX,
             |rules| (rules.wave_spacing / 60.0) as f32,
             |rules, value| rules.wave_spacing = value * 60.0,
-            |rules, in_game| rules.waves && rules.wave_timer,
+            |rules, _in_game| rules.waves && rules.wave_timer,
         ));
         fields.push(RuleField::number(
             "waves",
@@ -893,7 +892,7 @@ impl CustomRulesDialog {
             f32::MAX,
             |rules| (rules.initial_wave_spacing / 60.0) as f32,
             |rules, value| rules.initial_wave_spacing = value * 60.0,
-            |rules, in_game| rules.waves && rules.wave_timer,
+            |rules, _in_game| rules.waves && rules.wave_timer,
         ));
         fields.push(RuleField::number(
             "waves",
@@ -904,7 +903,7 @@ impl CustomRulesDialog {
             f32::MAX,
             |rules| (rules.drop_zone_radius / 8.0) as f32,
             |rules, value| rules.drop_zone_radius = value * 8.0,
-            |rules, in_game| rules.waves,
+            |rules, _in_game| rules.waves,
         ));
         fields.push(RuleField::check(
             "resourcesbuilding",
@@ -912,7 +911,7 @@ impl CustomRulesDialog {
             None,
             |rules| rules.allow_edit_world_processors,
             |rules, value| rules.allow_edit_world_processors = value,
-            |rules, in_game| true,
+            |_rules, _in_game| true,
         ));
         fields.push(RuleField::check(
             "resourcesbuilding",
@@ -920,7 +919,7 @@ impl CustomRulesDialog {
             None,
             |rules| rules.infinite_resources,
             |rules, value| rules.infinite_resources = value,
-            |rules, in_game| true,
+            |_rules, _in_game| true,
         ));
         fields.push(RuleField::check(
             "resourcesbuilding",
@@ -928,7 +927,7 @@ impl CustomRulesDialog {
             None,
             |rules| rules.core_build_and_config,
             |rules, value| rules.core_build_and_config = value,
-            |rules, in_game| true,
+            |_rules, _in_game| true,
         ));
         fields.push(RuleField::check(
             "resourcesbuilding",
@@ -936,7 +935,7 @@ impl CustomRulesDialog {
             None,
             |rules| rules.only_deposit_core,
             |rules, value| rules.only_deposit_core = value,
-            |rules, in_game| true,
+            |_rules, _in_game| true,
         ));
         fields.push(RuleField::check(
             "resourcesbuilding",
@@ -944,7 +943,7 @@ impl CustomRulesDialog {
             None,
             |rules| rules.allow_core_unloaders,
             |rules, value| rules.allow_core_unloaders = value,
-            |rules, in_game| true,
+            |_rules, _in_game| true,
         ));
         fields.push(RuleField::check(
             "resourcesbuilding",
@@ -952,7 +951,7 @@ impl CustomRulesDialog {
             None,
             |rules| rules.derelict_repair,
             |rules, value| rules.derelict_repair = value,
-            |rules, in_game| true,
+            |_rules, _in_game| true,
         ));
         fields.push(RuleField::check(
             "resourcesbuilding",
@@ -960,7 +959,7 @@ impl CustomRulesDialog {
             None,
             |rules| rules.reactor_explosions,
             |rules, value| rules.reactor_explosions = value,
-            |rules, in_game| true,
+            |_rules, _in_game| true,
         ));
         fields.push(RuleField::check(
             "resourcesbuilding",
@@ -968,7 +967,7 @@ impl CustomRulesDialog {
             None,
             |rules| rules.schematics_allowed,
             |rules, value| rules.schematics_allowed = value,
-            |rules, in_game| true,
+            |_rules, _in_game| true,
         ));
         fields.push(RuleField::check(
             "resourcesbuilding",
@@ -976,7 +975,7 @@ impl CustomRulesDialog {
             None,
             |rules| rules.core_incinerates,
             |rules, value| rules.core_incinerates = value,
-            |rules, in_game| true,
+            |_rules, _in_game| true,
         ));
         fields.push(RuleField::check(
             "resourcesbuilding",
@@ -984,7 +983,7 @@ impl CustomRulesDialog {
             None,
             |rules| rules.cleanup_dead_teams,
             |rules, value| rules.cleanup_dead_teams = value,
-            |rules, in_game| rules.pvp,
+            |rules, _in_game| rules.pvp,
         ));
         fields.push(RuleField::check(
             "resourcesbuilding",
@@ -992,7 +991,7 @@ impl CustomRulesDialog {
             None,
             |rules| rules.disable_world_processors,
             |rules, value| rules.disable_world_processors = value,
-            |rules, in_game| true,
+            |_rules, _in_game| true,
         ));
         fields.push(RuleField::number(
             "resourcesbuilding",
@@ -1003,7 +1002,7 @@ impl CustomRulesDialog {
             f32::MAX,
             |rules| (rules.build_cost_multiplier) as f32,
             |rules, value| rules.build_cost_multiplier = value,
-            |rules, in_game| !rules.infinite_resources,
+            |rules, _in_game| !rules.infinite_resources,
         ));
         fields.push(RuleField::number(
             "resourcesbuilding",
@@ -1014,7 +1013,7 @@ impl CustomRulesDialog {
             50.0,
             |rules| (rules.build_speed_multiplier) as f32,
             |rules, value| rules.build_speed_multiplier = value,
-            |rules, in_game| true,
+            |_rules, _in_game| true,
         ));
         fields.push(RuleField::number(
             "resourcesbuilding",
@@ -1025,7 +1024,7 @@ impl CustomRulesDialog {
             1.0,
             |rules| (rules.deconstruct_refund_multiplier) as f32,
             |rules, value| rules.deconstruct_refund_multiplier = value,
-            |rules, in_game| !rules.infinite_resources,
+            |rules, _in_game| !rules.infinite_resources,
         ));
         fields.push(RuleField::number(
             "resourcesbuilding",
@@ -1036,7 +1035,7 @@ impl CustomRulesDialog {
             f32::MAX,
             |rules| (rules.block_health_multiplier) as f32,
             |rules, value| rules.block_health_multiplier = value,
-            |rules, in_game| true,
+            |_rules, _in_game| true,
         ));
         fields.push(RuleField::number(
             "resourcesbuilding",
@@ -1047,7 +1046,7 @@ impl CustomRulesDialog {
             f32::MAX,
             |rules| (rules.block_damage_multiplier) as f32,
             |rules, value| rules.block_damage_multiplier = value,
-            |rules, in_game| true,
+            |_rules, _in_game| true,
         ));
         fields.push(RuleField::check(
             "resourcesbuilding",
@@ -1055,7 +1054,7 @@ impl CustomRulesDialog {
             None,
             |rules| rules.hide_banned_blocks,
             |rules, value| rules.hide_banned_blocks = value,
-            |rules, in_game| true,
+            |_rules, _in_game| true,
         ));
         fields.push(RuleField::check(
             "resourcesbuilding",
@@ -1063,7 +1062,7 @@ impl CustomRulesDialog {
             None,
             |rules| rules.block_whitelist,
             |rules, value| rules.block_whitelist = value,
-            |rules, in_game| true,
+            |_rules, _in_game| true,
         ));
         fields.push(RuleField::check(
             "unit",
@@ -1071,7 +1070,7 @@ impl CustomRulesDialog {
             None,
             |rules| rules.unit_cap_variable,
             |rules, value| rules.unit_cap_variable = value,
-            |rules, in_game| true,
+            |_rules, _in_game| true,
         ));
         fields.push(RuleField::check(
             "unit",
@@ -1079,7 +1078,7 @@ impl CustomRulesDialog {
             None,
             |rules| rules.unit_payloads_explode,
             |rules, value| rules.unit_payloads_explode = value,
-            |rules, in_game| true,
+            |_rules, _in_game| true,
         ));
         fields.push(RuleField::integer(
             "unit",
@@ -1087,9 +1086,9 @@ impl CustomRulesDialog {
             None,
             -999,
             999,
-            |rules| (rules.unit_cap),
+            |rules| rules.unit_cap,
             |rules, value| rules.unit_cap = value,
-            |rules, in_game| true,
+            |_rules, _in_game| true,
         ));
         fields.push(RuleField::number(
             "unit",
@@ -1100,7 +1099,7 @@ impl CustomRulesDialog {
             f32::MAX,
             |rules| (rules.unit_factory_activation_delay / 60.0) as f32,
             |rules, value| rules.unit_factory_activation_delay = value * 60.0,
-            |rules, in_game| true,
+            |_rules, _in_game| true,
         ));
         fields.push(RuleField::number(
             "unit",
@@ -1111,7 +1110,7 @@ impl CustomRulesDialog {
             f32::MAX,
             |rules| (rules.unit_damage_multiplier) as f32,
             |rules, value| rules.unit_damage_multiplier = value,
-            |rules, in_game| true,
+            |_rules, _in_game| true,
         ));
         fields.push(RuleField::number(
             "unit",
@@ -1122,7 +1121,7 @@ impl CustomRulesDialog {
             f32::MAX,
             |rules| (rules.unit_crash_damage_multiplier) as f32,
             |rules, value| rules.unit_crash_damage_multiplier = value,
-            |rules, in_game| true,
+            |_rules, _in_game| true,
         ));
         fields.push(RuleField::number(
             "unit",
@@ -1133,7 +1132,7 @@ impl CustomRulesDialog {
             f32::MAX,
             |rules| (rules.unit_mine_speed_multiplier) as f32,
             |rules, value| rules.unit_mine_speed_multiplier = value,
-            |rules, in_game| true,
+            |_rules, _in_game| true,
         ));
         fields.push(RuleField::number(
             "unit",
@@ -1144,7 +1143,7 @@ impl CustomRulesDialog {
             50.0,
             |rules| (rules.unit_build_speed_multiplier) as f32,
             |rules, value| rules.unit_build_speed_multiplier = value,
-            |rules, in_game| true,
+            |_rules, _in_game| true,
         ));
         fields.push(RuleField::number(
             "unit",
@@ -1155,7 +1154,7 @@ impl CustomRulesDialog {
             f32::MAX,
             |rules| (rules.unit_cost_multiplier) as f32,
             |rules, value| rules.unit_cost_multiplier = value,
-            |rules, in_game| true,
+            |_rules, _in_game| true,
         ));
         fields.push(RuleField::check(
             "unit",
@@ -1163,7 +1162,7 @@ impl CustomRulesDialog {
             None,
             |rules| rules.logic_unit_control,
             |rules, value| rules.logic_unit_control = value,
-            |rules, in_game| true,
+            |_rules, _in_game| true,
         ));
         fields.push(RuleField::check(
             "unit",
@@ -1171,7 +1170,7 @@ impl CustomRulesDialog {
             None,
             |rules| rules.logic_unit_build,
             |rules, value| rules.logic_unit_build = value,
-            |rules, in_game| rules.logic_unit_control,
+            |rules, _in_game| rules.logic_unit_control,
         ));
         fields.push(RuleField::check(
             "unit",
@@ -1179,7 +1178,7 @@ impl CustomRulesDialog {
             None,
             |rules| rules.logic_unit_deconstruct,
             |rules, value| rules.logic_unit_deconstruct = value,
-            |rules, in_game| rules.logic_unit_control,
+            |rules, _in_game| rules.logic_unit_control,
         ));
         fields.push(RuleField::check(
             "unit",
@@ -1187,7 +1186,7 @@ impl CustomRulesDialog {
             None,
             |rules| rules.unit_whitelist,
             |rules, value| rules.unit_whitelist = value,
-            |rules, in_game| true,
+            |_rules, _in_game| true,
         ));
         fields.push(RuleField::check(
             "enemy",
@@ -1195,7 +1194,7 @@ impl CustomRulesDialog {
             None,
             |rules| rules.attack_mode,
             |rules, value| rules.attack_mode = value,
-            |rules, in_game| true,
+            |_rules, _in_game| true,
         ));
         fields.push(RuleField::check(
             "enemy",
@@ -1203,7 +1202,7 @@ impl CustomRulesDialog {
             None,
             |rules| rules.core_capture,
             |rules, value| rules.core_capture = value,
-            |rules, in_game| true,
+            |_rules, _in_game| true,
         ));
         fields.push(RuleField::check(
             "enemy",
@@ -1211,7 +1210,7 @@ impl CustomRulesDialog {
             None,
             |rules| rules.place_range_check,
             |rules, value| rules.place_range_check = value,
-            |rules, in_game| true,
+            |_rules, _in_game| true,
         ));
         fields.push(RuleField::check(
             "enemy",
@@ -1219,7 +1218,7 @@ impl CustomRulesDialog {
             None,
             |rules| rules.polygon_core_protection,
             |rules, value| rules.polygon_core_protection = value,
-            |rules, in_game| true,
+            |_rules, _in_game| true,
         ));
         fields.push(RuleField::number(
             "enemy",
@@ -1230,7 +1229,7 @@ impl CustomRulesDialog {
             f32::MAX,
             |rules| ((rules.enemy_core_build_radius / 8.0).min(200.0)) as f32,
             |rules, value| rules.enemy_core_build_radius = value * 8.0,
-            |rules, in_game| !rules.polygon_core_protection,
+            |rules, _in_game| !rules.polygon_core_protection,
         ));
         fields.push(RuleField::check(
             "environment",
@@ -1238,7 +1237,7 @@ impl CustomRulesDialog {
             None,
             |rules| rules.pause_disabled,
             |rules, value| rules.pause_disabled = value,
-            |rules, in_game| true,
+            |_rules, _in_game| true,
         ));
         fields.push(RuleField::check(
             "environment",
@@ -1246,7 +1245,7 @@ impl CustomRulesDialog {
             None,
             |rules| rules.damage_explosions,
             |rules, value| rules.damage_explosions = value,
-            |rules, in_game| true,
+            |_rules, _in_game| true,
         ));
         fields.push(RuleField::check(
             "environment",
@@ -1254,7 +1253,7 @@ impl CustomRulesDialog {
             None,
             |rules| rules.fire,
             |rules, value| rules.fire = value,
-            |rules, in_game| true,
+            |_rules, _in_game| true,
         ));
         fields.push(RuleField::check(
             "environment",
@@ -1262,7 +1261,7 @@ impl CustomRulesDialog {
             None,
             |rules| rules.fog,
             |rules, value| rules.fog = value,
-            |rules, in_game| true,
+            |_rules, _in_game| true,
         ));
         fields.push(RuleField::check(
             "environment",
@@ -1270,7 +1269,7 @@ impl CustomRulesDialog {
             None,
             |rules| rules.lighting,
             |rules, value| rules.lighting = value,
-            |rules, in_game| true,
+            |_rules, _in_game| true,
         ));
         fields.push(RuleField::check(
             "environment",
@@ -1278,7 +1277,7 @@ impl CustomRulesDialog {
             None,
             |rules| rules.limit_map_area,
             |rules, value| rules.limit_map_area = value,
-            |rules, in_game| !in_game,
+            |_rules, in_game| !in_game,
         ));
         fields.push(RuleField::integer(
             "environment",
@@ -1286,7 +1285,7 @@ impl CustomRulesDialog {
             None,
             0,
             10000,
-            |rules| (rules.limit_x),
+            |rules| rules.limit_x,
             |rules, value| rules.limit_x = value,
             |rules, in_game| rules.limit_map_area && !in_game,
         ));
@@ -1296,7 +1295,7 @@ impl CustomRulesDialog {
             None,
             0,
             10000,
-            |rules| (rules.limit_y),
+            |rules| rules.limit_y,
             |rules, value| rules.limit_y = value,
             |rules, in_game| rules.limit_map_area && !in_game,
         ));
@@ -1306,7 +1305,7 @@ impl CustomRulesDialog {
             None,
             0,
             10000,
-            |rules| (rules.limit_width),
+            |rules| rules.limit_width,
             |rules, value| rules.limit_width = value,
             |rules, in_game| rules.limit_map_area && !in_game,
         ));
@@ -1316,7 +1315,7 @@ impl CustomRulesDialog {
             None,
             0,
             10000,
-            |rules| (rules.limit_height),
+            |rules| rules.limit_height,
             |rules, value| rules.limit_height = value,
             |rules, in_game| rules.limit_map_area && !in_game,
         ));
@@ -1329,7 +1328,7 @@ impl CustomRulesDialog {
             f32::MAX,
             |rules| (rules.solar_multiplier) as f32,
             |rules, value| rules.solar_multiplier = value,
-            |rules, in_game| true,
+            |_rules, _in_game| true,
         ));
         fields.push(RuleField::check(
             "light",
@@ -1337,7 +1336,7 @@ impl CustomRulesDialog {
             None,
             |rules| rules.unit_light,
             |rules, value| rules.unit_light = value,
-            |rules, in_game| true,
+            |_rules, _in_game| true,
         ));
         fields.push(RuleField::check(
             "music",
@@ -1345,7 +1344,7 @@ impl CustomRulesDialog {
             None,
             |rules| rules.always_play_music,
             |rules, value| rules.always_play_music = value,
-            |rules, in_game| !rules.disable_music,
+            |rules, _in_game| !rules.disable_music,
         ));
         fields.push(RuleField::check(
             "music",
@@ -1353,7 +1352,7 @@ impl CustomRulesDialog {
             None,
             |rules| rules.disable_music,
             |rules, value| rules.disable_music = value,
-            |rules, in_game| true,
+            |_rules, _in_game| true,
         ));
         if show_rule_edit_rule {
             fields.push(RuleField::check(
@@ -1362,7 +1361,7 @@ impl CustomRulesDialog {
                 None,
                 |rules| rules.allow_edit_rules,
                 |rules, value| rules.allow_edit_rules = value,
-                |rules, in_game| true,
+                |_rules, _in_game| true,
             ));
         }
         for team in 0..6u8 {
@@ -1375,7 +1374,7 @@ impl CustomRulesDialog {
                 f32::MAX,
                 move |rules| (rules.teams.get(team).block_health_multiplier) as f32,
                 move |rules, value| rules.teams.get_mut(team).block_health_multiplier = value,
-                move |rules, in_game| true,
+                move |_rules, _in_game| true,
             ));
             fields.push(RuleField::number(
                 "teams",
@@ -1386,7 +1385,7 @@ impl CustomRulesDialog {
                 f32::MAX,
                 move |rules| (rules.teams.get(team).block_damage_multiplier) as f32,
                 move |rules, value| rules.teams.get_mut(team).block_damage_multiplier = value,
-                move |rules, in_game| true,
+                move |_rules, _in_game| true,
             ));
             fields.push(RuleField::check(
                 "teams",
@@ -1394,7 +1393,7 @@ impl CustomRulesDialog {
                 Some(team),
                 move |rules| rules.teams.get(team).rts_ai,
                 move |rules, value| rules.teams.get_mut(team).rts_ai = value,
-                move |rules, in_game| team != rules.default_team,
+                move |rules, _in_game| team != rules.default_team,
             ));
             fields.push(RuleField::integer(
                 "teams",
@@ -1402,9 +1401,9 @@ impl CustomRulesDialog {
                 Some(team),
                 0,
                 100,
-                move |rules| (rules.teams.get(team).rts_min_squad),
+                move |rules| rules.teams.get(team).rts_min_squad,
                 move |rules, value| rules.teams.get_mut(team).rts_min_squad = value,
-                move |rules, in_game| rules.teams.get(team).rts_ai,
+                move |rules, _in_game| rules.teams.get(team).rts_ai,
             ));
             fields.push(RuleField::integer(
                 "teams",
@@ -1412,9 +1411,9 @@ impl CustomRulesDialog {
                 Some(team),
                 1,
                 1000,
-                move |rules| (rules.teams.get(team).rts_max_squad),
+                move |rules| rules.teams.get(team).rts_max_squad,
                 move |rules, value| rules.teams.get_mut(team).rts_max_squad = value,
-                move |rules, in_game| rules.teams.get(team).rts_ai,
+                move |rules, _in_game| rules.teams.get(team).rts_ai,
             ));
             fields.push(RuleField::number(
                 "teams",
@@ -1425,7 +1424,7 @@ impl CustomRulesDialog {
                 f32::MAX,
                 move |rules| (rules.teams.get(team).rts_min_weight) as f32,
                 move |rules, value| rules.teams.get_mut(team).rts_min_weight = value,
-                move |rules, in_game| rules.teams.get(team).rts_ai,
+                move |rules, _in_game| rules.teams.get(team).rts_ai,
             ));
             fields.push(RuleField::check(
                 "teams",
@@ -1433,7 +1432,7 @@ impl CustomRulesDialog {
                 Some(team),
                 move |rules| rules.teams.get(team).build_ai,
                 move |rules, value| rules.teams.get_mut(team).build_ai = value,
-                move |rules, in_game| {
+                move |rules, _in_game| {
                     team != rules.default_team
                         && rules.env
                             != (crate::world::meta::env::SCORCHING
@@ -1450,7 +1449,7 @@ impl CustomRulesDialog {
                 1.0,
                 move |rules| (rules.teams.get(team).build_ai_tier) as f32,
                 move |rules, value| rules.teams.get_mut(team).build_ai_tier = value,
-                move |rules, in_game| {
+                move |rules, _in_game| {
                     rules.teams.get(team).build_ai
                         && rules.env
                             != (crate::world::meta::env::SCORCHING
@@ -1464,7 +1463,7 @@ impl CustomRulesDialog {
                 Some(team),
                 move |rules| rules.teams.get(team).protect_cores,
                 move |rules, value| rules.teams.get_mut(team).protect_cores = value,
-                move |rules, in_game| true,
+                move |_rules, _in_game| true,
             ));
             fields.push(RuleField::number(
                 "teams",
@@ -1477,7 +1476,7 @@ impl CustomRulesDialog {
                     ((rules.teams.get(team).extra_core_build_radius / 8.0).min(200.0)) as f32
                 },
                 move |rules, value| rules.teams.get_mut(team).extra_core_build_radius = value * 8.0,
-                move |rules, in_game| {
+                move |rules, _in_game| {
                     !rules.polygon_core_protection && rules.teams.get(team).protect_cores
                 },
             ));
@@ -1487,7 +1486,7 @@ impl CustomRulesDialog {
                 Some(team),
                 move |rules| rules.teams.get(team).check_placement,
                 move |rules, value| rules.teams.get_mut(team).check_placement = value,
-                move |rules, in_game| true,
+                move |_rules, _in_game| true,
             ));
             fields.push(RuleField::check(
                 "teams",
@@ -1495,7 +1494,7 @@ impl CustomRulesDialog {
                 Some(team),
                 move |rules| rules.teams.get(team).infinite_resources,
                 move |rules, value| rules.teams.get_mut(team).infinite_resources = value,
-                move |rules, in_game| true,
+                move |_rules, _in_game| true,
             ));
             fields.push(RuleField::check(
                 "teams",
@@ -1503,7 +1502,7 @@ impl CustomRulesDialog {
                 Some(team),
                 move |rules| rules.teams.get(team).fill_items,
                 move |rules, value| rules.teams.get_mut(team).fill_items = value,
-                move |rules, in_game| true,
+                move |_rules, _in_game| true,
             ));
             fields.push(RuleField::number(
                 "teams",
@@ -1514,7 +1513,7 @@ impl CustomRulesDialog {
                 50.0,
                 move |rules| (rules.teams.get(team).build_speed_multiplier) as f32,
                 move |rules, value| rules.teams.get_mut(team).build_speed_multiplier = value,
-                move |rules, in_game| true,
+                move |_rules, _in_game| true,
             ));
             fields.push(RuleField::number(
                 "teams",
@@ -1527,7 +1526,7 @@ impl CustomRulesDialog {
                 move |rules, value| {
                     rules.teams.get_mut(team).unit_factory_activation_delay = value * 60.0
                 },
-                move |rules, in_game| true,
+                move |_rules, _in_game| true,
             ));
             fields.push(RuleField::number(
                 "teams",
@@ -1538,7 +1537,7 @@ impl CustomRulesDialog {
                 f32::MAX,
                 move |rules| (rules.teams.get(team).unit_damage_multiplier) as f32,
                 move |rules, value| rules.teams.get_mut(team).unit_damage_multiplier = value,
-                move |rules, in_game| true,
+                move |_rules, _in_game| true,
             ));
             fields.push(RuleField::number(
                 "teams",
@@ -1549,7 +1548,7 @@ impl CustomRulesDialog {
                 f32::MAX,
                 move |rules| (rules.teams.get(team).unit_crash_damage_multiplier) as f32,
                 move |rules, value| rules.teams.get_mut(team).unit_crash_damage_multiplier = value,
-                move |rules, in_game| true,
+                move |_rules, _in_game| true,
             ));
             fields.push(RuleField::number(
                 "teams",
@@ -1560,7 +1559,7 @@ impl CustomRulesDialog {
                 f32::MAX,
                 move |rules| (rules.teams.get(team).unit_mine_speed_multiplier) as f32,
                 move |rules, value| rules.teams.get_mut(team).unit_mine_speed_multiplier = value,
-                move |rules, in_game| true,
+                move |_rules, _in_game| true,
             ));
             fields.push(RuleField::number(
                 "teams",
@@ -1571,7 +1570,7 @@ impl CustomRulesDialog {
                 50.0,
                 move |rules| (rules.teams.get(team).unit_build_speed_multiplier) as f32,
                 move |rules, value| rules.teams.get_mut(team).unit_build_speed_multiplier = value,
-                move |rules, in_game| true,
+                move |_rules, _in_game| true,
             ));
             fields.push(RuleField::number(
                 "teams",
@@ -1582,7 +1581,7 @@ impl CustomRulesDialog {
                 f32::MAX,
                 move |rules| (rules.teams.get(team).unit_cost_multiplier) as f32,
                 move |rules, value| rules.teams.get_mut(team).unit_cost_multiplier = value,
-                move |rules, in_game| true,
+                move |_rules, _in_game| true,
             ));
             fields.push(RuleField::number(
                 "teams",
@@ -1593,7 +1592,7 @@ impl CustomRulesDialog {
                 f32::MAX,
                 move |rules| (rules.teams.get(team).unit_health_multiplier) as f32,
                 move |rules, value| rules.teams.get_mut(team).unit_health_multiplier = value,
-                move |rules, in_game| true,
+                move |_rules, _in_game| true,
             ));
         }
         fields

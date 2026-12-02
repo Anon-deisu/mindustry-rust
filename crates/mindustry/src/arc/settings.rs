@@ -631,13 +631,26 @@ impl Settings {
         name: &str,
         default: impl FnOnce() -> T,
     ) -> T {
+        self.get_json_with(name, serde_json::from_value, default)
+    }
+
+    /// Settings.java `getJson`: parsing and conversion to the requested domain type
+    /// share its original error-log/default boundary. Context-dependent decoders
+    /// belong here, not after a successful `get_json::<Value>` call.
+    pub fn get_json_with<T, E: std::fmt::Display>(
+        &self,
+        name: &str,
+        decode: impl FnOnce(serde_json::Value) -> Result<T, E>,
+        default: impl FnOnce() -> T,
+    ) -> T {
         if !self.has(name) {
             return default();
         }
         let value = self
             .read_json_value(name)
             .and_then(UbjsonValue::into_json)
-            .and_then(|value| serde_json::from_value(value).map_err(io::Error::other));
+            .map_err(|error| error.to_string())
+            .and_then(|value| decode(value).map_err(|error| error.to_string()));
         match value {
             Ok(value) => value,
             Err(error) => {

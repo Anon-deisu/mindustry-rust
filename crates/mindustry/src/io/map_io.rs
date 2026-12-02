@@ -174,6 +174,7 @@ pub fn load_map_context(
         before_end,
         finish_load,
         false,
+        None,
     )
 }
 
@@ -198,13 +199,24 @@ pub struct MapPatchContext<'a> {
 pub fn load_map_patched(
     file: &Path,
     world: &mut World,
-    registry: &ContentRegistry,
+    registry: &mut ContentRegistry,
     context: MapPatchContext<'_>,
     before_end: Option<&mut dyn FnMut(&Map, &mut World) -> io::Result<()>>,
     finish_load: bool,
 ) -> io::Result<Map> {
-    use crate::modding::{data::Asset, data_patcher::PatchContext};
     let document = save_io::read_file(file)?;
+    apply_document_patches(world, registry, &document, context)?;
+    install_document(file, world, registry, &document, before_end, finish_load, true, None)
+}
+
+/// Applies the patch phase separately so subsequent filters can borrow the same runtime.
+pub fn apply_document_patches(
+    world: &mut World,
+    registry: &mut ContentRegistry,
+    document: &save_io::SaveDocument,
+    context: MapPatchContext<'_>,
+) -> io::Result<()> {
+    use crate::modding::{data::Asset, data_patcher::PatchContext};
     let mut assets = if let Some(bytes) = document.region("patches") {
         let mut input = Reads::new(bytes);
         let assets = super::data_patches::read_data_patches(
@@ -259,6 +271,7 @@ pub fn load_map_patched(
         combat: context.combat,
         registry,
         headless: context.headless,
+        editor: false,
         planet: Some(planet),
     };
     let report = context
@@ -273,23 +286,24 @@ pub fn load_map_patched(
         .chain(content.into_iter().map(Asset::Content))
         .collect();
     if !report.unimplemented.is_empty() {
+        context.state.patcher.unapply(&mut patch_context)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,
             report.unimplemented.join("; "),
         ));
     }
-    install_document(
-        file,
-        world,
-        registry,
-        &document,
-        before_end,
-        finish_load,
-        true,
-    )
+    Ok(())
 }
 
-fn install_document(
+pub struct MapEntityContext<'a> {
+    pub units: &'a crate::entities::UnitWorld,
+    pub stances: &'a crate::ai::unit_stance::UnitStances,
+    pub random: &'a mut crate::arc::math::Rand,
+    pub time: f32,
+}
+
+pub fn install_document(
     file: &Path,
     world: &mut World,
     registry: &ContentRegistry,
@@ -297,6 +311,7 @@ fn install_document(
     before_end: Option<&mut dyn FnMut(&Map, &mut World) -> io::Result<()>>,
     finish_load: bool,
     patches_applied: bool,
+    mut entities: Option<MapEntityContext<'_>>,
 ) -> io::Result<Map> {
     let (header, stored) = map_content(&document, world, registry)?;
     let map = info(file, &document, &header, &stored, world, registry)?;
@@ -405,6 +420,25 @@ fn install_document(
                         &mut input,
                         saved.revision,
                     )?;
+                    if !handled && world.payloads.definitions.contains_key(&block) {
+                        let context = entities.as_mut().ok_or_else(|| io::Error::new(
+                            io::ErrorKind::Unsupported,
+                            "payload-bearing map buildings require the entity-aware loader",
+                        ))?;
+                        let rotation = world.buildings[&id].rotation;
+                        let mut reader = super::entity_save::EntityReader {
+                            world, units: context.units, registry, header: &header,
+                            stances: context.stances, random: context.random, time: context.time,
+                        };
+                        let state = world.payloads.read_payload_state(
+                            block, rotation, &mut input, saved.revision,
+                            &mut |input| reader.read_payload(input),
+                            &mut |kind, id| header.name(kind, id).and_then(|name| registry.id(
+                                kind, if kind == ContentType::Block { super::save_file_reader::map_fallback(name) } else { name },
+                            )),
+                        )?.unwrap();
+                        world.payloads.states.insert(id, state);
+                    }
                     if !handled
                         && world.blocks[block as usize].subclass.as_deref()
                             == Some("ConstructBlock")
@@ -457,8 +491,9 @@ fn install_document(
                 live.extra_data = tile.extra_data;
             }
         }
-        let mut processors = std::mem::take(&mut world.processors);
-        let finish = processors.after_read_all(
+        if entities.is_none() {
+            let mut processors = std::mem::take(&mut world.processors);
+            let finish = processors.after_read_all(
             world,
             &rules,
             &|kind, id| {
@@ -468,8 +503,9 @@ fn install_document(
             },
             &|_| false,
         );
-        world.processors = processors;
-        finish?;
+            world.processors = processors;
+            finish?;
+        }
         if let Some(before_end) = before_end {
             before_end(&map, world)?;
         }

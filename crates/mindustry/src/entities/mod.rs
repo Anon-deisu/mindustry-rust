@@ -9,6 +9,7 @@ pub mod entity_collisions;
 pub mod entity_group;
 pub mod mover;
 pub mod lightning;
+pub mod simulation_timers;
 pub mod pattern;
 pub mod predict;
 pub mod target_priority;

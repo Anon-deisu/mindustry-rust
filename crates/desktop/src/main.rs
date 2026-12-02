@@ -4,6 +4,7 @@ mod audio_backend;
 mod camera;
 mod construct_gpu;
 mod desktop_launcher;
+mod effects;
 mod fog_gpu;
 mod font;
 mod inspection;
@@ -91,6 +92,7 @@ struct Application {
     desktop_input: mindustry::input::DesktopInput,
     unlock_events: Vec<mindustry::ctype::ContentKey>,
     inspection: inspection::Inspection,
+    visual_effects: effects::VisualEffects,
 }
 
 impl Application {
@@ -229,6 +231,7 @@ impl Application {
             desktop_input: mindustry::input::DesktopInput::default(),
             unlock_events: Vec::new(),
             inspection,
+            visual_effects: effects::VisualEffects::new(),
         };
         Ok(application)
     }
@@ -294,6 +297,10 @@ impl Application {
             item.load_services(&self.ui.bundle, Some(&self.ui.settings.settings));
             item.load_icon(&renderer);
         }
+        for liquid in &mut self.logic.world.liquids {
+            liquid.load_services(&self.ui.bundle, Some(&self.ui.settings.settings));
+            liquid.load_icon(&renderer);
+        }
         for block in &mut self.logic.world.blocks {
             block.load_services(&self.ui.bundle, Some(&self.ui.settings.settings));
             block.load_icon(&renderer);
@@ -307,6 +314,13 @@ impl Application {
             &mut self.logic.world,
             &renderer,
         );
+        mindustry::world::blocks::defense::turrets::runtime::TurretRuntime::load_drawers(
+            &mut self.logic.world,
+            &renderer,
+        );
+        for missing in renderer.prepare_blocks(&mut self.logic.world)? {
+            eprintln!("[Icons] {missing}");
+        }
         let (advance, line_height, glyphs) = renderer.logic_font_metrics();
         self.logic
             .world
@@ -438,6 +452,18 @@ impl Application {
     fn ui_input(&mut self, event: UiInput, event_loop: &ActiveEventLoop) {
         let mut actions = Vec::new();
         if self.logic.state.is_game() && !self.ui.has_dialog() {
+            let (_, can_withdraw) = self.inventory_access();
+            if self.ui.inventory.input(
+                event.clone(),
+                &self.logic.state,
+                &self.player,
+                &mut self.desktop_input.handler,
+                &mut self.logic.world,
+                &mut self.logic.units,
+                can_withdraw,
+            ) {
+                return;
+            }
             let visibility = visibility(&self.logic);
             let unlock = mindustry::ctype::RuntimeUnlockContext {
                 state: &self.logic.state,
@@ -517,7 +543,10 @@ impl Application {
                 }),
                 UiAction::PauseCommand(
                     mindustry::ui::dialogs::paused_dialog::PauseCommand::ResetGame,
-                ) => self.logic.reset(),
+                ) => {
+                    self.ui.inventory.force_hide();
+                    self.logic.reset();
+                }
                 UiAction::PlayMap { path, mode } => {
                     if let Err(error) = self.play_map(&path, mode) {
                         self.ui.show_error_message(error.to_string());
@@ -595,6 +624,8 @@ impl Application {
         Ok(())
     }
     fn play_map(&mut self, path: &Path, mode: Gamemode) -> Result<(), Box<dyn Error>> {
+        self.visual_effects.reset(&mut self.audio);
+        self.ui.inventory.force_hide();
         let info = mindustry::io::map_io::read_map_info(path, &self.logic.world, &self.content)?;
         let rules = info.apply_rules(mode, &self.content, &mut self.waves)?;
         self.logic.reset();
@@ -687,6 +718,27 @@ impl Application {
         self.ui.hud.core_items.reset_used();
         Ok(())
     }
+    fn inventory_access(&self) -> (bool, bool) {
+        match self
+            .ui
+            .inventory
+            .build
+            .and_then(|id| self.logic.world.buildings.get(&id))
+        {
+            Some(build) => {
+                let block = self.logic.world.block(build.block);
+                (
+                    self.logic
+                        .world
+                        .logistics
+                        .is_accessible(block)
+                        .unwrap_or_else(|| block.is_accessible()),
+                    build.can_withdraw(),
+                )
+            }
+            None => (false, false),
+        }
+    }
     fn update_input(&mut self, delta: f32) -> Result<(), Box<dyn Error>> {
         if !self.logic.state.is_game() {
             return Ok(());
@@ -700,6 +752,29 @@ impl Application {
             );
         }
         let size = self.native.as_ref().unwrap().window.inner_size();
+        let (accessible, can_withdraw) = self.inventory_access();
+        let camera = &self.camera;
+        self.ui.inventory.update(
+            delta * 60.0,
+            &self.logic.state,
+            &self.player,
+            &mut self.desktop_input.handler,
+            &mut self.logic.world,
+            &mut self.logic.units,
+            accessible,
+            can_withdraw,
+            self.native.as_ref().unwrap().window.scale_factor() as f32 * self.ui_scale,
+            [
+                self.ui.menu.platform.margin_left,
+                self.ui.menu.platform.margin_bottom,
+            ],
+            |x, y| {
+                [
+                    (x - camera.x) * camera.scale + size.width as f32 * 0.5,
+                    (y - camera.y) * camera.scale + size.height as f32 * 0.5,
+                ]
+            },
+        );
         let cursor = self
             .camera
             .world_point(self.input.pointer, size.width, size.height);
@@ -744,6 +819,7 @@ impl Application {
                     &context,
                 )
                 || self.ui.config.has_config_mouse(self.input.pointer)
+                || self.ui.inventory.has_mouse(self.input.pointer)
         };
         let environment = mindustry::world::build::BuildEnvironment {
             state: &self.logic.state,
@@ -760,7 +836,7 @@ impl Application {
             keyboard_captured,
             delta * 60.0,
             &mut self.player,
-            &self.logic.world,
+            &mut self.logic.world,
             &mut self.logic.units,
             &environment,
         );
@@ -784,6 +860,22 @@ impl Application {
                 mindustry::input::DesktopInputEvent::HideConfiguration => {
                     self.ui.config.hide_config()
                 }
+                mindustry::input::DesktopInputEvent::ShowInventory(id) => {
+                    let block = self
+                        .logic
+                        .world
+                        .block(self.logic.world.buildings[&id].block);
+                    let accessible = self
+                        .logic
+                        .world
+                        .logistics
+                        .is_accessible(block)
+                        .unwrap_or_else(|| block.is_accessible());
+                    self.ui
+                        .inventory
+                        .show_for(&self.logic.world, id, accessible);
+                }
+                mindustry::input::DesktopInputEvent::HideInventory => self.ui.inventory.hide(),
                 _ => {}
             }
         }
@@ -893,6 +985,8 @@ impl Application {
             now + std::time::Duration::from_secs_f64(1.0 / self.fps_cap as f64)
         };
         self.update_input(delta)?;
+        self.visual_effects
+            .update(&self.logic, delta * 60.0, self.logic.state.is_paused());
         self.logic.update(delta);
         for label in traces {
             self.trace_input(&label);
@@ -901,6 +995,15 @@ impl Application {
             self.fog_renderer.handle_event(event);
         }
         self.ui.sync_game(&self.logic.state);
+        let effect_size = self.native.as_ref().unwrap().window.inner_size();
+        self.visual_effects.consume(
+            &mut self.logic,
+            &mut self.audio,
+            &mut self.sound,
+            self.camera.view(effect_size.width, effect_size.height),
+            delta * 60.0,
+            self.ui.settings.settings.get_bool("effects"),
+        );
         self.update_audio(delta);
         self.ui.update(delta);
         self.draw_list.commands.clear();
@@ -981,6 +1084,8 @@ impl Application {
             self.blocks.lod.update(size.width as f32, view.width);
             self.blocks.laser_opacity =
                 self.ui.settings.settings.get_int("lasersopacity") as f32 / 100.0;
+            self.blocks.bridge_opacity =
+                self.ui.settings.settings.get_int("bridgeopacity") as f32 / 100.0;
             self.blocks.draw_world_fog(
                 &self.logic.world,
                 &native.renderer,
@@ -1057,6 +1162,13 @@ impl Application {
                 |name| native.renderer.has_region(name),
                 &self.logic.world.liquids,
             );
+            self.visual_effects.draw(
+                &mut self.draw_list,
+                &mut self.lights,
+                &lighting,
+                delta * 60.0,
+                self.logic.state.is_paused(),
+            );
             self.camera
                 .project(&mut self.draw_list, size.width, size.height);
         }
@@ -1126,6 +1238,9 @@ impl Application {
                 &self.ui.bundle,
                 &self.ui.styles,
             );
+            self.ui
+                .inventory
+                .draw(&mut self.draw_list, &self.logic.world, &self.ui.bundle);
         }
         self.ui.draw(&mut self.draw_list);
         self.ui.draw_content_dialog(
@@ -1228,13 +1343,36 @@ impl Application {
             .map(|unit| {
                 unit.plans
                     .iter()
-                    .map(|plan| (plan.x, plan.y, plan.block, plan.breaking))
+                    .map(|plan| {
+                        let plan = plan.borrow();
+                        (plan.x, plan.y, plan.block, plan.breaking)
+                    })
                     .collect()
             })
             .unwrap_or_default();
+        let carried = self
+            .player
+            .unit
+            .and_then(|id| self.logic.units.units.get(&id))
+            .map(|unit| (unit.x, unit.y, unit.stack));
+        let turrets: Vec<_> = self
+            .logic
+            .world
+            .defense
+            .turrets
+            .states
+            .iter()
+            .map(|(id, turret)| (*id, turret.total_ammo, turret.target))
+            .collect();
         eprintln!(
-            "[InputTrace] label={label:?} frame={} tick={} player={:?} selected={:?} inventory={inventory:?} construction={builds:?} plans={plans:?} buildings={blocks:?}",
-            self.frames, self.logic.state.tick, self.player.unit, self.desktop_input.handler.block
+            "[InputTrace] label={label:?} frame={} tick={} player={:?} selected={:?} carried={carried:?} turrets={turrets:?} wave={} enemies={} bullets={} inventory={inventory:?} construction={builds:?} plans={plans:?} buildings={blocks:?}",
+            self.frames,
+            self.logic.state.tick,
+            self.player.unit,
+            self.desktop_input.handler.block,
+            self.logic.state.wave,
+            self.logic.state.enemies,
+            self.logic.combat.bullets.len()
         );
     }
 }
@@ -1472,8 +1610,12 @@ fn system_locale() -> String {
     }
 }
 
-fn visibility(logic:&Logic)->mindustry::world::meta::VisibilityContext{logic.build_visibility()}
-fn advanced_launch_unlocked(logic:&Logic)->bool{logic.advanced_launch_pad_unlocked()}
+fn visibility(logic: &Logic) -> mindustry::world::meta::VisibilityContext {
+    logic.build_visibility()
+}
+fn advanced_launch_unlocked(logic: &Logic) -> bool {
+    logic.advanced_launch_pad_unlocked()
+}
 
 fn main() -> Result<(), Box<dyn Error>> {
     if std::env::args().any(|arg| arg == "--help") {

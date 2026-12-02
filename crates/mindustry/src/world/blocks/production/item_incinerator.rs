@@ -8,6 +8,7 @@ use crate::{
 #[derive(Clone)]
 pub struct ItemIncinerator {
     pub block: Block,
+    pub effect: String,
     pub effect_chance: f32,
 }
 impl ItemIncinerator {
@@ -17,6 +18,7 @@ impl ItemIncinerator {
         block.solid = true;
         Self {
             block,
+            effect: "incinerateSlag".into(),
             effect_chance: 0.2,
         }
     }

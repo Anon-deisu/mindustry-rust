@@ -197,6 +197,106 @@ impl SectorInfo {
     pub fn get_import_rate(&self, item: ContentId) -> f32 {
         self.import_rate_cache.as_ref().unwrap()[item as usize]
     }
+    pub fn import_sources<'a>(
+        destination: SectorId,
+        planet: &'a crate::type_::Planet,
+        state: &super::GameState,
+    ) -> Vec<&'a crate::type_::Sector> {
+        planet
+            .sectors
+            .iter()
+            .filter(|sector| {
+                sector.has_base(state)
+                    && sector.key != destination
+                    && sector.info.destination == Some(destination)
+                    && sector.info.any_exports()
+            })
+            .collect()
+    }
+    pub fn refresh_sector_import_rates(
+        destination: SectorId,
+        planets: &mut [crate::type_::Planet],
+        state: &super::GameState,
+        item_count: usize,
+    ) {
+        let rates = Self::calculate_import_rates(
+            destination,
+            &planets[destination.planet as usize],
+            state,
+            item_count,
+        );
+        planets[destination.planet as usize].sectors[destination.id as usize]
+            .info
+            .import_rate_cache = Some(rates);
+    }
+    pub fn get_sector_import_rates<'a>(
+        destination: SectorId,
+        planets: &'a mut [crate::type_::Planet],
+        state: &super::GameState,
+        item_count: usize,
+    ) -> &'a [f32] {
+        if planets[destination.planet as usize].sectors[destination.id as usize]
+            .info
+            .import_rate_cache
+            .is_none()
+        {
+            Self::refresh_sector_import_rates(destination, planets, state, item_count);
+        }
+        planets[destination.planet as usize].sectors[destination.id as usize]
+            .info
+            .import_rate_cache
+            .as_ref()
+            .unwrap()
+    }
+    pub fn get_sector_import_rate(
+        destination: SectorId,
+        planets: &mut [crate::type_::Planet],
+        state: &super::GameState,
+        item_count: usize,
+        item: ContentId,
+    ) -> f32 {
+        Self::get_sector_import_rates(destination, planets, state, item_count)[item as usize]
+    }
+    pub fn update_sector_stats(
+        destination: SectorId,
+        planets: &mut [crate::type_::Planet],
+        state: &super::GameState,
+        time: f32,
+        network_client: bool,
+        item_count: usize,
+    ) {
+        let planet = &planets[destination.planet as usize];
+        let rates = match &planet.sectors[destination.id as usize]
+            .info
+            .import_rate_cache
+        {
+            Some(rates) => rates.clone(),
+            None => Self::calculate_import_rates(destination, planet, state, item_count),
+        };
+        let info = &mut planets[destination.planet as usize].sectors[destination.id as usize].info;
+        let mut used = false;
+        info.update(time, network_client, item_count, |item| {
+            used = true;
+            rates[item as usize]
+        });
+        if used && info.import_rate_cache.is_none() {
+            info.import_rate_cache = Some(rates);
+        }
+    }
+    fn calculate_import_rates(
+        destination: SectorId,
+        planet: &crate::type_::Planet,
+        state: &super::GameState,
+        item_count: usize,
+    ) -> Vec<f32> {
+        let mut rates = vec![0.0; item_count];
+        for sector in Self::import_sources(destination, planet, state) {
+            for (&item, stat) in &sector.info.export {
+                rates[item as usize] += stat.mean;
+            }
+        }
+        rates
+    }
     /// `time` is Arc Time.time, not a delta; network clients do not update statistics.
     pub fn update(
         &mut self,
@@ -328,11 +428,11 @@ impl SectorInfo {
         self.best_core_type = if core.is_none() {
             Blocks::AIR
         } else {
-            // Seq.max preserves the first entry when two values compare equal.
+            // Seq.max(Floatf) selects the last entry when values compare equal.
             let mut best = world.build_at(cores[0]).unwrap().block;
             for &position in &cores[1..] {
                 let candidate = world.build_at(position).unwrap().block;
-                if world.block(candidate).size > world.block(best).size {
+                if world.block(candidate).size >= world.block(best).size {
                     best = candidate;
                 }
             }
@@ -352,10 +452,12 @@ impl SectorInfo {
                     self.light_coverage += block.light_radius * building.efficiency;
                 }
             }
+            let mut unit_light = 0.0;
             for &id in &team.units {
                 let unit = &units.units[&id];
-                self.light_coverage += units.unit_type(unit.type_id).light_radius / 2.0;
+                unit_light += units.unit_type(unit.type_id).light_radius / 2.0;
             }
+            self.light_coverage += unit_light;
         }
         for (&item, stat) in &mut self.production {
             stat.mean = java_min(stat.mean, self.raw_production.entry(item).or_default().mean);

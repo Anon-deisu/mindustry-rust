@@ -17,6 +17,21 @@ pub struct ContentHeader {
     pub entries: Vec<(ContentType, Vec<String>)>,
 }
 impl ContentHeader {
+    /// ContentLoader.getByID with SaveVersion's temporary mapper installed.
+    /// Missing mapped names resolve to live ID 0; negative references remain null.
+    pub fn map_id(&self, registry: &ContentRegistry, kind: ContentType, id: ContentId) -> Option<ContentId> {
+        if id < 0 { return None; }
+        match self.entries.iter().find(|(entry, names)| *entry == kind && !names.is_empty()) {
+            Some((_, names)) => {
+                if let Some(mapped) = names.get(id as usize).and_then(|name| registry.id(kind,
+                    if kind == ContentType::Block { map_fallback(name) } else { name },
+                )) { return Some(mapped); }
+                registry.names(kind).first().expect("ContentLoader mapped-content default requires ID 0");
+                Some(0)
+            }
+            None => ((id as usize) < registry.count(kind)).then_some(id),
+        }
+    }
     pub fn resolve(
         &self,
         registry: &ContentRegistry,

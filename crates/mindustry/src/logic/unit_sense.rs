@@ -126,6 +126,21 @@ pub fn sense(
         LAccess::Flag => unit.flag,
         LAccess::BuildX => unit.build_plan().map_or(-1.0, |plan| plan.x as f64),
         LAccess::BuildY => unit.build_plan().map_or(-1.0, |plan| plan.y as f64),
+        LAccess::Mining => f64::from(unit.mining(def, world, &units.rules, units.rules.editor)),
+        LAccess::MineX => {
+            if unit.mining(def, world, &units.rules, units.rules.editor) {
+                (unit.mine_tile.unwrap() >> 16) as i16 as f64
+            } else {
+                -1.0
+            }
+        }
+        LAccess::MineY => {
+            if unit.mining(def, world, &units.rules, units.rules.editor) {
+                unit.mine_tile.unwrap() as i16 as f64
+            } else {
+                -1.0
+            }
+        }
         LAccess::Controlled => {
             use crate::{
                 ai::types::ControllerState, entities::units::unit_controller::UnitControllerKind,

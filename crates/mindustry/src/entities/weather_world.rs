@@ -1,17 +1,17 @@
 // Source: core/src/mindustry/type/Weather.java
 // Source: core/src/mindustry/type/weather/ParticleWeather.java
 //! Canonical WeatherState storage and the source weather-group/all-group lifecycle.
-use super::{comp::weather_comp::WeatherState, entity_group::EntityIdGroup, UnitWorld};
+use super::{UnitWorld, comp::weather_comp::WeatherState, entity_group::EntityIdGroup};
 use crate::{
+    ContentId, EntityId, TeamId,
     arc::{
         math::{Mathf, Vec2},
         util::noise::Noise,
     },
     content::StatusEffects,
     core::World,
-    type_::{weather::WeatherKind, Weather},
+    type_::{Weather, weather::WeatherKind},
     world::blocks::Attributes,
-    ContentId, EntityId, TeamId,
 };
 use std::collections::BTreeMap;
 
@@ -146,30 +146,26 @@ impl WeatherWorld {
             let speed = particle.force * state.intensity * delta;
             if speed > 0.001 {
                 let impulse = Vec2::new(state.wind_vector.x * speed, state.wind_vector.y * speed);
-                for unit in units.units.values_mut() {
-                    unit.impulse(impulse);
+                for id in units.unit_group.copy() {
+                    units.units.get_mut(&id).unwrap().impulse(impulse);
                 }
             }
         }
         if definition.status != StatusEffects::NONE {
             if state.effect_timer <= 0.0 {
                 state.effect_timer = definition.status_duration - 5.0;
-                let ids: Vec<_> = units
-                    .units
-                    .values()
-                    .filter(|unit| {
-                        unit.check_target(definition.status_air, definition.status_ground)
-                    })
-                    .map(|unit| unit.id)
-                    .collect();
-                for id in ids {
-                    units.apply_status(
-                        id,
-                        definition.status,
-                        definition.status_duration,
-                        wave_team,
-                        &mut world.rng,
-                    );
+                for id in units.unit_group.copy() {
+                    if units.units[&id]
+                        .check_target(definition.status_air, definition.status_ground)
+                    {
+                        units.apply_status(
+                            id,
+                            definition.status,
+                            definition.status_duration,
+                            wave_team,
+                            &mut world.rng,
+                        );
+                    }
                 }
             } else {
                 state.effect_timer -= delta;

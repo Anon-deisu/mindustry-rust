@@ -12,6 +12,7 @@ pub mod render;
 pub mod runtime;
 pub mod separator;
 pub mod solid_pump;
+pub mod single_block_producer;
 pub mod stats;
 pub mod wall_crafter;
 
@@ -28,6 +29,7 @@ pub use pump::{Pump, PumpBuild};
 pub use runtime::{ProductionBlock, ProductionRuntime};
 pub use separator::{Separator, SeparatorBuild};
 pub use solid_pump::{SolidPump, SolidPumpBuild};
+pub use single_block_producer::SingleBlockProducer;
 pub use wall_crafter::{WallCrafter, WallCrafterBuild, WallCrafterState};
 
 use crate::{ContentId, world::Building};

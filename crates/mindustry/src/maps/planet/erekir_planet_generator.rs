@@ -1,0 +1,649 @@
+// Source: core/src/mindustry/maps/planet/ErekirPlanetGenerator.java
+use crate::{
+    ContentId,
+    arc::{
+        graphics::Color,
+        math::{Mathf, Vec2, Vec3, geom::Geometry},
+        util::noise::{Ridged, Simplex},
+    },
+    content::Blocks,
+    core::World,
+    game::GameState,
+    maps::generators::{BasicGenerator, PlanetGenerator},
+    type_::{Planet, Sector},
+    world::{Tile, TileGen, WorldParams, blocks::environment::SteamVent, meta::Attribute},
+};
+
+/// Erekir's terrain parameters and the generator's canonical random state.
+pub struct ErekirPlanetGenerator {
+    pub base: PlanetGenerator,
+    pub height_scl: f32,
+    pub octaves: f32,
+    pub persistence: f32,
+    pub height_pow: f32,
+    pub height_mult: f32,
+    pub ark_thresh: f32,
+    pub ark_scl: f32,
+    pub ark_seed: i32,
+    pub ark_oct: i32,
+    pub liq_thresh: f32,
+    pub liq_scl: f32,
+    pub red_thresh: f32,
+    pub no_ark_thresh: f32,
+    pub crystal_seed: i32,
+    pub crystal_oct: i32,
+    pub crystal_scl: f32,
+    pub crystal_mag: f32,
+    pub air_thresh: f32,
+    pub air_scl: f32,
+}
+
+impl Default for ErekirPlanetGenerator {
+    fn default() -> Self {
+        Self {
+            base: PlanetGenerator::new(2),
+            height_scl: 0.9,
+            octaves: 8.0,
+            persistence: 0.7,
+            height_pow: 3.0,
+            height_mult: 1.6,
+            ark_thresh: 0.28,
+            ark_scl: 0.83,
+            ark_seed: 7,
+            ark_oct: 2,
+            liq_thresh: 0.64,
+            liq_scl: 87.0,
+            red_thresh: 3.1,
+            no_ark_thresh: 0.3,
+            crystal_seed: 8,
+            crystal_oct: 2,
+            crystal_scl: 0.9,
+            crystal_mag: 0.3,
+            air_thresh: 0.13,
+            air_scl: 14.0,
+        }
+    }
+}
+
+impl ErekirPlanetGenerator {
+    pub const DEFAULT_LOADOUT: &'static str = "basicBastion";
+
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn get_height(&self, position: Vec3) -> f32 {
+        Mathf::pow(self.raw_height(position), self.height_pow) * self.height_mult
+    }
+
+    pub fn get_color(&self, position: Vec3, world: &World, output: &mut Color) {
+        let block = match self.get_block(position) {
+            Blocks::CRYSTALLINE_STONE => Blocks::CRYSTAL_FLOOR,
+            block => block,
+        };
+        let block = world.block(block);
+        output.set(block.map_color).a(1.0 - block.albedo);
+    }
+
+    pub fn get_size_scl(&self) -> f32 {
+        2000.0 * 1.07f32 * 6.0 / 5.0
+    }
+
+    pub fn raw_height(&self, position: Vec3) -> f32 {
+        Simplex::noise3d(
+            self.base.seed,
+            self.octaves as f64,
+            self.persistence as f64,
+            (1.0f32 / self.height_scl) as f64,
+            (10.0 + position.x) as f64,
+            (10.0 + position.y) as f64,
+            (10.0 + position.z) as f64,
+        )
+    }
+
+    pub fn raw_temp(&self, position: Vec3) -> f32 {
+        position.dst(Vec3::new(0.0, 0.0, 1.0)) * 2.2
+            - Simplex::noise3d(
+                self.base.seed,
+                8.0,
+                0.54f32 as f64,
+                1.4f32 as f64,
+                (10.0 + position.x) as f64,
+                (10.0 + position.y) as f64,
+                (10.0 + position.z) as f64,
+            ) * 2.9
+    }
+
+    pub fn get_block(&self, position: Vec3) -> ContentId {
+        const TERRAIN: [ContentId; 8] = [
+            Blocks::REGOLITH,
+            Blocks::REGOLITH,
+            Blocks::REGOLITH,
+            Blocks::REGOLITH,
+            Blocks::YELLOW_STONE,
+            Blocks::RHYOLITE,
+            Blocks::RHYOLITE,
+            Blocks::CARBON_STONE,
+        ];
+        let ice = self.raw_temp(position);
+        let height = Mathf::clamp(self.raw_height(position) * 1.2);
+        let mut result = TERRAIN[Mathf::clamp_int(
+            (height * TERRAIN.len() as f32) as i32,
+            0,
+            TERRAIN.len() as i32 - 1,
+        ) as usize];
+        let crystal = Ridged::noise3d(
+            self.base.seed.wrapping_add(self.crystal_seed),
+            (position.x + 4.0) as f64,
+            (position.y + 8.0) as f64,
+            (position.z + 1.0) as f64,
+            self.crystal_oct,
+            self.crystal_scl,
+        );
+        // The literal 0.3 is a Java double; the product remains a Java float.
+        if (ice as f64) < 0.3 + (crystal.abs() * self.crystal_mag) as f64 {
+            return Blocks::CRYSTALLINE_STONE;
+        }
+        if (ice as f64) < 0.6
+            && matches!(
+                result,
+                Blocks::RHYOLITE | Blocks::YELLOW_STONE | Blocks::REGOLITH
+            )
+        {
+            return Blocks::CARBON_STONE;
+        }
+        if ice < self.red_thresh - self.no_ark_thresh
+            && Ridged::noise3d(
+                self.base.seed.wrapping_add(self.ark_seed),
+                (position.x + 2.0) as f64,
+                (position.y + 8.0) as f64,
+                (position.z + 1.0) as f64,
+                self.ark_oct,
+                self.ark_scl,
+            ) > self.ark_thresh
+        {
+            result = Blocks::BERYLLIC_STONE;
+        }
+        if ice > self.red_thresh {
+            result = Blocks::RED_STONE;
+        } else if ice > self.red_thresh - 0.4 {
+            result = Blocks::REGOLITH;
+        }
+        result
+    }
+
+    pub fn gen_tile(&mut self, position: Vec3, tile: &mut TileGen, world: &World) {
+        tile.floor = self.get_block(position);
+        if tile.floor == Blocks::RHYOLITE && self.base.rand.chance(0.01) {
+            tile.floor = Blocks::RHYOLITE_CRATER;
+        }
+        tile.block = world.floors[&tile.floor].wall;
+        if Ridged::noise3d(
+            self.base.seed.wrapping_add(1),
+            position.x as f64,
+            position.y as f64,
+            position.z as f64,
+            2,
+            self.air_scl,
+        ) > self.air_thresh
+        {
+            tile.block = Blocks::AIR;
+        }
+        if (Ridged::noise3d(
+            self.base.seed.wrapping_add(2),
+            position.x as f64,
+            (position.y + 4.0) as f64,
+            position.z as f64,
+            3,
+            6.0,
+        ) as f64)
+            > 0.6
+        {
+            // The existing wall intentionally remains from the previous floor.
+            tile.floor = Blocks::CARBON_STONE;
+        }
+    }
+
+    /// Runs the complete procedural terrain pipeline and then places the actual
+    /// launch schematic through the campaign's Schematics provider.
+    pub fn generate<E>(
+        &mut self,
+        world: &mut World,
+        sector: &Sector,
+        planet: &Planet,
+        state: &mut GameState,
+        params: &WorldParams,
+        darkness: &impl Fn(&World, i32, i32) -> f32,
+        mut place_launch_loadout: impl FnMut(i32, i32, &mut World, &mut GameState) -> Result<(), E>,
+    ) -> Result<(), E> {
+        self.base.prepare(sector, params);
+        let (width, height) = (world.width(), world.height());
+        let mut rect = sector.rect.clone();
+        for y in 0..height {
+            for x in 0..width {
+                let mut generated = TileGen::default();
+                let position = rect.project(x as f32 / width as f32, y as f32 / height as f32);
+                self.gen_tile(position, &mut generated, world);
+                world.tiles.set(
+                    x,
+                    y,
+                    Tile::with_blocks(x, y, generated.floor, generated.overlay, generated.block),
+                );
+            }
+        }
+
+        let noise = |x, y, octaves, falloff, scale, magnitude| {
+            PlanetGenerator::noise(&sector.rect, x, y, octaves, falloff, scale, magnitude)
+        };
+        if (self.raw_temp(sector.tile.v) as f64) > 0.7 {
+            BasicGenerator::pass(world, &mut self.base.rand, |_, _, x, y, tile| {
+                if tile.floor != Blocks::RED_ICE {
+                    let value = noise((x + 782) as f32, y as f32, 7.0, 0.8f32 as f64, 280.0, 1.0);
+                    if value > 0.62 {
+                        tile.floor = if value > 0.635 {
+                            Blocks::SLAG
+                        } else {
+                            Blocks::YELLOW_STONE
+                        };
+                        tile.overlay = Blocks::AIR;
+                    }
+                    if value > 0.55 && tile.floor == Blocks::BERYLLIC_STONE {
+                        tile.floor = Blocks::YELLOW_STONE;
+                    }
+                }
+            });
+        }
+        BasicGenerator::cells(world, 4, 16, 16, 3);
+        BasicGenerator::pass(world, &mut self.base.rand, |_, _, x, y, tile| {
+            if tile.floor == Blocks::REGOLITH
+                && noise(x as f32, y as f32, 3.0, 0.4f32 as f64, 13.0, 1.0) > 0.59
+            {
+                tile.block = Blocks::REGOLITH_WALL;
+            }
+        });
+
+        let length = width as f32 / 2.6;
+        let mut translation = Vec2::ZERO;
+        translation.trns(self.base.rand.random_max(360.0), length);
+        let (spawn_x, spawn_y) = (
+            (translation.x + width as f32 / 2.0) as i32,
+            (translation.y + height as f32 / 2.0) as i32,
+        );
+        let (end_x, end_y) = (
+            (-translation.x + width as f32 / 2.0) as i32,
+            (-translation.y + height as f32 / 2.0) as i32,
+        );
+        let max_distance = Mathf::dst(width as f32 / 2.0, height as f32 / 2.0, 0.0, 0.0);
+        BasicGenerator::erase(world, spawn_x, spawn_y, 15);
+        let path = BasicGenerator::pathfind(
+            world,
+            (spawn_x, spawn_y),
+            (end_x, end_y),
+            |tile| {
+                let block = world.block(tile.block);
+                let solid = world.solid(tile.x as i32, tile.y as i32);
+                // Tile implements Position through drawx/drawy, not tile coordinates.
+                (if solid { 300.0 } else { 0.0 }) + max_distance
+                    - Mathf::dst(
+                        tile.drawx(block),
+                        tile.drawy(block),
+                        width as f32 / 2.0,
+                        height as f32 / 2.0,
+                    ) / 10.0
+            },
+            darkness,
+        );
+        BasicGenerator::brush(world, &path, 9);
+        BasicGenerator::erase(world, end_x, end_y, 15);
+
+        let (liquid_scale, liquid_threshold) = (self.liq_scl, self.liq_thresh);
+        BasicGenerator::pass(world, &mut self.base.rand, |world, _, x, y, tile| {
+            if tile.floor != Blocks::BERYLLIC_STONE {
+                return;
+            }
+            if (noise(x as f32, y as f32 + 500.0, 5.0, 0.6f32 as f64, 40.0, 1.0) - 0.5).abs() < 0.09
+            {
+                tile.floor = Blocks::ARKYIC_STONE;
+            }
+            if BasicGenerator::near_wall(world, x, y) {
+                return;
+            }
+            if noise(
+                (x + 300) as f32,
+                y as f32 - x as f32 * 1.6 + 100.0,
+                4.0,
+                0.8f32 as f64,
+                liquid_scale as f64,
+                1.0,
+            ) > liquid_threshold
+            {
+                tile.floor = Blocks::ARKYCITE_FLOOR;
+            }
+        });
+        BasicGenerator::median(world, 2, 0.6, Some(Blocks::ARKYCITE_FLOOR));
+        BasicGenerator::blend(world, Blocks::ARKYCITE_FLOOR, Blocks::ARKYIC_STONE, 4.0);
+        BasicGenerator::blend(world, Blocks::SLAG, Blocks::YELLOW_STONE_PLATES, 4.0);
+        BasicGenerator::distort(world, 10.0, 12.0, &noise);
+        BasicGenerator::distort(world, 5.0, 7.0, &noise);
+        BasicGenerator::median(world, 2, 0.6, Some(Blocks::ARKYCITE_FLOOR));
+        BasicGenerator::median(world, 3, 0.6, Some(Blocks::SLAG));
+
+        BasicGenerator::pass(world, &mut self.base.rand, |world, _, x, y, tile| {
+            if noise(
+                x as f32,
+                (y + 600 + x) as f32,
+                5.0,
+                0.86f32 as f64,
+                60.0,
+                1.0,
+            ) < 0.41
+                && tile.floor == Blocks::RHYOLITE
+            {
+                tile.floor = Blocks::ROUGH_RHYOLITE;
+            }
+            if tile.floor == Blocks::SLAG
+                && Mathf::within(
+                    x as f32,
+                    y as f32,
+                    spawn_x as f32,
+                    spawn_y as f32,
+                    30.0 + noise(x as f32, y as f32, 2.0, 0.8f32 as f64, 9.0, 15.0),
+                )
+            {
+                tile.floor = Blocks::YELLOW_STONE_PLATES;
+            }
+            if matches!(tile.floor, Blocks::ARKYCITE_FLOOR | Blocks::ARKYIC_STONE)
+                && world.block(tile.block).is_static()
+            {
+                tile.block = Blocks::ARKYIC_WALL;
+            }
+            let mut maximum = 0.0f32;
+            for point in Geometry::D8 {
+                maximum = maximum.max(darkness(world, x + point.x, y + point.y));
+            }
+            if maximum > 0.0 {
+                tile.block = world.floors[&tile.floor].wall;
+                if tile.block == Blocks::AIR {
+                    tile.block = Blocks::YELLOW_STONE_WALL;
+                }
+            }
+            if tile.floor == Blocks::YELLOW_STONE_PLATES
+                && noise((x + 78 + y) as f32, y as f32, 3.0, 0.8f32 as f64, 6.0, 1.0) > 0.44
+            {
+                tile.floor = Blocks::YELLOW_STONE;
+            }
+            if tile.floor == Blocks::RED_STONE
+                && noise(
+                    (x + 78 - y) as f32,
+                    y as f32,
+                    4.0,
+                    0.73f32 as f64,
+                    19.0,
+                    1.0,
+                ) > 0.63
+            {
+                tile.floor = Blocks::DENSE_RED_STONE;
+            }
+        });
+        BasicGenerator::inverse_flood_fill(world, (spawn_x, spawn_y));
+        BasicGenerator::blend(world, Blocks::RED_STONE_WALL, Blocks::DENSE_RED_STONE, 4.0);
+        BasicGenerator::erase(world, end_x, end_y, 6);
+        world.set_overlay(end_x, end_y, Blocks::SPAWN);
+
+        BasicGenerator::pass(world, &mut self.base.rand, |world, random, x, y, tile| {
+            if tile.block != Blocks::AIR {
+                if BasicGenerator::near_air(world, x, y) {
+                    if tile.block == Blocks::CARBON_WALL
+                        && noise((x + 78) as f32, y as f32, 4.0, 0.7f32 as f64, 33.0, 1.0) > 0.52
+                    {
+                        tile.block = Blocks::GRAPHITIC_WALL;
+                    } else if tile.block != Blocks::CARBON_WALL
+                        && noise((x + 782) as f32, y as f32, 4.0, 0.8f32 as f64, 38.0, 1.0) > 0.665
+                    {
+                        tile.overlay = Blocks::WALL_ORE_BERYLLIUM;
+                    }
+                }
+            } else if !BasicGenerator::near_wall(world, x, y) {
+                if noise(
+                    (x + 150) as f32,
+                    (y + x * 2 + 100) as f32,
+                    4.0,
+                    0.8f32 as f64,
+                    55.0,
+                    1.0,
+                ) > 0.76
+                {
+                    tile.overlay = Blocks::ORE_TUNGSTEN;
+                }
+                if noise(
+                    (x + 999) as f32,
+                    (y + 600 - x) as f32,
+                    4.0,
+                    0.63f32 as f64,
+                    45.0,
+                    1.0,
+                ) < 0.27
+                    && tile.floor == Blocks::CRYSTALLINE_STONE
+                {
+                    tile.overlay = Blocks::ORE_CRYSTAL_THORIUM;
+                }
+            }
+            if noise(
+                (x + 999) as f32,
+                (y + 600 - x) as f32,
+                5.0,
+                0.8f32 as f64,
+                45.0,
+                1.0,
+            ) < 0.44
+                && tile.floor == Blocks::CRYSTALLINE_STONE
+            {
+                tile.floor = Blocks::CRYSTAL_FLOOR;
+            }
+            if tile.block == Blocks::AIR
+                && matches!(
+                    tile.floor,
+                    Blocks::CRYSTALLINE_STONE | Blocks::CRYSTAL_FLOOR
+                )
+                && random.chance(0.09)
+                && BasicGenerator::near_wall(world, x, y)
+                && !BasicGenerator::near(world, x, y, 4, Blocks::CRYSTAL_CLUSTER)
+                && !BasicGenerator::near(world, x, y, 4, Blocks::VIBRANT_CRYSTAL_CLUSTER)
+            {
+                tile.block = if tile.floor == Blocks::CRYSTAL_FLOOR {
+                    Blocks::VIBRANT_CRYSTAL_CLUSTER
+                } else {
+                    Blocks::CRYSTAL_CLUSTER
+                };
+                tile.overlay = Blocks::AIR;
+            }
+            if tile.block == Blocks::ARKYIC_WALL
+                && random.chance(0.23)
+                && BasicGenerator::near_air(world, x, y)
+                && !BasicGenerator::near(world, x, y, 3, Blocks::CRYSTAL_ORBS)
+            {
+                tile.block = Blocks::CRYSTAL_ORBS;
+                tile.overlay = Blocks::AIR;
+            }
+            if tile.block == Blocks::REGOLITH_WALL
+                && random.chance(0.3)
+                && BasicGenerator::near_air(world, x, y)
+                && !BasicGenerator::near(world, x, y, 3, Blocks::CRYSTAL_BLOCKS)
+            {
+                tile.block = Blocks::CRYSTAL_BLOCKS;
+                tile.overlay = Blocks::AIR;
+            }
+        });
+        BasicGenerator::pass(world, &mut self.base.rand, |world, _, x, y, tile| {
+            if world.floors[&tile.overlay].wall_ore
+                || world.block(tile.block).item_drop.is_some()
+                || (tile.block == Blocks::AIR && tile.overlay != Blocks::AIR)
+            {
+                BasicGenerator::remove_wall(world, x, y, 3, |block| {
+                    block.subclass.as_deref() == Some("TallBlock")
+                });
+            }
+        });
+        BasicGenerator::trim_dark(world, darkness);
+
+        let minimum_vents = self.base.rand.random_int(6, 9);
+        let mut vent_count = 0;
+        'natural_vents: for index in 0..world.tiles.array.len() {
+            let tile = world.tiles.geti(index);
+            let (x, y, floor) = (tile.x as i32, tile.y as i32, tile.floor);
+            if matches!(floor, Blocks::RHYOLITE | Blocks::ROUGH_RHYOLITE)
+                && self.base.rand.chance(0.002)
+            {
+                for dx in -2..=2 {
+                    for dy in -2..=2 {
+                        let Some(other) = world.tile(x + dx, y + dy) else {
+                            continue 'natural_vents;
+                        };
+                        if !matches!(other.floor, Blocks::RHYOLITE | Blocks::ROUGH_RHYOLITE)
+                            || world.block(other.block).solid
+                        {
+                            continue 'natural_vents;
+                        }
+                    }
+                }
+                vent_count += 1;
+                for (dx, dy) in SteamVent::OFFSETS {
+                    world.set_floor(x + dx + 1, y + dy + 1, Blocks::RHYOLITE_VENT);
+                }
+            }
+        }
+        let mut iterations = 0;
+        // The five bounded passes are part of the original algorithm.
+        while vent_count < minimum_vents && iterations < 5 {
+            iterations += 1;
+            'additional_vents: for index in 0..world.tiles.array.len() {
+                let tile = world.tiles.geti(index);
+                let (x, y) = (tile.x as i32, tile.y as i32);
+                if self.base.rand.chance(0.00018 * (1 + iterations) as f64)
+                    && !Mathf::within(x as f32, y as f32, spawn_x as f32, spawn_y as f32, 5.0)
+                {
+                    if matches!(
+                        tile.floor,
+                        Blocks::CRYSTALLINE_STONE | Blocks::CRYSTAL_FLOOR
+                    ) {
+                        continue;
+                    }
+                    for dx in -1..=1 {
+                        for dy in -1..=1 {
+                            let Some(other) = world.tile(x + dx, y + dy) else {
+                                continue 'additional_vents;
+                            };
+                            if world.block(other.block).solid
+                                || world.block(other.floor).attributes.get(Attribute::STEAM) != 0.0
+                                || matches!(other.floor, Blocks::SLAG | Blocks::ARKYCITE_FLOOR)
+                            {
+                                continue 'additional_vents;
+                            }
+                        }
+                    }
+                    let (floor, second_floor, vent, x_direction) = match tile.floor {
+                        Blocks::BERYLLIC_STONE | Blocks::ARKYIC_STONE => (
+                            Blocks::ARKYIC_STONE,
+                            Blocks::ARKYIC_STONE,
+                            Blocks::ARKYIC_VENT,
+                            1,
+                        ),
+                        Blocks::YELLOW_STONE | Blocks::YELLOW_STONE_PLATES | Blocks::REGOLITH => (
+                            Blocks::YELLOW_STONE,
+                            Blocks::YELLOW_STONE_PLATES,
+                            Blocks::YELLOW_STONE_VENT,
+                            1,
+                        ),
+                        Blocks::RED_STONE | Blocks::DENSE_RED_STONE => (
+                            Blocks::DENSE_RED_STONE,
+                            Blocks::RED_STONE,
+                            Blocks::RED_STONE_VENT,
+                            -1,
+                        ),
+                        Blocks::CARBON_STONE => (
+                            Blocks::CARBON_STONE,
+                            Blocks::CARBON_STONE,
+                            Blocks::CARBON_VENT,
+                            1,
+                        ),
+                        _ => (
+                            Blocks::RHYOLITE,
+                            Blocks::RHYOLITE_CRATER,
+                            Blocks::RHYOLITE_VENT,
+                            1,
+                        ),
+                    };
+                    vent_count += 1;
+                    for (dx, dy) in SteamVent::OFFSETS {
+                        world.set_floor(x + dx + 1, y + dy + 1, vent);
+                    }
+                    let radius = self.base.rand.random_int(6, 14);
+                    let radius_squared = radius * radius;
+                    for cx in -radius..=radius {
+                        for cy in -radius..=radius {
+                            let (rx, ry) = (cx + x, cy + y);
+                            let skewed_y = cy as f32 + cx as f32 * 0.9;
+                            if (cx * cx) as f32 + skewed_y * skewed_y
+                                <= radius_squared as f32
+                                    - noise(
+                                        rx as f32,
+                                        ry as f32 + rx as f32 * 2.0 * x_direction as f32,
+                                        2.0,
+                                        0.7f32 as f64,
+                                        8.0,
+                                        (radius_squared as f32 * 1.1) as f64,
+                                    )
+                            {
+                                if let Some(destination) = world.tile(rx, ry) {
+                                    if world
+                                        .block(destination.floor)
+                                        .attributes
+                                        .get(Attribute::STEAM)
+                                        == 0.0
+                                        && !matches!(
+                                            destination.floor,
+                                            Blocks::ROUGH_RHYOLITE
+                                                | Blocks::ARKYCITE_FLOOR
+                                                | Blocks::SLAG
+                                        )
+                                    {
+                                        let target = if self.base.rand.chance(0.08) {
+                                            second_floor
+                                        } else {
+                                            floor
+                                        };
+                                        world.set_floor(rx, ry, target);
+                                        if world.block(world.tiles.getn(rx, ry).block).is_static() {
+                                            world.set_block(
+                                                rx,
+                                                ry,
+                                                world.floors[&floor].wall,
+                                                0,
+                                                0,
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for index in 0..world.tiles.array.len() {
+            let tile = world.tiles.geti(index);
+            if world.floors[&tile.overlay].needs_surface && !world.floors[&tile.floor].has_surface()
+            {
+                let (x, y) = (tile.x as i32, tile.y as i32);
+                world.set_overlay(x, y, Blocks::AIR);
+            }
+        }
+        BasicGenerator::decoration(world, &mut self.base.rand, 0.017);
+        state.rules.env = planet.default_env;
+        state.rules.place_range_check = true;
+        place_launch_loadout(spawn_x, spawn_y, world, state)?;
+        state.rules.waves = false;
+        state.rules.hide_spawns = false;
+        Ok(())
+    }
+}

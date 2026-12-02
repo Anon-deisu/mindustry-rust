@@ -1,5 +1,8 @@
 pub mod data;
 pub mod data_patches;
+pub mod building_save;
+mod entity_schema;
+pub mod entity_save;
 pub mod json_io;
 pub mod json_reader;
 pub mod map_io;

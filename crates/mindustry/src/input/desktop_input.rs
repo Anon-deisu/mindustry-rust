@@ -15,6 +15,8 @@ use crate::{
 pub enum DesktopInputEvent {
     ConfigureBuilding(EntityId),
     HideConfiguration,
+    ShowInventory(EntityId),
+    HideInventory,
     LineConfirmed,
     BuildingPaused(bool),
 }
@@ -73,7 +75,7 @@ impl DesktopInput {
         keyboard_captured: bool,
         delta: f32,
         player: &mut Player,
-        world: &World,
+        world: &mut World,
         units: &mut UnitWorld,
         environment: &BuildEnvironment<'_>,
     ) -> Vec<DesktopInputEvent> {
@@ -97,6 +99,7 @@ impl DesktopInput {
             }
             events.push(DesktopInputEvent::BuildingPaused(!self.handler.is_building));
         }
+        let mut deselected = false;
         if !keyboard_captured {
             let rotation = Self::axis_tap(input, bindings, Binding::Rotate) as i32;
             if self.handler.is_placing() {
@@ -105,6 +108,7 @@ impl DesktopInput {
             if input.tap(bindings, Binding::Deselect) && self.handler.is_placing() {
                 self.handler.select_block(None);
                 self.mode = PlaceMode::None;
+                deselected = true;
             }
         }
         if !mouse_captured && !keyboard_captured && input.tap(bindings, Binding::Select) {
@@ -115,24 +119,52 @@ impl DesktopInput {
                 self.select_y = self.cursor_y;
                 self.mode = PlaceMode::Placing;
                 self.update_line(world, input, bindings);
-            } else if !self.handler.command_mode {
+            } else if !self.handler.command_mode
+                && !self
+                    .handler
+                    .try_tap_player(cursor_world.x, cursor_world.y, player, units)
+            {
                 if let Some(building) = world.build_world(cursor_world.x, cursor_world.y) {
-                    if world.block(building.block).configurable
-                        && Teams::can_interact(player.team, building.team)
-                    {
+                    let block = world.block(building.block);
+                    let interactable = Teams::can_interact(player.team, building.team);
+                    if world.block(building.block).configurable && interactable {
                         events.push(DesktopInputEvent::ConfigureBuilding(building.id));
+                        if block.allow_config_inventory
+                            && building
+                                .items
+                                .as_ref()
+                                .is_some_and(|items| items.total() > 0)
+                        {
+                            events.push(DesktopInputEvent::ShowInventory(building.id));
+                        } else {
+                            events.push(DesktopInputEvent::HideInventory);
+                        }
                     } else {
                         events.push(DesktopInputEvent::HideConfiguration);
-                        player.shooting = true;
+                        if interactable
+                            && block.synthetic()
+                            && block.has_items
+                            && building
+                                .items
+                                .as_ref()
+                                .is_some_and(|items| items.total() > 0)
+                        {
+                            events.push(DesktopInputEvent::ShowInventory(building.id));
+                        } else {
+                            events.push(DesktopInputEvent::HideInventory);
+                            player.shooting = !block.consumes_tap || !interactable;
+                        }
                     }
                 } else {
                     events.push(DesktopInputEvent::HideConfiguration);
+                    events.push(DesktopInputEvent::HideInventory);
                     player.shooting = true;
                 }
             }
         }
         if !mouse_captured
             && !keyboard_captured
+            && !deselected
             && input.tap(bindings, Binding::BreakBlock)
             && player.is_builder(units)
             && !self.handler.command_mode
@@ -187,6 +219,19 @@ impl DesktopInput {
             self.select_x = -1;
             self.select_y = -1;
             player.shooting = false;
+            let building = world
+                .build_world(cursor_world.x, cursor_world.y)
+                .map(|building| building.id);
+            self.handler.try_drop_items(
+                building,
+                cursor_world.x,
+                cursor_world.y,
+                player,
+                world,
+                units,
+                &environment.state.rules,
+                environment.state.is_paused(),
+            );
         }
         if self.handler.block.is_none() {
             self.handler.line_plans.clear();

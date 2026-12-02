@@ -4,6 +4,8 @@
 
 ## 协作约定
 
+**第四阶段临时 Git 交接（2026-12-03）：** 主线程明确将本次 `snapshot04a-src` 的 Git 审计、独立索引组装、单父提交与非强制远端同步唯一授权给 `/root/inventory`；`repository` 本轮已完成，其他代理不操作 Git。该授权仅限本次已验快照和对应文档，不包含工作树后续业务源码。发布完成后 Git 常规职责归还 `/root/repository`，下一次发布重新协调授权。
+
 - `/root` 负责分工、验收和同步授权，不与实现代理同时修改业务文件。
 - 一个文件只有一个常规 owner。表中明确的限域授权只覆盖指定字段/方法；修改前和文件 owner 对齐，完成后归还。
 - 模块声明由对应 `mod.rs` owner 添加；provider 交付后发接口和路径，不替他写共享入口，不添加空实现来消除编译错误。
@@ -69,6 +71,10 @@
 | types_content → simulation | ContentRegistry 的 `register/id/name/count`；Items/Liquids/StatusEffects/Weathers 的 typed `all`；UnitType scalar 与真实 weapon/bullet 初始化。abilities 由 world 的 unit provider 消费，不在定义加载阶段伪执行。 |
 
 ## 阶段快照
+
+### 第四快照之后的 UBJSON 限域交接
+
+`repository` 完成回合期间，root 授权 `game` 只在 `arc/settings.rs` 公开既有 UBJSON codec 的 wrapper，供 `io/ubjson.rs` 复用；不得复制 codec 或修改 Settings 的 getJson/default/backup 行为。已完成 `encode_ubjson_value`、`decode_ubjson_value`、`decode_ubjson_value_prefix`、`encode_ubjson` 四个 wrapper，没有改解析算法；维护归还 `repository`。新 `io/ubjson.rs` 由 `io_net` 授权 `game` 创建，模块入口仍由 `io_net` 导出。
 
 首次 Rust 进度已固定并非强制同步：`16051693ac722bc13ddb347aee82d1edf42668e7`，树 `c06f2176016dd20ab3e037bf87c31cb2ed1004a6`，526 个文件；构建对应 check10/build02，仍是 partial。后续 hidden redraw 修复、单位图标及本表属于下一批，必须在下一次收口后单独提交，不能倒写为首次快照已经包含。
 

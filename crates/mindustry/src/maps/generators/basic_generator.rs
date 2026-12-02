@@ -1,0 +1,330 @@
+// Source: core/src/mindustry/maps/generators/BasicGenerator.java
+use crate::{ContentId, ai::Astar, arc::math::{Mathf, Rand, geom::Geometry},
+    content::Blocks, core::World, world::{Block, Tile, TileGen}};
+
+/// In-place generation passes over the canonical world's tile grid. Noise is
+/// supplied by the concrete generator, preserving its spherical projection.
+pub struct BasicGenerator;
+
+impl BasicGenerator {
+    pub fn pass(world: &mut World, random: &mut Rand,
+        mut action: impl FnMut(&mut World, &mut Rand, i32, i32, &mut TileGen)) {
+        for index in 0..world.tiles.array.len() {
+            let tile = world.tiles.geti(index);
+            let (x, y) = (tile.x as i32, tile.y as i32);
+            let mut output = TileGen { floor: tile.floor, block: tile.block, overlay: tile.overlay };
+            action(world, random, x, y, &mut output);
+            world.set_floor(x, y, output.floor);
+            if output.block != world.tiles.geti(index).block { world.set_block(x, y, output.block, 0, 0); }
+            world.set_overlay(x, y, output.overlay);
+        }
+    }
+
+    pub fn each(width: i32, height: i32, mut action: impl FnMut(i32, i32)) {
+        for x in 0..width { for y in 0..height { action(x, y); } }
+    }
+
+    pub fn median(world: &mut World, radius: i32, percentile: f64, target_floor: Option<ContentId>) {
+        let (width, height) = (world.width(), world.height());
+        let mut blocks = vec![0; world.tiles.array.len()];
+        let mut floors = vec![0; blocks.len()];
+        for x in 0..width {
+            for y in 0..height {
+                if target_floor.is_some_and(|floor| world.tiles.getn(x, y).floor != floor) { continue; }
+                let mut neighbors_floor = Vec::new();
+                let mut neighbors_block = Vec::new();
+                Geometry::circle_bounded(x, y, width, height, radius, |cx, cy| {
+                    neighbors_floor.push(world.tiles.getn(cx, cy).floor);
+                    neighbors_block.push(world.tiles.getn(cx, cy).block);
+                });
+                neighbors_floor.sort_unstable();
+                neighbors_block.sort_unstable();
+                let floor_index = ((neighbors_floor.len() as f64 * percentile) as i32).clamp(0, neighbors_floor.len() as i32 - 1) as usize;
+                let block_index = ((neighbors_block.len() as f64 * percentile) as i32).clamp(0, neighbors_block.len() as i32 - 1) as usize;
+                floors[(x + y * width) as usize] = neighbors_floor[floor_index];
+                blocks[(x + y * width) as usize] = neighbors_block[block_index];
+            }
+        }
+        for index in 0..world.tiles.array.len() {
+            let tile = world.tiles.geti(index);
+            if target_floor.is_some_and(|floor| tile.floor != floor) { continue; }
+            let (x, y) = (tile.x as i32, tile.y as i32);
+            world.set_floor(x, y, floors[index]);
+            if world.tiles.geti(index).block != blocks[index] { world.set_block(x, y, blocks[index], 0, 0); }
+        }
+    }
+
+    pub fn ores(world: &mut World, ores: &[ContentId], noise: &impl Fn(f32, f32, f64, f64, f64, f64) -> f32) {
+        for index in 0..world.tiles.array.len() {
+            let tile = world.tiles.geti(index);
+            if !world.floors[&tile.floor].has_surface() { continue; }
+            let (x, y) = (tile.x as i32, tile.y as i32);
+            let (ox, oy) = (x - 4, y + 23);
+            for (i, &ore) in ores.iter().enumerate().rev() {
+                let i = i as i32;
+                if (0.5 - noise(ox as f32, (oy + i * 999) as f32, 2.0, 0.7, (40 + i * 2) as f64, 1.0)).abs() > 0.26
+                    && (0.5 - noise(ox as f32, (oy - i * 999) as f32, 1.0, 1.0, (30 + i * 4) as f64, 1.0)).abs() > 0.37 {
+                    world.set_overlay(x, y, ore);
+                    break;
+                }
+            }
+        }
+    }
+
+    pub fn ore(world: &mut World, destination: ContentId, source: ContentId, i: f32, threshold: f32,
+        noise: &impl Fn(f32, f32, f64, f64, f64, f64) -> f32) {
+        for index in 0..world.tiles.array.len() {
+            let tile = world.tiles.geti(index);
+            if tile.floor != source { continue; }
+            let (x, y) = (tile.x as i32, tile.y as i32);
+            if (0.5 - noise(x as f32, y as f32 + i * 999.0, 2.0, 0.7, (40.0 + i * 2.0) as f64, 1.0)).abs() > 0.26 * threshold
+                && (0.5 - noise(x as f32, y as f32 - i * 999.0, 1.0, 1.0, (30.0 + i * 4.0) as f64, 1.0)).abs() > 0.37 * threshold {
+                world.set_overlay(x, y, destination);
+            }
+        }
+    }
+
+    pub fn ore_around(world: &mut World, ore: ContentId, wall: ContentId, radius: i32, scale: f32, threshold: f32,
+        noise: &impl Fn(f32, f32, f64, f64, f64, f64) -> f32) {
+        for index in 0..world.tiles.array.len() {
+            let tile = world.tiles.geti(index);
+            let (x, y) = (tile.x as i32, tile.y as i32);
+            if tile.block != Blocks::AIR || !world.floors[&tile.floor].has_surface()
+                || noise(x as f32, (y + ore as i32 * 999) as f32, 1.0, 1.0, scale as f64, 1.0) <= threshold { continue; }
+            let mut found = false;
+            'outer: for dx in x - radius..=x + radius {
+                for dy in y - radius..=y + radius {
+                    if Mathf::within(dx as f32, dy as f32, x as f32, y as f32, radius as f32 + 0.001)
+                        && world.tile(dx, dy).is_some_and(|other| other.block == wall) { found = true; break 'outer; }
+                }
+            }
+            if found { world.set_overlay(x, y, ore); }
+        }
+    }
+
+    pub fn wall_ore(world: &mut World, source: ContentId, destination: ContentId, scale: f32, threshold: f32,
+        noise: &impl Fn(f32, f32, f64, f64, f64, f64) -> f32) {
+        let overlay = world.blocks[destination as usize].is_overlay();
+        for index in 0..world.tiles.array.len() {
+            let tile = world.tiles.geti(index);
+            let (x, y) = (tile.x as i32, tile.y as i32);
+            if tile.block == Blocks::AIR { continue; }
+            let empty = Geometry::D8.iter().any(|offset| world.tile(x + offset.x, y + offset.y).is_some_and(|other| other.block == Blocks::AIR));
+            if empty && noise((x + 78) as f32, y as f32, 4.0, 0.7f32 as f64, scale as f64, 1.0) > threshold && tile.block == source {
+                if overlay { world.set_overlay(x, y, destination); } else { world.set_block(x, y, destination, 0, 0); }
+            }
+        }
+    }
+
+    pub fn cliffs(world: &mut World) {
+        for index in 0..world.tiles.array.len() {
+            let tile = world.tiles.geti(index);
+            if !world.blocks[tile.block as usize].is_static() || tile.block == Blocks::CLIFF { continue; }
+            let (x, y) = (tile.x as i32, tile.y as i32);
+            let mut rotation = 0;
+            for (bit, offset) in Geometry::D8.iter().enumerate() {
+                if world.tile(x + offset.x, y + offset.y).is_some_and(|other| !world.blocks[other.block as usize].is_static()) { rotation |= 1 << bit; }
+            }
+            if rotation != 0 { world.set_block(x, y, Blocks::CLIFF, 0, 0); }
+            world.tiles.geti_mut(index).data = rotation as i8;
+        }
+        for index in 0..world.tiles.array.len() {
+            let tile = world.tiles.geti(index);
+            if tile.block != Blocks::CLIFF && world.blocks[tile.block as usize].is_static() {
+                world.set_block(tile.x as i32, tile.y as i32, Blocks::AIR, 0, 0);
+            }
+        }
+    }
+
+    pub fn terrain(world: &mut World, destination: ContentId, scale: f32, magnitude: f32, circle_magnitude: f32,
+        noise: &impl Fn(f32, f32, f64, f64, f64, f64) -> f32) {
+        let (width, height) = (world.width(), world.height());
+        for index in 0..world.tiles.array.len() {
+            let tile = world.tiles.geti(index);
+            let (x, y) = (tile.x as i32, tile.y as i32);
+            let mut rocks = (noise(x as f32, y as f32, 5.0, 0.5, scale as f64, 1.0) * magnitude
+                + Mathf::dst(x as f32 / width as f32, y as f32 / height as f32, 0.5, 0.5) * circle_magnitude) as f64;
+            let edge = x.min(y).min((x - (width - 1)).abs()).min((y - (height - 1)).abs()) as f64;
+            if edge < 5.0 { rocks += (5.0 - edge) / 5.0 / 1.5; }
+            if rocks > 0.9 { world.set_block(x, y, destination, 0, 0); }
+        }
+    }
+
+    pub fn noise_fill(world: &mut World, floor: ContentId, block: ContentId, octaves: i32, falloff: f32, scale: f32, threshold: f32,
+        noise: &impl Fn(f32, f32, f64, f64, f64, f64) -> f32) {
+        for index in 0..world.tiles.array.len() {
+            let tile = world.tiles.geti(index);
+            let (x, y) = (tile.x as i32, tile.y as i32);
+            // Preserve the source's unusual overload argument order.
+            if noise(octaves as f32, falloff, scale as f64, x as f64, y as f64, 1.0) > threshold {
+                let solid = world.blocks[tile.block as usize].solid;
+                world.set_floor(x, y, floor);
+                if solid { world.set_block(x, y, block, 0, 0); }
+            }
+        }
+    }
+
+    pub fn overlay(world: &mut World, random: &mut Rand, floor: ContentId, block: ContentId, chance: f32,
+        octaves: i32, falloff: f32, scale: f32, threshold: f32, noise: &impl Fn(f32, f32, f64, f64, f64, f64) -> f32) {
+        for index in 0..world.tiles.array.len() {
+            let tile = world.tiles.geti(index);
+            let (x, y) = (tile.x as i32, tile.y as i32);
+            if noise(x as f32, y as f32, octaves as f64, falloff as f64, scale as f64, 1.0) > threshold
+                && random.chance(chance as f64) && tile.floor == floor { world.set_overlay(x, y, block); }
+        }
+    }
+
+    pub fn tech(world: &mut World, random: &mut Rand, floor1: ContentId, floor2: ContentId, wall: ContentId,
+        noise: &impl Fn(f32, f32, f64, f64, f64, f64) -> f32) {
+        Self::pass(world, random, |world, random, x, y, tile| {
+            if !world.floors[&tile.floor].has_surface() { return; }
+            let (mx, my, sx, sy) = (x % 20, y % 20, x / 20, y / 20);
+            if noise(sx as f32, sy as f32, 1.0, 1.0, 0.2f32 as f64, 1.0) > 0.63
+                && noise(sx as f32, (sy + 999) as f32, 1.0, 1.0, 200.0, 1.0) > 0.6
+                && (mx == 0 || my == 0 || mx == 19 || my == 19) {
+                if random.chance(noise((x + 0x231523) as f32, y as f32, 1.0, 1.0, 40.0, 1.0) as f64) {
+                    tile.floor = floor1;
+                    if Mathf::dst(mx as f32, my as f32, 10.0, 10.0) > 12.0 { tile.floor = floor2; }
+                }
+                if world.blocks[tile.block as usize].solid && random.chance(0.7) { tile.block = wall; }
+            }
+        });
+    }
+
+    pub fn distort(world: &mut World, scale: f32, magnitude: f32, noise: &impl Fn(f32, f32, f64, f64, f64, f64) -> f32) {
+        let (width, height) = (world.width(), world.height());
+        let mut blocks = vec![0; world.tiles.array.len()];
+        let mut floors = vec![0; blocks.len()];
+        for x in 0..width { for y in 0..height {
+            let index = (y * width + x) as usize;
+            let cx = x as f32 + noise(x as f32 - 155.0, y as f32 - 200.0, 1.0, 1.0, scale as f64, magnitude as f64) - magnitude / 2.0;
+            let cy = y as f32 + noise(x as f32 + 155.0, y as f32 + 155.0, 1.0, 1.0, scale as f64, magnitude as f64) - magnitude / 2.0;
+            let other = world.tiles.getn((cx as i32).clamp(0, width - 1), (cy as i32).clamp(0, height - 1));
+            blocks[index] = other.block;
+            floors[index] = other.floor;
+        }}
+        for index in 0..blocks.len() {
+            let (x, y) = (index as i32 % width, index as i32 / width);
+            world.set_floor(x, y, floors[index]);
+            world.set_block(x, y, blocks[index], 0, 0);
+        }
+    }
+
+    pub fn scatter(world: &mut World, random: &mut Rand, target: ContentId, destination: ContentId, chance: f32) {
+        Self::pass(world, random, |_, random, _, _, tile| {
+            if !random.chance(chance as f64) { return; }
+            if tile.floor == target { tile.floor = destination; } else if tile.block == target { tile.block = destination; }
+        });
+    }
+
+    pub fn cells(world: &mut World, iterations: i32, birth_limit: i32, death_limit: i32, radius: i32) {
+        let (width, height) = (world.width(), world.height());
+        let mut read: Vec<bool> = world.tiles.iter().map(|tile| !world.blocks[tile.block as usize].is_air()).collect();
+        let mut write = vec![false; read.len()];
+        for _ in 0..iterations {
+            for x in 0..width { for y in 0..height {
+                let mut alive = 0;
+                for cx in -radius..=radius { for cy in -radius..=radius {
+                    if (cx == 0 && cy == 0) || !Mathf::within(cx as f32, cy as f32, 0.0, 0.0, radius as f32) { continue; }
+                    let (nx, ny) = (x + cx, y + cy);
+                    if !world.tiles.in_bounds(nx, ny) || read[(nx + ny * width) as usize] { alive += 1; }
+                }}
+                let index = (x + y * width) as usize;
+                write[index] = if read[index] { alive >= death_limit } else { alive > birth_limit };
+            }}
+            read.copy_from_slice(&write);
+        }
+        for (index, alive) in read.into_iter().enumerate() {
+            let tile = world.tiles.geti(index);
+            let block = if alive { world.floors[&tile.floor].wall } else { Blocks::AIR };
+            world.set_block(tile.x as i32, tile.y as i32, block, 0, 0);
+        }
+    }
+
+    pub fn near_wall(world: &World, x: i32, y: i32) -> bool {
+        Geometry::D8.iter().any(|offset| world.tile(x + offset.x, y + offset.y).is_some_and(|tile| tile.block != Blocks::AIR))
+    }
+    pub fn near_air(world: &World, x: i32, y: i32) -> bool {
+        Geometry::D4.iter().any(|offset| world.tile(x + offset.x, y + offset.y).is_some_and(|tile| tile.block == Blocks::AIR))
+    }
+    pub fn remove_wall(world: &mut World, cx: i32, cy: i32, radius: i32, predicate: impl Fn(&Block) -> bool) {
+        for x in -radius..=radius { for y in -radius..=radius {
+            let (wx, wy) = (cx + x, cy + y);
+            if world.tiles.in_bounds(wx, wy) && Mathf::within(x as f32, y as f32, 0.0, 0.0, radius as f32)
+                && predicate(&world.blocks[world.tiles.getn(wx, wy).block as usize]) { world.set_block(wx, wy, Blocks::AIR, 0, 0); }
+        }}
+    }
+    pub fn near(world: &World, cx: i32, cy: i32, radius: i32, block: ContentId) -> bool {
+        for x in -radius..=radius { for y in -radius..=radius {
+            if Mathf::within(x as f32, y as f32, 0.0, 0.0, radius as f32)
+                && world.tile(cx + x, cy + y).is_some_and(|tile| tile.block == block) { return true; }
+        }}
+        false
+    }
+    pub fn decoration(world: &mut World, random: &mut Rand, chance: f32) {
+        Self::pass(world, random, |world, random, x, y, tile| {
+            if Geometry::D4.iter().any(|offset| world.tile(x + offset.x, y + offset.y).is_some_and(|tile| tile.block != Blocks::AIR)) { return; }
+            if random.chance(chance as f64) && world.floors[&tile.floor].has_surface() && tile.block == Blocks::AIR {
+                tile.block = world.floors[&tile.floor].decoration.expect("Floor decoration is initialized");
+            }
+        });
+    }
+    pub fn blend(world: &mut World, floor: ContentId, around: ContentId, radius: f32) {
+        let r2 = radius * radius;
+        let cap = radius.ceil() as i32;
+        for index in 0..world.tiles.array.len() {
+            let tile = world.tiles.geti(index);
+            if tile.floor != floor && tile.block != floor { continue; }
+            let (x, y) = (tile.x as i32, tile.y as i32);
+            for cx in -cap..=cap { for cy in -cap..=cap {
+                if (cx * cx + cy * cy) as f32 <= r2 && world.tile(x + cx, y + cy).is_some_and(|other| other.floor != floor) {
+                    world.set_floor(x + cx, y + cy, around);
+                }
+            }}
+        }
+    }
+    pub fn brush(world: &mut World, path: &[(i32, i32)], radius: i32) {
+        for &(x, y) in path { Self::erase(world, x, y, radius); }
+    }
+    pub fn erase(world: &mut World, cx: i32, cy: i32, radius: i32) {
+        Self::remove_wall(world, cx, cy, radius, |_| true);
+    }
+    pub fn pathfind(world: &World, start: (i32, i32), end: (i32, i32), tile_cost: impl Fn(&Tile) -> f32,
+        darkness: &impl Fn(&World, i32, i32) -> f32) -> Vec<(i32, i32)> {
+        Self::pathfind_with_heuristic(world, start, end, tile_cost, crate::ai::astar::manhattan, darkness)
+    }
+    pub fn pathfind_with_heuristic(world: &World, start: (i32, i32), end: (i32, i32), tile_cost: impl Fn(&Tile) -> f32,
+        distance: impl Fn(i32, i32, i32, i32) -> f32, darkness: &impl Fn(&World, i32, i32) -> f32) -> Vec<(i32, i32)> {
+        Astar::default().pathfind_with_heuristic(&world.tiles, start, end, |_, tile| tile_cost(tile), distance,
+            |tile| darkness(world, tile.x as i32, tile.y as i32) <= 1.0)
+            .into_iter().map(|tile| (tile.x as i32, tile.y as i32)).collect()
+    }
+    pub fn trim_dark(world: &mut World, darkness: &impl Fn(&World, i32, i32) -> f32) {
+        for index in 0..world.tiles.array.len() {
+            let tile = world.tiles.geti(index);
+            let (x, y) = (tile.x as i32, tile.y as i32);
+            if darkness(world, x, y) > 0.0 || Geometry::D4.iter().any(|offset| darkness(world, x + offset.x, y + offset.y) > 0.0) {
+                world.set_block(x, y, world.floors[&tile.floor].wall, 0, 0);
+            }
+        }
+    }
+    pub fn inverse_flood_fill(world: &mut World, start: (i32, i32)) {
+        let width = world.width();
+        let mut used = vec![false; world.tiles.array.len()];
+        let mut pending = vec![start];
+        while let Some((x, y)) = pending.pop() {
+            used[(x + y * width) as usize] = true;
+            for offset in Geometry::D4 {
+                let (nx, ny) = (x + offset.x, y + offset.y);
+                if let Some(child) = world.tile(nx, ny) {
+                    let index = child.array(width);
+                    if child.block == Blocks::AIR && !used[index] { used[index] = true; pending.push((nx, ny)); }
+                }
+            }
+        }
+        for (index, used) in used.into_iter().enumerate() {
+            let tile = world.tiles.geti(index);
+            if !used && tile.block == Blocks::AIR { world.set_block(tile.x as i32, tile.y as i32, world.floors[&tile.floor].wall, 0, 0); }
+        }
+    }
+}

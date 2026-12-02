@@ -59,12 +59,7 @@ impl MissileAI {
                 shooter: Some(shooter),
             } = unit.controller
             {
-                if let Some(shooter) = context
-                    .units
-                    .units
-                    .get(&shooter)
-                    .filter(|shooter| !shooter.dead)
-                {
+                if let Some(shooter) = context.units.unit(shooter).filter(|shooter| !shooter.dead) {
                     unit.look_at(
                         Angles::angle_between(unit.x, unit.y, shooter.aim_x, shooter.aim_y),
                         definition,
@@ -119,8 +114,7 @@ impl AITargeting for MissileTargeting {
             if let UnitControllerKind::Missile { shooter: Some(id) } = unit.controller {
                 context
                     .units
-                    .units
-                    .get(&id)
+                    .unit(id)
                     .and_then(|shooter| context.world.build_world(shooter.aim_x, shooter.aim_y))
                     .map(|building| building.id)
             } else {

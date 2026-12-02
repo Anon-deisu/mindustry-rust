@@ -10,6 +10,13 @@ pub struct ItemBuffer {
 }
 
 impl ItemBuffer {
+    pub fn remap_items(&mut self, mut map: impl FnMut(ContentId) -> Option<ContentId>) {
+        for value in &mut self.buffer[..self.index as usize] {
+            let item = ((*value as u64 >> 16) & 0xffff) as i16;
+            let mapped = map(item).unwrap_or(-1);
+            *value = (*value & !(0xffff_i64 << 16)) | ((mapped as u16 as i64) << 16);
+        }
+    }
     pub fn new(capacity: usize) -> Self {
         Self {
             buffer: vec![0; capacity],

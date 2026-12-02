@@ -3,14 +3,40 @@ use super::placement::Placement;
 use crate::{
     ContentId, EntityId,
     core::World,
-    entities::{UnitWorld, comp::Player, units::BuildPlan},
-    io::type_io::Object,
+    entities::{
+        UnitWorld,
+        comp::Player,
+        units::{BuildPlan, BuildPlanRef},
+    },
     world::{
         TILE_SIZE,
         build::{Build, BuildContext, BuildEnvironment},
     },
 };
-use std::{collections::HashSet, rc::Rc};
+use std::collections::HashSet;
+
+#[derive(Clone, Debug)]
+pub enum InputEvent {
+    Withdraw {
+        building: EntityId,
+        player: EntityId,
+        item: ContentId,
+        requested: i32,
+    },
+    Deposit {
+        building: EntityId,
+        player: EntityId,
+        item: ContentId,
+        amount: i32,
+    },
+    DropItem {
+        unit: EntityId,
+        item: ContentId,
+        x: f32,
+        y: f32,
+        angle: f32,
+    },
+}
 
 pub struct InputHandler {
     pub block: Option<ContentId>,
@@ -23,9 +49,9 @@ pub struct InputHandler {
     pub was_shooting: bool,
     pub dropping_item: bool,
     pub item_deposit_cooldown: f32,
-    pub line_plans: Vec<BuildPlan>,
-    pub select_plans: Vec<BuildPlan>,
-    pub selected_config: Option<Rc<Object>>,
+    pub line_plans: Vec<BuildPlanRef>,
+    pub select_plans: Vec<BuildPlanRef>,
+    pub events: Vec<InputEvent>,
 }
 impl Default for InputHandler {
     fn default() -> Self {
@@ -42,18 +68,230 @@ impl Default for InputHandler {
             item_deposit_cooldown: 0.0,
             line_plans: Vec::new(),
             select_plans: Vec::new(),
-            selected_config: None,
+            events: Vec::new(),
         }
     }
 }
 impl InputHandler {
     pub const MAX_LENGTH: i32 = 100;
+    pub const ITEM_TRANSFER_RANGE: f32 = 220.0;
+    pub const PLAYER_SELECT_RANGE: f32 = 11.0;
+
+    /// Authoritative requestItem/takeItems path. Network RPC validation is
+    /// performed by the server before invoking the same inventory mutation.
+    pub fn request_item(
+        &mut self,
+        world: &mut World,
+        units: &mut UnitWorld,
+        player: &Player,
+        building: EntityId,
+        item: ContentId,
+        amount: i32,
+    ) -> i32 {
+        let Some(build) = world.buildings.get(&building) else {
+            return 0;
+        };
+        if !crate::game::Teams::can_interact(player.team, build.team)
+            || (player.x - build.x).powi(2) + (player.y - build.y).powi(2)
+                > Self::ITEM_TRANSFER_RANGE.powi(2)
+            || player.dead(units)
+            || amount <= 0
+        {
+            return 0;
+        }
+        let (position, x, y) = (build.tile, build.x, build.y);
+        let unit_id = player.unit.unwrap();
+        let definition = units.unit_type_ref(units.units[&unit_id].type_id);
+        let accepted = units.units[&unit_id]
+            .max_accepted(item, &definition)
+            .min(amount);
+        let removed = world.remove_stack(position, item, accepted);
+        if removed > 0 {
+            units
+                .units
+                .get_mut(&unit_id)
+                .unwrap()
+                .add_item(item, removed, &definition);
+            use crate::entities::{
+                comp::miner_comp::{MiningTask, MiningTransferTarget},
+                simulation_timers::SimulationTask,
+            };
+            for index in 0..(removed / 3).clamp(1, 8) {
+                world.timers.run(
+                    index as f32 * 3.0,
+                    SimulationTask::Mining(MiningTask::TransferEffect {
+                        item,
+                        amount: 1,
+                        x,
+                        y,
+                        target: MiningTransferTarget::Unit(unit_id),
+                    }),
+                );
+            }
+        }
+        self.events.push(InputEvent::Withdraw {
+            building,
+            player: player.id,
+            item,
+            requested: amount,
+        });
+        removed
+    }
+
+    /// transferInventory/transferItemTo share the canonical building subclass
+    /// acceptStack/handleStack dispatch, including turret ammunition.
+    pub fn transfer_inventory(
+        &mut self,
+        world: &mut World,
+        units: &mut UnitWorld,
+        player: &Player,
+        building: EntityId,
+        rules: &crate::game::Rules,
+    ) -> i32 {
+        let Some(build) = world.buildings.get(&building) else {
+            return 0;
+        };
+        if (player.x - build.x).powi(2) + (player.y - build.y).powi(2)
+            > Self::ITEM_TRANSFER_RANGE.powi(2)
+            || build.items.is_none()
+            || player.dead(units)
+            || !(world.block(build.block).always_allow_deposit || !rules.only_deposit_core)
+        {
+            return 0;
+        }
+        let position = build.tile;
+        let unit_id = player.unit.unwrap();
+        let unit = &units.units[&unit_id];
+        let (item, amount, x, y, team) = (
+            unit.stack.item,
+            unit.stack.amount,
+            unit.x,
+            unit.y,
+            unit.team,
+        );
+        let accepted = world.accept_stack(position, item, amount, Some(team));
+        let unit = units.units.get_mut(&unit_id).unwrap();
+        unit.stack.amount = (unit.stack.amount - accepted).max(0);
+        use crate::entities::{
+            comp::miner_comp::{MiningTask, MiningTransferTarget},
+            simulation_timers::SimulationTask,
+        };
+        for index in 0..(accepted / 3).clamp(1, 8) {
+            world.timers.run(
+                index as f32 * 3.0,
+                SimulationTask::Mining(MiningTask::TransferEffect {
+                    item,
+                    amount: accepted,
+                    x,
+                    y,
+                    target: MiningTransferTarget::Building(building),
+                }),
+            );
+        }
+        if accepted > 0 {
+            world.handle_stack(position, item, accepted, Some(team));
+        }
+        self.events.push(InputEvent::Deposit {
+            building,
+            player: player.id,
+            item,
+            amount: accepted,
+        });
+        accepted
+    }
+    pub fn drop_item(&mut self, units: &mut UnitWorld, player: &Player, angle: f32) {
+        let Some(unit) = player.unit.and_then(|id| units.units.get_mut(&id)) else {
+            return;
+        };
+        self.events.push(InputEvent::DropItem {
+            unit: unit.id,
+            item: unit.stack.item,
+            x: unit.x,
+            y: unit.y,
+            angle,
+        });
+        unit.clear_item();
+    }
+    pub fn can_tap_player(&self, x: f32, y: f32, player: &Player, units: &UnitWorld) -> bool {
+        (player.x - x).powi(2) + (player.y - y).powi(2) <= Self::PLAYER_SELECT_RANGE.powi(2)
+            && !player.dead(units)
+            && units.units[&player.unit.unwrap()].stack.amount > 0
+            && self.block.is_none()
+    }
+    pub fn try_tap_player(&mut self, x: f32, y: f32, player: &Player, units: &UnitWorld) -> bool {
+        if !self.can_tap_player(x, y, player, units) {
+            return false;
+        }
+        self.dropping_item = true;
+        true
+    }
+    pub fn can_deposit_item(
+        &self,
+        building: &crate::world::Building,
+        world: &World,
+        rules: &crate::game::Rules,
+    ) -> bool {
+        let cooldown = world.block(building.block).deposit_cooldown;
+        if cooldown >= 0.0 {
+            self.item_deposit_cooldown - rules.item_deposit_cooldown <= -cooldown
+        } else {
+            self.item_deposit_cooldown <= 0.0
+        }
+    }
+    pub fn try_drop_items(
+        &mut self,
+        building: Option<EntityId>,
+        x: f32,
+        y: f32,
+        player: &Player,
+        world: &mut World,
+        units: &mut UnitWorld,
+        rules: &crate::game::Rules,
+        paused: bool,
+    ) {
+        if player.dead(units) {
+            return;
+        }
+        if !self.dropping_item
+            || units.units[&player.unit.unwrap()].stack.amount <= 0
+            || self.can_tap_player(x, y, player, units)
+            || paused
+        {
+            self.dropping_item = false;
+            return;
+        }
+        self.dropping_item = false;
+        let unit = &units.units[&player.unit.unwrap()];
+        let stack = unit.stack;
+        let valid = building
+            .and_then(|id| world.buildings.get(&id))
+            .is_some_and(|build| {
+                world.accept_stack(build.tile, stack.item, stack.amount, Some(player.team)) > 0
+                    && crate::game::Teams::can_interact(player.team, build.team)
+                    && world.block(build.block).has_items
+            });
+        if valid {
+            let id = building.unwrap();
+            let build = &world.buildings[&id];
+            if (world.block(build.block).always_allow_deposit || !rules.only_deposit_core)
+                && self.can_deposit_item(build, world, rules)
+            {
+                self.transfer_inventory(world, units, player, id, rules);
+                self.item_deposit_cooldown = rules.item_deposit_cooldown;
+            }
+        } else {
+            self.drop_item(
+                units,
+                player,
+                crate::arc::math::Angles::angle(x - player.x, y - player.y),
+            );
+        }
+    }
     pub fn is_placing(&self) -> bool {
         self.block.is_some()
     }
     pub fn select_block(&mut self, block: Option<ContentId>) {
         self.block = block;
-        self.selected_config = None;
         self.line_plans.clear();
     }
     pub fn tile_position(&self, world: &World, x: f32, y: f32, breaking: bool) -> (i32, i32) {
@@ -87,6 +325,7 @@ impl InputHandler {
         if let Some(unit) = player.unit.and_then(|id| context.units.units.get(&id)) {
             if player.is_builder(context.units) {
                 for plan in &unit.plans {
+                    let plan = plan.borrow();
                     if plan.breaking {
                         continue;
                     }
@@ -109,7 +348,7 @@ impl InputHandler {
         x: i32,
         y: i32,
         size: i32,
-    ) -> Option<&'a BuildPlan> {
+    ) -> Option<&'a BuildPlanRef> {
         let offset = ((size + 1) % 2) as f32 * TILE_SIZE / 2.0;
         let width = size as f32 * TILE_SIZE;
         let bounds = crate::arc::math::geom::Rect::new(
@@ -118,7 +357,8 @@ impl InputHandler {
             width,
             width,
         );
-        let overlaps = |plan: &&BuildPlan| {
+        let overlaps = |plan: &&BuildPlanRef| {
+            let plan = plan.borrow();
             let Some(tile) = plan.tile(world) else {
                 return false;
             };
@@ -138,7 +378,7 @@ impl InputHandler {
     }
     pub fn flush_plans(
         &self,
-        plans: &[BuildPlan],
+        plans: &[BuildPlanRef],
         reverse: bool,
         player: &Player,
         world: &World,
@@ -156,7 +396,7 @@ impl InputHandler {
             (0..plans.len()).collect()
         };
         for index in order {
-            let plan = &plans[index];
+            let plan = plans[index].borrow();
             let Some(id) = plan.block else { continue };
             if self.valid_place(
                 &environment.context(world, units),
@@ -247,8 +487,10 @@ impl InputHandler {
             (area.y2 - area.y) as f32 * TILE_SIZE,
         );
         if let Some(unit) = player.unit.and_then(|id| units.units.get_mut(&id)) {
-            unit.plans
-                .retain(|plan| plan.breaking || !plan.bounds(world).overlaps(bounds));
+            unit.plans.retain(|plan| {
+                let plan = plan.borrow();
+                plan.breaking || !plan.bounds(world).overlaps(bounds)
+            });
         }
         count
     }
@@ -292,6 +534,7 @@ impl InputHandler {
         };
         for (index, point) in points.iter().enumerate() {
             if self.line_plans.last().is_some_and(|previous| {
+                let previous = previous.borrow();
                 Build::bounds(block, previous.x, previous.y)
                     .overlaps(Build::bounds(block, point.x, point.y))
             }) {
@@ -315,15 +558,10 @@ impl InputHandler {
             } else {
                 self.rotation
             };
-            let mut plan = BuildPlan::configured(
-                point.x,
-                point.y,
-                rotation,
-                block,
-                self.selected_config.clone(),
-            );
+            let mut plan =
+                BuildPlan::configured(point.x, point.y, rotation, block, block.next_config());
             plan.anim_scale = 1.0;
-            self.line_plans.push(plan);
+            self.line_plans.push(plan.into());
             self.rotation = rotation;
         }
     }

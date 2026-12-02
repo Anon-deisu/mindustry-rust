@@ -1,11 +1,12 @@
 // Source: core/src/mindustry/ai/WaveSpawner.java
 
 use crate::{
+    ContentId, EntityId, TeamId, TilePosition,
     arc::math::{Angles, Mathf, Vec2},
     core::World,
+    entities::simulation_timers::SimulationTask,
     game::{GameState, SpawnGroup},
-    world::{Building, Tile, TILE_SIZE},
-    ContentId, EntityId, TeamId, TilePosition,
+    world::{Building, TILE_SIZE, Tile},
 };
 
 /// Runtime operations used by the spawner. Implementations create/register
@@ -54,7 +55,11 @@ pub struct GroundSpawn {
 pub struct WaveSpawner {
     spawns: Vec<TilePosition>,
     spawning: bool,
-    spawning_deadlines: Vec<f32>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum WaveTask {
+    FinishSpawning,
 }
 
 impl WaveSpawner {
@@ -98,16 +103,11 @@ impl WaveSpawner {
         }
     }
 
-    /// Advances the original Time.run(121) tasks. Earlier outstanding tasks
-    /// still clear the flag even when a later wave was started meanwhile.
-    pub fn update(&mut self, delta: f32) {
-        for time in &mut self.spawning_deadlines {
-            *time -= delta;
-            if *time <= 0.0 {
-                self.spawning = false;
-            }
+    /// Earlier Time.run tasks still clear the flag when a later wave has begun.
+    pub fn execute_task(&mut self, task: WaveTask) {
+        match task {
+            WaveTask::FinishSpawning => self.spawning = false,
         }
-        self.spawning_deadlines.retain(|&time| time > 0.0);
     }
 
     pub fn player_near(
@@ -361,7 +361,9 @@ impl WaveSpawner {
                 }
             }
         }
-        self.spawning_deadlines.push(121.0);
+        world
+            .timers
+            .run(121.0, SimulationTask::Wave(WaveTask::FinishSpawning));
     }
 
     pub fn spawn_unit<H: WaveSpawnHost>(

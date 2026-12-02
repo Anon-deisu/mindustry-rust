@@ -22,13 +22,22 @@ pub struct RuntimeUnlockContext<'a, F: FnMut(ContentKey)> {
     pub unlocked_event: F,
 }
 impl<F: FnMut(ContentKey)> UnlockContext for RuntimeUnlockContext<'_, F> {
-    fn is_campaign(&self) -> bool { self.state.is_campaign() }
-    fn is_client(&self) -> bool { self.network_client }
-    fn is_researched(&self, content: ContentKey) -> bool { self.state.rules.researched.contains(&content) }
-    fn store_unlocked(&mut self, key: &str, unlocked: bool) {
-        self.settings.put(key, crate::arc::settings::SettingValue::Bool(unlocked));
+    fn is_campaign(&self) -> bool {
+        self.state.is_campaign()
     }
-    fn on_unlock(&mut self, content: ContentKey) { (self.unlocked_event)(content); }
+    fn is_client(&self) -> bool {
+        self.network_client
+    }
+    fn is_researched(&self, content: ContentKey) -> bool {
+        self.state.rules.researched.contains(&content)
+    }
+    fn store_unlocked(&mut self, key: &str, unlocked: bool) {
+        self.settings
+            .put(key, crate::arc::settings::SettingValue::Bool(unlocked));
+    }
+    fn on_unlock(&mut self, content: ContentKey) {
+        (self.unlocked_event)(content);
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -99,13 +108,24 @@ impl UnlockableContent {
         self.credit = bundle.get(&format!("{prefix}.credit")).cloned();
     }
     /// Mirrors the constructor's Core.bundle/Core.settings reads once those client services exist.
-    pub fn load_services(&mut self, bundle: &crate::ui::Bundle, settings: Option<&crate::arc::settings::Settings>) {
+    pub fn load_services(
+        &mut self,
+        bundle: &crate::ui::Bundle,
+        settings: Option<&crate::arc::settings::Settings>,
+    ) {
         let prefix = format!("{}.{}", self.content_type, self.name);
-        self.localized_name = bundle.get(&format!("{prefix}.name")).map(str::to_owned).unwrap_or_else(|| self.name.clone());
-        self.description = bundle.get(&format!("{prefix}.description")).map(str::to_owned);
+        self.localized_name = bundle
+            .get(&format!("{prefix}.name"))
+            .map(str::to_owned)
+            .unwrap_or_else(|| self.name.clone());
+        self.description = bundle
+            .get(&format!("{prefix}.description"))
+            .map(str::to_owned);
         self.details = bundle.get(&format!("{prefix}.details")).map(str::to_owned);
         self.credit = bundle.get(&format!("{prefix}.credit")).map(str::to_owned);
-        self.unlocked = settings.is_some_and(|settings| settings.get_bool_or(&format!("{}-unlocked", self.name), false));
+        self.unlocked = settings.is_some_and(|settings| {
+            settings.get_bool_or(&format!("{}-unlocked", self.name), false)
+        });
     }
 
     pub fn load_unlock_state(&mut self, settings: &HashMap<String, bool>) {
@@ -198,11 +218,30 @@ impl UnlockableContent {
     pub fn unlocked_now_host(&self, context: &impl UnlockContext) -> bool {
         !context.is_campaign() || self.unlocked_host(context)
     }
-    pub fn unlocked_now_host_rules(&self, campaign: bool, client: bool, researched: &HashSet<ContentKey>) -> bool {
-        !campaign || self.always_unlocked || if client { researched.contains(&self.key()) } else { self.unlocked }
+    pub fn unlocked_now_host_rules(
+        &self,
+        campaign: bool,
+        client: bool,
+        researched: &HashSet<ContentKey>,
+    ) -> bool {
+        !campaign
+            || self.always_unlocked
+            || if client {
+                researched.contains(&self.key())
+            } else {
+                self.unlocked
+            }
     }
-    pub fn unlocked_now_rules(&self, campaign: bool, client: bool, researched: &HashSet<ContentKey>) -> bool {
-        !campaign || self.always_unlocked || self.unlocked || (client && researched.contains(&self.key()))
+    pub fn unlocked_now_rules(
+        &self,
+        campaign: bool,
+        client: bool,
+        researched: &HashSet<ContentKey>,
+    ) -> bool {
+        !campaign
+            || self.always_unlocked
+            || self.unlocked
+            || (client && researched.contains(&self.key()))
     }
     pub fn unlocked_rules(&self, client: bool, researched: &HashSet<ContentKey>) -> bool {
         self.always_unlocked || self.unlocked || (client && researched.contains(&self.key()))

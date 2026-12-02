@@ -11,7 +11,7 @@ use super::{
     suicide_ai::SuicideAI,
 };
 use crate::{
-    ContentId, EntityId,
+    EntityId,
     ai::{
         ControlPathfinder, UnitGroup, WorldPathfinder,
         control_pathfinder::ControlPathGrid,
@@ -31,7 +31,6 @@ use crate::{
     },
     game::{FogControl, GameState},
     type_::{ControllerFactory, UnitType},
-    world::blocks::payloads::Payload,
 };
 use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -377,10 +376,18 @@ impl CommandBehavior for NestedController {
                 ai.update_movement(unit, definition, &context.ai());
             }
             Self::Missile(ai) => {
-                let view = context.ai();
-                ai.base.update_visuals(unit, definition, &view);
-                ai.update_targeting(unit, definition, &view);
-                ai.update_movement(unit, definition, &view);
+                {
+                    let view = context.ai();
+                    ai.base.update_visuals(unit, definition, &view);
+                    ai.update_targeting(unit, definition, &view);
+                }
+                if ai
+                    .base
+                    .should_unload_payload(unit, definition, &context.ai())
+                {
+                    context.drop_payload(unit, definition)?;
+                }
+                ai.update_movement(unit, definition, &context.ai());
             }
             Self::Hug(ai) => {
                 let view = context.ai();

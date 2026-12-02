@@ -8,7 +8,7 @@ use crate::{
     entities::{
         Unit,
         bullet::{BulletDefinition, BulletType},
-        pattern::{Pattern, Shot},
+        pattern::Pattern,
         unit_sorts::UnitSort,
         units::weapon_mount::WeaponTargetId,
     },
@@ -247,15 +247,16 @@ pub enum TurretTargetId {
     Entity(WeaponTargetId),
     Fire(EntityId),
 }
-#[derive(Clone)]
-pub struct QueuedTurretShot {
-    pub execute_at: f32,
-    pub barrel: i32,
-    pub bullet: ContentId,
-    pub shot: Shot,
-}
 #[derive(Clone, Debug)]
 pub enum TurretEvent {
+    Beam {
+        name: String,
+        x: f32,
+        y: f32,
+        rotation: f32,
+        color: Color,
+        target: Vec2,
+    },
     Effect {
         name: String,
         x: f32,
@@ -290,6 +291,7 @@ pub enum TurretEvent {
 #[derive(Clone)]
 pub struct TurretBuild {
     pub block: ContentId,
+    pub control_unit_id:EntityId,
     pub base: ReloadTurretBuild,
     pub recoil_offset: Vec2,
     pub ammo: Vec<ItemEntry>,
@@ -313,13 +315,13 @@ pub struct TurretBuild {
     pub heat_req: f32,
     pub side_heat: [f32; 4],
     pub last_range_change: f32,
-    pub pending_shots: Vec<QueuedTurretShot>,
     pub events: Vec<TurretEvent>,
 }
 impl Default for TurretBuild {
     fn default() -> Self {
         Self {
             block: -1,
+            control_unit_id:crate::entities::entity_group::next_id(),
             base: ReloadTurretBuild::default(),
             recoil_offset: Vec2::ZERO,
             ammo: Vec::new(),
@@ -343,7 +345,6 @@ impl Default for TurretBuild {
             heat_req: 0.0,
             side_heat: [0.0; 4],
             last_range_change: 0.0,
-            pending_shots: Vec::new(),
             events: Vec::new(),
         }
     }

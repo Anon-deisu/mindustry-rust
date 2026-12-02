@@ -360,3 +360,38 @@ impl crate::entities::abilities::spawn_death_ability::SpawnDeathWorld for UnitAb
         self.units.units.get_mut(&id).unwrap().rotation = rotation;
     }
 }
+
+impl crate::entities::abilities::status_field_ability::StatusFieldUnit for Unit {
+    fn is_shooting(&self) -> bool {
+        self.is_shooting
+    }
+}
+impl crate::entities::abilities::status_field_ability::StatusFieldWorld for UnitAbilityContext<'_> {
+    type Unit = Unit;
+    fn apply_status(
+        &mut self,
+        owner: &mut Unit,
+        target: EntityId,
+        effect: ContentId,
+        duration: f32,
+    ) {
+        if owner.id == target {
+            owner.apply_status(
+                effect,
+                duration,
+                self.units.unit_type(owner.type_id),
+                &self.units.status_effects,
+                self.rules.wave_team,
+                &mut self.world.rng,
+            );
+        } else {
+            self.units.apply_status(
+                target,
+                effect,
+                duration,
+                self.rules.wave_team,
+                &mut self.world.rng,
+            );
+        }
+    }
+}

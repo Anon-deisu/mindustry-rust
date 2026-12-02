@@ -29,6 +29,8 @@ cargo check --workspace
 
 同一快照的后续 Duo 运行捕获到一次施工中间进度，但因尚未调用原部件加载流程而退出101；该失败未被计作战斗功能通过，修复属于之后的工作。
 
+第四阶段固定 `snapshot04a` 已构建成功：686 个源码/Cargo 路径中有 682 个 Rust 文件；871 个 Java 来源为 525 项部分移植、6 项验收通过、340 项未移植。真实输入已完成 Duo 施工（35 铜）、从核心取出30铜并向炮塔投入15铜（ammo=30）；Duo / Conveyor 图标已修复。仍有20个环境方块图标缺失，开火、波次与完整战斗尚未验收。
+
 仅 `Layer`、`Lod`、`Category`、`PlaceMode`、`BlockGroup`、`SectorDifficulty` 六个文件获逐文件验收；其他来源关联保持部分移植，且包含尚未接入编译模块树的文件。具体构建/运行结果见 `docs/FEATURE_MATRIX.md`，远端同步状态以 `docs/REPOSITORY.md` 和实际分支为准。
 
 新工作目录获取固定官方源码和资源的步骤见 `docs/BOOTSTRAP.md`。

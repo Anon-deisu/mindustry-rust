@@ -7,9 +7,9 @@
 - 上游跟踪文件：4265
 - 本地源码状态：{'matching': 4265}
 - Java 源文件：871（包括平台入口、工具和上游测试源码）
-- Rust 源文件：629
-- Rust 盘点范围：`explicit_snapshot`（`target/verification/snapshot03-src.json`）
-- 未移植：373；部分移植：492；逐文件验收通过：6
+- Rust 源文件：682
+- Rust 盘点范围：`explicit_snapshot`（`target/verification/snapshot04a-src.json`）
+- 未移植：340；部分移植：525；逐文件验收通过：6
 
 `partial` 仅表示 Rust 文件通过 `// Source: ...` 声明了对应实现，不代表完整功能或编译通过。
 Rust 文件来源关联不等于被 Cargo 编译：未接入 `mod` 树的文件也只记录为 `partial`。
@@ -19,28 +19,28 @@ Rust 文件来源关联不等于被 Cargo 编译：未接入 `mod` 树的文件�
 | 上游模块 | Java 文件 | 未移植 | 部分移植 | 验收通过 |
 | --- | ---: | ---: | ---: | ---: |
 | android | 2 | 2 | 0 | 0 |
-| annotations | 18 | 16 | 2 | 0 |
-| core/ai | 30 | 10 | 20 | 0 |
+| annotations | 18 | 15 | 3 | 0 |
+| core/ai | 30 | 7 | 23 | 0 |
 | core/async | 4 | 0 | 4 | 0 |
 | core/audio | 5 | 0 | 5 | 0 |
-| core/content | 15 | 4 | 11 | 0 |
+| core/content | 15 | 1 | 14 | 0 |
 | core/core | 13 | 4 | 9 | 0 |
 | core/ctype | 4 | 0 | 4 | 0 |
 | core/editor | 28 | 24 | 4 | 0 |
-| core/entities | 139 | 57 | 82 | 0 |
+| core/entities | 139 | 51 | 88 | 0 |
 | core/game | 21 | 0 | 21 | 0 |
 | core/graphics | 40 | 24 | 14 | 2 |
 | core/input | 6 | 1 | 4 | 1 |
-| core/io | 28 | 18 | 10 | 0 |
+| core/io | 28 | 17 | 11 | 0 |
 | core/logic | 36 | 4 | 32 | 0 |
-| core/maps | 34 | 12 | 22 | 0 |
+| core/maps | 34 | 9 | 25 | 0 |
 | core/mod | 24 | 11 | 13 | 0 |
 | core/net | 15 | 8 | 7 | 0 |
 | core/root | 2 | 1 | 1 | 0 |
 | core/service | 3 | 0 | 3 | 0 |
-| core/type | 34 | 5 | 27 | 2 |
-| core/ui | 84 | 54 | 30 | 0 |
-| core/world | 258 | 93 | 164 | 1 |
+| core/type | 34 | 4 | 28 | 2 |
+| core/ui | 84 | 50 | 34 | 0 |
+| core/world | 258 | 82 | 175 | 1 |
 | desktop | 7 | 6 | 1 | 0 |
 | ios | 1 | 1 | 0 | 0 |
 | server | 2 | 2 | 0 | 0 |

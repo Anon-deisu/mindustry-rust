@@ -81,7 +81,6 @@ pub struct PlacementFragment {
     pub current_category: Category,
     pub menu_hover_block: Option<ContentId>,
     selected_blocks: [Option<ContentId>; 10],
-    selected_initialized: [bool; 10],
     scroll_positions: [f32; 10],
     category_empty: [bool; 10],
     block_select_end: bool,
@@ -99,7 +98,6 @@ impl Default for PlacementFragment {
             current_category: Category::Distribution,
             menu_hover_block: None,
             selected_blocks: [None; 10],
-            selected_initialized: [false; 10],
             scroll_positions: [0.0; 10],
             category_empty: [false; 10],
             block_select_end: false,
@@ -126,7 +124,6 @@ impl PlacementFragment {
     }
     pub fn reset(&mut self) {
         self.selected_blocks = [None; 10];
-        self.selected_initialized = [false; 10];
     }
     pub fn by_category<U: UnlockContext>(
         &self,
@@ -169,18 +166,17 @@ impl PlacementFragment {
         category: Category,
         context: &PlacementContext<'_, U>,
     ) -> Option<ContentId> {
-        if !self.selected_initialized[category as usize] {
+        // Arc ObjectMap.get(key, supplier) invokes the supplier for a stored null value too.
+        if self.selected_blocks[category as usize].is_none() {
             self.selected_blocks[category as usize] = self
                 .by_category(category, context)
                 .into_iter()
                 .find(|id| context.unlocked(&context.logic.world.blocks[*id as usize]));
-            self.selected_initialized[category as usize] = true;
         }
         self.selected_blocks[category as usize]
     }
     fn remember(&mut self, selected: Option<ContentId>) {
         self.selected_blocks[self.current_category as usize] = selected;
-        self.selected_initialized[self.current_category as usize] = true;
     }
     pub fn rebuild<U: UnlockContext>(&mut self, context: &PlacementContext<'_, U>) {
         for category in Category::ALL {

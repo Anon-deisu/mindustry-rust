@@ -4,16 +4,17 @@
 
 use super::WaveSpawnHost;
 use crate::{
+    ContentId, EntityId, TeamId, TilePosition,
     arc::math::{Mathf, Vec2},
     content::StatusEffects,
     core::World,
     entities::{
-        damage::{self, ExplosionBuilding, TileDamageWorld},
         UnitWorld,
+        damage::{self, ExplosionBuilding, TileDamageWorld},
+        simulation_timers::SimulationTask,
     },
     game::{GameState, Rules, SpawnGroup},
     world::Building,
-    ContentId, EntityId, TeamId, TilePosition,
 };
 use std::collections::BTreeMap;
 
@@ -33,9 +34,26 @@ pub enum WaveSpawnEvent {
         rotation: f32,
         unit_type: ContentId,
     },
+    Spawn {
+        x: f32,
+        y: f32,
+    },
     ExclusionDeath {
         unit: EntityId,
     },
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum WaveVisualTask {
+    Spawn { x: f32, y: f32 },
+}
+
+impl WaveVisualTask {
+    pub fn execute(self, events: &mut Vec<WaveSpawnEvent>) {
+        match self {
+            Self::Spawn { x, y } => events.push(WaveSpawnEvent::Spawn { x, y }),
+        }
+    }
 }
 
 /// The wave-spawn runtime uses the same UnitWorld as combat and simulation.
@@ -158,6 +176,7 @@ impl WaveSpawnHost for UnitWaveSpawnHost<'_> {
     ) -> EntityId {
         let wave_team = self.rules.wave_team;
         let events = &mut *self.events;
+        let timers = world.timers.clone();
         group.create_unit(
             self.units,
             team,
@@ -179,6 +198,13 @@ impl WaveSpawnHost for UnitWaveSpawnHost<'_> {
                     rotation: unit.rotation,
                     unit_type: unit.type_id,
                 });
+                timers.run(
+                    30.0,
+                    SimulationTask::WaveVisual(WaveVisualTask::Spawn {
+                        x: unit.x,
+                        y: unit.y,
+                    }),
+                );
             },
         )
     }

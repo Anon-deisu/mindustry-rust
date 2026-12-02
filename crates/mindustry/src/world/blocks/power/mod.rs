@@ -8,6 +8,7 @@ pub mod power_graph;
 pub mod power_node;
 pub mod render;
 pub mod runtime;
+pub mod payload;
 pub mod solar_generator;
 pub mod thermal_generator;
 pub use battery::Battery;

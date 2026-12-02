@@ -9,6 +9,7 @@ pub mod status_effects;
 pub mod tech_tree;
 pub mod unit_types;
 pub mod weathers;
+pub mod sector_presets;
 pub use blocks::Blocks;
 pub use bullets::Bullets;
 pub use fx::Fx;
@@ -20,3 +21,6 @@ pub use status_effects::StatusEffects;
 pub use tech_tree::{TechNode, TechNodeId, TechTree, TechTreeContext};
 pub use unit_types::UnitTypes;
 pub use weathers::Weathers;
+pub use sector_presets::SectorPresets;
+
+pub mod turret_drawers;

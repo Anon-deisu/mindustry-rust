@@ -1,5 +1,39 @@
-// Source: core/src/mindustry/core/UI.java (formatTime, formatAmount, roundAmount)
+// Source: core/src/mindustry/core/UI.java (formatIcons, formatTime, formatAmount, roundAmount)
 use super::Bundle;
+
+pub fn format_icons(text: &str, icons: &super::fonts::ContentIcons) -> String {
+    if !text.contains(':') {
+        return text.to_owned();
+    }
+    let mut output = String::new();
+    let mut changed = false;
+    let mut check_icon = false;
+    // Java String.split discards trailing empty tokens.
+    let mut tokens: Vec<_> = text.split(':').collect();
+    while tokens.last() == Some(&"") {
+        tokens.pop();
+    }
+    for token in tokens {
+        if check_icon {
+            if let Some(character) = super::fonts::icon_code(token) {
+                output.push(character);
+                changed = true;
+                check_icon = false;
+            } else if icons.has_unicode_str(token) {
+                output.push_str(icons.unicode_str(token));
+                changed = true;
+                check_icon = false;
+            } else {
+                output.push(':');
+                output.push_str(token);
+            }
+        } else {
+            output.push_str(token);
+            check_icon = true;
+        }
+    }
+    if changed { output } else { text.to_owned() }
+}
 
 pub fn format_time(ticks: f32) -> String {
     let seconds = (ticks / 60.0) as i32;

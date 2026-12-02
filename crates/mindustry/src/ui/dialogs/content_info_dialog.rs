@@ -2,7 +2,7 @@
 //! Displays the content's computed canonical Stats. Java reflection and displayExtra remain pending.
 use crate::ui::{
     Bundle, Styles, UiAction, UiInput,
-    element::{Bounds, TextMetrics, WHITE, rgba},
+    element::{Bounds, TextMetrics, WHITE},
     fonts::icon_code,
 };
 use crate::{
@@ -522,8 +522,7 @@ impl ContentInfoDialog {
                 for floor in floors {
                     let value = floor.block.attributes.get(*attribute) * scale;
                     cells.push(Cell::Image {
-                        region: floor
-                            .block
+                        region: world.blocks[floor.block.id as usize]
                             .ui_icon
                             .clone()
                             .expect("Floor stat icon is loaded"),

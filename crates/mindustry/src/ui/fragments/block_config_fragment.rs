@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/ui/fragments/BlockConfigFragment.java
-//! Configuration actor lifecycle connected to the real Sorter runtime and shared item picker.
+//! Configuration actor lifecycle connected to the actual sorter/unloader runtimes and shared item picker.
 //! Other block-specific buildConfiguration actors and non-uniform scene transforms remain pending.
 use crate::ui::{
     Bundle, Styles, UiInput,
@@ -34,6 +34,15 @@ impl Default for BlockConfigFragment {
     }
 }
 impl BlockConfigFragment {
+    fn holder(state: Option<&LogisticsState>) -> Option<Option<ContentId>> {
+        match state {
+            Some(LogisticsState::Sorter(state)) => Some(state.sort_item),
+            Some(LogisticsState::DuctRouter(state)) => Some(state.sort_item),
+            Some(LogisticsState::Unloader(state)) => Some(state.sort_item),
+            Some(LogisticsState::DirectionalUnloader(state)) => Some(state.unload_item),
+            _ => None,
+        }
+    }
     pub fn force_hide(&mut self) {
         self.visible = false;
         self.selected = None;
@@ -58,18 +67,23 @@ impl BlockConfigFragment {
         sun: ContentId,
     ) -> bool {
         let build = &world.buildings[&id];
-        if !matches!(
-            world.logistics.states.get(&build.tile),
-            Some(LogisticsState::Sorter(_))
-        ) {
+        if Self::holder(world.logistics.states.get(&build.tile)).is_none() {
             return false;
         }
         let block = &world.blocks[build.block as usize];
-        let mut selector = ItemSelection::new(
-            block.selection_rows as usize,
-            block.selection_columns as usize,
-            true,
+        let use_defaults = matches!(
+            world.logistics.states.get(&build.tile),
+            Some(LogisticsState::DuctRouter(_) | LogisticsState::DirectionalUnloader(_))
         );
+        let mut selector = if use_defaults {
+            ItemSelection::new(5, 4, true)
+        } else {
+            ItemSelection::new(
+                block.selection_rows as usize,
+                block.selection_columns as usize,
+                true,
+            )
+        };
         let items: Vec<_> = world
             .items
             .iter()
@@ -172,10 +186,9 @@ impl BlockConfigFragment {
         let build = &world.buildings[&id];
         let position = build.tile;
         let block = build.block;
-        let Some(LogisticsState::Sorter(state)) = world.logistics.states.get(&position) else {
+        let Some(holder) = Self::holder(world.logistics.states.get(&position)) else {
             return false;
         };
-        let holder = state.sort_item;
         let items: Vec<_> = world
             .items
             .iter()
@@ -214,7 +227,7 @@ impl BlockConfigFragment {
             return;
         }
         let build = &world.buildings[&id];
-        let Some(LogisticsState::Sorter(state)) = world.logistics.states.get(&build.tile) else {
+        let Some(holder) = Self::holder(world.logistics.states.get(&build.tile)) else {
             return;
         };
         let items: Vec<_> = world
@@ -226,15 +239,9 @@ impl BlockConfigFragment {
             })
             .collect();
         list.z = crate::graphics::Layer::MAX + 1.0;
-        self.selector.as_ref().unwrap().draw(
-            list,
-            state.sort_item,
-            &items,
-            unlocks,
-            planet,
-            sun,
-            bundle,
-            styles,
-        );
+        self.selector
+            .as_ref()
+            .unwrap()
+            .draw(list, holder, &items, unlocks, planet, sun, bundle, styles);
     }
 }

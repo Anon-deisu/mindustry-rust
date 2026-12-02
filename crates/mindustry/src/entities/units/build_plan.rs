@@ -7,7 +7,35 @@ use crate::{
     io::type_io::Object,
     world::{Block, Building, TILE_SIZE, Tile},
 };
+use std::cell::{Ref, RefCell, RefMut};
 use std::rc::Rc;
+
+/// Java BuildPlan reference identity. Clone shares one plan; copy creates a new
+/// plan with the upstream copy() field-reset rules.
+#[derive(Clone, Debug)]
+pub struct BuildPlanRef(Rc<RefCell<BuildPlan>>);
+impl From<BuildPlan> for BuildPlanRef {
+    fn from(plan: BuildPlan) -> Self {
+        Self(Rc::new(RefCell::new(plan)))
+    }
+}
+impl BuildPlanRef {
+    pub fn new(plan: BuildPlan) -> Self {
+        plan.into()
+    }
+    pub fn borrow(&self) -> Ref<'_, BuildPlan> {
+        self.0.borrow()
+    }
+    pub fn borrow_mut(&self) -> RefMut<'_, BuildPlan> {
+        self.0.borrow_mut()
+    }
+    pub fn ptr_eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+    pub fn copy(&self) -> Self {
+        self.borrow().copy().into()
+    }
+}
 
 /// A single construction/deconstruction order shared by input and a unit's builder queue.
 #[derive(Clone, Debug)]

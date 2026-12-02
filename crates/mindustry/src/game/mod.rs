@@ -11,6 +11,7 @@ pub mod map_markers;
 pub mod map_objectives;
 mod map_objectives_json;
 pub mod objective_markers;
+pub mod objective_runtime;
 pub mod objectives;
 pub mod rules;
 mod rules_json;
@@ -34,11 +35,14 @@ pub use game_state::{GameState, State, StateChangeEvent};
 pub use game_stats::GameStats;
 pub use gamemode::Gamemode;
 pub use map_markers::{MapMarkers, MarkerChannel};
-pub use map_objectives::{MapObjective, MapObjectiveContext, MapObjectiveKind, MapObjectives};
+pub use map_objectives::{
+    MapObjective, MapObjectiveContext, MapObjectiveKind, MapObjectiveUpdateContext, MapObjectives,
+};
 pub use objective_markers::{MarkerKind, ObjectiveMarker};
+pub use objective_runtime::{ObjectiveRuntimeEvent, update_map_objectives};
 pub use objectives::{Objective, ObjectiveContext};
 pub use rules::{Rules, TeamRule, TeamRules};
-pub use saves::{SaveBackend, SaveLoadReport, SavePreviewBackend, SaveSlot, Saves};
+pub use saves::{SaveBackend, SaveFrame, SaveLoadReport, SavePreviewBackend, SaveSlot, Saves};
 pub use schematic::{Schematic, Stile};
 pub use schematics::{SchematicBlockKind, Schematics};
 pub use sector_info::{ExportStat, SectorInfo};

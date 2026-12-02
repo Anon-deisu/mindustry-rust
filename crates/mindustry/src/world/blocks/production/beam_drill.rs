@@ -102,6 +102,12 @@ impl BeamDrill {
         }
     }
     pub fn scan(&self, world: &World, x: i32, y: i32, rotation: i32) -> BeamFacing {
+        let lasers = (0..self.block.size)
+            .map(|index| self.nearby_side(x, y, rotation, index))
+            .collect::<Vec<_>>();
+        self.scan_lasers(world, &lasers, rotation)
+    }
+    pub fn scan_lasers(&self, world: &World, lasers: &[(i32, i32)], rotation: i32) -> BeamFacing {
         let (dx, dy) = [(1, 0), (0, 1), (-1, 0), (0, -1)][rotation as usize];
         let mut scan = BeamFacing {
             lasers: Vec::new(),
@@ -110,8 +116,7 @@ impl BeamDrill {
             facing_amount: 0,
         };
         let mut multiple = false;
-        for index in 0..self.block.size {
-            let start = self.nearby_side(x, y, rotation, index);
+        for &start in lasers {
             scan.lasers.push(start);
             let mut target = None;
             for distance in 0..self.range {

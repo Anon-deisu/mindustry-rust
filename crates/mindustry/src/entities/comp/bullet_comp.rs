@@ -45,6 +45,8 @@ pub struct StickyTarget {
 /// Integration boundary for type polymorphism, world lookup, damage, and visuals.
 /// Every hook is required: no event or collision can silently disappear.
 pub trait BulletContext {
+    fn add_to_groups(&mut self, id: EntityId);
+    fn remove_from_groups(&mut self, id: EntityId);
     fn groups_clearing(&self) -> bool;
     fn world_size(&self) -> (i32, i32);
     fn target(&self, id: EntityId) -> Option<BulletTarget>;
@@ -155,19 +157,29 @@ impl Bullet {
         }
     }
     pub fn add(&mut self, definition: &BulletType, context: &mut impl BulletContext) {
-        self.added = true;
+        if self.added {
+            return;
+        } // EntityProcess-generated add guard.
+        context.add_to_groups(self.id);
+        // EntityProcess equal-priority ordering is BulletComp, EntityComp, HitboxComp.
+        // Thus init observes added == false, despite group membership already existing.
         context.init_type(self, definition);
+        self.added = true;
+        self.last_x=self.x;self.last_y=self.y;
     }
     pub fn remove(&mut self, definition: &BulletType, context: &mut impl BulletContext) {
-        self.added = false;
-        if context.groups_clearing() {
+        if !self.added {
             return;
+        } // EntityProcess-generated remove guard.
+        context.remove_from_groups(self.id);
+        if !context.groups_clearing() {
+            if !self.hit {
+                context.despawned(self, definition);
+            }
+            context.removed(self, definition);
+            self.collided.clear();
         }
-        if !self.hit {
-            context.despawned(self, definition);
-        }
-        context.removed(self, definition);
-        self.collided.clear();
+        self.added = false;
     }
     pub fn absorb(&mut self, definition: &BulletType, context: &mut impl BulletContext) {
         self.absorbed = true;

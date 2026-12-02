@@ -1,6 +1,11 @@
 // Source: core/src/mindustry/entities/comp/BuilderComp.java
 use super::unit_comp::Unit;
-use crate::{core::World, entities::units::BuildPlan, game::Rules, type_::UnitType};
+use crate::{
+    core::World,
+    entities::units::{BuildPlan, BuildPlanRef},
+    game::Rules,
+    type_::UnitType,
+};
 impl Unit {
     pub fn can_build(&self, def: &UnitType) -> bool {
         def.build_speed > 0.0 && self.build_speed_multiplier > 0.0
@@ -8,15 +13,15 @@ impl Unit {
     pub fn is_building(&self) -> bool {
         !self.plans.is_empty()
     }
-    pub fn build_plan(&self) -> Option<&BuildPlan> {
-        self.plans.front()
+    pub fn build_plan(&self) -> Option<std::cell::Ref<'_, BuildPlan>> {
+        self.plans.front().map(BuildPlanRef::borrow)
     }
     pub fn clear_building(&mut self) {
         self.plans.clear();
     }
     pub fn add_build(
         &mut self,
-        mut plan: BuildPlan,
+        plan: impl Into<BuildPlanRef>,
         tail: bool,
         definition: &UnitType,
         world: &World,
@@ -24,18 +29,22 @@ impl Unit {
         if !self.can_build(definition) {
             return;
         }
-        if let Some(index) = self
-            .plans
-            .iter()
-            .position(|other| other.x == plan.x && other.y == plan.y)
-        {
+        let plan = plan.into();
+        let (x, y) = {
+            let value = plan.borrow();
+            (value.x, value.y)
+        };
+        if let Some(index) = self.plans.iter().position(|other| {
+            let other = other.borrow();
+            other.x == x && other.y == y
+        }) {
             self.plans.remove(index);
         }
         if let Some(state) = world
-            .build(plan.x, plan.y)
+            .build(x, y)
             .and_then(|build| world.construction.states.get(&build.id))
         {
-            plan.progress = state.progress;
+            plan.borrow_mut().progress = state.progress;
         }
         if tail {
             self.plans.push_back(plan);
@@ -44,11 +53,10 @@ impl Unit {
         }
     }
     pub fn remove_build(&mut self, x: i32, y: i32, breaking: bool) {
-        if let Some(index) = self
-            .plans
-            .iter()
-            .position(|plan| plan.x == x && plan.y == y && plan.breaking == breaking)
-        {
+        if let Some(index) = self.plans.iter().position(|plan| {
+            let plan = plan.borrow();
+            plan.x == x && plan.y == y && plan.breaking == breaking
+        }) {
             self.plans.remove(index);
         }
     }
@@ -59,7 +67,7 @@ impl Unit {
         rules: &Rules,
         editor: bool,
     ) -> bool {
-        if let Some(plan) = self.plans.front() {
+        if let Some(plan) = self.build_plan() {
             if !editor
                 && !self.within(
                     plan.draw_x(world),
@@ -78,6 +86,7 @@ impl Unit {
     }
     pub fn validate_plans(&mut self, world: &World) {
         self.plans.retain(|plan| {
+            let plan = plan.borrow();
             let Some(tile) = world.tile(plan.x, plan.y) else {
                 return false;
             };
@@ -212,30 +221,34 @@ impl Unit {
                 let mut best_index = None;
                 let mut found = false;
                 for index in 0..size {
-                    let plan = self.plans.front().unwrap();
+                    let plan = self.plans.front().unwrap().borrow();
                     let distance =
                         Mathf::dst2(plan.draw_x(world), plan.draw_y(world), self.x, self.y);
                     let within = distance <= range * range;
-                    if within && !self.should_skip_build(plan, core, world, rules) {
+                    if within && !self.should_skip_build(&plan, core, world, rules) {
                         found = true;
                         break;
                     } else if within && distance < best_dst {
                         best_index = Some(index);
                         best_dst = distance;
                     }
+                    drop(plan);
                     let first = self.plans.pop_front().unwrap();
                     self.plans.push_back(first);
                 }
                 if !found && best_index.is_some_and(|i| i > 0) {
-                    let plan = self.plans.front().unwrap();
-                    if !self.within(plan.draw_x(world), plan.draw_y(world), range) {
+                    let plan = self.plans.front().unwrap().borrow();
+                    let outside = !self.within(plan.draw_x(world), plan.draw_y(world), range);
+                    drop(plan);
+                    if outside {
                         self.plans.rotate_left(best_index.unwrap());
                     }
                 }
             }
-            let current = self.plans.front().unwrap().clone();
+            let current_handle = self.plans.front().unwrap().clone();
+            self.last_active_plan = Some(current_handle.clone());
+            let mut current = current_handle.borrow_mut();
             let tile = world.tile(current.x, current.y).unwrap();
-            self.last_active_plan = Some(current.clone());
             self.build_alpha = 1.0;
             if current.breaking {
                 self.last_build_size = world.block(tile.block).size;
@@ -352,7 +365,7 @@ impl Unit {
                             continue;
                         }
                     } else {
-                        self.plans.front_mut().unwrap().stuck = true;
+                        current.stuck = true;
                     }
                 } else {
                     let current = self.plans.pop_front().unwrap();
@@ -388,14 +401,14 @@ impl Unit {
             else {
                 continue;
             };
-            if !self.plans.front().unwrap().initialized {
+            if !current.initialized {
                 self.builder_events.push(BuilderEvent::Selected {
                     tile: world.buildings[&id].tile,
                     team: self.team,
                     unit: self.id,
                     breaking: current.breaking,
                 });
-                self.plans.front_mut().unwrap().initialized = true;
+                current.initialized = true;
             }
             let build_cost = world.construction.states[&id].build_cost;
             let bs = 1.0 / build_cost
@@ -455,9 +468,8 @@ impl Unit {
             } else {
                 world.construction.states[&id].progress
             };
-            let plan = self.plans.front_mut().unwrap();
-            plan.stuck = Mathf::equal(plan.progress, progress);
-            plan.progress = progress;
+            current.stuck = Mathf::equal(current.progress, progress);
+            current.progress = progress;
         }
     }
 }
@@ -474,4 +486,93 @@ pub enum BuilderEvent {
         y: f32,
         volume: f32,
     },
+}
+
+impl Unit {
+    pub fn draw_building_beam(
+        &self,
+        px: f32,
+        py: f32,
+        definition: &UnitType,
+        world: &World,
+        rules: &Rules,
+        editor: bool,
+        time: f32,
+        animate_shields: bool,
+        draw: &mut crate::graphics::DrawList,
+    ) {
+        use crate::{
+            arc::math::{Angles, Mathf},
+            graphics::{Drawf, Layer, pal::Pal},
+        };
+        let active = self.actively_building(definition, world, rules, editor);
+        if !active && self.last_active_plan.is_none() {
+            return;
+        }
+        draw.z = Layer::FLYING_UNIT;
+        let plan = if active {
+            self.plans.front().unwrap().borrow()
+        } else {
+            self.last_active_plan.as_ref().unwrap().borrow()
+        };
+        let Some(tile) = world.tile(plan.x, plan.y) else {
+            return;
+        };
+        if !self.within(
+            plan.draw_x(world),
+            plan.draw_y(world),
+            if rules.infinite_resources {
+                f32::MAX
+            } else {
+                definition.build_range
+            },
+        ) {
+            return;
+        }
+        let size = if plan.breaking {
+            if active {
+                world.block(tile.block).size
+            } else {
+                self.last_build_size
+            }
+        } else {
+            world.block(plan.block.unwrap()).size
+        };
+        let (tx, ty) = (plan.draw_x(world), plan.draw_y(world));
+        draw.stroke = 1.0;
+        draw.color = if plan.breaking {
+            Pal::REMOVE
+        } else {
+            Pal::ACCENT
+        };
+        draw.z = Layer::BUILD_BEAM;
+        draw.color.a = self.build_alpha;
+        if !active
+            && !tile
+                .build
+                .is_some_and(|id| world.construction.states.contains_key(&id))
+        {
+            let radius = size as f32 * 4.0;
+            draw.rect(tx - radius, ty - radius, radius * 2.0, radius * 2.0);
+        }
+        Drawf::build_beam(draw, px, py, tx, ty, size as f32 * 4.0, animate_shields);
+        let radius = 1.8 + Mathf::absin(time, 2.2, 1.1);
+        let rotation = self.rotation + 45.0;
+        draw.quad(
+            [
+                [-radius, -radius],
+                [radius, -radius],
+                [radius, radius],
+                [-radius, radius],
+            ]
+            .map(|[x, y]| {
+                [
+                    px + Angles::trnsx_xy(rotation, x, y),
+                    py + Angles::trnsy_xy(rotation, x, y),
+                ]
+            }),
+        );
+        draw.reset();
+        draw.z = Layer::FLYING_UNIT;
+    }
 }

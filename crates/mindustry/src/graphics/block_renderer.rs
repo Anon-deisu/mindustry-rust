@@ -25,6 +25,7 @@ pub struct BlockRenderer {
     pub lod: Lod,
     pub random: Rand,
     pub laser_opacity: f32,
+    pub bridge_opacity: f32,
 }
 impl Default for BlockRenderer {
     fn default() -> Self {
@@ -33,6 +34,7 @@ impl Default for BlockRenderer {
             lod: Lod::default(),
             random: Rand::new(0),
             laser_opacity: 0.5,
+            bridge_opacity: 0.75,
         }
     }
 }
@@ -159,7 +161,7 @@ impl BlockRenderer {
                     draw,
                     &mut self.random,
                     &self.lod,
-                ) || crate::world::blocks::distribution::runtime::LogisticsRuntime::draw(
+                ) || crate::world::blocks::distribution::runtime::LogisticsRuntime::draw_item_bridge(world,&world.buildings[&id],regions,draw,&self.lod,self.bridge_opacity) || crate::world::blocks::distribution::runtime::LogisticsRuntime::draw(
                     world,
                     &world.buildings[&id],
                     regions,
@@ -203,8 +205,15 @@ impl BlockRenderer {
         regions: &impl RegionSource,
     ) -> Vec<super::draw::TextureRegion> {
         let block = world.block(id);
+        if let Some(config) = world.defense.turrets.point_blocks.get(&id) {
+            return config.icons(regions);
+        }
         if let Some(config) = world.defense.turrets.blocks.get(&id) {
             return config.drawer.final_icons(block, regions);
+        }
+        if let Some(mut drawer) = Self::content_turret_drawer(block) {
+            drawer.load(&mut block.clone(), regions);
+            return drawer.final_icons(block, regions);
         }
         if let Some(icons) = world.production.generated_icons(id, regions) {
             return icons;
@@ -232,6 +241,40 @@ impl BlockRenderer {
             }));
         }
         result
+    }
+    /// Source getRegionsToOutline uses the same canonical drawer as icons(),
+    /// including content whose combat subclass is not registered yet.
+    pub fn outline_regions(
+        world: &World,
+        id: crate::ContentId,
+        regions: &impl RegionSource,
+    ) -> Vec<super::draw::TextureRegion> {
+        let block = world.block(id);
+        let mut outlines = world.production.outline_regions(id, regions);
+        if let Some(config) = world.defense.turrets.blocks.get(&id) {
+            outlines.extend(config.drawer.outline_regions(block, regions));
+        } else if let Some(mut drawer) = Self::content_turret_drawer(block) {
+            drawer.load(&mut block.clone(), regions);
+            outlines.extend(drawer.outline_regions(block, regions));
+        }
+        outlines
+    }
+    fn content_turret_drawer(block: &Block) -> Option<crate::world::draw::Drawer> {
+        match block.subclass.as_deref() {
+            Some(
+                "ItemTurret"
+                | "LiquidTurret"
+                | "PowerTurret"
+                | "LaserTurret"
+                | "ContinuousTurret"
+                | "ContinuousLiquidTurret",
+            ) => Some(
+                crate::content::turret_drawers::drawer(block.id).unwrap_or_else(|| {
+                    panic!("Missing canonical Turret.drawer for {}", block.name)
+                }),
+            ),
+            _ => None,
+        }
     }
     pub fn draw_default_tile(
         world: &World,

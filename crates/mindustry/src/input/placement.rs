@@ -4,7 +4,7 @@ use crate::{
     ai::PathfindQueue,
     arc::math::geom::Point2,
     core::World,
-    entities::units::BuildPlan,
+    entities::units::BuildPlanRef,
     world::{Block, TILE_SIZE, Tile},
 };
 use std::collections::{HashMap, HashSet};
@@ -261,12 +261,14 @@ impl Placement {
         }
         *points = result;
     }
-    pub fn is_side_place(plans: &[BuildPlan]) -> bool {
-        plans.len() > 1
-            && (i32::from(Tile::relative(
-                plans[0].x, plans[0].y, plans[1].x, plans[1].y,
-            )) - plans[0].rotation)
-                .rem_euclid(2)
-                == 1
+    pub fn is_side_place(plans: &[BuildPlanRef]) -> bool {
+        if plans.len() < 2 {
+            return false;
+        }
+        let first = plans[0].borrow();
+        let second = plans[1].borrow();
+        (i32::from(Tile::relative(first.x, first.y, second.x, second.y)) - first.rotation)
+            .rem_euclid(2)
+            == 1
     }
 }

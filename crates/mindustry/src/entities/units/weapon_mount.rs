@@ -3,7 +3,6 @@ use crate::{
     EntityId,
     arc::{graphics::Color, math::Vec2},
     audio::SoundLoop,
-    entities::pattern::Shot,
     type_::Weapon,
 };
 
@@ -12,7 +11,11 @@ pub enum WeaponTargetId {
     Unit(EntityId),
     Building(EntityId),
     Bullet(EntityId),
-    Position { team: crate::TeamId, x_bits: u32, y_bits: u32 },
+    Position {
+        team: crate::TeamId,
+        x_bits: u32,
+        y_bits: u32,
+    },
 }
 
 /// A read-only projection of a canonical unit/building used for target selection.
@@ -27,13 +30,6 @@ pub struct WeaponTarget {
     pub flying: bool,
     pub under_bullets: bool,
     pub valid: bool,
-}
-
-#[derive(Clone)]
-pub struct QueuedShot {
-    pub execute_at: f32,
-    pub barrel: i32,
-    pub shot: Shot,
 }
 
 #[derive(Clone, Debug)]
@@ -118,8 +114,6 @@ pub struct WeaponMount {
     pub sound: Option<SoundLoop>,
     pub target: Option<WeaponTargetId>,
     pub retarget: f32,
-    /// Rust ownership of the delayed Time.run callbacks, not part of the Java save payload.
-    pub pending_shots: Vec<QueuedShot>,
     pub events: Vec<WeaponEvent>,
     pub sound_started: bool,
     pub heal: Option<crate::type_::weapons::repair_beam_weapon::HealBeamMount>,
@@ -151,7 +145,6 @@ impl WeaponMount {
             sound: None,
             target: None,
             retarget: 0.0,
-            pending_shots: Vec::new(),
             events: Vec::new(),
             sound_started: false,
             heal: None,

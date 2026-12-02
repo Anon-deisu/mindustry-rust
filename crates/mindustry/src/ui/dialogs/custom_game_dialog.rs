@@ -29,9 +29,9 @@ impl CustomGameDialog {
         self.list.resize(width, height, scale);
         self.play.resize(width, height, scale);
     }
-    pub fn input(&mut self, event: UiInput) -> Vec<UiAction> {
+    pub fn input(&mut self, event: UiInput, bundle: &Bundle) -> Vec<UiAction> {
         if self.play.shown {
-            let actions = self.play.input(event);
+            let actions = self.play.input(event, bundle);
             if actions
                 .iter()
                 .any(|action| matches!(action, UiAction::PlayMap { .. }))

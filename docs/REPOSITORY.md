@@ -69,6 +69,22 @@ GitHub 的创建树接口拒绝空条目列表；清空提交直接引用标准�
 
 原版资源通过 `python tools/port_inventory.py --stage-assets target/assets` 从锁定的官方资源准备，桌面启动器默认读取 `target/assets`，打包后通过 `--assets dist/assets` 指定资源目录。提交资源获取/校验工具、上游锁和授权说明，不提交这些生成目录里的大体积原版二进制。根目录没有需要提交的 `assets/`，不采用会误排除未来源码资源的全局 `assets/` 忽略规则。
 
+## 第四阶段快照（partial）
+
+主线程将本次 Git 发布唯一限域授权给 `inventory`；常规职责在本次发布完成后归还 `repository`，不新增第二个并行 Git owner。
+
+- 精确来源为 `target/verification/snapshot04a-src/`，**686 个源码/Cargo 路径、682 个 Rust 文件**。元数据 SHA256：`4bac60c64ffb50b71dd3968ba9e55520e0d7dde24129a11ed5278b105b178180`。
+- 基础 source04 的 check/build 均 exit0；最终 source04a 由此基础加 manifest 明列的四个 overlay 组成：`graphics/block_renderer.rs`、`desktop/src/renderer.rs`、`content/turret_drawers.rs`、`content/mod.rs`。除此之外逐项一致。
+- 最终隔离 build：`snapshot04a-build.log`，60 秒，exit0，SHA256 `aa92de614afa93c51cf5d96ca0b16d887e3dded67ec2403acbc4c213a9c2c21e`。source04 check 不代称为 source04a 的 check。
+- 最终 exe：11,458,048 字节，SHA256 `b63e345fda7236b54d12f53be0824a9b5e38bf6695619be199a17de517208d9f`。
+- 原生 Duo14 使用此 exe 与原版 maze 地图，真实输入运行190帧、exit0。Duo 施工花费35铜；核心库存165后取出30到玩家、库存135；再投15到炮塔，玩家余15、炮塔ammo30。主线程已查看供弹和Conveyor选择画面并核对trace。
+- Duo / Conveyor 图标已修；20个环境方块图标仍missing。运行中 enemies=0、bullets=0，未证明开火、伤害或波次。随机seed来自系统时间且未记录，不称确定性回放。
+- 来源清单为525 partial / 6 ported / 340 unported；仍仅原六项批准。字段/类名/格式表不是功能完成证据。
+
+提交使用独立 `GIT_INDEX_FILE`：从第三阶段父树保留非源码文件，所有源码/Cargo 路径严格取上述686项不可变字节，再纳入明确的阶段文档与清单。未执行 `git add .`、未 checkout、未回滚或删除工作树后续修改；`reference/`、`target/`、`dist/`、凭据和未批准工作区工具改动不进入提交。单父为远端第三阶段 `b3bd60da3185d11ad14e76302dfd4e397fe688d8`。最终同步以 `force:false` 更新并回读远端 ref、commit、完整 tree 的文件路径与 blob SHA。
+
+本节记录发布内容与验收依据；实际发布 SHA 由对应提交和远端分支确定。本地精确审计/回读结果保存在 `target/verification/fourth-rust-{source-audit,published}.json`，不将提交自身 SHA 硬编码进自身形成循环。
+
 ## 验收删除范围
 
 使用路径级信息核对原文件删除与新文件加入，不读取旧实现：

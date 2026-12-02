@@ -7,7 +7,7 @@ use crate::{
     entities::{
         comp::unit_comp::Unit,
         units::{
-            BuildPlan,
+            BuildPlan, BuildPlanRef,
             ai_controller::{AIController, AITargeting},
             unit_controller::UnitController,
             weapon_mount::WeaponTargetId,
@@ -43,7 +43,7 @@ pub struct LogicAI {
     pub control_timer: f32,
     pub target_timer: f32,
     pub controller: Option<EntityId>,
-    pub plan: BuildPlan,
+    pub plan: BuildPlanRef,
     pub execution_cache: HashMap<u64, ExecutionCache>,
     pub aim_control: LUnitControl,
     pub boost: bool,
@@ -63,7 +63,7 @@ impl LogicAI {
             control_timer: LOGIC_CONTROL_TIMEOUT,
             target_timer: 0.0,
             controller: None,
-            plan: BuildPlan::default(),
+            plan: BuildPlan::default().into(),
             execution_cache: HashMap::new(),
             aim_control: LUnitControl::Stop,
             boost: false,

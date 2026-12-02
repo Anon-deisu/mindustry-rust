@@ -21,9 +21,7 @@ impl OreBlock {
         overlay.floor.block.use_color = true;
         overlay.floor.block.localized_name = localized_name.into();
         overlay.floor.block.map_color = color;
-        Self {
-            overlay,
-        }
+        Self { overlay }
     }
     pub fn setup(
         &mut self,

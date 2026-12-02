@@ -9,6 +9,7 @@ use crate::{
 #[derive(Clone)]
 pub struct Incinerator {
     pub block: Block,
+    pub effect: String,
     pub flame_color: Color,
 }
 impl Incinerator {
@@ -20,6 +21,7 @@ impl Incinerator {
         block.solid = true;
         Self {
             block,
+            effect: "fuelburn".into(),
             flame_color: Color::new(1.0, 173.0 / 255.0, 157.0 / 255.0, 1.0),
         }
     }

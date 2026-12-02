@@ -11,6 +11,7 @@ use crate::{
 
 #[derive(Clone, Debug)]
 pub struct BulletType {
+    pub(crate) cached_dps:std::cell::Cell<f32>,
     pub lifetime: f32,
     pub speed: f32,
     pub damage: f32,
@@ -97,6 +98,12 @@ pub struct BulletType {
     pub splash_damage_radius: f32,
     pub splash_damage_pierce: bool,
     pub spawn_bullets: Vec<ContentId>,
+    pub spawn_unit:Option<ContentId>,
+    pub despawn_unit:Option<ContentId>,
+    pub despawn_unit_chance:f32,
+    pub despawn_unit_count:i32,
+    pub despawn_unit_radius:f32,
+    pub face_outwards:bool,
     pub spawn_bullet_random_spread: f32,
     pub layer: f32,
     pub trail_length: i32,
@@ -167,6 +174,7 @@ pub struct BulletType {
 impl Default for BulletType {
     fn default() -> Self {
         Self {
+            cached_dps:std::cell::Cell::new(-1.0),
             lifetime: 40.0,
             speed: 1.0,
             damage: 1.0,
@@ -253,6 +261,7 @@ impl Default for BulletType {
             splash_damage_radius: -1.0,
             splash_damage_pierce: false,
             spawn_bullets: Vec::new(),
+            spawn_unit:None,despawn_unit:None,despawn_unit_chance:1.0,despawn_unit_count:1,despawn_unit_radius:0.1,face_outwards:false,
             spawn_bullet_random_spread: 0.0,
             layer: Layer::BULLET,
             trail_length: -1,

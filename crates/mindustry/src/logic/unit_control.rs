@@ -160,6 +160,19 @@ pub fn control(
         }
         LUnitControl::Boost => logic_ai(units, id).boost = p1.bool(),
         LUnitControl::Flag => units.units.get_mut(&id).unwrap().flag = p1.num(),
+        LUnitControl::Mine => {
+            let unit = &units.units[&id];
+            let definition = units.unit_type(unit.type_id);
+            if unit.can_mine_any(definition, &runtime.rules) {
+                let tile = world.tile_world(x, y);
+                let mine = if unit.valid_mine(tile, true, definition, world) {
+                    tile.map(|tile| tile.pos())
+                } else {
+                    None
+                };
+                units.units.get_mut(&id).unwrap().mine_tile = mine;
+            }
+        }
         LUnitControl::Build => {
             let Some(LogicObject::Content {
                 kind: 1,
@@ -190,25 +203,28 @@ pub fn control(
             );
             let empty = unit.plans.is_empty();
             let ai = logic_ai(units, id);
-            if ai.plan.x != tx || ai.plan.y != ty || ai.plan.block != Some(block.id) || empty {
-                ai.plan.progress = 0.0;
-                ai.plan.initialized = false;
-                ai.plan.stuck = false;
-            }
-            ai.plan.set(tx, ty, rotation, block);
-            ai.plan.config = match p5.obj() {
-                Some(LogicObject::Content { kind, id }) => {
-                    Some(std::rc::Rc::new(crate::io::type_io::Object::Content(
-                        crate::ctype::ContentType::ALL[*kind as usize],
-                        *id,
-                    )))
+            {
+                let mut plan = ai.plan.borrow_mut();
+                if plan.x != tx || plan.y != ty || plan.block != Some(block.id) || empty {
+                    plan.progress = 0.0;
+                    plan.initialized = false;
+                    plan.stuck = false;
                 }
-                Some(LogicObject::Building(id)) => world
-                    .buildings
-                    .get(id)
-                    .map(|b| std::rc::Rc::new(crate::io::type_io::Object::Building(b.tile))),
-                _ => None,
-            };
+                plan.set(tx, ty, rotation, block);
+                plan.config = match p5.obj() {
+                    Some(LogicObject::Content { kind, id }) => {
+                        Some(std::rc::Rc::new(crate::io::type_io::Object::Content(
+                            crate::ctype::ContentType::ALL[*kind as usize],
+                            *id,
+                        )))
+                    }
+                    Some(LogicObject::Building(id)) => world
+                        .buildings
+                        .get(id)
+                        .map(|b| std::rc::Rc::new(crate::io::type_io::Object::Building(b.tile))),
+                    _ => None,
+                };
+            }
             let plan = ai.plan.clone();
             let unit = units.units.get_mut(&id).unwrap();
             unit.clear_building();
@@ -238,14 +254,17 @@ pub fn control(
                 unit.team,
             );
             let ai = logic_ai(units, id);
-            if ai.plan.x != tx || ai.plan.y != ty || !ai.plan.breaking || empty {
-                ai.plan.progress = 0.0;
-                ai.plan.initialized = false;
-                ai.plan.stuck = false;
+            {
+                let mut plan = ai.plan.borrow_mut();
+                if plan.x != tx || plan.y != ty || !plan.breaking || empty {
+                    plan.progress = 0.0;
+                    plan.initialized = false;
+                    plan.stuck = false;
+                }
+                plan.x = tx;
+                plan.y = ty;
+                plan.breaking = true;
             }
-            ai.plan.x = tx;
-            ai.plan.y = ty;
-            ai.plan.breaking = true;
             let plan = ai.plan.clone();
             let unit = units.units.get_mut(&id).unwrap();
             unit.clear_building();

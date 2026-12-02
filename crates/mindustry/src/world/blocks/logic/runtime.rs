@@ -308,7 +308,7 @@ impl LogicRuntime {
     pub fn register(&mut self, id: ContentId, definition: LogicDefinition) {
         self.definitions.insert(id, definition);
     }
-    /// Subclass data comes from the fixed upstream Blocks.java declarations.
+    /// Registers content names; typed definitions come exclusively from Blocks.java initialization.
     pub fn register_blocks(&mut self, blocks: &[Block], registry: &ContentRegistry) {
         self.registry = registry.clone();
         self.globals.register_content(registry, |kind, id| {
@@ -318,50 +318,8 @@ impl LogicRuntime {
                     .as_deref()
                     .is_some_and(|s| s.starts_with("Legacy"))
         });
-        for block in blocks {
-            let definition = match block.subclass.as_deref() {
-                Some("MemoryBlock") => LogicDefinition::Memory(MemoryBlock {
-                    memory_capacity: match block.name.as_str() {
-                        "memory-cell" => 64,
-                        "memory-bank" | "world-cell" => 512,
-                        _ => 32,
-                    },
-                }),
-                Some("MessageBlock") => LogicDefinition::Message(MessageBlock::default()),
-                Some("LogicDisplay") => LogicDefinition::Display(LogicDisplay {
-                    display_size: match block.name.as_str() {
-                        "logic-display" => 80,
-                        "large-logic-display" => 176,
-                        _ => 64,
-                    },
-                    ..LogicDisplay::default()
-                }),
-                Some("LogicBlock") => {
-                    let mut definition = LogicBlock::default();
-                    match block.name.as_str() {
-                        "micro-processor" => definition.instructions_per_tick = 2,
-                        "logic-processor" => {
-                            definition.instructions_per_tick = 8;
-                            definition.range = 176.0;
-                        }
-                        "hyper-processor" => {
-                            definition.instructions_per_tick = 25;
-                            definition.range = 336.0;
-                        }
-                        "world-processor" => {
-                            definition.instructions_per_tick = 8;
-                            definition.range = f32::MAX;
-                            definition.max_instructions_per_tick = 1000;
-                        }
-                        _ => {}
-                    }
-                    LogicDefinition::Processor(definition)
-                }
-                _ => continue,
-            };
-            self.register(block.id, definition);
-        }
     }
+
     pub fn created(&mut self, id: EntityId, block_id: ContentId, privileged: bool) {
         let Some(definition) = self.definitions.get(&block_id) else {
             return;
@@ -950,6 +908,9 @@ impl LogicHost for WorldLogicHost<'_> {
                 output,
                 self.globals,
             ),
+            LogicObject::Content { kind: 6, id } => {
+                sense_content(self.units.unit_type(*id), property, output, self.globals)
+            }
             _ => output.setobj(None),
         }
     }
@@ -985,6 +946,36 @@ impl WorldLogicHost<'_> {
             output.setobj(None);
             return;
         };
+        if let Some(state) = self.world.payloads.states.get(&id) {
+            match access {
+                LAccess::PayloadCount => {
+                    output.setnum(f64::from(state.payload().is_some()));
+                    return;
+                }
+                LAccess::PayloadType => {
+                    output.setobj(state.payload().map(|payload| match payload {
+                        crate::world::blocks::payloads::Payload::Unit(payload) => {
+                            LogicObject::Content {
+                                kind: 6,
+                                id: payload.unit.type_id,
+                            }
+                        }
+                        crate::world::blocks::payloads::Payload::Build(payload) => {
+                            LogicObject::Content {
+                                kind: 1,
+                                id: payload.build.block,
+                            }
+                        }
+                    }));
+                    return;
+                }
+                _ => {}
+            }
+        }
+        if let Some(value) = self.world.defense.sense(base, *access) {
+            output.setnum(value);
+            return;
+        }
         if let Some(value) = self.world.defense.turrets.sense(base, *access) {
             output.setnum(value);
             return;

@@ -1,5 +1,19 @@
 # Puddles / PuddleComp 逐分支只读审计
 
+## 后续源码修正记录（2026-12-03）
+
+以下是后续增量，不改写下文历史审计，也不新增 `ported` 批准。
+
+- 第四不可变快照 `snapshot04-src.json`（SHA256 `ce796fd06b4292a3c7543fb75481dbb3315a0b4d5ace465f62f26c0fed1c399b`）已包含 P2 的实际接线：`Puddle.update` 使用 `UnitWorld.units_in_rect(None, rect)`，查询唯一 `Groups.unit` 对应的 fill 四叉树，不再按 BTreeMap 的 ID 顺序枚举。grounded / hovering / hitbox 条件仍保留；ripple 的速度、位置和类型字段在 `apply_status` 之后读取，与原调用顺序一致。已移除对象的空间引用生命周期仍由统一实体机制继续补齐。
+- 同一第四快照修正 fresh Puddle 的随机数顺序。`BaseProcessor.write` 在生成 Java 前按字段名称排序，所以顺序是 `effectTime=random(50)`、`id=nextId()`、`lastRipple=Time.time+random(40)`，不是组件源码中的声明顺序。文首旧审计哈希不覆盖此修正；第四快照 `puddle_comp.rs` SHA256 为 `efe59b56eff792033aa96750e4748e97fb273fee4e5f43fa625ce38c3b9afca4`。
+- 第四快照之后，按 TypeIO 的 null 内容值加入 `liquid=-1` 状态：update 首先移除、afterSync 不注册、deposit 把既有 null-liquid 对象视作需新建、reactPuddle(null) 返回 0。这些均有原 Java 分支，不使用液体 0 替代未知值。afterRead 的 tile 注册仍保持原版无 null 检查的行为。
+- 第四快照之后，Puddle 新增稳定 allocation identity，并接 `World.entity_free_queue` 的跨实体 deferred free。`Puddles.obtain` 使用每类 LIFO 池；`free_puddle` 在共享 pool phase 执行原字母序 reset，effectTime → ID → lastRipple；pool 容量 5000，满池仍 reset。若仅通过保存加载的 `Class::new` 建立实例、从未创建该类 pool，`Pools.free` 不 reset，这一原条件被保留。队列派发及全局 Groups.clear 的混合顺序由对应 owner 统一接线，不在 Puddles 另建批量 reset。
+- 新增存档 schema 的源审计见 `SAVE_SCHEMA.md`。完整同步、存档重复 tile / ID 注册次序、RPC、实际液体画面和同步事件时机仍需各真实 provider 闭合。
+
+上述源码增量不等同已完成液体场景验收；第四快照后的修改不计入第四快照的构建或运行结果。
+
+## 原始审计记录
+
 基准：Mindustry `19a0f40d44514f4802a8b79770456e7e32e34da0`，Arc `7445105cd2683daf5b9ac7033ebb07265d3e814d`。审计读取固定官方源码、当前 Rust 实现和实际调用方，没有运行新测试。本报告**不批准 `ported`**。
 
 本次主体源码快照：

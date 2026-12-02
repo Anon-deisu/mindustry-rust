@@ -1,15 +1,16 @@
-mod runtime;
-pub use runtime::update_unit_ai;
 pub mod command_ai;
+pub mod command_runtime;
 pub mod defender_ai;
 pub mod flying_ai;
 pub mod flying_follow_ai;
 pub mod ground_ai;
 pub mod hug_ai;
 pub mod logic_ai;
+pub mod miner_ai;
 pub mod missile_ai;
 pub mod no_ai;
 pub mod repair_ai;
+mod runtime;
 pub mod suicide_ai;
 pub use defender_ai::DefenderAI;
 pub use flying_ai::FlyingAI;
@@ -17,6 +18,7 @@ pub use flying_follow_ai::FlyingFollowAI;
 pub use ground_ai::GroundAI;
 pub use hug_ai::HugAI;
 pub use logic_ai::LogicAI;
+pub use miner_ai::MinerAI;
 pub use missile_ai::MissileAI;
 pub use no_ai::NoAI;
 pub use repair_ai::RepairAI;
@@ -64,6 +66,14 @@ pub enum ControllerState {
     Repair(RepairAI),
     Defender(DefenderAI),
     FlyingFollow(FlyingFollowAI),
+    Miner(MinerAI),
+}
+pub enum AiUpdate {
+    Active,
+    EnterPayload {
+        building: EntityId,
+        controller: Box<ControllerState>,
+    },
 }
 impl ControllerState {
     fn matches_kind(&self, kind: UnitControllerKind) -> bool {
@@ -102,6 +112,7 @@ impl ControllerState {
                     Self::FlyingFollow(_),
                     UnitControllerKind::Factory(ControllerFactory::FlyingFollow)
                 )
+                | (Self::Miner(_), UnitControllerKind::Factory(ControllerFactory::Miner))
         )
     }
     pub fn removed(&mut self) {
@@ -127,6 +138,7 @@ impl ControllerState {
             }
             Self::Repair(c) => c.base.unit_id = Some(id),
             Self::Defender(c) => c.base.unit_id = Some(id),
+            Self::Miner(c) => c.base.unit_id = Some(id),
             Self::FlyingFollow(c) => {
                 c.flying.base.unit_id = Some(id);
                 if let Some(fallback) = &mut c.fallback {
@@ -141,6 +153,7 @@ pub struct AiRuntime {
     pub avoidance: AvoidanceProcess,
     pub control_pathfinder: ControlPathfinder,
     pub groups: Vec<UnitGroup>,
+    pub errors: Vec<(EntityId, command_ai::CommandError)>,
     target_fields: BTreeMap<(TeamId, PathCost), EnemyCoreField>,
     frame_spawns: Vec<Vec2>,
 }
@@ -151,6 +164,7 @@ impl Default for AiRuntime {
             avoidance: AvoidanceProcess::default(),
             control_pathfinder: ControlPathfinder::new(0, 0),
             groups: Vec::new(),
+            errors: Vec::new(),
             target_fields: BTreeMap::new(),
             frame_spawns: Vec::new(),
         }

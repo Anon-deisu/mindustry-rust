@@ -93,6 +93,25 @@ pub fn get_meta<R: Read>(
     )
 }
 
+/// SaveIO.getMeta(Fi): the backup is a separately parsed save, not cached metadata.
+pub fn get_meta_file(
+    file: &Path,
+    registry: &crate::content::ContentRegistry,
+    maps: Option<&[crate::maps::Map]>,
+) -> io::Result<super::SaveMeta> {
+    get_stream(file)
+        .and_then(|mut input| get_meta(&mut input, registry, maps))
+        .or_else(|_| get_meta(&mut get_backup_stream(file)?, registry, maps))
+}
+
+pub fn is_save_valid(
+    file: &Path,
+    registry: &crate::content::ContentRegistry,
+    maps: Option<&[crate::maps::Map]>,
+) -> bool {
+    get_meta_file(file, registry, maps).is_ok()
+}
+
 /// Serialized regions are retained intact until their domain loaders run.
 /// This is a wire document, not a substitute for a loaded game state.
 #[derive(Clone, Debug)]

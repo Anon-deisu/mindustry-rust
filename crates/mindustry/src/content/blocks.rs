@@ -6,10 +6,17 @@ use crate::world::blocks::environment::{
     AirBlock, CharacterOverlay, Cliff, EmptyFloor, EnvironmentBlock, EnvironmentRuntime,
     OverlayFloor, RemoveOre, RemoveWall, RuneOverlay, SpawnBlock, StaticWall,
 };
+use crate::world::blocks::logic::{
+    LogicBlock, LogicDisplay, MemoryBlock, MessageBlock, runtime::LogicDefinition,
+};
+use crate::world::blocks::payloads::{
+    BlockProducer, Constructor, PayloadBlock, PayloadConveyor, PayloadDefinition, PayloadRouter,
+    PayloadRuntime, PayloadVoid,
+};
 use crate::world::blocks::power::{
     Battery, ConsumeGenerator, PowerNode, SolarGenerator, ThermalGenerator,
 };
-use crate::world::blocks::storage::{CoreBlock, StorageBlock};
+use crate::world::blocks::storage::{CoreBlock, StorageBlock, Unloader};
 use crate::world::blocks::{
     heat::{HeatConductor, HeatProducer},
     production::{
@@ -29,12 +36,12 @@ use crate::{
                 runtime::{DefenseBlock, DefenseRuntime},
             },
             distribution::{
-                Conveyor, Duct, DuctJunction, DuctRouter, Junction, OverflowDuct, OverflowGate,
-                Router, Sorter,
+                BufferedItemBridge, Conveyor, DirectionalUnloader, Duct, DuctJunction, DuctRouter,
+                ItemBridge, Junction, OverflowDuct, OverflowGate, Router, Sorter,
                 runtime::{LogisticsBlock, LogisticsRuntime},
             },
             environment::Floor,
-            liquid::{Conduit, LiquidRouter},
+            liquid::{Conduit, LiquidBridge, LiquidRouter},
             production::{
                 Drill, GenericCrafter, Pump, Separator,
                 runtime::{ProductionBlock, ProductionRuntime},
@@ -52,7 +59,7 @@ use crate::{arc::graphics::Color, graphics::pal::Pal};
 use crate::{
     entities::{CombatWorld, bullet::*, part::*, pattern::*},
     world::blocks::defense::turrets::{
-        ItemTurret, LiquidTurret, PowerTurret, TurretCoolant, TurretDefinition,
+        ItemTurret, LiquidTurret, PointDefenseTurret, PowerTurret, TurretCoolant, TurretDefinition,
     },
 };
 use crate::{graphics::layer::Layer, world::draw::*};
@@ -63,6 +70,8 @@ pub struct Blocks {
     pub floors: BTreeMap<ContentId, Floor>,
     pub static_walls: BTreeMap<ContentId, StaticWall>,
     pub environment: EnvironmentRuntime,
+    pub logic_definitions: BTreeMap<ContentId, LogicDefinition>,
+    pub payloads: PayloadRuntime,
     pub logistics: LogisticsRuntime,
     pub production: ProductionRuntime,
     pub defense: DefenseRuntime,
@@ -525,6 +534,8 @@ impl Blocks {
         let mut floors: BTreeMap<ContentId, Floor> = BTreeMap::new();
         let mut static_walls: BTreeMap<ContentId, StaticWall> = BTreeMap::new();
         let mut environment = EnvironmentRuntime::default();
+        let mut logic_definitions = BTreeMap::new();
+        let mut payloads = PayloadRuntime::default();
         let mut logistics = LogisticsRuntime::default();
         let mut production = ProductionRuntime::default();
         let mut defense = DefenseRuntime::default();
@@ -2447,6 +2458,7 @@ impl Blocks {
             b.obstructs_light = false;
             b.variants = 3;
             b.subclass = Some("Seaweed".into());
+            floors.get_mut(&Self::REDMAT).unwrap().decoration = Some(id);
             initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
@@ -2463,6 +2475,7 @@ impl Blocks {
             b.variants = 0;
             b.obstructs_light = false;
             b.subclass = Some("SeaBush".into());
+            floors.get_mut(&Self::BLUEMAT).unwrap().decoration = Some(id);
             initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
@@ -2496,6 +2509,9 @@ impl Blocks {
             b.draw_cached = true;
             b.variants = 2;
             b.subclass = Some("StaticProp".into());
+            floors.get_mut(&Self::STONE).unwrap().decoration = Some(id);
+            floors.get_mut(&Self::CRATERS).unwrap().decoration = Some(id);
+            floors.get_mut(&Self::CHARR).unwrap().decoration = Some(id);
             initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
@@ -2513,6 +2529,10 @@ impl Blocks {
             b.draw_cached = true;
             b.variants = 2;
             b.subclass = Some("StaticProp".into());
+            floors.get_mut(&Self::SNOW).unwrap().decoration = Some(id);
+            floors.get_mut(&Self::ICE).unwrap().decoration = Some(id);
+            floors.get_mut(&Self::ICE_SNOW).unwrap().decoration = Some(id);
+            floors.get_mut(&Self::SALT).unwrap().decoration = Some(id);
             initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
@@ -2530,6 +2550,7 @@ impl Blocks {
             b.draw_cached = true;
             b.variants = 2;
             b.subclass = Some("StaticProp".into());
+            floors.get_mut(&Self::SHALE).unwrap().decoration = Some(id);
             initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
@@ -2547,6 +2568,7 @@ impl Blocks {
             b.draw_cached = true;
             b.variants = 2;
             b.subclass = Some("StaticProp".into());
+            floors.get_mut(&Self::SAND).unwrap().decoration = Some(id);
             initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
@@ -2564,6 +2586,7 @@ impl Blocks {
             b.draw_cached = true;
             b.variants = 2;
             b.subclass = Some("StaticProp".into());
+            floors.get_mut(&Self::DACITE).unwrap().decoration = Some(id);
             initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
@@ -2581,6 +2604,10 @@ impl Blocks {
             b.draw_cached = true;
             b.variants = 2;
             b.subclass = Some("StaticProp".into());
+            floors.get_mut(&Self::BASALT).unwrap().decoration = Some(id);
+            floors.get_mut(&Self::HOTROCK).unwrap().decoration = Some(id);
+            floors.get_mut(&Self::DARKSAND).unwrap().decoration = Some(id);
+            floors.get_mut(&Self::MAGMAROCK).unwrap().decoration = Some(id);
             initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
@@ -2598,6 +2625,7 @@ impl Blocks {
             b.draw_cached = true;
             b.variants = 2;
             b.subclass = Some("StaticProp".into());
+            floors.get_mut(&Self::CARBON_STONE).unwrap().decoration = Some(id);
             initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
@@ -2615,6 +2643,8 @@ impl Blocks {
             b.draw_cached = true;
             b.variants = 2;
             b.subclass = Some("StaticProp".into());
+            floors.get_mut(&Self::FERRIC_STONE).unwrap().decoration = Some(id);
+            floors.get_mut(&Self::FERRIC_CRATERS).unwrap().decoration = Some(id);
             initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
@@ -2632,6 +2662,7 @@ impl Blocks {
             b.draw_cached = true;
             b.variants = 2;
             b.subclass = Some("StaticProp".into());
+            floors.get_mut(&Self::BERYLLIC_STONE).unwrap().decoration = Some(id);
             initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
@@ -2649,6 +2680,12 @@ impl Blocks {
             b.draw_cached = true;
             b.variants = 2;
             b.subclass = Some("StaticProp".into());
+            floors.get_mut(&Self::YELLOW_STONE).unwrap().decoration = Some(id);
+            floors.get_mut(&Self::REGOLITH).unwrap().decoration = Some(id);
+            floors
+                .get_mut(&Self::YELLOW_STONE_PLATES)
+                .unwrap()
+                .decoration = Some(id);
             initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
@@ -2666,6 +2703,7 @@ impl Blocks {
             b.custom_shadow = true;
             b.obstructs_light = false;
             b.subclass = Some("Prop".into());
+            floors.get_mut(&Self::ARKYIC_STONE).unwrap().decoration = Some(id);
             initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
@@ -2739,6 +2777,7 @@ impl Blocks {
             b.draw_cached = true;
             b.variants = 2;
             b.subclass = Some("StaticProp".into());
+            floors.get_mut(&Self::CRYSTALLINE_STONE).unwrap().decoration = Some(id);
             initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
@@ -2756,6 +2795,7 @@ impl Blocks {
             b.draw_cached = true;
             b.variants = 3;
             b.subclass = Some("StaticProp".into());
+            floors.get_mut(&Self::RED_ICE).unwrap().decoration = Some(id);
             initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
@@ -2773,6 +2813,8 @@ impl Blocks {
             b.draw_cached = true;
             b.variants = 3;
             b.subclass = Some("StaticProp".into());
+            floors.get_mut(&Self::RHYOLITE).unwrap().decoration = Some(id);
+            floors.get_mut(&Self::ROUGH_RHYOLITE).unwrap().decoration = Some(id);
             initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
@@ -2790,6 +2832,8 @@ impl Blocks {
             b.draw_cached = true;
             b.variants = 4;
             b.subclass = Some("StaticProp".into());
+            floors.get_mut(&Self::DENSE_RED_STONE).unwrap().decoration = Some(id);
+            floors.get_mut(&Self::RED_STONE).unwrap().decoration = Some(id);
             initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
@@ -3613,6 +3657,7 @@ impl Blocks {
             config.block.update = true;
             config.block.solid = true;
             config.block.has_items = true;
+            config.block.ambient_sound = "loopMachine".into();
             config.block.sync = true;
             config.block.ambient_sound_volume = 0.03;
             config.block.flags = vec![BlockFlag::Factory];
@@ -3620,6 +3665,7 @@ impl Blocks {
             config.block.size = 2;
             config.block.has_items = true;
             config.block.subclass = Some("GenericCrafter".into());
+            config.craft_effect = "pulverizeMedium".into();
             config.output_items = Some(vec![ItemStack::new(Items::GRAPHITE, 1)]);
             config.craft_time = 90.0;
             config.block.category = Category::Crafting;
@@ -3649,6 +3695,7 @@ impl Blocks {
             config.block.update = true;
             config.block.solid = true;
             config.block.has_items = true;
+            config.block.ambient_sound = "loopMachine".into();
             config.block.sync = true;
             config.block.ambient_sound_volume = 0.03;
             config.block.flags = vec![BlockFlag::Factory];
@@ -3659,6 +3706,7 @@ impl Blocks {
             config.block.has_liquids = true;
             config.block.has_power = true;
             config.block.subclass = Some("GenericCrafter".into());
+            config.craft_effect = "pulverizeMedium".into();
             config.output_items = Some(vec![ItemStack::new(Items::GRAPHITE, 2)]);
             config.craft_time = 30.0;
             config.block.category = Category::Crafting;
@@ -3696,6 +3744,7 @@ impl Blocks {
             config.block.update = true;
             config.block.solid = true;
             config.block.has_items = true;
+            config.block.ambient_sound = "loopMachine".into();
             config.block.sync = true;
             config.block.ambient_sound_volume = 0.03;
             config.block.flags = vec![BlockFlag::Factory];
@@ -3703,8 +3752,10 @@ impl Blocks {
             config.block.size = 2;
             config.block.has_power = true;
             config.block.has_liquids = false;
+            config.block.ambient_sound = "loopSmelter".into();
             config.block.ambient_sound_volume = 0.07;
             config.block.subclass = Some("GenericCrafter".into());
+            config.craft_effect = "smeltsmoke".into();
             config.output_items = Some(vec![ItemStack::new(Items::SILICON, 1)]);
             config.craft_time = 40.0;
             config.drawer = Drawer::multi(vec![
@@ -3741,6 +3792,7 @@ impl Blocks {
             config.crafter.block.update = true;
             config.crafter.block.solid = true;
             config.crafter.block.has_items = true;
+            config.crafter.block.ambient_sound = "loopMachine".into();
             config.crafter.block.sync = true;
             config.crafter.block.ambient_sound_volume = 0.03;
             config.crafter.block.flags = vec![BlockFlag::Factory];
@@ -3749,8 +3801,10 @@ impl Blocks {
             config.crafter.block.has_power = true;
             config.crafter.block.has_liquids = false;
             config.crafter.block.item_capacity = 30;
+            config.crafter.block.ambient_sound = "loopSmelter".into();
             config.crafter.block.ambient_sound_volume = 0.07;
             config.crafter.block.subclass = Some("AttributeCrafter".into());
+            config.crafter.craft_effect = "smeltsmoke".into();
             config.crafter.output_items = Some(vec![ItemStack::new(Items::SILICON, 8)]);
             config.crafter.craft_time = 90.0;
             config.boost_scale = 0.15;
@@ -3794,6 +3848,7 @@ impl Blocks {
             config.block.update = true;
             config.block.solid = true;
             config.block.has_items = true;
+            config.block.ambient_sound = "loopMachine".into();
             config.block.sync = true;
             config.block.ambient_sound_volume = 0.03;
             config.block.flags = vec![BlockFlag::Factory];
@@ -3801,8 +3856,10 @@ impl Blocks {
             config.block.size = 2;
             config.block.has_power = true;
             config.block.has_items = true;
+            config.block.ambient_sound = "loopSmelter".into();
             config.block.ambient_sound_volume = 0.07;
             config.block.subclass = Some("GenericCrafter".into());
+            config.craft_effect = "smeltsmoke".into();
             config.output_items = Some(vec![ItemStack::new(Items::METAGLASS, 1)]);
             config.craft_time = 30.0;
             config.drawer = Drawer::multi(vec![
@@ -3840,6 +3897,7 @@ impl Blocks {
             config.block.update = true;
             config.block.solid = true;
             config.block.has_items = true;
+            config.block.ambient_sound = "loopMachine".into();
             config.block.sync = true;
             config.block.ambient_sound_volume = 0.03;
             config.block.flags = vec![BlockFlag::Factory];
@@ -3853,6 +3911,8 @@ impl Blocks {
             config.block.subclass = Some("GenericCrafter".into());
             config.craft_time = 60.0;
             config.output_items = Some(vec![ItemStack::new(Items::PLASTANIUM, 1)]);
+            config.craft_effect = "formsmoke".into();
+            config.update_effect = "plasticburn".into();
             config.drawer = Drawer::multi(vec![
                 DrawDefault::default().into(),
                 DrawFade::default().into(),
@@ -3892,6 +3952,7 @@ impl Blocks {
             config.block.update = true;
             config.block.solid = true;
             config.block.has_items = true;
+            config.block.ambient_sound = "loopMachine".into();
             config.block.sync = true;
             config.block.ambient_sound_volume = 0.03;
             config.block.flags = vec![BlockFlag::Factory];
@@ -3899,9 +3960,11 @@ impl Blocks {
             config.block.size = 2;
             config.block.has_power = true;
             config.block.env_enabled |= env::SPACE;
+            config.block.ambient_sound = "loopTech".into();
             config.block.ambient_sound_volume = 0.02;
             config.block.item_capacity = 30;
             config.block.subclass = Some("GenericCrafter".into());
+            config.craft_effect = "smeltsmoke".into();
             config.output_items = Some(vec![ItemStack::new(Items::PHASE_FABRIC, 1)]);
             config.craft_time = 120.0;
             config.drawer = Drawer::multi(vec![
@@ -3940,6 +4003,7 @@ impl Blocks {
             config.block.update = true;
             config.block.solid = true;
             config.block.has_items = true;
+            config.block.ambient_sound = "loopMachine".into();
             config.block.sync = true;
             config.block.ambient_sound_volume = 0.03;
             config.block.flags = vec![BlockFlag::Factory];
@@ -3948,6 +4012,7 @@ impl Blocks {
             config.block.has_power = true;
             config.block.item_capacity = 20;
             config.block.subclass = Some("GenericCrafter".into());
+            config.craft_effect = "smeltsmoke".into();
             config.output_items = Some(vec![ItemStack::new(Items::SURGE_ALLOY, 1)]);
             config.craft_time = 75.0;
             config.drawer = Drawer::multi(vec![
@@ -3987,6 +4052,7 @@ impl Blocks {
             config.block.update = true;
             config.block.solid = true;
             config.block.has_items = true;
+            config.block.ambient_sound = "loopMachine".into();
             config.block.sync = true;
             config.block.ambient_sound_volume = 0.03;
             config.block.flags = vec![BlockFlag::Factory];
@@ -4047,6 +4113,7 @@ impl Blocks {
             config.block.update = true;
             config.block.solid = true;
             config.block.has_items = true;
+            config.block.ambient_sound = "loopMachine".into();
             config.block.sync = true;
             config.block.ambient_sound_volume = 0.03;
             config.block.flags = vec![BlockFlag::Factory];
@@ -4055,6 +4122,7 @@ impl Blocks {
             config.block.has_power = true;
             config.block.env_enabled |= env::SPACE;
             config.block.size = 2;
+            config.block.ambient_sound = "loopMachineSpin".into();
             config.block.ambient_sound_volume = 0.1;
             config.block.subclass = Some("GenericCrafter".into());
             config.output_items = Some(vec![ItemStack::new(Items::PYRATITE, 1)]);
@@ -4089,6 +4157,7 @@ impl Blocks {
             config.block.update = true;
             config.block.solid = true;
             config.block.has_items = true;
+            config.block.ambient_sound = "loopMachine".into();
             config.block.sync = true;
             config.block.ambient_sound_volume = 0.03;
             config.block.flags = vec![BlockFlag::Factory];
@@ -4097,6 +4166,7 @@ impl Blocks {
             config.block.has_power = true;
             config.block.size = 2;
             config.block.env_enabled |= env::SPACE;
+            config.block.ambient_sound = "loopMachineSpin".into();
             config.block.ambient_sound_volume = 0.12;
             config.block.subclass = Some("GenericCrafter".into());
             config.output_items = Some(vec![ItemStack::new(Items::BLAST_COMPOUND, 1)]);
@@ -4130,6 +4200,7 @@ impl Blocks {
             config.block.update = true;
             config.block.solid = true;
             config.block.has_items = true;
+            config.block.ambient_sound = "loopMachine".into();
             config.block.sync = true;
             config.block.ambient_sound_volume = 0.03;
             config.block.flags = vec![BlockFlag::Factory];
@@ -4312,6 +4383,7 @@ impl Blocks {
             config.block.update = true;
             config.block.solid = true;
             config.block.has_items = true;
+            config.block.ambient_sound = "loopMachine".into();
             config.block.sync = true;
             config.block.ambient_sound_volume = 0.03;
             config.block.flags = vec![BlockFlag::Factory];
@@ -4324,6 +4396,7 @@ impl Blocks {
             config.block.subclass = Some("GenericCrafter".into());
             config.craft_time = 20.0;
             config.output_liquids = Some(vec![LiquidStack::new(Liquids::OIL, 18.0 / 60.0)]);
+            config.craft_effect = "none".into();
             config.drawer = Drawer::multi(vec![
                 DrawRegion::new("-bottom").into(),
                 {
@@ -4365,16 +4438,20 @@ impl Blocks {
             config.block.update = true;
             config.block.solid = true;
             config.block.has_items = true;
+            config.block.ambient_sound = "loopMachine".into();
             config.block.sync = true;
             config.block.ambient_sound_volume = 0.03;
             config.block.flags = vec![BlockFlag::Factory];
             config.block.draw_arrow = false;
             config.block.has_items = true;
             config.block.has_power = true;
+            config.block.ambient_sound = "loopGrind".into();
             config.block.ambient_sound_volume = 0.025;
             config.block.subclass = Some("GenericCrafter".into());
             config.output_items = Some(vec![ItemStack::new(Items::SAND, 1)]);
+            config.craft_effect = "pulverize".into();
             config.craft_time = 40.0;
+            config.update_effect = "pulverizeSmall".into();
             config.drawer = Drawer::multi(vec![
                 DrawDefault::default().into(),
                 {
@@ -4415,6 +4492,7 @@ impl Blocks {
             config.block.update = true;
             config.block.solid = true;
             config.block.has_items = true;
+            config.block.ambient_sound = "loopMachine".into();
             config.block.sync = true;
             config.block.ambient_sound_volume = 0.03;
             config.block.flags = vec![BlockFlag::Factory];
@@ -4425,6 +4503,7 @@ impl Blocks {
             config.block.has_liquids = true;
             config.block.rotate_draw = false;
             config.block.subclass = Some("GenericCrafter".into());
+            config.craft_effect = "coalSmeltsmoke".into();
             config.output_items = Some(vec![ItemStack::new(Items::COAL, 1)]);
             config.craft_time = 30.0;
             config.block.category = Category::Crafting;
@@ -4482,6 +4561,7 @@ impl Blocks {
             config.block.update = true;
             config.block.solid = true;
             config.block.has_items = true;
+            config.block.ambient_sound = "loopMachine".into();
             config.block.sync = true;
             config.block.ambient_sound_volume = 0.03;
             config.block.flags = vec![BlockFlag::Factory];
@@ -4497,8 +4577,10 @@ impl Blocks {
                 ItemStack::new(Items::BERYLLIUM, 150),
                 ItemStack::new(Items::GRAPHITE, 50),
             ]);
+            config.block.ambient_sound = "loopSmelter".into();
             config.block.ambient_sound_volume = 0.12;
             config.block.subclass = Some("GenericCrafter".into());
+            config.craft_effect = "none".into();
             config.output_items = Some(vec![ItemStack::new(Items::SILICON, 4)]);
             config.craft_time = 50.0;
             config.drawer = Drawer::multi(vec![
@@ -4536,6 +4618,7 @@ impl Blocks {
             config.block.update = true;
             config.block.solid = true;
             config.block.has_items = true;
+            config.block.ambient_sound = "loopMachine".into();
             config.block.sync = true;
             config.block.ambient_sound_volume = 0.03;
             config.block.flags = vec![BlockFlag::Factory];
@@ -4547,6 +4630,7 @@ impl Blocks {
             config.block.group = BlockGroup::Liquids;
             config.block.item_capacity = 0;
             config.block.liquid_capacity = 50.0;
+            config.block.ambient_sound = "loopElectricHum".into();
             config.block.ambient_sound_volume = 0.08;
             config.block.region_rotated1 = 3;
             config.block.subclass = Some("GenericCrafter".into());
@@ -4616,6 +4700,7 @@ impl Blocks {
             config.crafter.block.update = true;
             config.crafter.block.solid = true;
             config.crafter.block.has_items = true;
+            config.crafter.block.ambient_sound = "loopMachine".into();
             config.crafter.block.sync = true;
             config.crafter.block.ambient_sound_volume = 0.03;
             config.crafter.block.flags = vec![BlockFlag::Factory];
@@ -4625,6 +4710,7 @@ impl Blocks {
             config.crafter.block.research_cost_multiplier = 1.1;
             config.crafter.block.item_capacity = 0;
             config.crafter.block.liquid_capacity = 60.0;
+            config.crafter.block.ambient_sound = "loopExtract".into();
             config.crafter.block.ambient_sound_volume = 0.06;
             config.crafter.block.research_cost = Some(vec![
                 ItemStack::new(Items::SILICON, 2000),
@@ -4682,6 +4768,7 @@ impl Blocks {
             config.crafter.block.update = true;
             config.crafter.block.solid = true;
             config.crafter.block.has_items = true;
+            config.crafter.block.ambient_sound = "loopMachine".into();
             config.crafter.block.sync = true;
             config.crafter.block.ambient_sound_volume = 0.03;
             config.crafter.block.flags = vec![BlockFlag::Factory];
@@ -4694,6 +4781,7 @@ impl Blocks {
             config.crafter.block.size = 3;
             config.crafter.block.research_cost_multiplier = 1.1;
             config.crafter.block.rotate_draw = false;
+            config.crafter.block.ambient_sound = "loopExtract".into();
             config.crafter.block.ambient_sound_volume = 0.08;
             config.crafter.block.region_rotated1 = 2;
             config.crafter.block.liquid_capacity = 30.0;
@@ -4748,6 +4836,7 @@ impl Blocks {
             config.crafter.block.update = true;
             config.crafter.block.solid = true;
             config.crafter.block.has_items = true;
+            config.crafter.block.ambient_sound = "loopMachine".into();
             config.crafter.block.sync = true;
             config.crafter.block.ambient_sound_volume = 0.03;
             config.crafter.block.flags = vec![BlockFlag::Factory];
@@ -4761,6 +4850,7 @@ impl Blocks {
             config.crafter.block.rotate_draw = false;
             config.crafter.block.size = 2;
             config.crafter.block.region_rotated1 = 1;
+            config.crafter.block.ambient_sound = "loopHum".into();
             config.crafter.block.item_capacity = 0;
             config.crafter.block.subclass = Some("HeatProducer".into());
             config.crafter.drawer = Drawer::multi(vec![
@@ -4798,6 +4888,7 @@ impl Blocks {
             config.crafter.block.update = true;
             config.crafter.block.solid = true;
             config.crafter.block.has_items = true;
+            config.crafter.block.ambient_sound = "loopMachine".into();
             config.crafter.block.sync = true;
             config.crafter.block.ambient_sound_volume = 0.03;
             config.crafter.block.flags = vec![BlockFlag::Factory];
@@ -4813,6 +4904,7 @@ impl Blocks {
             config.crafter.block.liquid_capacity = 120.0;
             config.crafter.block.rotate_draw = false;
             config.crafter.block.region_rotated1 = 1;
+            config.crafter.block.ambient_sound = "loopHum".into();
             config.crafter.block.research_cost = Some(vec![
                 ItemStack::new(Items::TUNGSTEN, 1200),
                 ItemStack::new(Items::OXIDE, 900),
@@ -4855,6 +4947,7 @@ impl Blocks {
             config.crafter.block.update = true;
             config.crafter.block.solid = true;
             config.crafter.block.has_items = true;
+            config.crafter.block.ambient_sound = "loopMachine".into();
             config.crafter.block.sync = true;
             config.crafter.block.ambient_sound_volume = 0.03;
             config.crafter.block.flags = vec![BlockFlag::Factory];
@@ -4865,6 +4958,7 @@ impl Blocks {
             config.crafter.block.draw_arrow = true;
             config.crafter.block.flags = vec![];
             config.crafter.block.size = 2;
+            config.crafter.block.ambient_sound = "loopHum".into();
             config.crafter.block.subclass = Some("HeatProducer".into());
             config.crafter.drawer = Drawer::multi(vec![
                 DrawDefault::default().into(),
@@ -5042,6 +5136,7 @@ impl Blocks {
             config.crafter.block.update = true;
             config.crafter.block.solid = true;
             config.crafter.block.has_items = true;
+            config.crafter.block.ambient_sound = "loopMachine".into();
             config.crafter.block.sync = true;
             config.crafter.block.ambient_sound_volume = 0.03;
             config.crafter.block.flags = vec![BlockFlag::Factory];
@@ -5050,8 +5145,10 @@ impl Blocks {
             config.crafter.block.item_capacity = 20;
             config.crafter.block.has_power = true;
             config.crafter.block.has_items = true;
+            config.crafter.block.ambient_sound = "loopSmelter".into();
             config.crafter.block.ambient_sound_volume = 0.09;
             config.crafter.block.subclass = Some("HeatCrafter".into());
+            config.crafter.craft_effect = "none".into();
             config.crafter.output_items = Some(vec![ItemStack::new(Items::CARBIDE, 1)]);
             config.crafter.craft_time = 60.0 * 2.25 / 4.0;
             config.crafter.drawer = Drawer::multi(vec![
@@ -5095,6 +5192,7 @@ impl Blocks {
             config.block.update = true;
             config.block.solid = true;
             config.block.has_items = true;
+            config.block.ambient_sound = "loopMachine".into();
             config.block.sync = true;
             config.block.ambient_sound_volume = 0.03;
             config.block.flags = vec![BlockFlag::Factory];
@@ -5102,6 +5200,60 @@ impl Blocks {
             config.block.size = 3;
             config.block.liquid_capacity = 80.0;
             config.block.subclass = Some("GenericCrafter".into());
+            config.drawer = Drawer::multi(vec![
+                DrawRegion::new("-bottom").into(),
+                {
+                    let mut draw = DrawLiquidRegion::new(Liquids::SLAG);
+                    draw.alpha = 0.7;
+                    draw.into()
+                },
+                {
+                    let mut draw = DrawGlowRegion::default();
+                    draw.layer = -1.0;
+                    draw.glow_intensity = 0.3;
+                    draw.rotate_speed = 3.0 / (1.0 + 0.0 / 1.4);
+                    draw.alpha = 0.4;
+                    draw.color = Color::new(1.0, 0.5, 0.5, 1.0);
+                    draw.into()
+                },
+                {
+                    let mut draw = DrawGlowRegion::default();
+                    draw.layer = -1.0;
+                    draw.glow_intensity = 0.3;
+                    draw.rotate_speed = 3.0 / (1.0 + 1.0 / 1.4);
+                    draw.alpha = 0.4;
+                    draw.color = Color::new(1.0, 0.5, 0.5, 1.0);
+                    draw.into()
+                },
+                {
+                    let mut draw = DrawGlowRegion::default();
+                    draw.layer = -1.0;
+                    draw.glow_intensity = 0.3;
+                    draw.rotate_speed = 3.0 / (1.0 + 2.0 / 1.4);
+                    draw.alpha = 0.4;
+                    draw.color = Color::new(1.0, 0.5, 0.5, 1.0);
+                    draw.into()
+                },
+                {
+                    let mut draw = DrawGlowRegion::default();
+                    draw.layer = -1.0;
+                    draw.glow_intensity = 0.3;
+                    draw.rotate_speed = 3.0 / (1.0 + 3.0 / 1.4);
+                    draw.alpha = 0.4;
+                    draw.color = Color::new(1.0, 0.5, 0.5, 1.0);
+                    draw.into()
+                },
+                {
+                    let mut draw = DrawGlowRegion::default();
+                    draw.layer = -1.0;
+                    draw.glow_intensity = 0.3;
+                    draw.rotate_speed = 3.0 / (1.0 + 4.0 / 1.4);
+                    draw.alpha = 0.4;
+                    draw.color = Color::new(1.0, 0.5, 0.5, 1.0);
+                    draw.into()
+                },
+                DrawDefault::default().into(),
+            ]);
             config.craft_time = 60.0 * 2.0;
             config.output_liquids = Some(vec![LiquidStack::new(Liquids::GALLIUM, 1.0 / 60.0)]);
             config.block.category = Category::Crafting;
@@ -5142,6 +5294,7 @@ impl Blocks {
             config.crafter.block.update = true;
             config.crafter.block.solid = true;
             config.crafter.block.has_items = true;
+            config.crafter.block.ambient_sound = "loopMachine".into();
             config.crafter.block.sync = true;
             config.crafter.block.ambient_sound_volume = 0.03;
             config.crafter.block.flags = vec![BlockFlag::Factory];
@@ -5149,6 +5302,7 @@ impl Blocks {
             config.crafter.block.size = 3;
             config.crafter.block.item_capacity = 20;
             config.crafter.block.liquid_capacity = 80.0 * 5.0;
+            config.crafter.block.ambient_sound = "loopSmelter".into();
             config.crafter.block.ambient_sound_volume = 0.9;
             config.crafter.block.subclass = Some("HeatCrafter".into());
             config.heat_requirement = 40.0;
@@ -5225,11 +5379,13 @@ impl Blocks {
             config.crafter.block.update = true;
             config.crafter.block.solid = true;
             config.crafter.block.has_items = true;
+            config.crafter.block.ambient_sound = "loopMachine".into();
             config.crafter.block.sync = true;
             config.crafter.block.ambient_sound_volume = 0.03;
             config.crafter.block.flags = vec![BlockFlag::Factory];
             config.crafter.block.draw_arrow = false;
             config.crafter.block.size = 3;
+            config.crafter.block.ambient_sound = "loopExtract".into();
             config.crafter.block.ambient_sound_volume = 0.08;
             config.crafter.block.liquid_capacity = 80.0;
             config.crafter.block.subclass = Some("HeatCrafter".into());
@@ -5302,6 +5458,7 @@ impl Blocks {
             config.crafter.block.update = true;
             config.crafter.block.solid = true;
             config.crafter.block.has_items = true;
+            config.crafter.block.ambient_sound = "loopMachine".into();
             config.crafter.block.sync = true;
             config.crafter.block.ambient_sound_volume = 0.03;
             config.crafter.block.flags = vec![BlockFlag::Factory];
@@ -5309,6 +5466,7 @@ impl Blocks {
             config.crafter.block.size = 3;
             config.crafter.block.item_capacity = 40;
             config.crafter.block.liquid_capacity = 10.0 * 4.0;
+            config.crafter.block.ambient_sound = "loopTech".into();
             config.crafter.block.ambient_sound_volume = 0.04;
             config.crafter.block.subclass = Some("HeatCrafter".into());
             config.heat_requirement = 32.0;
@@ -5382,6 +5540,7 @@ impl Blocks {
             config.crafter.block.update = true;
             config.crafter.block.solid = true;
             config.crafter.block.has_items = true;
+            config.crafter.block.ambient_sound = "loopMachine".into();
             config.crafter.block.sync = true;
             config.crafter.block.ambient_sound_volume = 0.03;
             config.crafter.block.flags = vec![BlockFlag::Factory];
@@ -6186,6 +6345,7 @@ impl Blocks {
             config.wall.block.armor = 15.0;
             config.wall.block.size = 2;
             config.wall.block.subclass = Some("ShieldWall".into());
+            config.wall.chance_deflect = 8.0;
             config.wall.block.category = Category::Defense;
             config.wall.block.build_visibility = BuildVisibility::Shown;
             config.wall.block.requirements = vec![
@@ -6301,6 +6461,7 @@ impl Blocks {
             config.block.emit_light = true;
             config.block.light_radius = 50.0;
             config.block.env_enabled |= env::SPACE;
+            config.block.ambient_sound = "loopCircuit".into();
             config.block.ambient_sound_volume = 0.13;
             config.block.size = 2;
             config.block.ambient_sound_volume = 0.08;
@@ -6339,6 +6500,7 @@ impl Blocks {
             config.block.emit_light = true;
             config.block.light_radius = 50.0;
             config.block.env_enabled |= env::SPACE;
+            config.block.ambient_sound = "loopCircuit".into();
             config.block.ambient_sound_volume = 0.13;
             config.block.size = 3;
             config.block.ambient_sound_volume = 0.12;
@@ -6381,6 +6543,7 @@ impl Blocks {
             config.block.has_liquids = true;
             config.block.has_items = true;
             config.block.env_enabled |= env::SPACE;
+            config.block.ambient_sound = "loopShield".into();
             config.block.ambient_sound_volume = 0.1;
             config.block.flags = vec![BlockFlag::Shield];
             config.block.size = 3;
@@ -6508,6 +6671,7 @@ impl Blocks {
             b.env_enabled |= env::SPACE;
             b.rotate_draw = false;
             b.flags = vec![BlockFlag::BlockRepair];
+            b.ambient_sound = "loopRegen".into();
             b.ambient_sound_volume = 0.45;
             b.size = 3;
             b.subclass = Some("RegenProjector".into());
@@ -6606,6 +6770,7 @@ impl Blocks {
             b.has_items = true;
             b.conveyor_placement = true;
             b.under_bullets = true;
+            b.ambient_sound = "loopConveyor".into();
             b.ambient_sound_volume = 0.0022;
             b.unloadable = false;
             b.no_update_disabled = false;
@@ -6635,6 +6800,7 @@ impl Blocks {
             b.has_items = true;
             b.conveyor_placement = true;
             b.under_bullets = true;
+            b.ambient_sound = "loopConveyor".into();
             b.ambient_sound_volume = 0.0022;
             b.unloadable = false;
             b.no_update_disabled = false;
@@ -6669,6 +6835,7 @@ impl Blocks {
             b.under_bullets = true;
             b.draw_cached = true;
             b.building_cache_layer = BuildingCacheLayer::Under;
+            b.ambient_sound = "loopConveyor".into();
             b.ambient_sound_volume = 0.004;
             b.health = 90;
             b.item_capacity = 10;
@@ -6695,6 +6862,7 @@ impl Blocks {
             b.has_items = true;
             b.conveyor_placement = true;
             b.under_bullets = true;
+            b.ambient_sound = "loopConveyor".into();
             b.ambient_sound_volume = 0.0022;
             b.unloadable = false;
             b.no_update_disabled = false;
@@ -6749,6 +6917,8 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "bridge-conveyor")?;
             let mut b = Block::new(id, "bridge-conveyor");
+            let mut config = BufferedItemBridge::default();
+            config.apply(&mut b);
             b.update = true;
             b.solid = true;
             b.under_bullets = true;
@@ -6769,20 +6939,32 @@ impl Blocks {
             b.can_overdrive = true;
             b.crush_fragile = true;
             b.subclass = Some("BufferedItemBridge".into());
+            config.bridge.fade_in = false;
+            config.bridge.move_arrows = false;
+            config.bridge.range = 4;
+            config.speed = 74.0;
+            config.bridge.arrow_spacing = 6.0;
+            config.buffer_capacity = 14;
             b.category = Category::Distribution;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![
                 ItemStack::new(Items::LEAD, 6),
                 ItemStack::new(Items::COPPER, 6),
             ];
+            config.bridge.init(&mut b);
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logistics
+                .definitions
+                .insert(id, LogisticsBlock::BufferedItemBridge(config));
         }
 
         // Blocks.java:2117 — ItemBridge
         {
             let id = registry.register(ContentType::Block, "phase-conveyor")?;
             let mut b = Block::new(id, "phase-conveyor");
+            let mut config = ItemBridge::default();
+            config.apply(&mut b);
             b.update = true;
             b.solid = true;
             b.under_bullets = true;
@@ -6801,6 +6983,11 @@ impl Blocks {
             b.has_power = true;
             b.env_enabled |= env::SPACE;
             b.subclass = Some("ItemBridge".into());
+            config.range = 12;
+            config.transport_time = 2.0;
+            config.arrow_period = 0.9;
+            config.arrow_time_scale = 2.75;
+            config.pulse = true;
             b.category = Category::Distribution;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![
@@ -6810,8 +6997,12 @@ impl Blocks {
                 ItemStack::new(Items::GRAPHITE, 10),
             ];
             b.add_consumer(Consumer::Power(ConsumePower::new(0.30, 0.0, false)));
+            config.init(&mut b);
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logistics
+                .definitions
+                .insert(id, LogisticsBlock::ItemBridge(config));
         }
 
         // Blocks.java:2129 — Sorter
@@ -7002,6 +7193,8 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "unloader")?;
             let mut b = Block::new(id, "unloader");
+            let mut config = Unloader::default();
+            config.apply(&mut b);
             b.update = true;
             b.solid = true;
             b.health = 70;
@@ -7016,6 +7209,7 @@ impl Blocks {
             b.draw_dynamic = false;
             b.group = BlockGroup::Transportation;
             b.subclass = Some("Unloader".into());
+            config.speed = 60.0 / 11.0;
             b.category = Category::Distribution;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![
@@ -7024,6 +7218,9 @@ impl Blocks {
             ];
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logistics
+                .definitions
+                .insert(id, LogisticsBlock::Unloader(config));
         }
 
         // Blocks.java:2168 — MassDriver
@@ -7279,6 +7476,8 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "duct-unloader")?;
             let mut b = Block::new(id, "duct-unloader");
+            let mut config = DirectionalUnloader::default();
+            config.apply(&mut b);
             b.group = BlockGroup::Transportation;
             b.update = true;
             b.solid = true;
@@ -7299,6 +7498,7 @@ impl Blocks {
             b.under_bullets = true;
             b.region_rotated1 = 1;
             b.subclass = Some("DirectionalUnloader".into());
+            config.speed = 4.0;
             b.category = Category::Distribution;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![
@@ -7308,6 +7508,9 @@ impl Blocks {
             ];
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logistics
+                .definitions
+                .insert(id, LogisticsBlock::DirectionalUnloader(config));
         }
 
         // Blocks.java:2238 — StackConveyor
@@ -7323,6 +7526,7 @@ impl Blocks {
             b.under_bullets = true;
             b.draw_cached = true;
             b.building_cache_layer = BuildingCacheLayer::Under;
+            b.ambient_sound = "loopConveyor".into();
             b.ambient_sound_volume = 0.004;
             b.health = 130;
             b.item_capacity = 10;
@@ -7393,6 +7597,7 @@ impl Blocks {
             b.update = true;
             b.has_items = true;
             b.item_capacity = 200;
+            b.ambient_sound = "loopUnitBuilding".into();
             b.size = 3;
             b.item_capacity = 200;
             b.research_cost = Some(vec![
@@ -7563,6 +7768,8 @@ impl Blocks {
             b.building_cache_layer = BuildingCacheLayer::Under;
             b.liquid_capacity = 20.0;
             b.health = 45;
+            b.explosiveness_scale = 10.0 / 20.0;
+            b.flammability_scale = 10.0 / 20.0;
             b.subclass = Some("Conduit".into());
             b.category = Category::Liquid;
             b.build_visibility = BuildVisibility::Shown;
@@ -7597,6 +7804,8 @@ impl Blocks {
             b.liquid_capacity = 40.0;
             b.liquid_pressure = 1.025;
             b.health = 90;
+            b.explosiveness_scale = 16.0 / 40.0;
+            b.flammability_scale = 16.0 / 40.0;
             b.subclass = Some("Conduit".into());
             b.category = Category::Liquid;
             b.build_visibility = BuildVisibility::Shown;
@@ -7634,6 +7843,8 @@ impl Blocks {
             b.liquid_capacity = 50.0;
             b.liquid_pressure = 1.025;
             b.health = 220;
+            b.explosiveness_scale = 16.0 / 50.0;
+            b.flammability_scale = 16.0 / 50.0;
             b.subclass = Some("ArmoredConduit".into());
             config.leaks = false;
             b.category = Category::Liquid;
@@ -7668,6 +7879,8 @@ impl Blocks {
             b.liquid_capacity = 120.0;
             b.under_bullets = true;
             b.solid = false;
+            b.explosiveness_scale = 20.0 / 120.0;
+            b.flammability_scale = 20.0 / 120.0;
             b.subclass = Some("LiquidRouter".into());
             b.category = Category::Liquid;
             b.build_visibility = BuildVisibility::Shown;
@@ -7781,6 +7994,8 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "bridge-conduit")?;
             let mut b = Block::new(id, "bridge-conduit");
+            let mut config = LiquidBridge::default();
+            config.apply(&mut b);
             b.update = true;
             b.solid = true;
             b.under_bullets = true;
@@ -7805,21 +8020,34 @@ impl Blocks {
             b.floating = true;
             b.has_power = false;
             b.liquid_capacity = 100.0;
+            b.explosiveness_scale = 20.0 / 100.0;
+            b.flammability_scale = 20.0 / 100.0;
             b.subclass = Some("LiquidBridge".into());
+            config.bridge.fade_in = false;
+            config.bridge.move_arrows = false;
+            config.bridge.arrow_spacing = 6.0;
+            config.bridge.range = 4;
+            config.bridge.no_accept_disabled = true;
             b.category = Category::Liquid;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![
                 ItemStack::new(Items::GRAPHITE, 4),
                 ItemStack::new(Items::METAGLASS, 8),
             ];
+            config.bridge.init(&mut b);
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logistics
+                .definitions
+                .insert(id, LogisticsBlock::LiquidBridge(config));
         }
 
         // Blocks.java:2387 — LiquidBridge
         {
             let id = registry.register(ContentType::Block, "phase-conduit")?;
             let mut b = Block::new(id, "phase-conduit");
+            let mut config = LiquidBridge::default();
+            config.apply(&mut b);
             b.update = true;
             b.solid = true;
             b.under_bullets = true;
@@ -7844,8 +8072,15 @@ impl Blocks {
             b.floating = true;
             b.has_power = true;
             b.can_overdrive = false;
+            b.explosiveness_scale = 20.0 / 100.0;
+            b.flammability_scale = 20.0 / 100.0;
             b.liquid_capacity = 100.0;
             b.subclass = Some("LiquidBridge".into());
+            config.bridge.range = 12;
+            config.bridge.arrow_period = 0.9;
+            config.bridge.arrow_time_scale = 2.75;
+            config.bridge.pulse = true;
+            config.bridge.no_accept_disabled = true;
             b.category = Category::Liquid;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![
@@ -7855,8 +8090,12 @@ impl Blocks {
                 ItemStack::new(Items::TITANIUM, 10),
             ];
             b.add_consumer(Consumer::Power(ConsumePower::new(0.30, 0.0, false)));
+            config.bridge.init(&mut b);
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logistics
+                .definitions
+                .insert(id, LogisticsBlock::LiquidBridge(config));
         }
 
         // Blocks.java:2404 — Pump
@@ -7919,6 +8158,8 @@ impl Blocks {
             b.health = 250;
             b.research_cost_multiplier = 3.0;
             b.under_bullets = true;
+            b.explosiveness_scale = 20.0 / 50.0;
+            b.flammability_scale = 20.0 / 50.0;
             b.subclass = Some("ArmoredConduit".into());
             config.leaks = false;
             config.bottom_color = Pal::DARKEST_METAL;
@@ -7992,6 +8233,8 @@ impl Blocks {
             b.research_cost_multiplier = 1.0;
             b.under_bullets = true;
             b.health = 250;
+            b.explosiveness_scale = 20.0 / 120.0;
+            b.flammability_scale = 20.0 / 120.0;
             b.floating = true;
             b.subclass = Some("DirectionLiquidBridge".into());
             b.category = Category::Liquid;
@@ -8024,6 +8267,8 @@ impl Blocks {
             b.under_bullets = true;
             b.solid = false;
             b.health = 250;
+            b.explosiveness_scale = 40.0 / 150.0;
+            b.flammability_scale = 40.0 / 150.0;
             b.subclass = Some("LiquidRouter".into());
             config.liquid_padding = 3.0 / 4.0;
             b.category = Category::Liquid;
@@ -8349,6 +8594,7 @@ impl Blocks {
             b.sync = true;
             b.base_explosiveness = 5.0;
             b.flags = vec![BlockFlag::Generator];
+            b.ambient_sound = "loopSmelter".into();
             b.ambient_sound_volume = 0.03;
             b.subclass = Some("ConsumeGenerator".into());
             config.generator.power_production = 1.0;
@@ -8397,6 +8643,7 @@ impl Blocks {
             b.no_update_disabled = true;
             b.size = 2;
             b.floating = true;
+            b.ambient_sound = "loopHum".into();
             b.ambient_sound_volume = 0.06;
             b.subclass = Some("ThermalGenerator".into());
             config.generator.power_production = 1.8;
@@ -8436,6 +8683,7 @@ impl Blocks {
             b.flags = vec![BlockFlag::Generator];
             b.has_liquids = true;
             b.size = 2;
+            b.ambient_sound = "loopSmelter".into();
             b.ambient_sound_volume = 0.06;
             b.subclass = Some("ConsumeGenerator".into());
             config.generator.power_production = 5.5;
@@ -8500,6 +8748,7 @@ impl Blocks {
             b.has_liquids = true;
             b.has_items = true;
             b.size = 3;
+            b.ambient_sound = "loopDifferential".into();
             b.ambient_sound_volume = 0.12;
             b.subclass = Some("ConsumeGenerator".into());
             config.generator.power_production = 18.0;
@@ -8669,6 +8918,7 @@ impl Blocks {
             b.flags = vec![BlockFlag::Reactor, BlockFlag::Generator];
             b.schematic_priority = -5;
             b.env_enabled = env::ANY;
+            b.ambient_sound = "loopThoriumReactor".into();
             b.ambient_sound_volume = 0.11;
             b.size = 3;
             b.health = 1400;
@@ -8715,6 +8965,7 @@ impl Blocks {
             b.env_enabled = env::ANY;
             b.size = 4;
             b.health = 900;
+            b.ambient_sound = "loopPulse".into();
             b.ambient_sound_volume = 0.08;
             b.liquid_capacity = 80.0;
             b.subclass = Some("ImpactReactor".into());
@@ -8858,6 +9109,7 @@ impl Blocks {
             b.no_update_disabled = true;
             b.group = BlockGroup::Liquids;
             b.size = 3;
+            b.ambient_sound = "loopHum".into();
             b.ambient_sound_volume = 0.06;
             b.has_liquids = true;
             b.liquid_capacity = 20.0;
@@ -8911,6 +9163,7 @@ impl Blocks {
             ]);
             b.size = 3;
             b.liquid_capacity = 20.0 * 5.0;
+            b.ambient_sound = "loopSmelter".into();
             b.ambient_sound_volume = 0.06;
             b.subclass = Some("ConsumeGenerator".into());
             config.generator.power_production = 550.0 / 60.0;
@@ -8975,6 +9228,7 @@ impl Blocks {
             b.flags = vec![BlockFlag::Generator];
             b.size = 3;
             b.liquid_capacity = 30.0 * 5.0;
+            b.ambient_sound = "loopSmelter".into();
             b.ambient_sound_volume = 0.06;
             b.research_cost_multiplier = 0.4;
             b.subclass = Some("ConsumeGenerator".into());
@@ -9041,6 +9295,7 @@ impl Blocks {
             b.flags = vec![BlockFlag::Generator];
             b.rebuildable = false;
             b.liquid_capacity = 30.0;
+            b.ambient_sound = "loopFlux".into();
             b.ambient_sound_volume = 0.15;
             b.size = 5;
             b.subclass = Some("VariableReactor".into());
@@ -9081,6 +9336,7 @@ impl Blocks {
             b.size = 5;
             b.liquid_capacity = 80.0;
             b.item_capacity = 10;
+            b.ambient_sound = "loopBio".into();
             b.ambient_sound_volume = 0.2;
             b.subclass = Some("HeaterGenerator".into());
             b.category = Category::Power;
@@ -9118,6 +9374,7 @@ impl Blocks {
             config.block.group = BlockGroup::Drills;
             config.block.has_liquids = true;
             config.block.has_items = true;
+            config.block.ambient_sound = "loopDrill".into();
             config.block.ambient_sound_volume = 0.019;
             config.block.env_enabled |= env::SPACE;
             config.block.flags = vec![BlockFlag::Drill];
@@ -9150,6 +9407,7 @@ impl Blocks {
             config.block.group = BlockGroup::Drills;
             config.block.has_liquids = true;
             config.block.has_items = true;
+            config.block.ambient_sound = "loopDrill".into();
             config.block.ambient_sound_volume = 0.019;
             config.block.env_enabled |= env::SPACE;
             config.block.flags = vec![BlockFlag::Drill];
@@ -9183,6 +9441,7 @@ impl Blocks {
             config.block.group = BlockGroup::Drills;
             config.block.has_liquids = true;
             config.block.has_items = true;
+            config.block.ambient_sound = "loopDrill".into();
             config.block.ambient_sound_volume = 0.019;
             config.block.env_enabled |= env::SPACE;
             config.block.flags = vec![BlockFlag::Drill];
@@ -9191,6 +9450,8 @@ impl Blocks {
             config.block.subclass = Some("Drill".into());
             config.drill_time = 280.0;
             config.tier = 4;
+            config.update_effect = "pulverizeMedium".into();
+            config.drill_effect = "mineBig".into();
             config.block.category = Category::Production;
             config.block.build_visibility = BuildVisibility::Shown;
             config.block.requirements = vec![
@@ -9222,6 +9483,7 @@ impl Blocks {
             config.block.group = BlockGroup::Drills;
             config.block.has_liquids = true;
             config.block.has_items = true;
+            config.block.ambient_sound = "loopDrill".into();
             config.block.ambient_sound_volume = 0.019;
             config.block.env_enabled |= env::SPACE;
             config.block.flags = vec![BlockFlag::Drill];
@@ -9232,7 +9494,9 @@ impl Blocks {
             config.drill_time = 280.0;
             config.draw_rim = true;
             config.tier = 5;
+            config.update_effect = "pulverizeRed".into();
             config.update_effect_chance = 0.03;
+            config.drill_effect = "mineHuge".into();
             config.rotate_speed = 6.0;
             config.warmup_speed = 0.01;
             config.liquid_boost_intensity = 1.8;
@@ -9307,6 +9571,7 @@ impl Blocks {
             config.crafter.block.update = true;
             config.crafter.block.solid = true;
             config.crafter.block.has_items = true;
+            config.crafter.block.ambient_sound = "loopMachine".into();
             config.crafter.block.sync = true;
             config.crafter.block.ambient_sound_volume = 0.03;
             config.crafter.block.flags = vec![BlockFlag::Factory];
@@ -9317,10 +9582,12 @@ impl Blocks {
             config.crafter.block.has_items = true;
             config.crafter.block.liquid_capacity = 80.0;
             config.crafter.block.env_required |= env::SPORES;
+            config.crafter.block.ambient_sound = "loopCultivator".into();
             config.crafter.block.ambient_sound_volume = 0.075;
             config.crafter.block.subclass = Some("AttributeCrafter".into());
             config.crafter.output_items = Some(vec![ItemStack::new(Items::SPORE_POD, 1)]);
             config.crafter.craft_time = 100.0;
+            config.crafter.craft_effect = "none".into();
             config.attribute = Attribute::SPORES;
             config.crafter.legacy_read_warmup = true;
             config.crafter.drawer = Drawer::multi(vec![
@@ -9373,12 +9640,14 @@ impl Blocks {
             config.pump.pump.block.has_power = true;
             config.pump.pump.block.env_enabled = env::TERRESTRIAL;
             config.pump.pump.block.has_items = true;
+            config.pump.pump.block.ambient_sound = "loopDrill".into();
             config.pump.pump.block.ambient_sound_volume = 0.03;
             config.pump.pump.block.env_required |= env::GROUND_OIL;
             config.pump.pump.block.size = 3;
             config.pump.pump.block.liquid_capacity = 40.0;
             config.pump.pump.block.subclass = Some("Fracker".into());
             config.pump.result = Liquids::OIL;
+            config.pump.update_effect = "pulverize".into();
             config.pump.update_effect_chance = 0.05;
             config.pump.pump.pump_amount = 0.25;
             config.pump.attribute = Some(Attribute::OIL);
@@ -9425,12 +9694,14 @@ impl Blocks {
             config.crafter.block.update = true;
             config.crafter.block.solid = true;
             config.crafter.block.has_items = true;
+            config.crafter.block.ambient_sound = "loopMachine".into();
             config.crafter.block.sync = true;
             config.crafter.block.ambient_sound_volume = 0.03;
             config.crafter.block.flags = vec![BlockFlag::Factory];
             config.crafter.block.draw_arrow = false;
             config.crafter.block.group = BlockGroup::Liquids;
             config.crafter.block.size = 3;
+            config.crafter.block.ambient_sound = "loopHum".into();
             config.crafter.block.ambient_sound_volume = 0.06;
             config.crafter.block.has_liquids = true;
             config.crafter.block.item_capacity = 0;
@@ -9440,6 +9711,7 @@ impl Blocks {
             config.min_efficiency = 9.0 - 0.0001;
             config.base_efficiency = 0.0;
             config.display_efficiency = false;
+            config.crafter.craft_effect = "turbinegenerate".into();
             config.crafter.drawer = Drawer::multi(vec![
                 DrawRegion::new("-bottom").into(),
                 DrawBlurSpin::new("-rotator", 6.0).into(),
@@ -9491,6 +9763,7 @@ impl Blocks {
                 ItemStack::new(Items::BERYLLIUM, 100),
                 ItemStack::new(Items::GRAPHITE, 40),
             ]);
+            config.block.ambient_sound = "loopDrill".into();
             config.block.ambient_sound_volume = 0.04;
             config.block.subclass = Some("WallCrafter".into());
             config.drill_time = 110.0;
@@ -9527,6 +9800,7 @@ impl Blocks {
             config.block.flags = vec![BlockFlag::Drill];
             config.block.size = 3;
             config.block.fog_radius = 3;
+            config.block.ambient_sound = "loopDrill".into();
             config.block.ambient_sound_volume = 0.08;
             config.block.item_capacity = 20;
             config.block.subclass = Some("WallCrafter".into());
@@ -9577,6 +9851,7 @@ impl Blocks {
             config.block.region_rotated1 = 1;
             config.block.ignore_line_rotation = true;
             config.block.ambient_sound_volume = 0.05;
+            config.block.ambient_sound = "loopMineBeam".into();
             config.block.env_enabled |= env::SPACE;
             config.block.flags = vec![BlockFlag::Drill];
             config.block.size = 2;
@@ -9620,6 +9895,7 @@ impl Blocks {
             config.block.region_rotated1 = 1;
             config.block.ignore_line_rotation = true;
             config.block.ambient_sound_volume = 0.05;
+            config.block.ambient_sound = "loopMineBeam".into();
             config.block.env_enabled |= env::SPACE;
             config.block.flags = vec![BlockFlag::Drill];
             config.block.size = 3;
@@ -9678,10 +9954,12 @@ impl Blocks {
             config.drill.block.group = BlockGroup::Drills;
             config.drill.block.has_liquids = true;
             config.drill.block.has_items = true;
+            config.drill.block.ambient_sound = "loopDrill".into();
             config.drill.block.ambient_sound_volume = 0.019;
             config.drill.block.env_enabled |= env::SPACE;
             config.drill.block.flags = vec![BlockFlag::Drill];
             config.drill.block.ambient_sound_volume = 0.18;
+            config.drill.block.ambient_sound = "drillCharge".into();
             config.drill.block.size = 4;
             config.drill.block.has_power = true;
             config.drill.block.item_capacity = 40;
@@ -9734,10 +10012,12 @@ impl Blocks {
             config.drill.block.group = BlockGroup::Drills;
             config.drill.block.has_liquids = true;
             config.drill.block.has_items = true;
+            config.drill.block.ambient_sound = "loopDrill".into();
             config.drill.block.ambient_sound_volume = 0.019;
             config.drill.block.env_enabled |= env::SPACE;
             config.drill.block.flags = vec![BlockFlag::Drill];
             config.drill.block.ambient_sound_volume = 0.18;
+            config.drill.block.ambient_sound = "drillCharge".into();
             config.drill.block.size = 5;
             config.drill.block.has_power = true;
             config.drill.block.item_capacity = 60;
@@ -10337,7 +10617,6 @@ impl Blocks {
                 ItemStack::new(Items::COPPER, 85),
                 ItemStack::new(Items::LEAD, 45),
             ];
-            initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
 
@@ -10630,29 +10909,39 @@ impl Blocks {
         // Blocks.java:3858 — PointDefenseTurret
         {
             let id = registry.register(ContentType::Block, "segment")?;
-            let mut b = Block::new(id, "segment");
-            b.update = true;
-            b.solid = true;
-            b.outline_icon = true;
-            b.attacks = true;
-            b.group = BlockGroup::Turrets;
-            b.flags = vec![BlockFlag::Turret];
-            b.scaled_health = 250.0;
-            b.has_power = true;
-            b.size = 2;
-            b.env_enabled |= env::SPACE;
-            b.subclass = Some("PointDefenseTurret".into());
-            b.category = Category::Turret;
-            b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
+            let mut config = PointDefenseTurret::new(id, "segment");
+            config.base.base.block.update = true;
+            config.base.base.block.solid = true;
+            config.base.base.block.outline_icon = true;
+            config.base.base.block.attacks = true;
+            config.base.base.block.group = BlockGroup::Turrets;
+            config.base.base.block.flags = vec![BlockFlag::Turret];
+            config.base.base.block.scaled_health = 250.0;
+            config.base.base.block.has_power = true;
+            config.base.base.block.size = 2;
+            config.base.base.block.env_enabled |= env::SPACE;
+            config.base.base.block.subclass = Some("PointDefenseTurret".into());
+            config.range = 180.0;
+            config.shoot_length = 5.0;
+            config.bullet_damage = 30.0;
+            config.reload = 8.0;
+            config.base.base.block.category = Category::Turret;
+            config.base.base.block.build_visibility = BuildVisibility::Shown;
+            config.base.base.block.requirements = vec![
                 ItemStack::new(Items::SILICON, 130),
                 ItemStack::new(Items::THORIUM, 80),
                 ItemStack::new(Items::PHASE_FABRIC, 40),
                 ItemStack::new(Items::TITANIUM, 40),
             ];
-            b.add_consumer(Consumer::Power(ConsumePower::new(8.0, 0.0, false)));
-            initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            config
+                .base
+                .base
+                .block
+                .add_consumer(Consumer::Power(ConsumePower::new(8.0, 0.0, false)));
+            config.init();
+            initialize(&mut config.base.base.block, items, liquids);
+            all.push(config.base.base.block.clone());
+            defense.turrets.register_point(config);
         }
 
         // Blocks.java:3872 — LiquidTurret
@@ -10805,7 +11094,6 @@ impl Blocks {
                 ItemStack::new(Items::TITANIUM, 125),
                 ItemStack::new(Items::PLASTANIUM, 80),
             ];
-            initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
 
@@ -11378,6 +11666,7 @@ impl Blocks {
             b.rotate = true;
             b.region_rotated1 = 1;
             b.commandable = true;
+            b.ambient_sound = "loopUnitBuilding".into();
             b.ambient_sound_volume = 0.09;
             b.size = 3;
             b.research_cost_multiplier = 0.5;
@@ -11418,6 +11707,7 @@ impl Blocks {
             b.rotate = true;
             b.region_rotated1 = 1;
             b.commandable = true;
+            b.ambient_sound = "loopUnitBuilding".into();
             b.ambient_sound_volume = 0.09;
             b.size = 3;
             b.research_cost_multiplier = 0.5;
@@ -11458,6 +11748,7 @@ impl Blocks {
             b.rotate = true;
             b.region_rotated1 = 1;
             b.commandable = true;
+            b.ambient_sound = "loopUnitBuilding".into();
             b.ambient_sound_volume = 0.09;
             b.size = 3;
             b.floating = true;
@@ -11491,6 +11782,7 @@ impl Blocks {
             b.region_rotated1 = 1;
             b.region_rotated2 = 2;
             b.commandable = true;
+            b.ambient_sound = "loopUnitBuilding".into();
             b.configurable = true;
             b.size = 3;
             b.subclass = Some("Reconstructor".into());
@@ -11527,6 +11819,7 @@ impl Blocks {
             b.region_rotated1 = 1;
             b.region_rotated2 = 2;
             b.commandable = true;
+            b.ambient_sound = "loopUnitBuilding".into();
             b.configurable = true;
             b.size = 5;
             b.subclass = Some("Reconstructor".into());
@@ -11565,6 +11858,7 @@ impl Blocks {
             b.region_rotated1 = 1;
             b.region_rotated2 = 2;
             b.commandable = true;
+            b.ambient_sound = "loopUnitBuilding".into();
             b.configurable = true;
             b.size = 7;
             b.subclass = Some("Reconstructor".into());
@@ -11609,6 +11903,7 @@ impl Blocks {
             b.region_rotated1 = 1;
             b.region_rotated2 = 2;
             b.commandable = true;
+            b.ambient_sound = "loopUnitBuilding".into();
             b.configurable = true;
             b.size = 9;
             b.subclass = Some("Reconstructor".into());
@@ -11648,6 +11943,7 @@ impl Blocks {
             b.outline_icon = true;
             b.group = BlockGroup::Projectors;
             b.env_enabled |= env::SPACE;
+            b.ambient_sound = "beamHeal".into();
             b.ambient_sound_volume = 1.0;
             b.ambient_sound_volume = 0.9;
             b.subclass = Some("RepairTurret".into());
@@ -11673,6 +11969,7 @@ impl Blocks {
             b.outline_icon = true;
             b.group = BlockGroup::Projectors;
             b.env_enabled |= env::SPACE;
+            b.ambient_sound = "beamHeal".into();
             b.ambient_sound_volume = 1.0;
             b.size = 2;
             b.ambient_sound_volume = 1.25;
@@ -11712,6 +12009,7 @@ impl Blocks {
             b.rotate = true;
             b.region_rotated1 = 1;
             b.commandable = true;
+            b.ambient_sound = "loopUnitBuilding".into();
             b.ambient_sound_volume = 0.09;
             b.size = 3;
             b.configurable = false;
@@ -11757,6 +12055,7 @@ impl Blocks {
             b.rotate = true;
             b.region_rotated1 = 1;
             b.commandable = true;
+            b.ambient_sound = "loopUnitBuilding".into();
             b.ambient_sound_volume = 0.09;
             b.size = 3;
             b.configurable = false;
@@ -11798,6 +12097,7 @@ impl Blocks {
             b.rotate = true;
             b.region_rotated1 = 1;
             b.commandable = true;
+            b.ambient_sound = "loopUnitBuilding".into();
             b.ambient_sound_volume = 0.09;
             b.size = 3;
             b.configurable = false;
@@ -11833,6 +12133,7 @@ impl Blocks {
             b.region_rotated1 = 1;
             b.region_rotated2 = 2;
             b.commandable = true;
+            b.ambient_sound = "loopUnitBuilding".into();
             b.configurable = true;
             b.size = 3;
             b.research_cost_multiplier = 0.75;
@@ -11874,6 +12175,7 @@ impl Blocks {
             b.region_rotated1 = 1;
             b.region_rotated2 = 2;
             b.commandable = true;
+            b.ambient_sound = "loopUnitBuilding".into();
             b.configurable = true;
             b.size = 3;
             b.research_cost = Some(vec![
@@ -11921,6 +12223,7 @@ impl Blocks {
             b.region_rotated1 = 1;
             b.region_rotated2 = 2;
             b.commandable = true;
+            b.ambient_sound = "loopUnitBuilding".into();
             b.configurable = true;
             b.size = 3;
             b.research_cost_multiplier = 0.75;
@@ -11962,6 +12265,7 @@ impl Blocks {
             b.region_rotated1 = 1;
             b.region_rotated2 = 2;
             b.commandable = true;
+            b.ambient_sound = "loopUnitBuilding".into();
             b.configurable = true;
             b.size = 5;
             b.subclass = Some("Reconstructor".into());
@@ -12008,6 +12312,7 @@ impl Blocks {
             b.group = BlockGroup::Units;
             b.commandable = true;
             b.quick_rotate = false;
+            b.ambient_sound = "loopUnitBuilding".into();
             b.ambient_sound_volume = 0.13;
             b.size = 5;
             b.research_cost_multiplier = 0.4;
@@ -12050,6 +12355,7 @@ impl Blocks {
             b.group = BlockGroup::Units;
             b.commandable = true;
             b.quick_rotate = false;
+            b.ambient_sound = "loopUnitBuilding".into();
             b.ambient_sound_volume = 0.13;
             b.size = 5;
             b.subclass = Some("UnitAssembler".into());
@@ -12092,6 +12398,7 @@ impl Blocks {
             b.group = BlockGroup::Units;
             b.commandable = true;
             b.quick_rotate = false;
+            b.ambient_sound = "loopUnitBuilding".into();
             b.ambient_sound_volume = 0.13;
             b.size = 5;
             b.subclass = Some("UnitAssembler".into());
@@ -12170,109 +12477,128 @@ impl Blocks {
         // Blocks.java:6626 — PayloadConveyor
         {
             let id = registry.register(ContentType::Block, "payload-conveyor")?;
-            let mut b = Block::new(id, "payload-conveyor");
-            b.group = BlockGroup::Payloads;
-            b.size = 3;
-            b.rotate = true;
-            b.update = true;
-            b.outputs_payload = true;
-            b.accepts_unit_payloads = true;
-            b.env_enabled |= env::SPACE | env::UNDERWATER;
-            b.sync = true;
-            b.under_bullets = true;
-            b.can_overdrive = false;
-            b.subclass = Some("PayloadConveyor".into());
-            b.category = Category::Units;
-            b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
+            let mut config = PayloadConveyor::new(id, "payload-conveyor");
+            config.block.group = BlockGroup::Payloads;
+            config.block.size = 3;
+            config.block.rotate = true;
+            config.block.update = true;
+            config.block.outputs_payload = true;
+            config.block.accepts_unit_payloads = true;
+            config.block.env_enabled |= env::SPACE | env::UNDERWATER;
+            config.block.sync = true;
+            config.block.under_bullets = true;
+            config.block.can_overdrive = false;
+            config.block.subclass = Some("PayloadConveyor".into());
+            config.block.category = Category::Units;
+            config.block.build_visibility = BuildVisibility::Shown;
+            config.block.requirements = vec![
                 ItemStack::new(Items::GRAPHITE, 10),
                 ItemStack::new(Items::COPPER, 10),
             ];
-            initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            config.init();
+            initialize(&mut config.block, items, liquids);
+            all.push(config.block.clone());
+            payloads
+                .definitions
+                .insert(id, PayloadDefinition::Conveyor(config));
         }
 
         // Blocks.java:6631 — PayloadRouter
         {
             let id = registry.register(ContentType::Block, "payload-router")?;
-            let mut b = Block::new(id, "payload-router");
-            b.group = BlockGroup::Payloads;
-            b.size = 3;
-            b.rotate = true;
-            b.update = true;
-            b.outputs_payload = true;
-            b.accepts_unit_payloads = true;
-            b.env_enabled |= env::SPACE | env::UNDERWATER;
-            b.sync = true;
-            b.under_bullets = true;
-            b.outputs_payload = true;
-            b.output_facing = false;
-            b.configurable = true;
-            b.clear_on_double_tap = true;
-            b.can_overdrive = false;
-            b.subclass = Some("PayloadRouter".into());
-            b.category = Category::Units;
-            b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
+            let mut config = PayloadRouter::new(PayloadConveyor::new(id, "payload-router"));
+            config.conveyor.block.group = BlockGroup::Payloads;
+            config.conveyor.block.size = 3;
+            config.conveyor.block.rotate = true;
+            config.conveyor.block.update = true;
+            config.conveyor.block.outputs_payload = true;
+            config.conveyor.block.accepts_unit_payloads = true;
+            config.conveyor.block.env_enabled |= env::SPACE | env::UNDERWATER;
+            config.conveyor.block.sync = true;
+            config.conveyor.block.under_bullets = true;
+            config.conveyor.block.outputs_payload = true;
+            config.conveyor.block.output_facing = false;
+            config.conveyor.block.configurable = true;
+            config.conveyor.block.clear_on_double_tap = true;
+            config.conveyor.block.can_overdrive = false;
+            config.conveyor.block.subclass = Some("PayloadRouter".into());
+            config.conveyor.block.category = Category::Units;
+            config.conveyor.block.build_visibility = BuildVisibility::Shown;
+            config.conveyor.block.requirements = vec![
                 ItemStack::new(Items::GRAPHITE, 15),
                 ItemStack::new(Items::COPPER, 10),
             ];
-            initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            config.conveyor.init();
+            initialize(&mut config.conveyor.block, items, liquids);
+            all.push(config.conveyor.block.clone());
+            payloads
+                .definitions
+                .insert(id, PayloadDefinition::Router(config));
         }
 
         // Blocks.java:6636 — PayloadConveyor
         {
             let id = registry.register(ContentType::Block, "reinforced-payload-conveyor")?;
-            let mut b = Block::new(id, "reinforced-payload-conveyor");
-            b.group = BlockGroup::Payloads;
-            b.size = 3;
-            b.rotate = true;
-            b.update = true;
-            b.outputs_payload = true;
-            b.accepts_unit_payloads = true;
-            b.env_enabled |= env::SPACE | env::UNDERWATER;
-            b.sync = true;
-            b.under_bullets = true;
-            b.can_overdrive = false;
-            b.health = 800;
-            b.research_cost_multiplier = 4.0;
-            b.under_bullets = true;
-            b.subclass = Some("PayloadConveyor".into());
-            b.category = Category::Units;
-            b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![ItemStack::new(Items::TUNGSTEN, 10)];
-            initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let mut config = PayloadConveyor::new(id, "reinforced-payload-conveyor");
+            config.block.group = BlockGroup::Payloads;
+            config.block.size = 3;
+            config.block.rotate = true;
+            config.block.update = true;
+            config.block.outputs_payload = true;
+            config.block.accepts_unit_payloads = true;
+            config.block.env_enabled |= env::SPACE | env::UNDERWATER;
+            config.block.sync = true;
+            config.block.under_bullets = true;
+            config.block.can_overdrive = false;
+            config.block.health = 800;
+            config.block.research_cost_multiplier = 4.0;
+            config.block.under_bullets = true;
+            config.block.subclass = Some("PayloadConveyor".into());
+            config.move_time = 35.0;
+            config.block.category = Category::Units;
+            config.block.build_visibility = BuildVisibility::Shown;
+            config.block.requirements = vec![ItemStack::new(Items::TUNGSTEN, 10)];
+            config.init();
+            initialize(&mut config.block, items, liquids);
+            all.push(config.block.clone());
+            payloads
+                .definitions
+                .insert(id, PayloadDefinition::Conveyor(config));
         }
 
         // Blocks.java:6645 — PayloadRouter
         {
             let id = registry.register(ContentType::Block, "reinforced-payload-router")?;
-            let mut b = Block::new(id, "reinforced-payload-router");
-            b.group = BlockGroup::Payloads;
-            b.size = 3;
-            b.rotate = true;
-            b.update = true;
-            b.outputs_payload = true;
-            b.accepts_unit_payloads = true;
-            b.env_enabled |= env::SPACE | env::UNDERWATER;
-            b.sync = true;
-            b.under_bullets = true;
-            b.outputs_payload = true;
-            b.output_facing = false;
-            b.configurable = true;
-            b.clear_on_double_tap = true;
-            b.health = 800;
-            b.can_overdrive = false;
-            b.research_cost_multiplier = 4.0;
-            b.under_bullets = true;
-            b.subclass = Some("PayloadRouter".into());
-            b.category = Category::Units;
-            b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![ItemStack::new(Items::TUNGSTEN, 15)];
-            initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let mut config =
+                PayloadRouter::new(PayloadConveyor::new(id, "reinforced-payload-router"));
+            config.conveyor.block.group = BlockGroup::Payloads;
+            config.conveyor.block.size = 3;
+            config.conveyor.block.rotate = true;
+            config.conveyor.block.update = true;
+            config.conveyor.block.outputs_payload = true;
+            config.conveyor.block.accepts_unit_payloads = true;
+            config.conveyor.block.env_enabled |= env::SPACE | env::UNDERWATER;
+            config.conveyor.block.sync = true;
+            config.conveyor.block.under_bullets = true;
+            config.conveyor.block.outputs_payload = true;
+            config.conveyor.block.output_facing = false;
+            config.conveyor.block.configurable = true;
+            config.conveyor.block.clear_on_double_tap = true;
+            config.conveyor.block.health = 800;
+            config.conveyor.block.can_overdrive = false;
+            config.conveyor.block.research_cost_multiplier = 4.0;
+            config.conveyor.block.under_bullets = true;
+            config.conveyor.block.subclass = Some("PayloadRouter".into());
+            config.conveyor.move_time = 35.0;
+            config.conveyor.block.category = Category::Units;
+            config.conveyor.block.build_visibility = BuildVisibility::Shown;
+            config.conveyor.block.requirements = vec![ItemStack::new(Items::TUNGSTEN, 15)];
+            config.conveyor.init();
+            initialize(&mut config.conveyor.block, items, liquids);
+            all.push(config.conveyor.block.clone());
+            payloads
+                .definitions
+                .insert(id, PayloadDefinition::Router(config));
         }
 
         // Blocks.java:6654 — PayloadMassDriver
@@ -12419,74 +12745,107 @@ impl Blocks {
         // Blocks.java:6702 — Constructor
         {
             let id = registry.register(ContentType::Block, "constructor")?;
-            let mut b = Block::new(id, "constructor");
-            b.update = true;
-            b.sync = true;
-            b.group = BlockGroup::Payloads;
-            b.accepts_unit_payloads = true;
-            b.env_enabled |= env::SPACE | env::UNDERWATER;
-            b.size = 3;
-            b.update = true;
-            b.outputs_payload = true;
-            b.has_items = true;
-            b.solid = true;
-            b.has_power = true;
-            b.accepts_unit_payloads = false;
-            b.rotate = true;
-            b.region_rotated1 = 1;
-            b.size = 3;
-            b.configurable = true;
-            b.clear_on_double_tap = true;
-            b.has_power = true;
-            b.size = 3;
-            b.subclass = Some("Constructor".into());
-            b.category = Category::Units;
-            b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
+            let mut config =
+                Constructor::new(BlockProducer::new(PayloadBlock::new(id, "constructor")));
+            config.producer.payload.block.update = true;
+            config.producer.payload.block.sync = true;
+            config.producer.payload.block.group = BlockGroup::Payloads;
+            config.producer.payload.block.accepts_unit_payloads = true;
+            config.producer.payload.block.env_enabled |= env::SPACE | env::UNDERWATER;
+            config.producer.payload.block.size = 3;
+            config.producer.payload.block.update = true;
+            config.producer.payload.block.outputs_payload = true;
+            config.producer.payload.block.has_items = true;
+            config.producer.payload.block.solid = true;
+            config.producer.payload.block.has_power = true;
+            config.producer.payload.block.accepts_unit_payloads = false;
+            config.producer.payload.block.rotate = true;
+            config.producer.payload.block.region_rotated1 = 1;
+            config.producer.payload.block.size = 3;
+            config.producer.payload.block.configurable = true;
+            config.producer.payload.block.clear_on_double_tap = true;
+            config.producer.payload.block.has_power = true;
+            config.producer.payload.block.size = 3;
+            config.producer.payload.block.subclass = Some("Constructor".into());
+            config.producer.payload.region_suffix = "-dark".into();
+            config.producer.build_speed = 0.6;
+            config.filter = vec![
+                Self::TUNGSTEN_WALL_LARGE,
+                Self::BERYLLIUM_WALL_LARGE,
+                Self::CARBIDE_WALL_LARGE,
+                Self::REINFORCED_SURGE_WALL_LARGE,
+                Self::REINFORCED_LIQUID_CONTAINER,
+                Self::REINFORCED_CONTAINER,
+                Self::BEAM_NODE,
+            ];
+            config.producer.payload.block.category = Category::Units;
+            config.producer.payload.block.build_visibility = BuildVisibility::Shown;
+            config.producer.payload.block.requirements = vec![
                 ItemStack::new(Items::SILICON, 50),
                 ItemStack::new(Items::BERYLLIUM, 75),
                 ItemStack::new(Items::TUNGSTEN, 40),
             ];
-            b.add_consumer(Consumer::Power(ConsumePower::new(2.5, 0.0, false)));
-            initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            config
+                .producer
+                .payload
+                .block
+                .add_consumer(Consumer::Power(ConsumePower::new(2.5, 0.0, false)));
+            initialize(&mut config.producer.payload.block, items, liquids);
+            all.push(config.producer.payload.block.clone());
+            payloads
+                .definitions
+                .insert(id, PayloadDefinition::Constructor(config));
         }
 
         // Blocks.java:6714 — Constructor
         {
             let id = registry.register(ContentType::Block, "large-constructor")?;
-            let mut b = Block::new(id, "large-constructor");
-            b.update = true;
-            b.sync = true;
-            b.group = BlockGroup::Payloads;
-            b.accepts_unit_payloads = true;
-            b.env_enabled |= env::SPACE | env::UNDERWATER;
-            b.size = 3;
-            b.update = true;
-            b.outputs_payload = true;
-            b.has_items = true;
-            b.solid = true;
-            b.has_power = true;
-            b.accepts_unit_payloads = false;
-            b.rotate = true;
-            b.region_rotated1 = 1;
-            b.size = 3;
-            b.configurable = true;
-            b.clear_on_double_tap = true;
-            b.has_power = true;
-            b.size = 5;
-            b.subclass = Some("Constructor".into());
-            b.category = Category::Units;
-            b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
+            let mut config = Constructor::new(BlockProducer::new(PayloadBlock::new(
+                id,
+                "large-constructor",
+            )));
+            config.producer.payload.block.update = true;
+            config.producer.payload.block.sync = true;
+            config.producer.payload.block.group = BlockGroup::Payloads;
+            config.producer.payload.block.accepts_unit_payloads = true;
+            config.producer.payload.block.env_enabled |= env::SPACE | env::UNDERWATER;
+            config.producer.payload.block.size = 3;
+            config.producer.payload.block.update = true;
+            config.producer.payload.block.outputs_payload = true;
+            config.producer.payload.block.has_items = true;
+            config.producer.payload.block.solid = true;
+            config.producer.payload.block.has_power = true;
+            config.producer.payload.block.accepts_unit_payloads = false;
+            config.producer.payload.block.rotate = true;
+            config.producer.payload.block.region_rotated1 = 1;
+            config.producer.payload.block.size = 3;
+            config.producer.payload.block.configurable = true;
+            config.producer.payload.block.clear_on_double_tap = true;
+            config.producer.payload.block.has_power = true;
+            config.producer.payload.block.size = 5;
+            config.producer.payload.block.subclass = Some("Constructor".into());
+            config.producer.payload.region_suffix = "-dark".into();
+            config.producer.build_speed = 5.0;
+            config.max_block_size = 4;
+            config.min_block_size = 3;
+            config.producer.payload.block.category = Category::Units;
+            config.producer.payload.block.build_visibility = BuildVisibility::Shown;
+            config.producer.payload.block.requirements = vec![
                 ItemStack::new(Items::SILICON, 150),
                 ItemStack::new(Items::OXIDE, 100),
                 ItemStack::new(Items::TUNGSTEN, 200),
                 ItemStack::new(Items::THORIUM, 80),
             ];
-            b.add_consumer(Consumer::Power(ConsumePower::new(5.0, 0.0, false)));
-            initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            config
+                .producer
+                .payload
+                .block
+                .add_consumer(Consumer::Power(ConsumePower::new(5.0, 0.0, false)));
+            initialize(&mut config.producer.payload.block, items, liquids);
+            all.push(config.producer.payload.block.clone());
+            payloads
+                .definitions
+                .insert(id, PayloadDefinition::Constructor(config));
         }
 
         // Blocks.java:6726 — PayloadLoader
@@ -12740,26 +13099,29 @@ impl Blocks {
         // Blocks.java:6786 — PayloadVoid
         {
             let id = registry.register(ContentType::Block, "payload-void")?;
-            let mut b = Block::new(id, "payload-void");
-            b.update = true;
-            b.sync = true;
-            b.group = BlockGroup::Payloads;
-            b.accepts_unit_payloads = true;
-            b.env_enabled |= env::SPACE | env::UNDERWATER;
-            b.outputs_payload = false;
-            b.accepts_payload = true;
-            b.update = true;
-            b.rotate = false;
-            b.size = 3;
-            b.clip_size = 120.0;
-            b.size = 5;
-            b.always_unlocked = true;
-            b.subclass = Some("PayloadVoid".into());
-            b.category = Category::Units;
-            b.build_visibility = BuildVisibility::SandboxOnly;
-            b.requirements = vec![];
-            initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let mut config = PayloadVoid::new(PayloadBlock::new(id, "payload-void"));
+            config.payload.block.update = true;
+            config.payload.block.sync = true;
+            config.payload.block.group = BlockGroup::Payloads;
+            config.payload.block.accepts_unit_payloads = true;
+            config.payload.block.env_enabled |= env::SPACE | env::UNDERWATER;
+            config.payload.block.outputs_payload = false;
+            config.payload.block.accepts_payload = true;
+            config.payload.block.update = true;
+            config.payload.block.rotate = false;
+            config.payload.block.size = 3;
+            config.payload.block.clip_size = 120.0;
+            config.payload.block.size = 5;
+            config.payload.block.always_unlocked = true;
+            config.payload.block.subclass = Some("PayloadVoid".into());
+            config.payload.block.category = Category::Units;
+            config.payload.block.build_visibility = BuildVisibility::SandboxOnly;
+            config.payload.block.requirements = vec![];
+            initialize(&mut config.payload.block, items, liquids);
+            all.push(config.payload.block.clone());
+            payloads
+                .definitions
+                .insert(id, PayloadDefinition::Void(config));
         }
 
         // Blocks.java:6792 — HeatProducer
@@ -12769,6 +13131,7 @@ impl Blocks {
             config.crafter.block.update = true;
             config.crafter.block.solid = true;
             config.crafter.block.has_items = true;
+            config.crafter.block.ambient_sound = "loopMachine".into();
             config.crafter.block.sync = true;
             config.crafter.block.ambient_sound_volume = 0.03;
             config.crafter.block.flags = vec![BlockFlag::Factory];
@@ -12783,6 +13146,7 @@ impl Blocks {
             config.crafter.block.region_rotated1 = 1;
             config.crafter.block.item_capacity = 0;
             config.crafter.block.always_unlocked = true;
+            config.crafter.block.ambient_sound = "none".into();
             config.crafter.block.all_database_tabs = true;
             config.crafter.block.subclass = Some("HeatProducer".into());
             config.crafter.drawer = Drawer::multi(vec![
@@ -13046,6 +13410,8 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "message")?;
             let mut b = Block::new(id, "message");
+            let mut config = MessageBlock::default();
+            config.apply(&mut b);
             b.configurable = true;
             b.solid = true;
             b.destructible = true;
@@ -13061,6 +13427,7 @@ impl Blocks {
             ];
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logic_definitions.insert(id, LogicDefinition::Message(config));
         }
 
         // Blocks.java:6891 — SwitchBlock
@@ -13088,6 +13455,8 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "micro-processor")?;
             let mut b = Block::new(id, "micro-processor");
+            let mut config = LogicBlock::default();
+            config.apply(&mut b);
             b.update = true;
             b.solid = true;
             b.configurable = true;
@@ -13099,6 +13468,7 @@ impl Blocks {
             b.env_enabled = env::ANY;
             b.size = 1;
             b.subclass = Some("LogicBlock".into());
+            config.instructions_per_tick = 2;
             b.category = Category::Logic;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![
@@ -13108,12 +13478,15 @@ impl Blocks {
             ];
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logic_definitions.insert(id, LogicDefinition::Processor(config));
         }
 
         // Blocks.java:6902 — LogicBlock
         {
             let id = registry.register(ContentType::Block, "logic-processor")?;
             let mut b = Block::new(id, "logic-processor");
+            let mut config = LogicBlock::default();
+            config.apply(&mut b);
             b.update = true;
             b.solid = true;
             b.configurable = true;
@@ -13125,6 +13498,8 @@ impl Blocks {
             b.env_enabled = env::ANY;
             b.size = 2;
             b.subclass = Some("LogicBlock".into());
+            config.instructions_per_tick = 8;
+            config.range = 8.0 * 22.0;
             b.category = Category::Logic;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![
@@ -13135,12 +13510,15 @@ impl Blocks {
             ];
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logic_definitions.insert(id, LogicDefinition::Processor(config));
         }
 
         // Blocks.java:6910 — LogicBlock
         {
             let id = registry.register(ContentType::Block, "hyper-processor")?;
             let mut b = Block::new(id, "hyper-processor");
+            let mut config = LogicBlock::default();
+            config.apply(&mut b);
             b.update = true;
             b.solid = true;
             b.configurable = true;
@@ -13153,6 +13531,8 @@ impl Blocks {
             b.has_liquids = true;
             b.size = 3;
             b.subclass = Some("LogicBlock".into());
+            config.instructions_per_tick = 25;
+            config.range = 8.0 * 42.0;
             b.category = Category::Logic;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![
@@ -13167,12 +13547,15 @@ impl Blocks {
             )));
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logic_definitions.insert(id, LogicDefinition::Processor(config));
         }
 
         // Blocks.java:6921 — MemoryBlock
         {
             let id = registry.register(ContentType::Block, "memory-cell")?;
             let mut b = Block::new(id, "memory-cell");
+            let mut config = MemoryBlock::default();
+            config.apply(&mut b);
             b.destructible = true;
             b.solid = true;
             b.group = BlockGroup::Logic;
@@ -13180,6 +13563,7 @@ impl Blocks {
             b.env_enabled = env::ANY;
             b.can_overdrive = false;
             b.subclass = Some("MemoryBlock".into());
+            config.memory_capacity = 64;
             b.category = Category::Logic;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![
@@ -13189,12 +13573,15 @@ impl Blocks {
             ];
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logic_definitions.insert(id, LogicDefinition::Memory(config));
         }
 
         // Blocks.java:6927 — MemoryBlock
         {
             let id = registry.register(ContentType::Block, "memory-bank")?;
             let mut b = Block::new(id, "memory-bank");
+            let mut config = MemoryBlock::default();
+            config.apply(&mut b);
             b.destructible = true;
             b.solid = true;
             b.group = BlockGroup::Logic;
@@ -13203,6 +13590,7 @@ impl Blocks {
             b.can_overdrive = false;
             b.size = 2;
             b.subclass = Some("MemoryBlock".into());
+            config.memory_capacity = 512;
             b.category = Category::Logic;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![
@@ -13213,12 +13601,15 @@ impl Blocks {
             ];
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logic_definitions.insert(id, LogicDefinition::Memory(config));
         }
 
         // Blocks.java:6934 — LogicDisplay
         {
             let id = registry.register(ContentType::Block, "logic-display")?;
             let mut b = Block::new(id, "logic-display");
+            let mut config = LogicDisplay::default();
+            config.apply(&mut b);
             b.update = true;
             b.solid = true;
             b.can_overdrive = false;
@@ -13227,6 +13618,7 @@ impl Blocks {
             b.env_enabled = env::ANY;
             b.size = 3;
             b.subclass = Some("LogicDisplay".into());
+            config.display_size = 80;
             b.category = Category::Logic;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![
@@ -13236,12 +13628,15 @@ impl Blocks {
             ];
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logic_definitions.insert(id, LogicDefinition::Display(config));
         }
 
         // Blocks.java:6942 — LogicDisplay
         {
             let id = registry.register(ContentType::Block, "large-logic-display")?;
             let mut b = Block::new(id, "large-logic-display");
+            let mut config = LogicDisplay::default();
+            config.apply(&mut b);
             b.update = true;
             b.solid = true;
             b.can_overdrive = false;
@@ -13250,6 +13645,7 @@ impl Blocks {
             b.env_enabled = env::ANY;
             b.size = 6;
             b.subclass = Some("LogicDisplay".into());
+            config.display_size = 176;
             b.category = Category::Logic;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![
@@ -13260,6 +13656,7 @@ impl Blocks {
             ];
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logic_definitions.insert(id, LogicDefinition::Display(config));
         }
 
         // Blocks.java:6950 — TileableLogicDisplay
@@ -13331,6 +13728,8 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "reinforced-message")?;
             let mut b = Block::new(id, "reinforced-message");
+            let mut config = MessageBlock::default();
+            config.apply(&mut b);
             b.configurable = true;
             b.solid = true;
             b.destructible = true;
@@ -13348,12 +13747,15 @@ impl Blocks {
             ];
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logic_definitions.insert(id, LogicDefinition::Message(config));
         }
 
         // Blocks.java:6998 — LogicBlock
         {
             let id = registry.register(ContentType::Block, "world-processor")?;
             let mut b = Block::new(id, "world-processor");
+            let mut config = LogicBlock::default();
+            config.apply(&mut b);
             b.update = true;
             b.solid = true;
             b.configurable = true;
@@ -13369,17 +13771,23 @@ impl Blocks {
             b.privileged = true;
             b.size = 1;
             b.subclass = Some("LogicBlock".into());
+            config.instructions_per_tick = 8;
+            config.max_instructions_per_tick = 1000;
+            config.range = f32::MAX;
             b.category = Category::Logic;
             b.build_visibility = BuildVisibility::WorldProcessorOnly;
             b.requirements = vec![];
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logic_definitions.insert(id, LogicDefinition::Processor(config));
         }
 
         // Blocks.java:7011 — MemoryBlock
         {
             let id = registry.register(ContentType::Block, "world-cell")?;
             let mut b = Block::new(id, "world-cell");
+            let mut config = MemoryBlock::default();
+            config.apply(&mut b);
             b.destructible = true;
             b.solid = true;
             b.group = BlockGroup::Logic;
@@ -13390,17 +13798,21 @@ impl Blocks {
             b.privileged = true;
             b.force_dark = true;
             b.subclass = Some("MemoryBlock".into());
+            config.memory_capacity = 512;
             b.category = Category::Logic;
             b.build_visibility = BuildVisibility::WorldProcessorOnly;
             b.requirements = vec![];
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logic_definitions.insert(id, LogicDefinition::Memory(config));
         }
 
         // Blocks.java:7020 — MessageBlock
         {
             let id = registry.register(ContentType::Block, "world-message")?;
             let mut b = Block::new(id, "world-message");
+            let mut config = MessageBlock::default();
+            config.apply(&mut b);
             b.configurable = true;
             b.solid = true;
             b.destructible = true;
@@ -13415,6 +13827,7 @@ impl Blocks {
             b.requirements = vec![];
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logic_definitions.insert(id, LogicDefinition::Message(config));
         }
 
         // Blocks.java:7027 — SwitchBlock
@@ -13494,6 +13907,8 @@ impl Blocks {
             floors,
             static_walls,
             environment,
+            logic_definitions,
+            payloads,
             logistics,
             production,
             defense,
@@ -13513,6 +13928,8 @@ impl Blocks {
         world.floors = self.floors;
         world.static_walls = self.static_walls;
         world.environment = self.environment;
+        world.processors.definitions = self.logic_definitions;
+        world.payloads = self.payloads;
         world.logistics = self.logistics;
         world.production = self.production;
         world.defense = self.defense;
@@ -13641,6 +14058,119 @@ impl Blocks {
             }
             config.coolant_multiplier = 10.0;
             config.limit_range(&mut combat.bullet_types, 5.0);
+            for bullet in &mut combat.bullet_types[bullet_start..] {
+                bullet.initialize();
+            }
+            config.init(&combat.bullet_types);
+            initialize(&mut config.block, &world.items, &world.liquids);
+            world.blocks[id as usize] = config.block.clone();
+            world
+                .defense
+                .turrets
+                .register(TurretDefinition::Item(config));
+        }
+        {
+            let id = Self::SCATTER;
+            let mut config = ItemTurret::new(id, "scatter");
+            let constructor_timers = config.block.timers;
+            config.block = world.blocks[id as usize].clone();
+            config.block.timers = constructor_timers;
+            let bullet_start = combat.bullet_types.len();
+            config.ammo_types = vec![
+                (Items::SCRAP, {
+                    let mut bullet = FlakBulletType::new(4.0, 3.0);
+                    bullet.lifetime = 60.0;
+                    bullet.ammo_multiplier = 5.0;
+                    bullet.shoot_effect = "shootSmall".into();
+                    bullet.reload_multiplier = 0.5;
+                    bullet.width = 6.0;
+                    bullet.height = 8.0;
+                    bullet.hit_effect = "flakExplosion".into();
+                    bullet.splash_damage = 22.0 * 1.5;
+                    bullet.splash_damage_radius = 24.0;
+                    bullet.front_color = Pal::SCRAP_AMMO_FRONT;
+                    bullet.back_color = Pal::SCRAP_AMMO_BACK;
+                    bullet.hit_color = Pal::SCRAP_AMMO_BACK;
+                    bullet.despawn_effect = "hitBulletColor".into();
+                    combat.register_definition(bullet.into())
+                }),
+                (Items::LEAD, {
+                    let mut bullet = FlakBulletType::new(4.2, 3.0);
+                    bullet.lifetime = 60.0;
+                    bullet.ammo_multiplier = 4.0;
+                    bullet.shoot_effect = "shootSmall".into();
+                    bullet.width = 6.0;
+                    bullet.height = 8.0;
+                    bullet.hit_effect = "flakExplosion".into();
+                    bullet.splash_damage = 27.0 * 1.5;
+                    bullet.splash_damage_radius = 15.0;
+                    combat.register_definition(bullet.into())
+                }),
+                (Items::METAGLASS, {
+                    let mut bullet = FlakBulletType::new(4.0, 3.0);
+                    bullet.back_color = Pal::GLASS_AMMO_BACK;
+                    bullet.trail_color = Pal::GLASS_AMMO_BACK;
+                    bullet.hit_color = Pal::GLASS_AMMO_FRONT;
+                    bullet.front_color = Pal::GLASS_AMMO_FRONT;
+                    bullet.despawn_effect = "hitBulletColor".into();
+                    bullet.lifetime = 60.0;
+                    bullet.ammo_multiplier = 5.0;
+                    bullet.shoot_effect = "shootSmall".into();
+                    bullet.reload_multiplier = 0.8;
+                    bullet.width = 6.0;
+                    bullet.height = 8.0;
+                    bullet.hit_effect = "flakExplosion".into();
+                    bullet.splash_damage = 30.0 * 1.5;
+                    bullet.splash_damage_radius = 20.0;
+                    bullet.frag_bullets = 6;
+                    bullet.frag_bullet = Some({
+                        let mut bullet = BasicBulletType::new(3.0, 5.0);
+                        bullet.width = 5.0;
+                        bullet.height = 12.0;
+                        bullet.shrink_y = 1.0;
+                        bullet.lifetime = 20.0;
+                        bullet.back_color = Pal::GLASS_AMMO_BACK;
+                        bullet.trail_color = Pal::GLASS_AMMO_BACK;
+                        bullet.hit_color = Pal::GLASS_AMMO_FRONT;
+                        bullet.front_color = Pal::GLASS_AMMO_FRONT;
+                        bullet.despawn_effect = "none".into();
+                        bullet.collides_ground = false;
+                        combat.register_definition(bullet.into())
+                    });
+                    combat.register_definition(bullet.into())
+                }),
+            ];
+            config.drawer = {
+                let mut draw = DrawTurret::default();
+                draw.parts.push({
+                    let mut part = RegionPart::new("-mid");
+                    part.progress = PartProgress::Recoil;
+                    part.move_y = -1.25;
+                    let mut part: DrawPart = part.into();
+                    part.under = false;
+                    part
+                });
+                draw.into()
+            };
+            config.reload = 18.0;
+            config.range = 220.0;
+            config.target_ground = false;
+            pattern_base_mut(&mut config.shoot).shot_delay = 5.0;
+            pattern_base_mut(&mut config.shoot).shots = 2;
+            config.recoil = 1.0;
+            config.rotate_speed = 15.0;
+            config.inaccuracy = 17.0;
+            config.shoot_cone = 35.0;
+            config.shoot_sound = "shootScatter".into();
+            {
+                let mut coolant = ConsumeCoolant::new(0.2);
+                coolant.base.optional = true;
+                coolant.base.booster = true;
+                coolant.base.update = false;
+                config.coolant = Some(TurretCoolant::Coolant(coolant.clone()));
+                config.block.add_consumer(Consumer::Coolant(coolant));
+            }
+            config.limit_range(&mut combat.bullet_types, 2.0);
             for bullet in &mut combat.bullet_types[bullet_start..] {
                 bullet.initialize();
             }
@@ -14322,6 +14852,170 @@ impl Blocks {
                 .register(TurretDefinition::Liquid(config));
         }
         {
+            let id = Self::CYCLONE;
+            let mut config = ItemTurret::new(id, "cyclone");
+            let constructor_timers = config.block.timers;
+            config.block = world.blocks[id as usize].clone();
+            config.block.timers = constructor_timers;
+            let bullet_start = combat.bullet_types.len();
+            config.ammo_types = vec![
+                (Items::METAGLASS, {
+                    let mut bullet = FlakBulletType::new(4.0, 6.0);
+                    bullet.ammo_multiplier = 2.0;
+                    bullet.shoot_effect = "shootSmall".into();
+                    bullet.reload_multiplier = 0.8;
+                    bullet.width = 6.0;
+                    bullet.height = 11.0;
+                    bullet.hit_effect = "flakExplosion".into();
+                    bullet.splash_damage = 45.0;
+                    bullet.splash_damage_radius = 25.0;
+                    bullet.frag_bullet = Some({
+                        let mut bullet = BasicBulletType::with_sprite(3.0, 12.0, "bullet");
+                        bullet.width = 5.0;
+                        bullet.height = 12.0;
+                        bullet.shrink_y = 1.0;
+                        bullet.lifetime = 20.0;
+                        bullet.back_color = Pal::GRAY;
+                        bullet.front_color = Color::WHITE;
+                        bullet.despawn_effect = "none".into();
+                        combat.register_definition(bullet.into())
+                    });
+                    bullet.frag_bullets = 4;
+                    bullet.explode_range = 20.0;
+                    bullet.collides_ground = true;
+                    bullet.back_color = Pal::GLASS_AMMO_BACK;
+                    bullet.hit_color = Pal::GLASS_AMMO_BACK;
+                    bullet.trail_color = Pal::GLASS_AMMO_BACK;
+                    bullet.front_color = Pal::GLASS_AMMO_FRONT;
+                    bullet.despawn_effect = "hitBulletColor".into();
+                    combat.register_definition(bullet.into())
+                }),
+                (Items::BLAST_COMPOUND, {
+                    let mut bullet = FlakBulletType::new(4.0, 8.0);
+                    bullet.shoot_effect = "shootBig".into();
+                    bullet.ammo_multiplier = 5.0;
+                    bullet.splash_damage = 45.0;
+                    bullet.splash_damage_radius = 60.0;
+                    bullet.collides_ground = true;
+                    bullet.status = StatusEffects::BLASTED;
+                    bullet.back_color = Pal::BLAST_AMMO_BACK;
+                    bullet.hit_color = Pal::BLAST_AMMO_BACK;
+                    bullet.trail_color = Pal::BLAST_AMMO_BACK;
+                    bullet.front_color = Pal::BLAST_AMMO_FRONT;
+                    bullet.despawn_effect = "hitBulletColor".into();
+                    combat.register_definition(bullet.into())
+                }),
+                (Items::PLASTANIUM, {
+                    let mut bullet = FlakBulletType::new(4.0, 8.0);
+                    bullet.ammo_multiplier = 4.0;
+                    bullet.splash_damage_radius = 40.0;
+                    bullet.splash_damage = 37.5;
+                    bullet.frag_bullet = Some({
+                        let mut bullet = BasicBulletType::with_sprite(2.5, 12.0, "bullet");
+                        bullet.width = 10.0;
+                        bullet.height = 12.0;
+                        bullet.shrink_y = 1.0;
+                        bullet.lifetime = 15.0;
+                        bullet.back_color = Pal::PLASTANIUM_BACK;
+                        bullet.front_color = Pal::PLASTANIUM_FRONT;
+                        bullet.despawn_effect = "none".into();
+                        combat.register_definition(bullet.into())
+                    });
+                    bullet.frag_bullets = 6;
+                    bullet.hit_effect = "plasticExplosion".into();
+                    bullet.front_color = Pal::PLASTANIUM_FRONT;
+                    bullet.back_color = Pal::PLASTANIUM_BACK;
+                    bullet.shoot_effect = "shootBig".into();
+                    bullet.collides_ground = true;
+                    bullet.explode_range = 20.0;
+                    bullet.despawn_effect = "hitBulletColor".into();
+                    combat.register_definition(bullet.into())
+                }),
+                (Items::SURGE_ALLOY, {
+                    let mut bullet = FlakBulletType::new(4.5, 13.0);
+                    bullet.ammo_multiplier = 5.0;
+                    bullet.splash_damage = 50.0 * 1.5;
+                    bullet.splash_damage_radius = 38.0;
+                    bullet.lightning = 2;
+                    bullet.lightning_length = 7;
+                    bullet.shoot_effect = "shootBig".into();
+                    bullet.collides_ground = true;
+                    bullet.explode_range = 20.0;
+                    bullet.back_color = Pal::SURGE_AMMO_BACK;
+                    bullet.hit_color = Pal::SURGE_AMMO_BACK;
+                    bullet.trail_color = Pal::SURGE_AMMO_BACK;
+                    bullet.front_color = Pal::SURGE_AMMO_FRONT;
+                    bullet.despawn_effect = "hitBulletColor".into();
+                    combat.register_definition(bullet.into())
+                }),
+            ];
+            config.shoot_y = 10.0;
+            config.shoot = {
+                let mut shoot = ShootBarrel::default();
+                shoot.barrels = vec![0.0, 1.0, 0.0, 3.0, 0.0, 0.0, -3.0, 0.0, 0.0];
+                Pattern::Barrel(shoot)
+            };
+            config.recoils = 3;
+            config.drawer = {
+                let mut draw = DrawTurret::default();
+                draw.parts.push({
+                    let mut part = RegionPart::new("-barrel-3");
+                    part.progress = PartProgress::Recoil;
+                    part.move_y = -2.0;
+                    let mut part: DrawPart = part.into();
+                    part.recoil_index = 3 - 1;
+                    part.under = true;
+                    part
+                });
+                draw.parts.push({
+                    let mut part = RegionPart::new("-barrel-2");
+                    part.progress = PartProgress::Recoil;
+                    part.move_y = -2.0;
+                    let mut part: DrawPart = part.into();
+                    part.recoil_index = 2 - 1;
+                    part.under = true;
+                    part
+                });
+                draw.parts.push({
+                    let mut part = RegionPart::new("-barrel-1");
+                    part.progress = PartProgress::Recoil;
+                    part.move_y = -2.0;
+                    let mut part: DrawPart = part.into();
+                    part.recoil_index = 1 - 1;
+                    part.under = true;
+                    part
+                });
+                draw.into()
+            };
+            config.reload = 10.0;
+            config.range = 200.0;
+            config.recoil = 1.5;
+            config.recoil_time = 10.0;
+            config.rotate_speed = 7.0;
+            config.inaccuracy = 10.0;
+            config.shoot_cone = 30.0;
+            config.shoot_sound = "shootCyclone".into();
+            {
+                let mut coolant = ConsumeCoolant::new(0.3);
+                coolant.base.optional = true;
+                coolant.base.booster = true;
+                coolant.base.update = false;
+                config.coolant = Some(TurretCoolant::Coolant(coolant.clone()));
+                config.block.add_consumer(Consumer::Coolant(coolant));
+            }
+            config.limit_range(&mut combat.bullet_types, 9.0);
+            for bullet in &mut combat.bullet_types[bullet_start..] {
+                bullet.initialize();
+            }
+            config.init(&combat.bullet_types);
+            initialize(&mut config.block, &world.items, &world.liquids);
+            world.blocks[id as usize] = config.block.clone();
+            world
+                .defense
+                .turrets
+                .register(TurretDefinition::Item(config));
+        }
+        {
             let id = Self::SPECTRE;
             let mut config = ItemTurret::new(id, "spectre");
             let constructor_timers = config.block.timers;
@@ -14784,7 +15478,7 @@ fn pattern_base_mut(pattern: &mut Pattern) -> &mut ShootPattern {
     }
 }
 impl Blocks {
-    /// Loads anonymous source MultiEffects after the referenced builtin Fx definitions.
+    /// Loads anonymous source effects after the referenced builtin Fx definitions.
     pub fn load_effects(effects: &mut crate::entities::effect::EffectSystem) {
         {
             let child0 = effects

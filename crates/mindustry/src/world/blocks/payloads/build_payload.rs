@@ -2,6 +2,7 @@
 use crate::{
     EntityId, TeamId,
     core::World,
+    entities::unit_world::UnitWorld,
     world::{
         Block, Building,
         blocks::{
@@ -10,6 +11,132 @@ use crate::{
         },
     },
 };
+/// The original owning slot, retained while a delayed callback borrows the
+/// carried building by value. No second building or payload registry is created.
+pub struct BuildPayloadLocation {
+    root: PayloadRoot,
+    children: Vec<PayloadChild>,
+}
+enum PayloadRoot {
+    Unit(EntityId, usize),
+    Building(EntityId),
+}
+enum PayloadChild {
+    Unit(usize),
+    Building,
+}
+
+impl BuildPayloadLocation {
+    pub fn restore(self, world: &mut World, units: &mut UnitWorld, payload: BuildPayload) {
+        let payload = super::Payload::Build(payload);
+        if self.children.is_empty() {
+            match self.root {
+                PayloadRoot::Unit(id, index) => {
+                    units
+                        .units
+                        .get_mut(&id)
+                        .unwrap()
+                        .payloads
+                        .insert(index, payload);
+                }
+                PayloadRoot::Building(id) => {
+                    world.payloads.states.get_mut(&id).unwrap().put(payload)
+                }
+            }
+        } else {
+            restore_descendant(self.root.payload_mut(world, units), &self.children, payload);
+        }
+    }
+}
+impl PayloadRoot {
+    fn payload_mut<'a>(
+        &self,
+        world: &'a mut World,
+        units: &'a mut UnitWorld,
+    ) -> &'a mut super::Payload {
+        match *self {
+            Self::Unit(id, index) => &mut units.units.get_mut(&id).unwrap().payloads[index],
+            Self::Building(id) => world
+                .payloads
+                .states
+                .get_mut(&id)
+                .unwrap()
+                .payload_mut()
+                .unwrap(),
+        }
+    }
+    fn take(&self, world: &mut World, units: &mut UnitWorld) -> super::Payload {
+        match *self {
+            Self::Unit(id, index) => units.units.get_mut(&id).unwrap().payloads.remove(index),
+            Self::Building(id) => world.payloads.states.get_mut(&id).unwrap().take().unwrap(),
+        }
+    }
+}
+
+fn locate_descendant(payload: &super::Payload, id: EntityId) -> Option<Vec<PayloadChild>> {
+    match payload {
+        super::Payload::Build(build) if build.build.id == id => Some(Vec::new()),
+        super::Payload::Build(build) => {
+            let mut path = locate_descendant(build.payloads.as_ref()?.payload()?, id)?;
+            path.insert(0, PayloadChild::Building);
+            Some(path)
+        }
+        super::Payload::Unit(unit) => {
+            for (index, child) in unit.unit.payloads.iter().enumerate() {
+                if let Some(mut path) = locate_descendant(child, id) {
+                    path.insert(0, PayloadChild::Unit(index));
+                    return Some(path);
+                }
+            }
+            None
+        }
+    }
+}
+fn take_descendant(payload: &mut super::Payload, children: &[PayloadChild]) -> super::Payload {
+    match (&children[0], payload) {
+        (PayloadChild::Unit(index), super::Payload::Unit(unit)) => {
+            if children.len() == 1 {
+                unit.unit.payloads.remove(*index)
+            } else {
+                take_descendant(&mut unit.unit.payloads[*index], &children[1..])
+            }
+        }
+        (PayloadChild::Building, super::Payload::Build(build)) => {
+            let state = build.payloads.as_mut().unwrap();
+            if children.len() == 1 {
+                state.take().unwrap()
+            } else {
+                take_descendant(state.payload_mut().unwrap(), &children[1..])
+            }
+        }
+        _ => unreachable!("payload location describes its owning payload kind"),
+    }
+}
+fn restore_descendant(
+    payload: &mut super::Payload,
+    children: &[PayloadChild],
+    carried: super::Payload,
+) {
+    match (&children[0], payload) {
+        (PayloadChild::Unit(index), super::Payload::Unit(unit)) => {
+            if children.len() == 1 {
+                unit.unit.payloads.insert(*index, carried);
+            } else {
+                restore_descendant(&mut unit.unit.payloads[*index], &children[1..], carried);
+            }
+        }
+        (PayloadChild::Building, super::Payload::Build(build)) => {
+            let state = build.payloads.as_mut().unwrap();
+            if children.len() == 1 {
+                state.put(carried);
+            } else {
+                restore_descendant(state.payload_mut().unwrap(), &children[1..], carried);
+            }
+        }
+        _ => unreachable!("payload location describes its owning payload kind"),
+    }
+}
+
 pub struct BuildPayload {
     pub build: Building,
     pub production: Option<Box<ProductionPayloadState>>,
@@ -19,6 +146,60 @@ pub struct BuildPayload {
     pub payloads: Option<Box<super::runtime::PayloadState>>,
 }
 impl BuildPayload {
+    /// Finds the same carried building referenced by a delayed building task,
+    /// including payload blocks and recursively carried units or buildings.
+    pub fn take_carried(
+        world: &mut World,
+        units: &mut UnitWorld,
+        id: EntityId,
+    ) -> Option<(Self, BuildPayloadLocation)> {
+        let mut location = None;
+        'units: for (&unit_id, unit) in &units.units {
+            for (index, payload) in unit.payloads.iter().enumerate() {
+                if let Some(children) = locate_descendant(payload, id) {
+                    location = Some(BuildPayloadLocation {
+                        root: PayloadRoot::Unit(unit_id, index),
+                        children,
+                    });
+                    break 'units;
+                }
+            }
+        }
+        if location.is_none() {
+            for (&building_id, state) in &world.payloads.states {
+                if let Some(children) = state
+                    .payload()
+                    .and_then(|payload| locate_descendant(payload, id))
+                {
+                    location = Some(BuildPayloadLocation {
+                        root: PayloadRoot::Building(building_id),
+                        children,
+                    });
+                    break;
+                }
+            }
+        }
+        let location = location?;
+        let payload = if location.children.is_empty() {
+            location.root.take(world, units)
+        } else {
+            take_descendant(location.root.payload_mut(world, units), &location.children)
+        };
+        let super::Payload::Build(payload) = payload else {
+            unreachable!("located building payload")
+        };
+        Some((payload, location))
+    }
+    pub fn remove(&mut self, world: &mut World) {
+        if let Some(group) = self.build.update_group.take() {
+            group.remove(self.build.id);
+        }
+        world
+            .events
+            .push(crate::core::world::WorldEvent::BuildingRemoved(
+                self.build.id,
+            ));
+    }
     /// Moves implemented subclass state before world removal runs its hooks.
     pub fn capture(world: &mut World, id: EntityId) -> Self {
         let building = &world.buildings[&id];
@@ -30,6 +211,12 @@ impl BuildPayload {
         let logic = world.processors.take_payload_state(id).map(Box::new);
         let payloads = world.payloads.take_payload_state(id).map(Box::new);
         let mut build = world.take_building(id).unwrap();
+        build.proximity.clear();
+        world.tile_changes = world.tile_changes.wrapping_add(1);
+        world
+            .events
+            .push(crate::core::world::WorldEvent::TileChanged(position));
+        world.rebuild_proximity();
         build.update_group = None;
         world.finish_logistics_pickup(&mut build, &mut logistics);
         Self {
@@ -42,7 +229,7 @@ impl BuildPayload {
         }
     }
     /// Places the same Building and all transient state at its new tile.
-    pub fn place(mut self, world: &mut World, x: i32, y: i32, rotation: i32) -> EntityId {
+    pub fn place(self, world: &mut World, x: i32, y: i32, rotation: i32) -> EntityId {
         let id = world
             .set_block_with(
                 x,
@@ -75,7 +262,11 @@ impl BuildPayload {
         id
     }
     pub fn new(block: &Block, team: TeamId, content_counts: (usize, usize), graph_id: i32) -> Self {
-        Self::from_building(Building::new(block, team, content_counts, graph_id))
+        let mut building = Building::new(block, team, content_counts, graph_id);
+        building.id = crate::entities::entity_group::next_id();
+        let empty = i16::MAX as i32 - 20;
+        building.tile = (empty << 16) | (empty & 0xffff);
+        Self::from_building(building)
     }
     pub fn from_building(build: Building) -> Self {
         Self {

@@ -25,4 +25,6 @@
 
 第三阶段沿用同六项审批，没有新增 `ported`。已在不可变 `snapshot03-src` 核对六个实现文件 SHA256 全部与原审批一致；按主线程授权检查新增子模块后的原公开路径仍存在，仅更新模块链哈希。633 个源码与 Cargo 文件快照元数据 SHA256 为 `431fd276b0df3dc07dbc0e845fb0f44a92fb96b57458b53efc7f2119d71a4edb`；它不代表所有路径均被编译。隔离 `snapshot03-check.log` SHA256 为 `810faf51b82b9dd8112b273bb7467538abf3d3b7e0214ac43a73c1dc01bee395`，`snapshot03-build.log` 为 `882a10e4f02f684cc61394b5ea012fff2ae621d59602566f7f3eb68eb570d545`，两者均 exit0；命令使用 `--manifest-path target/verification/snapshot03-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot03`。
 
+第四阶段仍仅沿用上述六项批准。按主线程本次明确授权，已核对不可变 `snapshot04a-src` 中六个实现文件的原 SHA256 均未变化，公开模块与 re-export 路径仍成立，仅更新模块链哈希。最终以实际 `cargo build --manifest-path target/verification/snapshot04a-src/Cargo.toml --workspace --offline --locked --target-dir target/snapshot04a` 的成功结果为编译证据（60 秒，exit0）；日志 SHA256 `aa92de614afa93c51cf5d96ca0b16d887e3dded67ec2403acbc4c213a9c2c21e`。686 路径快照元数据 SHA256 `4bac60c64ffb50b71dd3968ba9e55520e0d7dde24129a11ed5278b105b178180`；不是所有路径均被 Cargo 编译，也没有把基础 source04 的 check 冒称为 source04a 的独立 check。
+
 这六项只证明上述常量、纯 LOD 变换与枚举的逐文件移植，不证明整个图形模块、输入、建造、战役、前端 UI 或游戏功能已经完成，也不证明尚未接入模块树的其他 Rust 文件通过编译。

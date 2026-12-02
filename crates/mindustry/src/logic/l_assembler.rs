@@ -193,8 +193,7 @@ impl LAssembler {
                 let kind = super::LUnitControl::from_name(&f[0]).unwrap();
                 if matches!(
                     kind,
-                    super::LUnitControl::Mine
-                        | super::LUnitControl::PayDrop
+                    super::LUnitControl::PayDrop
                         | super::LUnitControl::PayTake
                         | super::LUnitControl::PayEnter
                 ) {

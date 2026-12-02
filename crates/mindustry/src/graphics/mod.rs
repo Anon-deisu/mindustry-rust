@@ -1,5 +1,6 @@
 pub mod atlas;
 pub mod block_renderer;
+pub mod block_icons;
 pub mod building_cache_layer;
 pub mod cache_layer;
 pub mod draw;
