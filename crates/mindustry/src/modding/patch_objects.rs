@@ -642,7 +642,7 @@ impl PatchObject for Weapon {
             "shootStatusDuration" => Field::F32(&mut self.shoot_status_duration),
             "shootOnDeath" => Field::Bool(&mut self.shoot_on_death),
             "shootOnDeathEffect" => Field::OptionalEffectName(&mut self.shoot_on_death_effect),
-            _ => return Err(format!("Unknown or not-yet-mapped Weapon field '{name}'")),
+            _ => return super::patch_fields::weapon_subtype_field(&mut self.behavior, name),
         })
     }
 }

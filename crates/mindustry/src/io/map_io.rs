@@ -142,6 +142,94 @@ pub fn read_map_info(file: &Path, world: &World, registry: &ContentRegistry) -> 
     info(file, &document, &header, &stored, world, registry)
 }
 
+/// MapIO.generatePreview(Map): separate floor/wall pixmaps, never a live-world load.
+/// The preview content header resolves names but does not apply the map patch region.
+pub fn generate_preview(
+    map: &mut Map,
+    world: &World,
+    registry: &ContentRegistry,
+) -> io::Result<crate::graphics::unit_icons::RgbaImage> {
+    use crate::graphics::{minimap_renderer::{block_minimap_color, map_color_for}, unit_icons::RgbaImage};
+    let document = save_io::read_file(&map.file)?;
+    let (header, stored) = map_content(&document, world, registry, None)?;
+    let mut floors = RgbaImage::new(map.width as u32, map.height as u32);
+    let mut walls = RgbaImage::new(map.width as u32, map.height as u32);
+    let mut floor_ids = Vec::with_capacity(stored.tiles.array.len());
+    let mut overlays = Vec::with_capacity(stored.tiles.array.len());
+    map.spawns = 0;
+    map.teams.clear();
+    for tile in &stored.tiles {
+        let floor = resolve_block(&header, registry, tile.floor);
+        let floor = if floor == crate::content::Blocks::AIR { crate::content::Blocks::STONE } else { floor };
+        let overlay = resolve_block(&header, registry, tile.overlay);
+        floor_ids.push(floor);
+        overlays.push(overlay != crate::content::Blocks::AIR);
+        if overlay == crate::content::Blocks::SPAWN { map.spawns += 1; }
+        floors.set_raw(tile.x as u32, floors.height - 1 - tile.y as u32,
+            map_color_for(world, crate::content::Blocks::AIR, floor, overlay, crate::game::team::DERELICT).to_be_bytes());
+    }
+    // Original CachedTile is reused; only coordinates, block and present data
+    // fields are changed while reading. Its floor remains the constructor air.
+    let mut cached = crate::world::Tile::with_blocks(0, 0, crate::content::Blocks::AIR, crate::content::Blocks::AIR, crate::content::Blocks::AIR);
+    let mut team = crate::game::team::DERELICT;
+    for (index, tile) in stored.tiles.array.iter().enumerate() {
+        cached.x = tile.x;
+        cached.y = tile.y;
+        let block = resolve_block(&header, registry, tile.block);
+        let x = tile.x as i32;
+        let y = floors.height as i32 - 1 - tile.y as i32;
+        if !stored.linked_building_tiles.contains(&index) {
+            cached.block = block;
+            let color = map_color_for(world, block, crate::content::Blocks::AIR, crate::content::Blocks::AIR, team);
+            if color != 255 {
+                preview_set(&mut walls, x, y, color);
+                preview_set(&mut floors, x, y + 1, crate::arc::graphics::Color::new(0.0, 0.0, 0.0, 0.5).rgba());
+            }
+        }
+        if stored.data_tiles.contains(&index) {
+            cached.data = tile.data;
+            cached.floor_data = tile.floor_data;
+            cached.overlay_data = tile.overlay_data;
+            cached.extra_data = tile.extra_data;
+            if !world.block(cached.block).synthetic() && cached.block != crate::content::Blocks::AIR {
+                let color = block_minimap_color(world, &cached, cached.block);
+                if color != 0 { preview_set(&mut walls, x, y, color); }
+            } else if !overlays[index] && cached.block == crate::content::Blocks::AIR {
+                let color = block_minimap_color(world, &cached, floor_ids[index]);
+                if color != 0 { preview_set(&mut floors, x, y, color); }
+            }
+        }
+        if let Some(building) = stored.buildings.get(&index) {
+            if world.block(block).has_building() {
+                let mut input = Reads::new(building.data.as_slice());
+                team = if document.version <= 3 {
+                    input.read_u16()?;
+                    let packed = input.read_u8()?;
+                    if packed >> 4 == 8 { input.read_u8()? } else { packed >> 4 }
+                } else {
+                    input.read_f32()?; input.read_u8()?; input.read_u8()?
+                };
+                let color = crate::game::Team::get(team as i32).color.rgba();
+                let size = world.block(block).size;
+                let offset = -(size - 1) / 2;
+                for dx in 0..size {
+                    for dy in 0..size { preview_set(&mut walls, x + dx + offset, y - dy - offset, color); }
+                }
+                if world.block(block).flags.contains(&BlockFlag::Core) { map.teams.insert(team as i32); }
+            }
+        }
+    }
+    floors.draw(&walls, 0, 0, true);
+    Ok(floors)
+}
+
+/// Pixmap.set clips at the image edge; setRaw is used only for known floor cells.
+fn preview_set(image: &mut crate::graphics::unit_icons::RgbaImage, x: i32, y: i32, rgba: u32) {
+    if x >= 0 && y >= 0 && x < image.width as i32 && y < image.height as i32 {
+        image.set_raw(x as u32, y as u32, rgba.to_be_bytes());
+    }
+}
+
 /// Installs the map region into the authoritative world and restores implemented block state.
 /// Campaign/entity/rule regions are handled by their respective game loaders.
 pub fn load_map(

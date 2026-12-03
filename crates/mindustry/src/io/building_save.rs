@@ -174,9 +174,11 @@ pub fn read_payload(
     let world = reader.world;
     let block = world.block(block_id);
     let mut input = Reads::new(input);
-    let revision = input.read_i8()?;
     let graph_id = if block.has_power {
-        crate::world::blocks::power::PowerGraph::without_updater().id()
+        let graph = crate::world::blocks::power::PowerGraph::new();
+        let id = graph.id();
+        reader.power_graphs.push(graph);
+        id
     } else {
         0
     };
@@ -189,6 +191,7 @@ pub fn read_payload(
         .logistics
         .create_payload_state(block, world.item_count, reader.random)
         .map(Box::new);
+    let revision = input.read_i8()?;
     payload.build.read_base_mapped(
         &mut input,
         block,
@@ -322,8 +325,10 @@ pub fn read_building_all(
             })?;
             let rotation = world.buildings[&id].rotation;
             let mut random = std::mem::replace(&mut world.rng, crate::arc::math::Rand::new(0));
+            let mut power_graphs = Vec::new();
             let mut reader = super::entity_save::EntityReader {
                 world,
+                power_graphs: &mut power_graphs,
                 units: context.units,
                 registry,
                 header: &header,
@@ -339,6 +344,9 @@ pub fn read_building_all(
                 &mut |kind, id| header.map_id(registry, kind, id),
             );
             world.rng = random;
+            for graph in power_graphs {
+                world.logistics.graphs.insert(graph.id(), graph);
+            }
             let state = state?.unwrap();
             world.payloads.states.insert(id, state);
         }

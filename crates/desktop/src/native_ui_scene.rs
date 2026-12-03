@@ -100,6 +100,17 @@ impl Application {
                 Vec::new(),
             )));
         }
+        if self.ui.effects.shown {
+            if let Some(entry) = self.ui.effects.input(event) {
+                let statement = self.ui.effects_statement.take().unwrap();
+                self.ui.logic_dialog.canvas.choose(statement, 0, &entry.borrow().name);
+            }
+            if !self.ui.effects.shown { self.ui.effects_statement = None; }
+            self.native.as_ref().unwrap().window.set_cursor(if self.ui.effects.hand_cursor() {
+                winit::window::CursorIcon::Pointer
+            } else { winit::window::CursorIcon::Default });
+            return Ok(Some((Vec::new(), Vec::new())));
+        }
         if self.ui.logic_dialog.shown {
             let renderer = &self.native.as_ref().unwrap().renderer;
             return Ok(Some((
@@ -113,6 +124,7 @@ impl Application {
                 self.ui.input_message(
                     event,
                     &self.logic.world,
+                    &self.logic.units,
                     self.native.as_ref().unwrap().renderer.font_metrics(),
                 ),
                 Vec::new(),
@@ -246,7 +258,74 @@ impl Application {
                 Vec::new(),
             )));
         }
+        if self.ui.wave_info.shown {
+            let clipboard = self.clipboard_text().map_err(|error| io::Error::other(error.to_string()))?;
+            self.ui.wave_info.set_clipboard_available(clipboard.as_deref());
+            let was_shown = self.ui.wave_info.shown;
+            let commands = self.ui.wave_info.input(
+                event, &mut self.logic.state.rules, &self.logic.units, &self.content,
+                &mut self.logic.world, &mut self.logic.spawner, &mut self.waves,
+                self.native.as_ref().unwrap().renderer.font_metrics(),
+            )?;
+            if was_shown && !self.ui.wave_info.shown && self.ui.editor.shown {
+                self.ui.editor.saved = false;
+            }
+            let actions = commands.into_iter().map(|command| match command {
+                mindustry::editor::wave_info_dialog::WaveInfoCommand::TextField(command) => UiAction::TextFieldCommand(command),
+                command => UiAction::WaveInfo(command),
+            }).collect();
+            return Ok(Some((actions, Vec::new())));
+        }
         if self.ui.editor.shown {
+            if self.ui.editor.map_load.import_shown {
+                use mindustry::editor::map_load_dialog::MapImportChoice;
+                let commands = self.ui.editor.map_load.input_import(event).map(|choice| {
+                    UiAction::EditorCommand(match choice {
+                        MapImportChoice::Map => mindustry::ui::dialogs::map_editor_dialog::EditorCommand::ImportMap,
+                        MapImportChoice::File => mindustry::ui::dialogs::map_editor_dialog::EditorCommand::ImportFile,
+                        MapImportChoice::Image => mindustry::ui::dialogs::map_editor_dialog::EditorCommand::ImportImage,
+                    })
+                }).into_iter().collect();
+                return Ok(Some((commands, Vec::new())));
+            }
+            if self.ui.editor.map_load.shown {
+                let commands = self.ui.editor.map_load.input(event, &self.ui.custom.list.maps)
+                    .map(|index| UiAction::EditorCommand(mindustry::ui::dialogs::map_editor_dialog::EditorCommand::LoadMap(index)))
+                    .into_iter().collect();
+                return Ok(Some((commands, Vec::new())));
+            }
+            if self.ui.editor.locales.active() {
+                use mindustry::editor::map_locales_dialog::MapLocalesCommand;
+                let commands = self.ui.editor.locales.with_applied_state(
+                    &mut self.logic.state.map_locales, |dialog| dialog.input(
+                        event, self.native.as_ref().unwrap().renderer.font_metrics(),
+                    ),
+                )?;
+                let mut actions = Vec::new();
+                for command in commands {
+                    match command {
+                        MapLocalesCommand::Copy(text) => {
+                            self.copy_text(&text).map_err(|error| io::Error::other(error.to_string()))?;
+                            self.ui.show_info_fade("@copied");
+                        }
+                        MapLocalesCommand::Paste => {
+                            if let Some(text) = self.clipboard_text().map_err(|error| io::Error::other(error.to_string()))? {
+                                self.ui.editor.locales.with_applied_state(
+                                    &mut self.logic.state.map_locales, |dialog| dialog.receive_clipboard(text),
+                                )?;
+                            }
+                        }
+                        MapLocalesCommand::Info(text) => self.ui.show_info(text),
+                        MapLocalesCommand::Text(command) => actions.push(UiAction::TextFieldCommand(command)),
+                    }
+                }
+                if self.ui.editor.locales.commit_to(
+                    &mut self.ui.editor.editor.tags, &mut self.logic.state.map_locales,
+                )? {
+                    self.ui.editor.saved = false;
+                }
+                return Ok(Some((actions, Vec::new())));
+            }
             if self.ui.custom.play.shown {
                 return Ok(Some((
                     self.ui.input_game(event, &mut self.logic),
@@ -292,13 +371,16 @@ impl Application {
         self.draw_list.blend = BlendMode::Normal;
         self.draw_list.text_integer_positions = true;
         self.draw_list.text_markup = true;
-        let clipboard = if self.ui.schematics.shown || self.ui.logic_dialog.shown {
+        let clipboard = if self.ui.schematics.shown || self.ui.logic_dialog.shown || self.ui.editor.locales.active() {
             self.clipboard_text()?
         } else {
             None
         };
         if self.ui.logic_dialog.shown {
             self.ui.logic_dialog.clipboard_available = clipboard.is_some();
+        }
+        if self.ui.editor.locales.active() {
+            self.ui.editor.locales.clipboard_available = clipboard.is_some();
         }
         let schematic_context = self.schematic_ui_context(
             clipboard
@@ -383,14 +465,6 @@ impl Application {
                 result.add_module(items);
                 result
             });
-        let power = |id| displayed_power_production(&self.logic, id);
-        let details = SchematicDetails {
-            blocks: &self.logic.world.blocks,
-            items: &self.logic.world.items,
-            core_items: core_items.as_ref(),
-            infinite_resources: self.logic.state.rules.infinite_resources,
-            power_production: &power,
-        };
         let high_score = self.campaign_high_score();
         let native = self.native.as_mut().unwrap();
         self.ui.prepare(native.renderer.font_metrics());
@@ -402,6 +476,34 @@ impl Application {
                 .draw(&mut self.draw_list, &self.ui.bundle, &self.ui.styles);
         }
         self.ui.draw_editor(&mut self.draw_list, &self.logic.world);
+        if self.ui.editor.shown {
+            self.ui.editor.map_load.draw(&mut self.draw_list, &self.ui.custom.list.maps,
+                &self.ui.custom.list.previews, &self.ui.bundle, &self.ui.styles);
+        }
+        if self.ui.wave_info.shown {
+            self.ui.wave_info.draw(
+                &mut self.draw_list, &self.logic.units, &self.logic.world,
+                &self.ui.bundle, &self.ui.styles, native.renderer.font_metrics(),
+                native.renderer.content_icons(),
+                &native.renderer,
+            );
+        }
+        if self.ui.editor.locales.active() {
+            self.ui.editor.locales.with_applied_state(
+                &mut self.logic.state.map_locales, |dialog| dialog.draw(
+                    &mut self.draw_list, &self.ui.bundle, &self.ui.styles,
+                    native.renderer.font_metrics(), &native.renderer,
+                ),
+            );
+        }
+        let power = |id| displayed_power_production(&self.logic, id);
+        let details = SchematicDetails {
+            blocks: &self.logic.world.blocks,
+            items: &self.logic.world.items,
+            core_items: core_items.as_ref(),
+            infinite_resources: self.logic.state.rules.infinite_resources,
+            power_production: &power,
+        };
         self.ui.draw_schematics(
             &mut self.draw_list,
             &SchematicCatalog {
@@ -461,6 +563,24 @@ impl Application {
             native.renderer.font_metrics(),
             &native.renderer,
         );
+        if self.ui.effects.shown {
+            let size = native.window.inner_size();
+            let lighting = mindustry::graphics::light_renderer::Lighting {
+                lighting: self.logic.state.is_game() && self.logic.state.rules.lighting,
+                ambient_light: self.logic.state.rules.ambient_light,
+                draw_light: self.ui.settings.settings.get_bool("drawlight"),
+                enable_light: self.logic.state.is_game() && self.logic.state.rules.lighting,
+                screen_width: size.width, screen_height: size.height,
+            };
+            self.ui.effects.localized = self.ui.settings.settings.get_bool("logiclocalization");
+            self.ui.effects.paused = self.logic.state.is_paused();
+            self.ui.effects.animate_shields = self.ui.settings.settings.get_bool("animatedwater");
+            self.ui.effects.draw(
+                &mut self.draw_list, &mut self.logic.effects, &self.logic.world,
+                &self.logic.units, &native.renderer, &native.renderer, &mut self.lights, &lighting, &self.ui.styles,
+                &self.ui.bundle, self.logic.time.global_time,
+            );
+        }
         self.ui.draw_controls(&mut self.draw_list, &self.bindings);
         self.ui.draw_rules_content(&mut self.draw_list, &self.logic);
         if self.ui.database.shown {
@@ -633,6 +753,7 @@ impl Application {
                 || self.ui.planet_dialog.campaign_rules.shown
                 || self.ui.content_info.shown
                 || self.ui.database.shown
+                || self.ui.wave_info.shown
                 || self.ui.settings.shown
                 || self.ui.controls.shown
                 || self.ui.difficulty_guide.shown
@@ -803,7 +924,7 @@ impl Application {
         );
         self.ui
             .inventory
-            .draw(&mut self.draw_list, &self.logic.world, &self.ui.bundle);
+            .draw(&mut self.draw_list, &self.logic.world, &self.logic.units, &self.ui.bundle);
     }
 }
 

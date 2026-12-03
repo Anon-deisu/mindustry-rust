@@ -6,6 +6,7 @@ use crate::{
         text_field::{TextFieldCommand, TextFieldFilter, TextFieldStyle},
     },
     core::World,
+    entities::UnitWorld,
     graphics::draw::{DrawList, FontKind, align},
     ui::{
         Bundle, Styles, UiAction, UiInput,
@@ -53,13 +54,14 @@ impl MessageConfigDialog {
     pub fn focused_text_field_id(&self) -> Option<u64> {
         (self.shown && self.area.focused()).then(|| self.area.instance_id())
     }
-    pub fn show(&mut self, building: EntityId, world: &World, metrics: &impl TextMetrics) {
+    pub fn show(&mut self, reference: BuildingRef, world: &World, units: &UnitWorld, metrics: &impl TextMetrics) {
+        let build = world.resolve_building_ref(units, &reference, None);
         let LogicDefinition::Message(definition) =
-            &world.processors.definitions[&world.buildings[&building].block]
+            &world.processors.definitions[&build.block]
         else {
             unreachable!()
         };
-        let LogicState::Message(state) = &world.processors.states[&building] else {
+        let LogicState::Message(state) = super::building_view::logic_state(world, units, &reference) else {
             unreachable!()
         };
         let mut area = TextArea::default();
@@ -84,8 +86,8 @@ impl MessageConfigDialog {
         area.set_focused(true);
         area.set_bounds(self.area_bounds(), metrics);
         self.area = area;
-        self.target = Some(building);
-        self.target_ref = Some(world.buildings[&building].reference.clone());
+        self.target = Some(build.id);
+        self.target_ref = Some(reference);
         self.shown = true;
         self.pressed_ok = false;
     }
@@ -94,13 +96,11 @@ impl MessageConfigDialog {
         self.scale = scale;
         self.area.scale = scale;
     }
-    pub fn update(&mut self, world: &World) {
+    pub fn update(&mut self, world: &World, units: &UnitWorld) {
         if self.shown {
-            let id = self.target.unwrap();
-            if world.buildings.get(&id).is_none_or(|build| {
-                build.reference != *self.target_ref.as_ref().unwrap()
-                    || world.resolve_tile(build.tile_ref()).build.as_ref() != Some(&build.reference)
-            }) {
+            let reference = self.target_ref.as_ref().unwrap();
+            let build = world.resolve_building_ref(units, reference, None);
+            if world.resolve_tile(build.tile_ref()).build.as_ref() != Some(reference) {
                 self.hide();
             }
         }
@@ -127,9 +127,9 @@ impl MessageConfigDialog {
             60.0 * self.scale,
         )
     }
-    fn accept(&mut self, world: &World) -> Vec<UiAction> {
-        let building = self.target.unwrap();
-        let LogicState::Message(state) = &world.processors.states[&building] else {
+    fn accept(&mut self, world: &World, units: &UnitWorld) -> Vec<UiAction> {
+        let reference = self.target_ref.as_ref().unwrap();
+        let LogicState::Message(state) = super::building_view::logic_state(world, units, reference) else {
             unreachable!()
         };
         if self.area.text_utf16() == state.message.as_slice() {
@@ -147,9 +147,10 @@ impl MessageConfigDialog {
         &mut self,
         event: UiInput,
         world: &World,
+        units: &UnitWorld,
         metrics: &impl TextMetrics,
     ) -> Vec<UiAction> {
-        self.update(world);
+        self.update(world, units);
         if !self.shown {
             return Vec::new();
         }
@@ -172,10 +173,10 @@ impl MessageConfigDialog {
                     self.pressed_ok && self.ok().contains(self.pointer[0], self.pointer[1]);
                 self.pressed_ok = false;
                 if accepted {
-                    return self.accept(world);
+                    return self.accept(world, units);
                 }
             }
-            UiInput::KeyEnter if !self.area.focused() => return self.accept(world),
+            UiInput::KeyEnter if !self.area.focused() => return self.accept(world, units),
             _ => {}
         }
         let response = self.area.input(&event, metrics);

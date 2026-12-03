@@ -35,10 +35,12 @@ pub fn generate(
     let mut output = Vec::new();
     for name in items
         .iter()
+        .filter(|item| !matches!(&item.minfo.origin, Some(crate::ctype::ModOrigin::Mod { .. })))
         .map(|item| format!("item-{}", item.name))
         .chain(
             liquids
                 .iter()
+                .filter(|liquid| !matches!(&liquid.minfo.origin, Some(crate::ctype::ModOrigin::Mod { .. })))
                 .map(|liquid| format!("liquid-{}", liquid.name)),
         )
     {
@@ -48,7 +50,9 @@ pub fn generate(
         output.push((format!("{name}-ui"), base));
     }
 
-    for status in statuses {
+    // Original Generators executes before mods exist; runtime mod icons are
+    // generated separately by Mods.loadAsync on their canonical definitions.
+    for status in statuses.iter().filter(|status| !matches!(&status.minfo.origin, Some(crate::ctype::ModOrigin::Mod { .. }))) {
         let name = format!("status-{}", status.name);
         let Some(mut base) = read(&name) else {
             continue;

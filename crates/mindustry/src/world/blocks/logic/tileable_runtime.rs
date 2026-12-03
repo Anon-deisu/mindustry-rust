@@ -1,60 +1,61 @@
 // Source: reference/Mindustry/core/src/mindustry/world/blocks/logic/TileableLogicDisplay.java
 use super::{
     runtime::{LogicRuntime, LogicState},
-    tileable_logic_display::{MergeBuffer, TileableLogicDisplayBuild},
+    tileable_logic_display::MergeBuffer,
 };
-use crate::{EntityId, arc::math::geom::Geometry, core::World, world::Building};
+use crate::{EntityId, core::World, entities::UnitWorld, world::BuildingRef};
 use std::collections::HashSet;
 
 impl LogicRuntime {
-    pub fn update_tileable(&mut self, id: EntityId, world: &World) {
+    pub fn update_tileable(&mut self, id: EntityId, world: &mut World, units: &mut UnitWorld) {
         let LogicState::TileableDisplay(display) = &self.states[&id] else {
             unreachable!()
         };
         if display.needs_update {
-            self.link_tileable_displays(id, world);
+            let LogicState::TileableDisplay(display) = self.states.get_mut(&id).unwrap() else { unreachable!() };
+            display.needs_update = false;
+            self.link_tileable_displays(id, world, units);
         }
     }
     /// The source uses a stack and selects a root when *either* coordinate is
     /// smaller, not lexicographic ordering. Proximity already enforces teams.
-    pub fn link_tileable_displays(&mut self, start: EntityId, world: &World) {
+    pub fn link_tileable_displays(&mut self, start: EntityId, world: &mut World, units: &mut UnitWorld) {
         let start_building = &world.buildings[&start];
         let (mut top_x, mut top_y) = (start_building.tile_x(), start_building.tile_y());
         let (mut bottom_x, mut bottom_y) = (top_x, top_y);
-        let mut queue = vec![start];
+        let start = start_building.object_ref();
+        let mut queue = vec![start.clone()];
         let mut displays = vec![start];
         let mut processed = HashSet::new();
-        let mut root = None;
+        let mut root: Option<BuildingRef> = None;
         while let Some(next) = queue.pop() {
-            processed.insert(next);
-            let building = &world.buildings[&next];
-            if root.is_none_or(|root| {
-                let root = &world.buildings[&root];
+            let building = world.resolve_building_ref(units, &next, None);
+            processed.insert(building.id);
+            if root.as_ref().is_none_or(|root| {
+                let root = world.resolve_building_ref(units, root, None);
                 building.tile_x() < root.tile_x() || building.tile_y() < root.tile_y()
             }) {
-                root = Some(next);
+                root = Some(next.clone());
             }
             top_x = top_x.max(building.tile_x());
             top_y = top_y.max(building.tile_y());
             bottom_x = bottom_x.min(building.tile_x());
             bottom_y = bottom_y.min(building.tile_y());
-            for &position in &building.proximity {
-                let neighbor = world.build_at(position).unwrap();
-                if matches!(
-                    self.states.get(&neighbor.id),
-                    Some(LogicState::TileableDisplay(_))
-                ) && processed.insert(neighbor.id)
+            for neighbor in &building.proximity {
+                let other = world.resolve_building_ref(units, neighbor, None);
+                if matches!(self.definitions.get(&other.block), Some(super::runtime::LogicDefinition::TileableDisplay(_)))
+                    && processed.insert(other.id)
                 {
-                    queue.push(neighbor.id);
-                    displays.push(neighbor.id);
+                    queue.push(neighbor.clone());
+                    displays.push(neighbor.clone());
                 }
             }
         }
         let root = root.unwrap();
         let mut buffers = HashSet::new();
         let mut previous = Vec::new();
-        for &id in &displays {
-            let LogicState::TileableDisplay(display) = &self.states[&id] else {
+        for reference in &displays {
+            let LogicState::TileableDisplay(display) = self.tileable_state_ref(world, units, reference) else {
                 unreachable!()
             };
             if let Some(buffer) = display.buffer {
@@ -69,20 +70,21 @@ impl LogicRuntime {
                 }
             }
         }
-        let LogicState::TileableDisplay(root_display) = self.states.get_mut(&root).unwrap() else {
+        let root_id = world.resolve_building_ref(units, &root, None).id;
+        let LogicState::TileableDisplay(root_display) = self.tileable_state_mut(world, units, &root) else {
             unreachable!()
         };
         root_display.prev_buffers.extend(previous);
         let width = top_x - bottom_x + 1;
         let height = top_y - bottom_y + 1;
         let rectangular = width * height == displays.len() as i32;
-        for id in displays {
-            let LogicState::TileableDisplay(display) = self.states.get_mut(&id).unwrap() else {
+        for reference in displays {
+            let LogicState::TileableDisplay(display) = self.tileable_state_mut(world, units, &reference) else {
                 unreachable!()
             };
             display.needs_update = false;
             display.rectangular = rectangular;
-            display.display.root = root;
+            display.display.root = root_id;
             display.tiles_width = width;
             display.tiles_height = height;
             display.origin_x = bottom_x;
@@ -90,53 +92,18 @@ impl LogicRuntime {
             display.buffer = None;
         }
     }
-    pub fn tileable_proximity_update(world: &mut World, id: EntityId) {
-        let bits = TileableLogicDisplayBuild::proximity_bits(&world.buildings[&id], world);
-        let LogicState::TileableDisplay(display) = world.processors.states.get_mut(&id).unwrap()
-        else {
-            unreachable!()
-        };
-        display.bits = bits;
-    }
-    fn tileable_diagonal_neighbors(building: &Building, world: &World) -> Vec<EntityId> {
-        let mut result = Vec::new();
-        for direction in Geometry::D8_EDGE {
-            if let Some(neighbor) = world.build(
-                building.tile_x() + direction.x,
-                building.tile_y() + direction.y,
-            ) {
-                if neighbor.block == building.block && neighbor.team == building.team {
-                    result.push(neighbor.id);
-                }
-            }
-        }
-        result
-    }
-    pub fn tileable_proximity_added(world: &mut World, id: EntityId) {
-        let LogicState::TileableDisplay(display) = world.processors.states.get_mut(&id).unwrap()
-        else {
-            unreachable!()
-        };
-        display.needs_update = true;
-        let others = Self::tileable_diagonal_neighbors(&world.buildings[&id], world);
-        for other in others {
-            Self::tileable_proximity_update(world, other);
+    fn tileable_state_ref<'a>(&'a self, world: &'a World, units: &'a UnitWorld, reference: &BuildingRef) -> &'a LogicState {
+        if world.buildings.get(&reference.id()).is_some_and(|building| building.reference == *reference) {
+            &self.states[&reference.id()]
+        } else {
+            world.building_ref_parts(units).find_payload(reference).unwrap().logic.as_deref().unwrap()
         }
     }
-    /// Receives the removed building with its old proximity list, before the
-    /// base tile is discarded; this is the source onProximityRemoved phase.
-    pub fn tileable_proximity_removed(world: &mut World, building: &Building) {
-        for &position in &building.proximity {
-            let neighbor = world.build_at(position).unwrap().id;
-            if let Some(LogicState::TileableDisplay(display)) =
-                world.processors.states.get_mut(&neighbor)
-            {
-                display.needs_update = true;
-            }
-        }
-        let others = Self::tileable_diagonal_neighbors(building, world);
-        for other in others {
-            Self::tileable_proximity_update(world, other);
+    fn tileable_state_mut<'a>(&'a mut self, world: &'a mut World, units: &'a mut UnitWorld, reference: &BuildingRef) -> &'a mut LogicState {
+        if world.buildings.get(&reference.id()).is_some_and(|building| building.reference == *reference) {
+            self.states.get_mut(&reference.id()).unwrap()
+        } else {
+            world.building_ref_parts_mut(units).find_payload(reference, None, None).unwrap().logic.as_deref_mut().unwrap()
         }
     }
 }

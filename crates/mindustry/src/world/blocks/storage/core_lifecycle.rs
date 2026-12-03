@@ -49,7 +49,7 @@ pub fn run_core_landing(
 
 use super::CoreBuild;
 use crate::{
-    ContentId, TeamId, TilePosition,
+    ContentId, TeamId,
     arc::graphics::Color,
     core::{World, runtime_context::UnitFrameContext},
     entities::{
@@ -61,7 +61,7 @@ use crate::{
         Building, BuildingRef, TILE_SIZE,
         blocks::{
             defense::block_unit_world,
-            distribution::runtime::{LogisticsBlock, LogisticsState},
+            distribution::{runtime::{LogisticsBlock, LogisticsState}, state_refs},
         },
         building_ref::{BuildingRefParts, find_in_unit},
         modules::ItemModule,
@@ -110,9 +110,8 @@ fn core_state_with_parts<'a>(
     reference: &BuildingRef,
     detached_unit: Option<&'a Unit>,
 ) -> &'a CoreBuild {
-    let state = if let Some(building) = world.buildings.values().find(|b| b.reference == *reference)
-    {
-        &world.logistics.states[&building.tile]
+    let state = if let Some(state) = world.logistics.states.get_ref(reference) {
+        state
     } else {
         let payload = detached_unit
             .and_then(|unit| find_in_unit(unit, reference))
@@ -130,23 +129,12 @@ fn core_state_mut<'a>(
     world: &'a mut World,
     access: &'a mut UnitCombatAccess<'_>,
     reference: &BuildingRef,
+    detached_unit: Option<&'a mut Unit>,
+    detached_building: Option<&'a mut Building>,
 ) -> &'a mut CoreBuild {
-    let placed = world
-        .buildings
-        .values()
-        .find(|b| b.reference == *reference)
-        .map(|b| b.tile);
-    let state = if let Some(position) = placed {
-        world.logistics.states.get_mut(&position).unwrap()
-    } else {
-        block_unit_world::building_ref_parts_mut(world, access)
-            .find_payload(reference, None, None)
-            .unwrap()
-            .logistics
-            .as_deref_mut()
-            .unwrap()
-    };
-    let LogisticsState::Core(core) = state else {
+    let LogisticsState::Core(core) = state_refs::state_mut(
+        world, access, reference, detached_unit, detached_building,
+    ).unwrap() else {
         unreachable!()
     };
     core
@@ -281,7 +269,7 @@ pub fn on_destroyed(
     {
         let position = tile.position();
         // Tile.setOverlayQuiet deliberately does not recache or emit an overlay event.
-        let target = world.tiles.getp_mut(position).unwrap();
+        let target = world.resolve_tile_mut(tile.reference());
         let previous = target.overlay;
         target.overlay = crate::content::Blocks::SPAWN;
         if !frame.spawner.get_spawns().contains(&position) {
@@ -370,67 +358,86 @@ pub fn shares_items(
     state: &GameState,
     core: &Building,
 ) -> bool {
-    state
-        .teams
-        .cores(core.team)
-        .iter()
+    shares_items_with_detached(world, access, state, core, None, None)
+}
+
+fn shares_items_with_detached(
+    world: &World,
+    access: &UnitCombatAccess<'_>,
+    state: &GameState,
+    core: &Building,
+    detached_unit: Option<&Unit>,
+    detached_building: Option<&Building>,
+) -> bool {
+    state.teams.cores(core.team).iter()
         .filter(|reference| **reference != core.reference)
         .any(|reference| {
-            building(world, access, reference, None, None)
-                .items
-                .as_ref()
-                .unwrap()
-                .ptr_eq(core.items.as_ref().unwrap())
+            building(world, access, reference, detached_unit, detached_building)
+                .items.as_ref().unwrap().ptr_eq(core.items.as_ref().unwrap())
         })
 }
 
-/// Detaches the original shared network. The snapshot is the source's deep copy,
-/// while `network` retains the same ItemModule object as every remaining core.
+/// CoreBuild.owns keeps both the original storage body and linkedCore identity.
+pub fn owns_storage(
+    world: &World,
+    access: &UnitCombatAccess<'_>,
+    core: &BuildingRef,
+    storage: &BuildingRef,
+    detached_unit: Option<&Unit>,
+    detached_building: Option<&Building>,
+) -> bool {
+    let Some(LogisticsState::Storage { linked_core }) =
+        state_refs::state(world, access, storage, detached_unit, detached_building)
+    else {
+        return false;
+    };
+    let storage = building(world, access, storage, detached_unit, detached_building);
+    let LogisticsBlock::Storage(config) = &world.logistics.definitions[&storage.block] else {
+        unreachable!()
+    };
+    config.core_merge && (linked_core.is_none() || linked_core.as_ref() == Some(core))
+}
+
+/// Detaches the original shared network; the snapshot is the source's deep copy.
 pub fn detach_storage(
     world: &mut World,
+    access: &mut UnitCombatAccess<'_>,
     core: &BuildingRef,
-    proximity: &[TilePosition],
+    proximity: &[BuildingRef],
     mut network: ItemModule,
     snapshot: &ItemModule,
     total_capacity: i32,
     subtract: bool,
+    mut detached_unit: Option<&mut Unit>,
+    mut detached_building: Option<&mut Building>,
 ) {
     if total_capacity <= 0 {
         return;
     }
-    for &position in proximity {
-        if !world.core_owns_storage(core, position)
-            || !world
-                .build_at(position)
-                .unwrap()
-                .items
-                .as_ref()
-                .unwrap()
-                .ptr_eq(&network)
+    for storage in proximity {
+        if !owns_storage(world, access, core, storage, detached_unit.as_deref(), detached_building.as_deref())
+            || !building(world, access, storage, detached_unit.as_deref(), detached_building.as_deref())
+                .items.as_ref().unwrap().ptr_eq(&network)
         {
             continue;
         }
-        let capacity = world
-            .block(world.build_at(position).unwrap().block)
-            .item_capacity;
-        let LogisticsState::Storage { linked_core } =
-            world.logistics.states.get_mut(&position).unwrap()
-        else {
-            unreachable!()
-        };
-        *linked_core = None;
-        let mut items = ItemModule::new(world.item_count);
-        for item in 0..world.item_count {
-            let item = item as ContentId;
-            let amount = (capacity as f32)
-                .min(snapshot.get(item) as f32 * capacity as f32 / total_capacity as f32)
-                as i32;
-            items.set(item, amount);
-            if subtract {
-                network.remove(item, amount);
-            }
-        }
-        world.build_at_mut(position).unwrap().items = Some(items);
+        let capacity = world.block(building(world, access, storage,
+            detached_unit.as_deref(), detached_building.as_deref()).block).item_capacity;
+        let item_count = world.item_count;
+        state_refs::with_build_state(world, access, storage,
+            detached_unit.as_deref_mut(), detached_building.as_deref_mut(), |storage, state| {
+                let LogisticsState::Storage { linked_core } = state.unwrap() else { unreachable!() };
+                *linked_core = None;
+                storage.items = Some(ItemModule::new(item_count));
+                let items = storage.items.as_mut().unwrap();
+                for item in 0..item_count {
+                    let item = item as ContentId;
+                    let amount = (capacity as f32)
+                        .min(snapshot.get(item) as f32 * capacity as f32 / total_capacity as f32) as i32;
+                    items.set(item, amount);
+                    if subtract { network.remove(item, amount); }
+                }
+            });
     }
 }
 
@@ -441,10 +448,23 @@ pub fn unregister(
     team: TeamId,
     reference: &BuildingRef,
 ) {
+    unregister_with_detached(world, access, state, team, reference, None, None);
+}
+
+fn unregister_with_detached(
+    world: &mut World,
+    access: &mut UnitCombatAccess<'_>,
+    state: &mut GameState,
+    team: TeamId,
+    reference: &BuildingRef,
+    mut detached_unit: Option<&mut Unit>,
+    mut detached_building: Option<&mut Building>,
+) {
     state.teams.unregister_core(team, reference, &state.rules);
     let remaining = state.teams.cores(team).to_vec();
     for other in remaining {
-        on_proximity_update(world, access, state, &other);
+        on_proximity_update_with_detached(world, access, state, &other,
+            detached_unit.as_deref_mut(), detached_building.as_deref_mut());
     }
 }
 
@@ -454,73 +474,69 @@ pub fn on_proximity_update(
     state: &mut GameState,
     reference: &BuildingRef,
 ) {
-    // BuildingComp.onProximityUpdate wakes this object before Core's override.
-    let core = block_unit_world::resolve_building_mut(world, access, reference, None, None);
+    on_proximity_update_with_detached(world, access, state, reference, None, None);
+}
+
+pub fn on_proximity_update_with_detached(
+    world: &mut World,
+    access: &mut UnitCombatAccess<'_>,
+    state: &mut GameState,
+    reference: &BuildingRef,
+    mut detached_unit: Option<&mut Unit>,
+    mut detached_building: Option<&mut Building>,
+) {
+    let core = block_unit_world::resolve_building_mut(world, access, reference,
+        detached_unit.as_deref_mut(), detached_building.as_deref_mut());
     core.no_sleep();
     let team = core.team;
-    let position = core.tile;
+    let tile = core.tile_ref().clone();
     for other in state.teams.cores(team) {
-        let other = building(world, access, other, None, None);
-        if other.tile != position {
+        let other = building(world, access, other, detached_unit.as_deref(), detached_building.as_deref());
+        if other.tile_ref() != &tile {
             let items = other.items.as_ref().unwrap().share();
-            block_unit_world::resolve_building_mut(world, access, reference, None, None).items =
-                Some(items);
+            block_unit_world::resolve_building_mut(world, access, reference,
+                detached_unit.as_deref_mut(), detached_building.as_deref_mut()).items = Some(items);
         }
     }
-    state
-        .teams
-        .register_core(team, reference.clone(), &state.rules);
+    state.teams.register_core(team, reference.clone(), &state.rules);
 
-    let core = building(world, access, reference, None, None);
+    let core = building(world, access, reference, detached_unit.as_deref(), detached_building.as_deref());
     let mut capacity = world.block(core.block).item_capacity;
-    let owned: Vec<_> = core
-        .proximity
-        .iter()
-        .copied()
-        .filter(|&storage| world.core_owns_storage(reference, storage))
-        .collect();
+    let owned: Vec<_> = core.proximity.iter()
+        .filter(|storage| owns_storage(world, access, reference, storage,
+            detached_unit.as_deref(), detached_building.as_deref()))
+        .cloned().collect();
     let mut network = core.items.as_ref().unwrap().share();
-    for &storage in &owned {
-        capacity = capacity.wrapping_add(
-            world
-                .block(world.build_at(storage).unwrap().block)
-                .item_capacity,
-        );
+    for storage in &owned {
+        capacity = capacity.wrapping_add(world.block(building(world, access, storage,
+            detached_unit.as_deref(), detached_building.as_deref()).block).item_capacity);
     }
-    core_state_mut(world, access, reference).storage_capacity = capacity;
-    for storage in owned {
-        let other = world.build_at(storage).unwrap();
+    core_state_mut(world, access, reference, detached_unit.as_deref_mut(), detached_building.as_deref_mut()).storage_capacity = capacity;
+    for storage in &owned {
+        let other = building(world, access, storage, detached_unit.as_deref(), detached_building.as_deref());
         if let Some(items) = &other.items {
-            if !items.ptr_eq(&network) && !world.is_generating() {
-                network.add_module(items);
-            }
+            if !items.ptr_eq(&network) && !world.is_generating() { network.add_module(items); }
         }
-        world.build_at_mut(storage).unwrap().items = Some(network.share());
-        let LogisticsState::Storage { linked_core } =
-            world.logistics.states.get_mut(&storage).unwrap()
-        else {
-            unreachable!()
-        };
-        *linked_core = Some(reference.clone());
+        state_refs::with_build_state(world, access, storage,
+            detached_unit.as_deref_mut(), detached_building.as_deref_mut(), |storage, state| {
+                storage.items = Some(network.share());
+                let LogisticsState::Storage { linked_core } = state.unwrap() else { unreachable!() };
+                *linked_core = Some(reference.clone());
+            });
     }
 
     for other in state.teams.cores(team) {
-        let other_building = building(world, access, other, None, None);
-        if other_building.tile == position {
-            continue;
-        }
+        let other_building = building(world, access, other, detached_unit.as_deref(), detached_building.as_deref());
+        if other_building.tile_ref() == &tile { continue; }
         capacity = capacity.wrapping_add(world.block(other_building.block).item_capacity);
-        for &storage in &other_building.proximity {
-            if world.core_owns_storage(other, storage) {
-                capacity = capacity.wrapping_add(
-                    world
-                        .block(world.build_at(storage).unwrap().block)
-                        .item_capacity,
-                );
+        for storage in &other_building.proximity {
+            if owns_storage(world, access, other, storage, detached_unit.as_deref(), detached_building.as_deref()) {
+                capacity = capacity.wrapping_add(world.block(building(world, access, storage,
+                    detached_unit.as_deref(), detached_building.as_deref()).block).item_capacity);
             }
         }
     }
-    core_state_mut(world, access, reference).storage_capacity = capacity;
+    core_state_mut(world, access, reference, detached_unit.as_deref_mut(), detached_building.as_deref_mut()).storage_capacity = capacity;
     if !world.is_generating() {
         for item in 0..world.item_count {
             let item = item as ContentId;
@@ -528,7 +544,7 @@ pub fn on_proximity_update(
         }
     }
     for core in state.teams.cores(team) {
-        core_state_mut(world, access, core).storage_capacity = capacity;
+        core_state_mut(world, access, core, detached_unit.as_deref_mut(), detached_building.as_deref_mut()).storage_capacity = capacity;
     }
 }
 
@@ -544,35 +560,27 @@ pub fn on_removed(
     let total_capacity = if shared {
         core_state.storage_capacity
     } else {
-        core.proximity
-            .iter()
-            .copied()
-            .filter(|&position| {
-                world.core_owns_storage(&core.reference, position)
-                    && world
-                        .build_at(position)
-                        .unwrap()
-                        .items
-                        .as_ref()
-                        .unwrap()
-                        .ptr_eq(&network)
+        core.proximity.iter()
+            .filter(|storage| {
+                owns_storage(world, access, &core.reference, storage, None, Some(core))
+                    && building(world, access, storage, None, Some(core))
+                        .items.as_ref().unwrap().ptr_eq(&network)
             })
-            .map(|position| {
-                world
-                    .block(world.build_at(position).unwrap().block)
-                    .item_capacity
-            })
+            .map(|storage| world.block(building(world, access, storage, None, Some(core)).block).item_capacity)
             .fold(0i32, i32::wrapping_add)
     };
     let snapshot = network.copy();
     detach_storage(
         world,
+        access,
         &core.reference,
         &core.proximity,
         network,
         &snapshot,
         total_capacity,
         shared,
+        None,
+        None,
     );
     unregister(world, access, state, core.team, &core.reference);
 }
@@ -611,12 +619,15 @@ pub fn change_team(
     drop(access);
     detach_storage(
         world,
+        &mut UnitCombatAccess::new(units),
         reference,
         &proximity,
         network.share(),
         &snapshot,
         total_capacity,
         true,
+        detached_unit.as_deref_mut(),
+        detached_building.as_deref_mut(),
     );
 
     let shared = {
@@ -628,7 +639,8 @@ pub fn change_team(
             detached_unit.as_deref(),
             detached_building.as_deref(),
         );
-        shares_items(world, &access, frame.state, core)
+        shares_items_with_detached(world, &access, frame.state, core,
+            detached_unit.as_deref(), detached_building.as_deref())
     };
     if shared {
         let mut items = ItemModule::new(world.item_count);
@@ -649,12 +661,14 @@ pub fn change_team(
             )
             .items = Some(items);
     }
-    unregister(
+    unregister_with_detached(
         world,
         &mut UnitCombatAccess::new(units),
         frame.state,
         previous,
         reference,
+        detached_unit.as_deref_mut(),
+        detached_building.as_deref_mut(),
     );
 
     let existing = frame
@@ -677,7 +691,8 @@ pub fn change_team(
         .as_ref()
         .unwrap()
         .share();
-        let mut target = building(world, &access, &existing, None, None)
+        let mut target = building(world, &access, &existing,
+            detached_unit.as_deref(), detached_building.as_deref())
             .items
             .as_ref()
             .unwrap()
@@ -700,11 +715,13 @@ pub fn change_team(
     )?;
     // BuildTeamChangeEvent listeners may remove or replace the tile. Java
     // continues on this same CoreBuild object, not the tile's replacement.
-    on_proximity_update(
+    on_proximity_update_with_detached(
         world,
         &mut UnitCombatAccess::new(units),
         frame.state,
         reference,
+        detached_unit.as_deref_mut(),
+        detached_building.as_deref_mut(),
     );
     frame.fire_event(
         world,
@@ -760,16 +777,8 @@ pub fn after_destroyed(
         let tile = block_unit_world::source_tile(core);
         let block = core.block;
         let team = core_state(world, access, reference, detached_unit.as_deref()).last_damage;
-        let position = tile.position();
-        world.set_block_live(
-            (position >> 16) as i16 as i32,
-            position as i16 as i32,
-            block,
-            team,
-            0,
-            combat,
-            access,
-            frame,
+        world.set_block_on_tile(
+            tile.reference(), block, team, 0, combat, access, frame, detached_unit.as_deref_mut(),
         )?;
 
         // setBlock invokes created synchronously. The next source expression
@@ -818,15 +827,8 @@ pub fn run_core_capture(
     // Tile.setNet -> generated Call.setTile: run the local body before encoding
     // or sending, and keep the arguments evaluated at the lambda invocation.
     if frame.services.net.invokes_locally(RpcId::SetTile) {
-        world.set_block_live(
-            (position >> 16) as i16 as i32,
-            position as i16 as i32,
-            block,
-            team,
-            0,
-            combat,
-            access,
-            frame,
+        world.set_block_on_tile(
+            tile.reference(), block, team, 0, combat, access, frame, None,
         )?;
     }
     if frame.services.net.transmits(RpcId::SetTile) {

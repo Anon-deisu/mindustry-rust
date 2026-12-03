@@ -14,6 +14,8 @@
 // Source: Arc/arc-core/src/arc/graphics/g2d/GlyphLayout.java
 // Source: Arc/arc-core/src/arc/graphics/Colors.java
 //! Native OpenGL submission backend for the ported Arc draw command stream.
+#[path = "mod_atlas.rs"]
+mod mod_atlas;
 #[path = "logic_gpu.rs"]
 mod logic_gpu;
 #[path = "schematic_gpu.rs"]
@@ -22,6 +24,8 @@ mod schematic_gpu;
 mod minimap_gpu;
 #[path = "effect_assets.rs"]
 mod effect_assets;
+#[path = "effect_preview.rs"]
+mod effect_preview;
 use crate::font::{Fonts, font_size};
 use glow::HasContext;
 use mindustry::{
@@ -133,6 +137,9 @@ pub struct Renderer {
     error_region: Option<(String, Region)>,
     source_images: HashMap<String, mindustry::graphics::unit_icons::RgbaImage>,
     packed_atlas: bool,
+    base_generated: bool,
+    atlas_order: Vec<String>,
+    mod_region_scales: HashMap<String, f32>,
     patch_regions: HashMap<String, PatchRegionState>,
     patch_atlases: HashMap<u64, PatchAtlasState>,
     stream_textures: HashMap<usize, HashMap<String, PathBuf>>,
@@ -158,6 +165,7 @@ pub struct Renderer {
 /// Borrowed view of the one atlas; no texture or region registry is copied.
 pub struct RuntimeRegionView<'a> {
     pub content_icons: &'a mindustry::ui::fonts::ContentIcons,
+    scales: &'a HashMap<String, f32>,
     regions: &'a HashMap<String, Region>,
     error_region: &'a Option<(String, Region)>,
 }
@@ -167,7 +175,7 @@ impl RegionSource for RuntimeRegionView<'_> {
             Some(region) => (name, region),
             None => { let (name, region) = self.error_region.as_ref().expect("Atlas has an error region"); (name.as_str(), region) },
         };
-        TextureRegion::with_identity(name, region.width, region.height, region.identity)
+        { let mut out = TextureRegion::with_identity(name, region.width, region.height, region.identity); if let Some(scale) = self.scales.get(name) { out.scale *= *scale; } out }
     }
     fn has_region(&self, name: &str) -> bool { self.regions.contains_key(name) }
     fn is_found(&self, region: &TextureRegion) -> bool {
@@ -177,7 +185,7 @@ impl RegionSource for RuntimeRegionView<'_> {
 
 impl Renderer {
     pub fn runtime_region_parts(&mut self) -> (RuntimeRegionView<'_>, &mut mindustry::graphics::minimap_renderer::MinimapRenderer) {
-        (RuntimeRegionView { content_icons: self.fonts.content_icons(), regions: &self.regions, error_region: &self.error_region }, &mut self.minimap)
+        (RuntimeRegionView { content_icons: self.fonts.content_icons(), scales: &self.mod_region_scales, regions: &self.regions, error_region: &self.error_region }, &mut self.minimap)
     }
     pub fn font_metrics(&self) -> &Fonts {
         &self.fonts
@@ -246,7 +254,7 @@ impl Renderer {
         let icons = mindustry::ui::fonts::ContentIcons::load_rendered(&source, |name| {
             let region = RegionSource::region(self, name);
             let native = &self.regions[&region.name];
-            let on_ui_page = if packed {
+            let on_ui_page = if packed || native.image.to_string_lossy().starts_with("mod-atlas:") {
                 &native.image == ui_image
             } else {
                 // Generators writes these exact content families to ../ui/.
@@ -273,7 +281,7 @@ impl Renderer {
     pub fn new(gl: glow::Context, assets: &Path) -> Result<Self, Box<dyn Error>> {
         let fonts = Fonts::load(assets)?;
         let schematics = schematic_gpu::SchematicGpu::new(&gl, 64)?;
-        let regions = load_regions(assets)?;
+        let (regions, atlas_order) = load_regions(assets)?;
         let error_region = regions.get("error").cloned().map(|region| ("error".into(), region));
         let fog = crate::fog_gpu::FogGpu::new(&gl)?;
         let light = crate::light_gpu::LightGpu::new(&gl)?;
@@ -363,7 +371,10 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             regions,
             error_region,
             source_images: HashMap::new(),
+            atlas_order,
+            mod_region_scales: HashMap::new(),
             packed_atlas: assets.join("sprites/sprites.aatls").is_file(),
+            base_generated: false,
             patch_regions: HashMap::new(),
             patch_atlases: HashMap::new(),
             stream_textures: HashMap::new(),
@@ -743,6 +754,17 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
         self.register_filtered_rgba(name, width, height, pixels, Some(true))
     }
 
+    /// A new standalone Texture uses nearest filtering independently of atlas settings.
+    pub fn register_nearest_rgba(
+        &mut self,
+        name: &str,
+        width: u32,
+        height: u32,
+        pixels: &[u8],
+    ) -> Result<(), Box<dyn Error>> {
+        self.register_filtered_rgba(name, width, height, pixels, Some(false))
+    }
+
     fn register_filtered_rgba(
         &mut self,
         name: &str,
@@ -754,6 +776,7 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
         let mut texture = unsafe { upload(&self.gl, width, height, pixels)? };
         texture.fixed_linear = fixed_linear;
         self.filter(texture);
+        self.source_images.insert(name.to_owned(), mindustry::graphics::unit_icons::RgbaImage { width, height, pixels: pixels.to_vec() });
         let path = PathBuf::from(format!("generated://{name}"));
         if let Some(old) = self.textures.insert(path.clone(), texture) {
             unsafe {
@@ -1089,7 +1112,7 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
         use mindustry::graphics::unit_icons::{self, RgbaImage};
         let mut images = self.source_images.clone();
         for (name, region) in &self.regions {
-            if self.patch_regions.contains_key(name) || region.image.to_string_lossy().starts_with("stream-texture:") {
+            if self.patch_regions.contains_key(name) || region.image.to_string_lossy().starts_with("stream-texture:") || region.image.to_string_lossy().starts_with("mod-atlas:") {
                 images.insert(name.clone(), self.source_images[name].clone());
                 continue;
             }
@@ -1117,7 +1140,7 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             );
         }
         let mut generated = Vec::new();
-        for unit in units.values().filter(|_| !self.packed_atlas) {
+        for unit in units.values().filter(|_| !self.packed_atlas && !self.base_generated) {
             generated.extend(unit_icons::generate(
                 unit,
                 |name| images.get(name).cloned(),
@@ -1137,7 +1160,7 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
         Ok(())
     }
     pub fn prepare_content_icons(&mut self, world:&mindustry::core::World, statuses:&[mindustry::type_::StatusEffect]) -> Result<(),Box<dyn Error>> {
-        if self.packed_atlas { return Ok(()); }
+        if self.packed_atlas || self.base_generated { return Ok(()); }
         let images=mindustry::graphics::content_icons::generate(&world.items,&world.liquids,statuses,mindustry::game::Team::all(),|name|self.source_images.get(name).cloned())?;
         for (name,image) in images { self.register_rgba(&name,image.width,image.height,&image.pixels)?; }
         Ok(())
@@ -1148,7 +1171,7 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
         assets: &Path,
     ) -> Result<Vec<mindustry::graphics::block_icons::MissingIconRegion>, Box<dyn Error>> {
         let mut missing = Vec::new();
-        if !self.packed_atlas {
+        if !self.packed_atlas && !self.base_generated {
         for (name, image) in mindustry::graphics::crack_generator::generate_cracks() {
             self.register_rgba(&name, image.width, image.height, &image.pixels)?;
         }
@@ -1189,7 +1212,7 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             self.register_rgba(&name, image.width, image.height, &image.pixels)?;
         }
           for (id,color) in colors { mindustry::core::ContentLoader::load_block_color(world,id,color); }
-          }else{
+          }else if self.packed_atlas {
               let colors=image::open(assets.join("sprites/block_colors.png"))?.into_rgba8();
               for x in 0..colors.width() {
                   if (x as usize)<world.blocks.len() {
@@ -1197,6 +1220,7 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
                   }
               }
         }
+        world.color_mapper.load(&world.blocks);
         for block in &mut world.blocks {
             block.load_icon(self);
         }
@@ -1945,12 +1969,9 @@ impl RegionSource for Renderer {
             let (name, region) = self.error_region.as_ref().expect("Atlas has an error region");
             (name.as_str(), region)
         };
-        TextureRegion::with_identity(
-            name,
-            region.width,
-            region.height,
-            region.identity,
-        )
+        let mut out = TextureRegion::with_identity(name, region.width, region.height, region.identity);
+        if let Some(scale) = self.mod_region_scales.get(name) { out.scale *= *scale; }
+        out
     }
     fn has_region(&self, name: &str) -> bool {
         self.regions.contains_key(name)
@@ -2121,12 +2142,14 @@ fn glyph_rect(x: f32, y: f32, width: f32, height: f32, integer: bool) -> [[f32; 
     rect(x, y, width, height)
 }
 
-fn load_regions(assets: &Path) -> Result<HashMap<String, Region>, Box<dyn Error>> {
+fn load_regions(assets: &Path) -> Result<(HashMap<String, Region>, Vec<String>), Box<dyn Error>> {
     let mut result = HashMap::new();
+    let mut order = Vec::new();
     let packed = assets.join("sprites/sprites.aatls");
     if packed.exists() {
         let atlas = TextureAtlas::load(&packed, false)?;
         for region in &atlas.regions {
+            order.push(region.name.clone());
             let page = &atlas.pages[region.page];
             result.insert(
                 region.name.clone(),
@@ -2147,6 +2170,7 @@ fn load_regions(assets: &Path) -> Result<HashMap<String, Region>, Box<dyn Error>
     } else {
         for directory in [assets.join("sprites-raw"), assets.join("sprites")] {
             for sprite in index_loose_sprites(directory)? {
+                order.push(sprite.name.clone());
                 result.insert(
                     sprite.name,
                     Region {
@@ -2187,7 +2211,7 @@ fn load_regions(assets: &Path) -> Result<HashMap<String, Region>, Box<dyn Error>
         region.uv=[1.0/width as f32,1.0/height as f32,(width-1) as f32/width as f32,(height-1) as f32/height as f32];
         region.raw_nine=false;
     }
-    Ok(result)
+    Ok((result, order))
 }
 
 pub(crate) fn markup_runs(text: &str, base: Color) -> (Vec<(char, Color)>, Vec<usize>) {

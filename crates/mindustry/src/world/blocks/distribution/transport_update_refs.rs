@@ -8,6 +8,7 @@
 // Source: core/src/mindustry/world/blocks/distribution/StackRouter.java
 // Source: core/src/mindustry/world/blocks/distribution/StackConveyor.java
 // Source: core/src/mindustry/world/blocks/distribution/ItemBridge.java
+// Source: core/src/mindustry/world/blocks/liquid/LiquidBridge.java
 // Source: core/src/mindustry/world/blocks/distribution/BufferedItemBridge.java
 // Source: core/src/mindustry/world/blocks/distribution/DuctBridge.java
 // Source: core/src/mindustry/world/blocks/distribution/DirectionalUnloader.java
@@ -96,8 +97,7 @@ fn duct_router_target(
         body.proximity.len(),
     );
     for i in 0..count {
-        let tile = building(world, access, source).proximity[(i + dump) % count];
-        let other = world.build_at(tile).unwrap().object_ref();
+        let other = building(world, access, source).proximity[(i + dump) % count].clone();
         let view = transfer_refs::TransferView::new(world, access, None, None);
         let relative = view.facing_direction(view.capture(source), view.capture(&other));
         let sort_item = match state_refs::state(world, access, source, None, None).unwrap() {
@@ -339,12 +339,9 @@ pub fn conveyor(
     };
     let initial_len = state.len;
     let next_max = if state.aligned {
-        let next = world
-            .build_at(state.next_conveyor.unwrap())
-            .unwrap()
-            .object_ref();
+        let next = state.next_conveyor.as_ref().unwrap();
         let LogisticsState::Conveyor(next_state) =
-            state_refs::state(world, access, &next, None, None).unwrap()
+            state_refs::state(world, access, next, None, None).unwrap()
         else {
             unreachable!()
         };
@@ -374,12 +371,11 @@ pub fn conveyor(
                 state.mid = i - 1;
             }
             state.xs[i] = approach(state.xs[i], 0.0, moved * 2.0);
-            (state.ys[i] >= 1.0, state.ids[i], state.next)
+            (state.ys[i] >= 1.0, state.ids[i], state.next.clone())
         };
         let mut passed = false;
         if past_end && item != -1 {
-            if let Some(next) = next {
-                let destination = world.build_at(next).unwrap().object_ref();
+            if let Some(destination) = next {
                 if building(world, access, &destination).team
                     == building(world, access, source).team
                     && transfer_refs::accept_item_ref(
@@ -393,6 +389,12 @@ pub fn conveyor(
                         None,
                     )
                 {
+                    let LogisticsState::Conveyor(state) =
+                        state_refs::state(world, access, source, None, None).unwrap()
+                    else {
+                        unreachable!()
+                    };
+                    let destination = state.next.as_ref().unwrap().clone();
                     transfer_refs::handle_item_ref(
                         world,
                         combat,
@@ -416,10 +418,7 @@ pub fn conveyor(
             };
             if state.aligned {
                 let x = state.xs[i];
-                let next = world
-                    .build_at(state.next_conveyor.unwrap())
-                    .unwrap()
-                    .object_ref();
+                let next = state.next_conveyor.as_ref().unwrap().clone();
                 let LogisticsState::Conveyor(next_state) =
                     state_refs::state_mut(world, access, &next, None, None).unwrap()
                 else {
@@ -533,8 +532,7 @@ fn router_target(
     let from = state.last_input;
     let count = building(world, access, source).proximity.len();
     for i in 0..count {
-        let tile = building(world, access, source).proximity[(i + counter) % count];
-        let other = world.build_at(tile).unwrap().object_ref();
+        let other = building(world, access, source).proximity[(i + counter) % count].clone();
         if set {
             let LogisticsState::Router(state) =
                 state_refs::state_mut(world, access, source, None, None).unwrap()
@@ -869,7 +867,15 @@ pub fn item_bridge(
     };
     bridge_state_mut(world, access, source).had_valid_link = valid;
     if !valid {
-        if buffered.is_some() {
+        if matches!(
+            state_refs::state(world, access, source, None, None),
+            Some(LogisticsState::LiquidBridge(_))
+        ) {
+            let liquid = building(world, access, source).liquids.as_ref().unwrap().current();
+            crate::world::blocks::liquid::transfer_refs::dump_liquid_ref(
+                world, combat, access, frame, source, liquid, 1.0, -1, None, None,
+            )?;
+        } else if buffered.is_some() {
             transfer_refs::dump_item_ref(world, combat, access, frame, source, None, None, None)?;
         } else {
             transfer_refs::dump_accumulate_ref(
@@ -890,7 +896,20 @@ pub fn item_bridge(
         let state = bridge_state_mut(world, access, source);
         state.warmup = Mathf::approach(state.warmup, efficiency, delta / 30.0);
     }
-    if let Some(config) = buffered {
+    if matches!(
+        state_refs::state(world, access, source, None, None),
+        Some(LogisticsState::LiquidBridge(_))
+    ) {
+        if bridge_state(world, access, source).warmup >= 0.25 {
+            // Java compound assignment reads moved before invoking moveLiquid.
+            let moved = bridge_state(world, access, source).moved;
+            let liquid = building(world, access, source).liquids.as_ref().unwrap().current();
+            let amount = crate::world::blocks::liquid::transfer_refs::move_liquid_ref(
+                world, combat, access, frame, source, &other, liquid, delta, None, None,
+            )?;
+            bridge_state_mut(world, access, source).moved = moved | (amount > 0.05);
+        }
+    } else if let Some(config) = buffered {
         if buffered_state_mut(world, access, source).buffer.accepts()
             && building(world, access, source)
                 .items
@@ -994,18 +1013,17 @@ pub fn duct_bridge(
     config: &super::super::DuctBridge,
     delta: f32,
 ) -> io::Result<()> {
-    let position = building(world, access, source).tile;
     let link = config
         .bridge
-        .find_link_building(world, building(world, access, source));
+        .find_link_building(world, building(world, access, source))
+        .map(|tile| world.build_at(tile).unwrap().object_ref());
     duct_bridge_state_mut(world, access, source)
         .bridge
-        .last_link = link;
-    let link = link.map(|tile| world.build_at(tile).unwrap().object_ref());
+        .last_link = link.clone();
     let rotation = building(world, access, source).rotation;
     if let Some(other) = link.as_ref() {
         duct_bridge_state_mut(world, access, other).bridge.occupied[(rotation % 4) as usize] =
-            Some(position);
+            Some(source.clone());
         let target = building(world, access, other);
         if building(world, access, source)
             .items
@@ -1064,19 +1082,7 @@ pub fn duct_bridge(
                 .remove(item, 1);
         }
     }
-    for direction in 0..4 {
-        let occupied = duct_bridge_state(world, access, source).bridge.occupied[direction];
-        if let Some(other) = occupied {
-            let valid = world
-                .build_at(other)
-                .is_some_and(|other| other.rotation == direction as i32 && !other.dead)
-                && super::super::direction_bridge::DirectionBridge::state(world, other)
-                    .is_some_and(|state| state.last_link == Some(position));
-            if !valid {
-                duct_bridge_state_mut(world, access, source).bridge.occupied[direction] = None;
-            }
-        }
-    }
+    crate::world::blocks::liquid::update_refs::clean_occupied(world, access, source);
     Ok(())
 }
 
@@ -1486,24 +1492,23 @@ pub fn duct(
     delta: f32,
 ) -> io::Result<()> {
     let edelta = building(world, access, source).edelta(delta);
-    let (current, next, progress) = {
+    let (current, has_next, progress) = {
         let LogisticsState::Duct(state) =
             state_refs::state_mut(world, access, source, None, None).unwrap()
         else {
             unreachable!()
         };
         state.progress += edelta / config.speed * 2.0;
-        (state.current, state.next, state.progress)
+        (state.current, state.next.is_some(), state.progress)
     };
-    if let (Some(item), Some(_)) = (current, next) {
-        let destination = nearby(
-            world,
-            access,
-            source,
-            building(world, access, source).rotation,
-        );
+    if let (Some(item), true) = (current, has_next) {
         if progress >= 1.0 - 1.0 / config.speed
-            && let Some(destination) = destination
+            && let Some(destination) = nearby(
+                world,
+                access,
+                source,
+                building(world, access, source).rotation,
+            )
             && building(world, access, &destination).team == building(world, access, source).team
             && transfer_refs::accept_item_ref(
                 world,

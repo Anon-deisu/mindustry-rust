@@ -5,14 +5,13 @@ use super::{
     power_generator::GeneratorBuild,
     power_graph::PowerGraph,
     power_node::PowerNode,
-    thermal_generator::{ThermalGenerator, ThermalGeneratorBuild},
 };
-use crate::world::blocks::liquid::LiquidWorld;
 use crate::{
     TilePosition,
-    core::World,
+    core::{World, runtime_context::UnitFrameContext},
+    entities::{Unit, UnitCombatAccess},
     world::{
-        Block, Building,
+        Block, Building, BuildingRef,
         blocks::{
             Attributes,
             distribution::runtime::{LogisticsRuntime, LogisticsState},
@@ -83,7 +82,140 @@ impl LogisticsRuntime {
     }
 }
 
+/// Original-reference graph access for synchronous building lifecycle callbacks.
+/// The same canonical UnitWorld is borrowed, so carried/retired graph members
+/// are resolved without publishing temporary live buildings.
+struct ReferencePowerWorld<'a, 'units> {
+    world: &'a mut World,
+    access: &'a mut UnitCombatAccess<'units>,
+    detached_unit: Option<&'a mut Unit>,
+    detached_building: Option<&'a mut Building>,
+}
+impl super::PowerWorld for ReferencePowerWorld<'_, '_> {
+    fn building(&self, reference: &BuildingRef) -> &Building {
+        crate::world::blocks::defense::block_unit_world::resolve_building(self.world, self.access, reference, self.detached_unit.as_deref(), self.detached_building.as_deref())
+    }
+    fn building_mut(&mut self, reference: &BuildingRef) -> &mut Building {
+        crate::world::blocks::defense::block_unit_world::resolve_building_mut(self.world, self.access, reference, self.detached_unit.as_deref_mut(), self.detached_building.as_deref_mut())
+    }
+    fn block(&self, id: crate::ContentId) -> &Block { self.world.block(id) }
+    fn power_production(&self, reference: &BuildingRef) -> f32 {
+        let building = self.building(reference);
+        let parts = crate::world::blocks::defense::block_unit_world::building_ref_parts(self.world, self.access);
+        let payload_state = self.world.payloads.states.get(&building.id)
+            .filter(|_| self.world.buildings.get(&building.id).is_some_and(|b| b.reference == *reference))
+            .or_else(|| self.detached_unit.as_deref().and_then(|unit| crate::world::building_ref::find_in_unit(unit, reference)).or_else(|| parts.find_payload(reference)).and_then(|payload| payload.payloads.as_deref()));
+        if let Some(state) = payload_state {
+            if let Some(value) = self.world.payloads.payload_power_production(building, state) { return value; }
+        }
+        let state = crate::world::blocks::distribution::state_refs::state(self.world, self.access, reference, self.detached_unit.as_deref(), self.detached_building.as_deref());
+        if let (Some(state), Some(config)) = (state, self.world.logistics.definitions.get(&building.block)) {
+            if let Some(value) = state.generated_power(config, building) { return value; }
+        }
+        // BuildingComp.getPowerProduction, for subclasses without an override.
+        0.0
+    }
+    fn requested_power(&self, reference: &BuildingRef) -> f32 {
+        let building = self.building(reference);
+        if self.world.cargo.definitions.contains_key(&building.block) {
+            let body = self.world.cargo.state_ref(reference);
+            return self.world.block(building.block).cons_power.as_ref().unwrap()
+                .requested_power(building, body.borrow().should_consume(building));
+        }
+        let parts = crate::world::blocks::defense::block_unit_world::building_ref_parts(self.world, self.access);
+        let payload_state = self.world.payloads.states.get(&building.id)
+            .filter(|_| self.world.buildings.get(&building.id).is_some_and(|b| b.reference == *reference))
+            .or_else(|| self.detached_unit.as_deref().and_then(|unit| crate::world::building_ref::find_in_unit(unit, reference)).or_else(|| parts.find_payload(reference)).and_then(|payload| payload.payloads.as_deref()));
+        if let Some(state) = payload_state {
+            if let Some(value) = self.world.payloads.payload_requested_power(building, state, &self.world.blocks) { return value; }
+        }
+        let state = crate::world::blocks::distribution::state_refs::state(self.world, self.access, reference, self.detached_unit.as_deref(), self.detached_building.as_deref());
+        let should_consume = match (self.world.logistics.definitions.get(&building.block), state) {
+            (Some(crate::world::blocks::distribution::runtime::LogisticsBlock::LaunchPad(config)), Some(LogisticsState::LaunchPad(state))) => state.should_consume(config),
+            (_, Some(state)) => state.should_consume(building),
+            _ => building.should_consume(),
+        };
+        self.world.block(building.block).cons_power.as_ref().unwrap().requested_power(building, should_consume)
+    }
+    fn cheating(&self, reference: &BuildingRef) -> bool {
+        self.world.logistics.cheating_teams.contains(&self.building(reference).team)
+    }
+    fn power_connections(&self, reference: &BuildingRef) -> Vec<BuildingRef> {
+        let building = self.building(reference);
+        let Some(power) = &building.power else { return Vec::new(); };
+        let block = self.world.block(building.block);
+        let mut result = Vec::new();
+        for other_ref in &building.proximity {
+            let other = self.building(other_ref);
+            let other_block = self.world.block(other.block);
+            if other.power.is_some() && other.team == building.team
+                && !(block.consumes_power && other_block.consumes_power && !block.outputs_power && !other_block.outputs_power && !block.conductive_power && !other_block.conductive_power)
+                && !block.insulated && !other_block.insulated && !power.links.contains(&other.pos()) {
+                result.push(other_ref.clone());
+            }
+        }
+        for &position in &power.links {
+            if let Some(other_ref) = self.world.current_build_ref(position) {
+                let other = self.building(&other_ref);
+                if other.power.is_some() && other.team == building.team { result.push(other_ref); }
+            }
+        }
+        result
+    }
+}
+
+impl ReferencePowerWorld<'_, '_> {
+    fn reflow_team_branch(&mut self, receiver: &BuildingRef) {
+        let mut graph = PowerGraph::new();
+        let replaced = graph.reflow(self, receiver);
+        for old in replaced { self.world.retire_power_graph(old); }
+        self.world.logistics.graphs.insert(graph.id(), graph);
+    }
+    fn update_power_graph(&mut self, receiver: &BuildingRef) {
+        use super::PowerWorld;
+        let connections = self.power_connections(receiver);
+        for other in connections {
+            let Some(power) = self.building(&other).power.as_ref() else { continue; };
+            let first = power.graph;
+            let second = self.building(receiver).power.as_ref().unwrap().graph;
+            if first == second { continue; }
+            let mut a = self.world.take_power_graph(first);
+            let mut b = self.world.take_power_graph(second);
+            let survivor = a.merge(&mut b, self);
+            let (graph, retired) = if survivor == a.id() { (a, b) } else { (b, a) };
+            self.world.logistics.retired_graphs.insert(retired.id(), retired);
+            self.world.logistics.graphs.insert(survivor, graph);
+        }
+    }
+}
+
 impl World {
+    fn take_power_graph(&mut self, id: i32) -> PowerGraph {
+        match self.logistics.graphs.remove(&id) {
+            Some(graph) => graph,
+            None => self.logistics.retired_graphs.remove(&id).unwrap(),
+        }
+    }
+    /// BuildingComp.onProximityAdded -> updatePowerGraph. The source invokes
+    /// other.power.graph.addGraph(this.power.graph), including its tie order.
+    pub fn power_proximity_added_ref(
+        &mut self, receiver: &BuildingRef, access: &mut UnitCombatAccess<'_>,
+        _frame: &mut UnitFrameContext<'_, '_>,
+    ) {
+        use super::PowerWorld;
+        let mut context = ReferencePowerWorld { world: self, access, detached_unit: None, detached_building: None };
+        if context.building(receiver).power.is_none() { return; }
+        context.update_power_graph(receiver);
+    }
+    pub fn update_power_graphs_ref(&mut self, delta: f32, access: &mut UnitCombatAccess<'_>) {
+        let ids: Vec<_> = self.logistics.graphs.keys().copied().collect();
+        let mut context = ReferencePowerWorld { world: self, access, detached_unit: None, detached_building: None };
+        for id in ids {
+            let mut graph = context.world.logistics.graphs.remove(&id).unwrap();
+            if graph.updater_active { graph.update(&mut context, delta); }
+            context.world.logistics.graphs.insert(id, graph);
+        }
+    }
     /// Reads the same graph object whether its updater remains in Groups.powerGraph
     /// or it is retained by a captured/removed Building reference.
     pub fn power_graph(&self, id: i32) -> &PowerGraph {
@@ -199,13 +331,18 @@ impl World {
             .collect()
     }
     pub fn merge_power_graphs(&mut self, first: TilePosition, second: TilePosition) {
-        let first = self.build_at(first).unwrap().power.as_ref().unwrap().graph;
-        let second = self.build_at(second).unwrap().power.as_ref().unwrap().graph;
+        let first = self.build_at(first).unwrap().object_ref();
+        let second = self.build_at(second).unwrap().object_ref();
+        self.merge_power_graphs_ref(&first, &second);
+    }
+    pub fn merge_power_graphs_ref(&mut self, first: &BuildingRef, second: &BuildingRef) {
+        let first = super::super::distribution::runtime::world_power_building(self, first).power.as_ref().unwrap().graph;
+        let second = super::super::distribution::runtime::world_power_building(self, second).power.as_ref().unwrap().graph;
         if first == second {
             return;
         }
-        let mut a = self.logistics.graphs.remove(&first).unwrap();
-        let mut b = self.logistics.graphs.remove(&second).unwrap();
+        let mut a = self.take_power_graph(first);
+        let mut b = self.take_power_graph(second);
         let survivor = a.merge(&mut b, self);
         let (graph, retired) = if survivor == a.id() { (a, b) } else { (b, a) };
         self.logistics.retired_graphs.insert(retired.id(), retired);
@@ -225,7 +362,8 @@ impl World {
                 continue;
             }
             let mut graph = PowerGraph::new();
-            old_ids.extend(graph.reflow(self, position));
+            let reference = self.build_at(position).unwrap().object_ref();
+            old_ids.extend(graph.reflow(self, &reference));
             graph.update(self, 1.0);
             new_ids.insert(graph.id());
             self.logistics.graphs.insert(graph.id(), graph);
@@ -234,84 +372,50 @@ impl World {
             self.retire_power_graph(old);
         }
     }
-    /// BuildingComp.changeTeam's power branch, after the canonical team changes.
-    pub fn change_team_power(&mut self, position: TilePosition) {
-        let build = self.build_at(position).unwrap();
-        let team = build.team;
-        let old_graph = build.power.as_ref().unwrap().graph;
-        let proximity = build.proximity.clone();
-        for other in proximity {
-            let split = self.build_at(other).is_some_and(|other| {
-                other.team != team
-                    && other
-                        .power
-                        .as_ref()
-                        .is_some_and(|power| power.graph == old_graph)
-            });
-            if split {
-                self.reflow_team_power_branch(other);
-            }
+    /// BuildingComp.changeTeam's power branch, after the same original team changes.
+    pub fn change_team_power_ref(
+        &mut self,
+        receiver: &BuildingRef,
+        access: &mut UnitCombatAccess<'_>,
+        detached_unit: Option<&mut Unit>,
+        detached_building: Option<&mut Building>,
+    ) {
+        use super::PowerWorld;
+        let mut context = ReferencePowerWorld { world: self, access, detached_unit, detached_building };
+        let old_graph = context.building(receiver).power.as_ref().unwrap().graph;
+        let mut index = 0;
+        while index < context.building(receiver).proximity.len() {
+            let other = context.building(receiver).proximity[index].clone();
+            let other_building = context.building(&other);
+            let split = other_building.team != context.building(receiver).team
+                && other_building.power.as_ref().is_some_and(|power| power.graph == old_graph);
+            if split { context.reflow_team_branch(&other); }
+            index += 1;
         }
         let mut index = 0;
-        while index
-            < self
-                .build_at(position)
-                .unwrap()
-                .power
-                .as_ref()
-                .unwrap()
-                .links
-                .len()
-        {
-            let link = self
-                .build_at(position)
-                .unwrap()
-                .power
-                .as_ref()
-                .unwrap()
-                .links[index];
-            let split = self.build_at(link).is_some_and(|other| {
-                other.team != team
-                    && other
-                        .power
-                        .as_ref()
-                        .is_some_and(|power| power.graph == old_graph)
+        while index < context.building(receiver).power.as_ref().unwrap().links.len() {
+            let position = context.building(receiver).power.as_ref().unwrap().links[index];
+            let other = context.world.current_build_ref(position);
+            let split = other.as_ref().is_some_and(|other| {
+                let building = context.building(other);
+                building.team != context.building(receiver).team
+                    && building.power.as_ref().is_some_and(|power| power.graph == old_graph)
             });
             if split {
-                self.build_at_mut(position)
-                    .unwrap()
-                    .power
-                    .as_mut()
-                    .unwrap()
-                    .links
-                    .remove(index);
-                let links = &mut self
-                    .build_at_mut(link)
-                    .unwrap()
-                    .power
-                    .as_mut()
-                    .unwrap()
-                    .links;
-                if let Some(other_index) = links.iter().position(|&other| other == position) {
-                    links.remove(other_index);
+                let other = other.unwrap();
+                context.building_mut(receiver).power.as_mut().unwrap().links.remove(index);
+                let position = context.building(receiver).pos();
+                let links = &mut context.building_mut(&other).power.as_mut().unwrap().links;
+                if let Some(index) = links.iter().position(|&link| link == position) {
+                    links.remove(index);
                 }
-                self.reflow_team_power_branch(link);
+                context.reflow_team_branch(&other);
             } else {
                 index += 1;
             }
         }
-        self.reflow_team_power_branch(position);
-        for other in super::PowerWorld::power_connections(self, position) {
-            self.merge_power_graphs(other, position);
-        }
-    }
-    fn reflow_team_power_branch(&mut self, position: TilePosition) {
-        let mut graph = PowerGraph::new();
-        let replaced = graph.reflow(self, position);
-        for old in replaced {
-            self.retire_power_graph(old);
-        }
-        self.logistics.graphs.insert(graph.id(), graph);
+        context.reflow_team_branch(receiver);
+        context.update_power_graph(receiver);
     }
     pub fn auto_link_power(&mut self, position: TilePosition) {
         if let Some(config) = PowerNode::definition(self, position).cloned() {
@@ -336,8 +440,8 @@ impl World {
                 return;
             }
             let mut graphs = BTreeSet::from([b.power.as_ref().unwrap().graph]);
-            for &neighbor in &b.proximity {
-                let other = self.build_at(neighbor).unwrap();
+            for neighbor in &b.proximity {
+                let other = super::super::distribution::runtime::world_power_building(self, neighbor);
                 let other_block = self.block(other.block);
                 if let Some(power) = &other.power {
                     if !(block.consumes_power
@@ -355,7 +459,7 @@ impl World {
                 .filter(|other| {
                     other.team == b.team
                         && other.tile != position
-                        && !b.proximity.contains(&other.tile)
+                        && !b.proximity.contains(&other.object_ref())
                 })
                 .filter_map(|other| {
                     PowerNode::definition(self, other.tile)
@@ -409,58 +513,82 @@ impl World {
         }
         sum
     }
-    pub fn update_thermal_generator(
+    pub fn update_thermal_generator_ref(
         &mut self,
-        position: TilePosition,
-        config: &ThermalGenerator,
-        state: &mut ThermalGeneratorBuild,
+        combat: &mut crate::entities::CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+        receiver: &BuildingRef,
         delta: f32,
-    ) {
-        state.generator.production_efficiency = state.sum
-            + self
-                .logistics
-                .power_environment
-                .attributes
-                .get(config.attribute);
-        if state.generator.production_efficiency > 0.1
+    ) -> std::io::Result<()> {
+        use crate::world::blocks::{
+            defense::block_unit_world::{resolve_building, resolve_building_mut},
+            distribution::{runtime::LogisticsBlock, state_refs},
+            liquid::transfer_refs::dump_liquid_ref,
+        };
+        let block = resolve_building(self, access, receiver, None, None).block;
+        let LogisticsBlock::ThermalGenerator(config) = &self.logistics.definitions[&block] else {
+            unreachable!()
+        };
+        let environment = self.logistics.power_environment.attributes.get(config.attribute);
+        let LogisticsState::ThermalGenerator(state) =
+            state_refs::state_mut(self, access, receiver, None, None).unwrap()
+        else {
+            unreachable!()
+        };
+        state.generator.production_efficiency = state.sum + environment;
+        let production_efficiency = state.generator.production_efficiency;
+        let LogisticsBlock::ThermalGenerator(config) = &self.logistics.definitions[&block] else {
+            unreachable!()
+        };
+        if production_efficiency > 0.1
             && crate::arc::math::Mathf::chance_delta(
                 &mut self.rng,
                 config.effect_chance as f64,
                 delta,
             )
         {
-            self.power_effect(position, &config.generate_effect, 3.0);
-        }
-        if let Some(output) = &config.output_liquid {
-            let b = self.build_at(position).unwrap();
-            let amount = (state.generator.production_efficiency * b.delta(delta) * output.amount)
-                .min(
-                    self.block(b.block).liquid_capacity
-                        - b.liquids.as_ref().unwrap().get(output.liquid),
-                );
-            self.build_at_mut(position)
-                .unwrap()
-                .liquids
-                .as_mut()
-                .unwrap()
-                .add(output.liquid, amount);
-            LiquidWorld::dump_liquid(self, position, output.liquid);
-        }
-    }
-    fn power_effect(&mut self, position: TilePosition, name: &str, range: f32) {
-        let b = self.build_at(position).unwrap();
-        let (x, y) = (b.x, b.y);
-        let x = x + self.rng.range(range);
-        let y = y + self.rng.range(range);
-        if name != "none" {
-            self.logistics.power_events.push(PowerEvent::Effect {
-                position,
-                name: name.into(),
+            let building = resolve_building(self, access, receiver, None, None);
+            let (x, y) = (building.x, building.y);
+            let x = x + self.rng.range(3.0);
+            let y = y + self.rng.range(3.0);
+            let LogisticsBlock::ThermalGenerator(config) = &self.logistics.definitions[&block] else {
+                unreachable!()
+            };
+            frame.emit_position_effect(
+                self,
+                &config.generate_effect,
                 x,
                 y,
-            });
+                0.0,
+                crate::arc::graphics::Color::WHITE,
+            );
         }
+        let LogisticsBlock::ThermalGenerator(config) = &self.logistics.definitions[&block] else {
+            unreachable!()
+        };
+        if let Some(output) = &config.output_liquid {
+            if self.block(block).has_liquids {
+                let building = resolve_building(self, access, receiver, None, None);
+                let LogisticsState::ThermalGenerator(state) =
+                    state_refs::state(self, access, receiver, None, None).unwrap()
+                else {
+                    unreachable!()
+                };
+                let liquid = output.liquid;
+                let amount = crate::arc::math::Mathf::min(
+                    state.generator.production_efficiency * building.delta(delta) * output.amount,
+                    self.block(block).liquid_capacity
+                        - building.liquids.as_ref().unwrap().get(liquid),
+                );
+                resolve_building_mut(self, access, receiver, None, None)
+                    .liquids.as_mut().unwrap().add(liquid, amount);
+                dump_liquid_ref(self, combat, access, frame, receiver, liquid, 2.0, -1, None, None)?;
+            }
+        }
+        Ok(())
     }
+
 }
 
 pub fn generator_state(state: &LogisticsState) -> Option<&GeneratorBuild> {

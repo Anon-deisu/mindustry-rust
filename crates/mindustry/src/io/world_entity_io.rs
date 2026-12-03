@@ -179,8 +179,10 @@ pub fn install_entities(
                 fresh_id
             };
             let mut random = std::mem::replace(&mut logic.world.rng, Rand::new(0));
+            let mut power_graphs = Vec::new();
             let result = EntityReader {
                 world: &logic.world,
+                power_graphs: &mut power_graphs,
                 units: &logic.units,
                 registry: registry,
                 header,
@@ -190,6 +192,9 @@ pub fn install_entities(
             }
             .read_unit(&mut chunk, class, id);
             logic.world.rng = random;
+            for graph in power_graphs {
+                logic.world.logistics.graphs.insert(graph.id(), graph);
+            }
             let (unit, controller) = result?;
             DecodedEntity::Unit(unit, controller)
         };

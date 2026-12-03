@@ -15,3 +15,13 @@ pub use editor_tool::EditorTool;
 
 pub mod wave_graph;
 pub use wave_graph::{WaveGraph, WaveGraphLayout, WaveGraphMode};
+
+pub mod wave_info_dialog;
+pub use wave_info_dialog::{WaveInfoDialog, WaveInfoCommand};
+
+pub mod map_locales_model;
+pub mod map_locales_dialog;
+
+pub mod map_load_dialog;
+
+pub mod map_locale_icons;

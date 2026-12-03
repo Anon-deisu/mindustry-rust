@@ -47,6 +47,7 @@ pub struct World {
     pub sync_entities: crate::entities::sync_group::SyncGroup,
     building_updates_enabled: bool,
     pub blocks: Vec<Block>,
+    pub color_mapper: crate::world::color_mapper::ColorMapper,
     pub floors: BTreeMap<ContentId, Floor>,
     pub static_walls: BTreeMap<ContentId, crate::world::blocks::environment::StaticWall>,
     pub environment:crate::world::blocks::environment::EnvironmentRuntime,
@@ -122,6 +123,7 @@ impl World {
             sync_entities: crate::entities::sync_group::SyncGroup::new(),
             building_updates_enabled: true,
             blocks,
+            color_mapper: crate::world::color_mapper::ColorMapper::default(),
             floors: BTreeMap::new(),
             static_walls: BTreeMap::new(),
             environment:crate::world::blocks::environment::EnvironmentRuntime::default(),
@@ -733,6 +735,7 @@ impl World {
                 self.processors.added(id);
             }
             block_unit_world::check_allow_update(self, access, frame, &reference, detached_unit.as_deref_mut(), None);
+            crate::world::blocks::power::placement_callbacks::created(self, block_id);
             self.production.created(id, block_id, position);
             self.defense.created(&self.buildings[&id]);
             self.payloads.created(
@@ -887,16 +890,15 @@ impl World {
         &mut self,
         id: EntityId,
         changing: Option<TilePosition>,
-        source_hooks_ran: bool,
-        mut observe: impl FnMut(&mut World, crate::world::blocks::defense::block_unit_world::BuildingRemovalStep) -> Result<(), E>,
+        units: &mut crate::entities::UnitCombatAccess<'_>,
+        mut detached_unit: Option<&mut crate::entities::Unit>,
+        mut observe: impl FnMut(&mut World, &mut crate::entities::UnitCombatAccess<'_>, Option<&mut crate::entities::Unit>, crate::world::blocks::defense::block_unit_world::BuildingRemovalStep) -> Result<(), E>,
     ) -> Result<Option<crate::world::blocks::payloads::BuildPayload>, E> {
         use crate::world::blocks::defense::block_unit_world::{BuildingRemovalStep as Step, proximity_buildings};
         let Some(building) = self.buildings.get(&id) else { return Ok(None); };
         let position = building.tile;
         let reference = building.object_ref();
         let (x, y, size, offset) = (building.tile_x(), building.tile_y(), self.block(building.block).size, self.block(building.block).size_offset);
-        let nearby = proximity_buildings(self, x, y, size, None);
-        if !source_hooks_ran { self.defense.building_on_removed(&self.buildings[&id]); }
         let (logic, links) = self.processors.take_removed_state(id);
         if let Some(logic) = logic { self.processors.states.insert(id, logic); }
         for linked in links {
@@ -904,23 +906,24 @@ impl World {
                 if !target.enabled && target.last_disabler == Some(position) { target.enabled = true; }
             }
         }
-        let logistics = if source_hooks_ran { self.logistics_removed_after_core(position) }
-            else { self.logistics_removed(position) };
+        let logistics = self.logistics_removed_after_core(position);
         if let Some(logistics) = logistics { self.logistics.states.insert_for(&reference, position, logistics); }
         let mut building = self.buildings.remove(&id).unwrap();
-        crate::world::blocks::logic::runtime::LogicRuntime::proximity_removed(self, &building);
+        crate::world::blocks::logic::runtime::LogicRuntime::proximity_removed(self, units, &building, detached_unit.as_deref_mut());
         if matches!(self.defense.blocks.get(&building.block), Some(crate::world::blocks::defense::runtime::DefenseBlock::Door(_))) {
             let mut state = self.defense.states.remove(&id).unwrap();
             let crate::world::blocks::defense::runtime::DefenseState::Door(door) = &mut state else { unreachable!() };
-            crate::world::blocks::defense::runtime::DefenseRuntime::door_proximity_removed(self, &mut building, door);
+            crate::world::blocks::defense::runtime::DefenseRuntime::door_proximity_removed(self, units.world, &mut building, door, detached_unit.as_deref_mut());
             self.defense.states.insert(id, state);
         }
         self.buildings.insert(id, building);
-        for reference in &nearby {
-            let other = self.buildings.get_mut(&reference.id()).unwrap();
-            other.proximity.retain(|&other| other != position);
-            let other_position = other.tile;
-            observe(self, Step::ProximityUpdate(other_position))?;
+        let nearby = proximity_buildings(self, x, y, size, None);
+        for other_ref in &nearby {
+            let other = crate::world::blocks::defense::block_unit_world::resolve_building_mut(
+                self, units, other_ref, detached_unit.as_deref_mut(), None,
+            );
+            other.proximity.retain(|other| other != &reference);
+            observe(self, units, detached_unit.as_deref_mut(), Step::ProximityUpdate(other_ref.clone()))?;
         }
         self.buildings.get_mut(&id).unwrap().proximity.clear();
         if !self.generating {
@@ -935,12 +938,12 @@ impl World {
             let other_tile = tile.object_ref();
             let other_position = other_tile.pos();
             if Some(other_position) == changing { continue; }
-            observe(self, Step::BeforeTile(other_tile.clone()))?;
+            observe(self, units, detached_unit.as_deref_mut(), Step::BeforeTile(other_tile.clone()))?;
             let tile = self.resolve_tile_mut(&other_tile);
             tile.block = 0;
             tile.build = None;
             tile.data = 0;
-            observe(self, Step::AfterTile(other_tile))?;
+            observe(self, units, detached_unit.as_deref_mut(), Step::AfterTile(other_tile))?;
         }}
         let defense = Some(Box::new(self.defense.remove_state(&self.buildings[&id])));
         let production = self.production.detach_payload_state(id).map(Box::new);
@@ -960,7 +963,10 @@ impl World {
         let cargo = self.cargo.remove_state(&reference);
         let object_id = building.object_id;
         self.retain_removed_building(crate::world::blocks::payloads::BuildPayload { build: building, production, defense, logistics, logic, payloads, construction, cargo });
-        for reference in nearby { observe(self, Step::ProximityRebuild(reference.id()))?; }
+        let changed = changing.unwrap_or(position);
+        let (changed_x, changed_y) = ((changed >> 16) as i16 as i32, changed as i16 as i32);
+        let rebuild = proximity_buildings(self, changed_x, changed_y, size, None);
+        for reference in rebuild { observe(self, units, detached_unit.as_deref_mut(), Step::ProximityRebuild(reference))?; }
         self.events.push(WorldEvent::BuildingRemoved(id));
         Ok(self.retired_buildings.remove(&object_id))
     }
@@ -1004,12 +1010,11 @@ impl World {
             self.logistics.states.insert_for(&reference, position, runtime);
             self.buildings.insert(id, building);
         }
-        let payload = self.detach_building_bundle(id, Some(changing.unwrap_or(center)), true, |world, step| {
+        let payload = self.detach_building_bundle(id, Some(changing.unwrap_or(center)), units, detached_unit.as_deref_mut(), |world, units, mut detached_unit, step| {
             match step {
-                Step::ProximityUpdate(position) => world.building_proximity_updated_with_context(position, units, frame),
-                Step::ProximityRebuild(id) => {
-                    world.update_building_proximity_with_context(id, units, frame);
-                    frame.recache_building(world, &world.buildings[&id]);
+                Step::ProximityUpdate(reference) => world.building_proximity_updated_ref(&reference, units, frame),
+                Step::ProximityRebuild(reference) => {
+                    world.update_building_proximity_ref(&reference, units, frame);
                 }
                 Step::BeforeTile(position) if !world.generating => {
                     frame.fire_event(world, units, &mut crate::game::event_type::TilePreChangeEvent { tile: Some(position.clone()) }, detached_unit.as_deref_mut(), None)?;
@@ -1093,12 +1098,11 @@ impl World {
             crate::world::blocks::storage::core_lifecycle::on_removed(self, units, frame.state, building, core);
             self.logistics.states.insert_for(&reference, position, runtime);
         }
-        self.remove_detached_building_inner(building, true, |world, building, step| {
+        self.remove_detached_building_inner(building, units, detached_unit.as_deref_mut(), |world, building, units, mut detached_unit, step| {
             match step {
-                Step::ProximityUpdate(position) => world.building_proximity_updated_with_context(position, units, frame),
-                Step::ProximityRebuild(id) => {
-                    world.update_building_proximity_with_context(id, units, frame);
-                    frame.recache_building(world, &world.buildings[&id]);
+                Step::ProximityUpdate(reference) => world.building_proximity_updated_ref(&reference, units, frame),
+                Step::ProximityRebuild(reference) => {
+                    world.update_building_proximity_ref(&reference, units, frame);
                 }
                 Step::BeforeTile(position) if !world.generating => frame.fire_event(world, units,
                     &mut crate::game::event_type::TilePreChangeEvent { tile: Some(position.clone()) }, detached_unit.as_deref_mut(), Some(building))?,
@@ -1122,16 +1126,16 @@ impl World {
         Ok(())
     }
     fn remove_detached_building_inner<E>(
-        &mut self, building: &mut Building, source_hooks_ran: bool,
-        mut observe: impl FnMut(&mut World, &mut Building, crate::world::blocks::defense::block_unit_world::BuildingRemovalStep) -> Result<(), E>,
+        &mut self, building: &mut Building,
+        units: &mut crate::entities::UnitCombatAccess<'_>,
+        mut detached_unit: Option<&mut crate::entities::Unit>,
+        mut observe: impl FnMut(&mut World, &mut Building, &mut crate::entities::UnitCombatAccess<'_>, Option<&mut crate::entities::Unit>, crate::world::blocks::defense::block_unit_world::BuildingRemovalStep) -> Result<(), E>,
     ) -> Result<(), E> {
         use crate::world::blocks::defense::block_unit_world::BuildingRemovalStep as Step;
         let id = building.id;
         let position = building.tile;
         let reference = building.object_ref();
         let (x, y, size, offset) = (building.tile_x(), building.tile_y(), self.block(building.block).size, self.block(building.block).size_offset);
-        let nearby = crate::world::blocks::defense::block_unit_world::proximity_buildings(self, x, y, size, None);
-        if !source_hooks_ran { self.defense.building_on_removed(building); }
         let (logic, links) = self.processors.take_removed_state(id);
         if let Some(logic) = logic { self.processors.states.insert(id, logic); }
         for linked in links {
@@ -1139,21 +1143,22 @@ impl World {
                 if !target.enabled && target.last_disabler == Some(position) { target.enabled = true; }
             }
         }
-        let logistics = if source_hooks_ran { self.logistics_removed_detached_after_core(building) }
-            else { self.logistics_removed_detached(building) };
+        let logistics = self.logistics_removed_detached_after_core(building);
         if let Some(logistics) = logistics { self.logistics.states.insert_for(&reference, position, logistics); }
-        crate::world::blocks::logic::runtime::LogicRuntime::proximity_removed(self, building);
+        crate::world::blocks::logic::runtime::LogicRuntime::proximity_removed(self, units, building, detached_unit.as_deref_mut());
         if matches!(self.defense.blocks.get(&building.block), Some(crate::world::blocks::defense::runtime::DefenseBlock::Door(_))) {
             let mut state = self.defense.states.remove(&id).unwrap();
             let crate::world::blocks::defense::runtime::DefenseState::Door(door) = &mut state else { unreachable!() };
-            crate::world::blocks::defense::runtime::DefenseRuntime::door_proximity_removed(self, building, door);
+            crate::world::blocks::defense::runtime::DefenseRuntime::door_proximity_removed(self, units.world, building, door, detached_unit.as_deref_mut());
             self.defense.states.insert(id, state);
         }
-        for reference in &nearby {
-            let other = self.buildings.get_mut(&reference.id()).unwrap();
-            other.proximity.retain(|&other| other != position);
-            let other_position = other.tile;
-            observe(self, building, Step::ProximityUpdate(other_position))?;
+        let nearby = crate::world::blocks::defense::block_unit_world::proximity_buildings(self, x, y, size, None);
+        for other_ref in &nearby {
+            let other = crate::world::blocks::defense::block_unit_world::resolve_building_mut(
+                self, units, other_ref, detached_unit.as_deref_mut(), None,
+            );
+            other.proximity.retain(|other| other != &reference);
+            observe(self, building, units, detached_unit.as_deref_mut(), Step::ProximityUpdate(other_ref.clone()))?;
         }
         building.proximity.clear();
         if !self.generating {
@@ -1166,10 +1171,10 @@ impl World {
             let other_tile = tile.object_ref();
             let other_position = other_tile.pos();
             if other_position == position { continue; }
-            observe(self, building, Step::BeforeTile(other_tile.clone()))?;
+            observe(self, building, units, detached_unit.as_deref_mut(), Step::BeforeTile(other_tile.clone()))?;
             let tile = self.resolve_tile_mut(&other_tile);
             tile.block = 0; tile.build = None; tile.data = 0;
-            observe(self, building, Step::AfterTile(other_tile))?;
+            observe(self, building, units, detached_unit.as_deref_mut(), Step::AfterTile(other_tile))?;
         }}
         self.building_group.remove(id);
         building.update_group = None;
@@ -1178,7 +1183,8 @@ impl World {
         for tile in self.tiles.iter_mut() {
             if tile.build.as_ref() == Some(&reference) { tile.block = 0; tile.build = None; tile.data = 0; }
         }
-        for reference in nearby { observe(self, building, Step::ProximityRebuild(reference.id()))?; }
+        let rebuild = crate::world::blocks::defense::block_unit_world::proximity_buildings(self, x, y, size, None);
+        for reference in rebuild { observe(self, building, units, detached_unit.as_deref_mut(), Step::ProximityRebuild(reference))?; }
         self.events.push(WorldEvent::BuildingRemoved(id));
         Ok(())
     }
@@ -1206,16 +1212,20 @@ impl World {
         self.retain_removed_building(payload);
     }
     pub fn set_floor(&mut self, x: i32, y: i32, id: ContentId) {
-        let tile = self.tiles.getn_mut(x, y);
+        let tile = self.tiles.getn(x, y).object_ref();
+        self.set_floor_on_tile(&tile, id);
+    }
+    pub fn set_floor_on_tile(&mut self, source: &crate::world::TileRef, id: ContentId) {
+        let tile = self.resolve_tile_mut(source);
         if tile.floor == id {
             return;
         }
         let previous = tile.floor;
         tile.floor = id;
+        let position = tile.pos();
         if !self.generating {
-            let position = tile.pos();
             let mut indexer = std::mem::take(&mut self.block_indexer);
-            let tile = self.tile_at(position).unwrap();
+            let tile = self.resolve_tile(source);
             indexer.remove_floor_index(self, tile, previous);
             indexer.add_floor_index(self, tile, id);
             self.block_indexer = indexer;
@@ -1228,15 +1238,20 @@ impl World {
         }
     }
     pub fn set_overlay(&mut self, x: i32, y: i32, id: ContentId) {
-        let tile = self.tiles.getn_mut(x, y);
+        let tile = self.tiles.getn(x, y).object_ref();
+        self.set_overlay_on_tile(&tile, id);
+    }
+    pub fn set_overlay_on_tile(&mut self, tile: &crate::world::TileRef, id: ContentId) {
+        let tile = self.tiles.resolve_mut(tile);
         if tile.overlay == id {
             return;
         }
         let previous = tile.overlay;
         tile.overlay = id;
+        let position = tile.pos();
         if !self.generating {
             self.events.push(WorldEvent::OverlayChanged {
-                tile: tile.pos(),
+                tile: position,
                 previous,
                 current: id,
             });
@@ -1255,9 +1270,9 @@ impl World {
                 {
                     if other.id != *id
                         && other.team == building.team
-                        && !proximity.contains(&other.tile)
+                        && !proximity.contains(&other.reference)
                     {
-                        proximity.push(other.tile);
+                        proximity.push(other.object_ref());
                     }
                 }
             }

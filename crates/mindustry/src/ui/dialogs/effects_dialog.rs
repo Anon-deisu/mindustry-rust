@@ -1,0 +1,435 @@
+// Source: core/src/mindustry/ui/dialogs/EffectsDialog.java
+use super::{effect_bounds, network_widgets::DialogFrame};
+use crate::{
+    arc::{graphics::Color, math::Mat},
+    content::Blocks,
+    core::World,
+    entities::{
+        UnitWorld,
+        effect::{BlockEffectData, EffectContainer, EffectData, EffectRenderAssets, EffectSystem},
+    },
+    graphics::{
+        draw::{DrawList, FontKind, align},
+        light_renderer::{LightRenderer, Lighting},
+    },
+    logic::logic_fx::{EffectDataType, EffectEntry, EffectEntryRef},
+    ui::{
+        Bundle, Styles, UiInput,
+        element::{Bounds, WHITE},
+    },
+};
+use std::{
+    cell::RefCell,
+    io,
+    panic::{AssertUnwindSafe, catch_unwind},
+    rc::Rc,
+};
+
+struct EffectCell {
+    entry: EffectEntryRef,
+    size: f32,
+    id: i32,
+    time: f32,
+    lifetime: f32,
+    data: Option<EffectData>,
+}
+
+/// The preview renders the canonical definition directly, not a live EffectState.
+/// Selection returns the same registry entry to the statement that opened it.
+pub struct EffectsDialog {
+    pub shown: bool,
+    pub localized: bool,
+    pub paused: bool,
+    pub animate_shields: bool,
+    frame: DialogFrame,
+    entries: Vec<EffectEntryRef>,
+    cells: Vec<EffectCell>,
+    selecting: bool,
+    rebuild_pending: bool,
+    columns: usize,
+    scroll: f32,
+    delta: f32,
+}
+impl Default for EffectsDialog {
+    fn default() -> Self {
+        Self {
+            shown: false,
+            localized: true,
+            paused: false,
+            animate_shields: true,
+            frame: DialogFrame::default(),
+            entries: Vec::new(),
+            cells: Vec::new(),
+            selecting: false,
+            rebuild_pending: true,
+            columns: 1,
+            scroll: 0.0,
+            delta: 0.0,
+        }
+    }
+}
+impl EffectsDialog {
+    pub fn all_entries(effects: &EffectSystem) -> Vec<EffectEntryRef> {
+        // Fx static fields are registered in original field order and preserve IDs.
+        effects
+            .definitions
+            .values()
+            .filter(|effect| effect.id < crate::content::Fx::BUILTIN_COUNT)
+            .map(|effect| {
+                Rc::new(RefCell::new(
+                    EffectEntry::new(effect.id).name(effect.name.clone()),
+                ))
+            })
+            .collect()
+    }
+    pub fn show(
+        &mut self,
+        entries: Vec<EffectEntryRef>,
+        selecting: bool,
+        effects: &mut EffectSystem,
+        world: &World,
+        units: &UnitWorld,
+        assets: &dyn EffectRenderAssets,
+        geometry: &dyn effect_bounds::EffectPreviewGeometry,
+        lights: &mut LightRenderer,
+        lighting: &Lighting,
+    ) -> io::Result<()> {
+        self.entries = entries;
+        self.selecting = selecting;
+        self.shown = true;
+        self.frame.pressed = None;
+        self.scroll = 0.0;
+        self.rebuild_pending = true;
+        self.rebuild(effects, world, units, assets, geometry, lights, lighting);
+        Ok(())
+    }
+    pub fn hide(&mut self) {
+        self.shown = false;
+        self.frame.pressed = None;
+    }
+    pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
+        self.frame.resize(width, height, scale);
+        self.rebuild_pending = true;
+    }
+    fn data(kind: Option<EffectDataType>) -> Option<EffectData> {
+        match kind {
+            Some(EffectDataType::Block) => Some(Rc::new(BlockEffectData {
+                block: Blocks::ROUTER,
+            })),
+            _ => None,
+        }
+    }
+    fn calculate_size(
+        entry: &EffectEntryRef,
+        effects: &mut EffectSystem,
+        world: &World,
+        units: &UnitWorld,
+        assets: &dyn EffectRenderAssets,
+        geometry: &dyn effect_bounds::EffectPreviewGeometry,
+        lights: &mut LightRenderer,
+        lighting: &Lighting,
+        delta: f32,
+        paused: bool,
+        animate_shields: bool,
+    ) -> f32 {
+        let stored = entry.borrow().bounds;
+        if stored >= 0.0 {
+            return stored;
+        }
+        let id = entry.borrow().effect;
+        let data = Self::data(entry.borrow().data);
+        // Java explicitly catches invalid effect-preview data in calculateSize.
+        // The renderer API is infallible; this is its corresponding local boundary.
+        let measured = catch_unwind(AssertUnwindSafe(|| -> io::Result<f32> {
+            effects.definitions.get_mut(&id).unwrap().init();
+            let effect = &effects.definitions[&id];
+            let lifetime = effect.lifetime;
+            let mut max = 0.0_f32;
+
+            for _ in 0..4 {
+                for step in 0..=60 {
+                    let mut draw = DrawList::default();
+                    let mut e = EffectContainer {
+                        world,
+                        units,
+                        assets,
+                        id: 1,
+                        x: 0.0,
+                        y: 0.0,
+                        time: step as f32 / 60.0 * lifetime,
+                        lifetime,
+                        rotation: 1.0,
+                        color: WHITE,
+                        data: data.clone(),
+                        definition_data: effect.definition_data.clone(),
+                        definition: effect,
+                        delta,
+                        paused,
+                        animate_shields,
+                    };
+                    effect.render(&mut e, &mut draw, lights, lighting);
+                    max = max.max(effect_bounds::max_extent(&draw, geometry)?);
+                }
+            }
+            Ok(max * 2.0)
+        }));
+        match measured {
+            Ok(Ok(size)) => {
+                entry.borrow_mut().bounds = size;
+                size
+            }
+            Ok(Err(_)) | Err(_) => -1.0,
+        }
+    }
+    fn rebuild(
+        &mut self,
+        effects: &mut EffectSystem,
+        world: &World,
+        units: &UnitWorld,
+        assets: &dyn EffectRenderAssets,
+        geometry: &dyn effect_bounds::EffectPreviewGeometry,
+        lights: &mut LightRenderer,
+        lighting: &Lighting,
+    ) {
+        self.columns = (self.frame.width / (292.0 * self.frame.scale)).max(1.0) as usize;
+        self.cells.clear();
+        for entry in &self.entries {
+            if Self::calculate_size(
+                entry,
+                effects,
+                world,
+                units,
+                assets,
+                geometry,
+                lights,
+                lighting,
+                self.delta,
+                self.paused,
+                self.animate_shields,
+            ) <= 0.0
+            {
+                continue;
+            }
+            let e = entry.borrow();
+            self.cells.push(EffectCell {
+                entry: entry.clone(),
+                size: -1.0,
+                id: 1,
+                time: 0.0,
+                lifetime: effects.definitions[&e.effect].lifetime,
+                data: Self::data(e.data),
+            });
+        }
+        self.rebuild_pending = false;
+        self.clamp_scroll();
+    }
+    fn pane(&self) -> Bounds {
+        Bounds::new(
+            12.0 * self.frame.scale,
+            80.0 * self.frame.scale,
+            self.frame.width - 24.0 * self.frame.scale,
+            self.frame.height - 144.0 * self.frame.scale,
+        )
+    }
+    fn content_height(&self) -> f32 {
+        self.cells.len().div_ceil(self.columns) as f32 * 280.0 * self.frame.scale
+    }
+    fn clamp_scroll(&mut self) {
+        self.scroll = self
+            .scroll
+            .clamp(0.0, (self.content_height() - self.pane().height).max(0.0));
+    }
+    fn bounds(&self, index: usize) -> Bounds {
+        let size = 280.0 * self.frame.scale;
+        let pane = self.pane();
+        let top = pane.y + pane.height - (pane.height - self.content_height()).max(0.0) / 2.0;
+        Bounds::new(
+            (self.frame.width - self.columns as f32 * size) / 2.0
+                + (index % self.columns) as f32 * size,
+            top - (index / self.columns + 1) as f32 * size + self.scroll,
+            size,
+            size,
+        )
+    }
+    fn hit(&self) -> Option<usize> {
+        let [x, y] = self.frame.pointer;
+        if self.frame.footer(0, 1).contains(x, y) {
+            return Some(self.cells.len());
+        }
+        if self.pane().contains(x, y) {
+            return (0..self.cells.len()).find(|&i| self.bounds(i).contains(x, y));
+        }
+        None
+    }
+    pub fn hand_cursor(&self) -> bool {
+        self.shown && self.selecting && self.hit().is_some_and(|i| i < self.cells.len())
+    }
+    pub fn input(&mut self, event: UiInput) -> Option<EffectEntryRef> {
+        match event {
+            UiInput::PointerMoved { x, y } => self.frame.pointer = [x, y],
+            UiInput::PointerDown => self.frame.pressed = self.hit(),
+            UiInput::PointerUp => {
+                let pressed = self.frame.pressed.take();
+                if pressed == self.hit() {
+                    if let Some(i) = pressed {
+                        if i == self.cells.len() {
+                            self.hide();
+                        } else if self.selecting {
+                            let selected = self.cells[i].entry.clone();
+                            self.hide();
+                            return Some(selected);
+                        }
+                    }
+                }
+            }
+            UiInput::Scroll { amount } => {
+                self.scroll += amount * 40.0 * self.frame.scale;
+                self.clamp_scroll();
+            }
+            UiInput::KeyEscape => self.hide(),
+            _ => {}
+        }
+        None
+    }
+    pub fn update(&mut self, delta: f32) {
+        self.delta = delta;
+        if !self.shown {
+            return;
+        }
+        for cell in &mut self.cells {
+            cell.time += delta;
+            if cell.time >= cell.lifetime {
+                cell.id = cell.id.wrapping_add(1);
+            }
+            cell.time %= cell.lifetime;
+        }
+    }
+    pub fn draw(
+        &mut self,
+        list: &mut DrawList,
+        effects: &mut EffectSystem,
+        world: &World,
+        units: &UnitWorld,
+        assets: &dyn EffectRenderAssets,
+        geometry: &dyn effect_bounds::EffectPreviewGeometry,
+        lights: &mut LightRenderer,
+        lighting: &Lighting,
+        styles: &Styles,
+        bundle: &Bundle,
+        global_time: f32,
+    ) {
+        if self.rebuild_pending {
+            self.rebuild(effects, world, units, assets, geometry, lights, lighting);
+        }
+        self.frame.background(list, bundle, styles, "Effects");
+        let pane = self.pane();
+        list.push_clip(pane.rect());
+        let color = Color::from_hsv((global_time * 2.0) % 360.0, 1.0, 1.0, 1.0);
+
+        for index in 0..self.cells.len() {
+            let b = self.bounds(index);
+            let over = b.contains(self.frame.pointer[0], self.frame.pointer[1]);
+            let cell = &mut self.cells[index];
+            if cell.size < 0.0 {
+                cell.size = Self::calculate_size(
+                    &cell.entry,
+                    effects,
+                    world,
+                    units,
+                    assets,
+                    geometry,
+                    lights,
+                    lighting,
+                    self.delta,
+                    self.paused,
+                    self.animate_shields,
+                ) + 1.0;
+            }
+            if b.y + b.height > pane.y
+                && b.y < pane.y + pane.height
+                && b.width > 0.0
+                && b.height > 0.0
+            {
+                list.push_clip(b.rect());
+                let shade = if over && self.selecting { 0.4 } else { 0.5 };
+                list.color = Color::new(shade, shade, shade, 1.0);
+                list.sprite(
+                    "alpha-bg",
+                    b.x + b.width / 2.0,
+                    b.y + b.height / 2.0,
+                    b.width,
+                    b.height,
+                    0.0,
+                );
+                list.reset();
+                let mut matrix = Mat::new();
+                matrix
+                    .translate(b.x + b.width / 2.0, b.y + b.height / 2.0)
+                    .scale(b.width / cell.size, b.width / cell.size);
+                let z = list.z;
+                list.push_transform(matrix);
+                let effect = &effects.definitions[&cell.entry.borrow().effect];
+                let mut e = EffectContainer {
+                    world,
+                    units,
+                    assets,
+                    id: cell.id,
+                    x: 0.0,
+                    y: 0.0,
+                    time: cell.time,
+                    lifetime: cell.lifetime,
+                    rotation: 1.0,
+                    color,
+                    data: cell.data.clone(),
+                    definition_data: effect.definition_data.clone(),
+                    definition: effect,
+                    delta: self.delta,
+                    paused: self.paused,
+                    animate_shields: self.animate_shields,
+                };
+                let first = list.commands.len();
+                cell.lifetime = effect.render(&mut e, list, lights, lighting);
+                // Arc scene Batch is unsorted: effect Draw.z cannot reorder this actor.
+                for command in &mut list.commands[first..] {
+                    command.z = z;
+                }
+                list.z = z;
+                list.pop_transform();
+                list.pop_clip();
+            }
+            list.color = Color::BLACK;
+            list.stroke = 3.0 * self.frame.scale;
+            list.rect(b.x, b.y, b.width, list.stroke);
+            list.rect(b.x, b.y + b.height, b.width, -list.stroke);
+            list.rect(b.x + b.width, b.y, -list.stroke, b.height);
+            list.rect(b.x, b.y, list.stroke, b.height);
+            list.reset();
+            let entry = cell.entry.borrow();
+            let key = format!("name.token.{}", entry.name);
+            let name = if self.localized {
+                bundle.get(&key).unwrap_or(&entry.name)
+            } else {
+                &entry.name
+            };
+            list.color = WHITE;
+            list.text(
+                name,
+                [b.x, b.y],
+                self.frame.scale,
+                0.0,
+                align::BOTTOM | align::LEFT,
+                FontKind::Outline,
+            );
+        }
+        list.pop_clip();
+        self.frame.button(
+            list,
+            bundle,
+            styles,
+            self.cells.len(),
+            self.frame.footer(0, 1),
+            "@back",
+            true,
+        );
+    }
+}

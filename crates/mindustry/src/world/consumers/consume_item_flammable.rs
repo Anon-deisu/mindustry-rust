@@ -21,6 +21,16 @@ impl Default for ConsumeItemFlammable {
     }
 }
 impl ConsumeItemFlammable {
+    pub fn display(&self, stats: &mut crate::world::meta::Stats, items: &[Item]) {
+        super::consume_item_efficiency::display_efficiency(
+            &self.base,
+            stats,
+            items,
+            |item| self.consumes(item),
+            |item| item.flammability,
+            self.item_duration_multipliers.as_ref(),
+        );
+    }
     pub fn new(min_flammability: f32) -> Self {
         Self {
             base: Consume::default(),

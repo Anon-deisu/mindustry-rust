@@ -10,6 +10,8 @@ use crate::{
 use std::io::{self, Read, Write};
 #[derive(Clone, Debug)]
 pub struct ItemBridge {
+    /// Original block-definition field shared by all instances of this bridge.
+    pub last_build: Option<crate::world::BuildingRef>,
     pub range: i32,
     pub transport_time: f32,
     pub fade_in: bool,
@@ -26,6 +28,7 @@ pub struct ItemBridge {
 impl Default for ItemBridge {
     fn default() -> Self {
         Self {
+            last_build: None,
             range: 0,
             transport_time: 0.0,
             fade_in: true,

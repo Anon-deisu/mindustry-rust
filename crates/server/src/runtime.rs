@@ -214,6 +214,7 @@ impl ServerRuntime {
         let universe = mindustry::game::Universe::new(&settings, logic.world.items.len());
         let simulation_events = mindustry::core::simulation_events::SimulationEventBus::new();
         mindustry::core::simulation_events::register_logic_play(&simulation_events);
+        mindustry::core::simulation_events::register_logic_block_built(&simulation_events);
         mindustry::core::simulation_events::register_logic_world_loaded(&simulation_events);
         mindustry::core::simulation_events::register_logic_unit_destroyed(&simulation_events);
         mindustry::core::simulation_events::register_logic_unit_created(&simulation_events);

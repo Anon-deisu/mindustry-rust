@@ -5,9 +5,10 @@ use crate::ai::types::ControllerState;
 use crate::core::runtime_context::UnitFrameContext;
 use crate::world::blocks::payloads::{BuildPayload, runtime::PayloadRuntimeError};
 use crate::world::blocks::power::{PowerGraph, PowerWorld};
+use crate::world::BuildingRef;
 use crate::world::build::Build;
 use crate::{
-    ContentId, EntityId, TeamId, TilePosition,
+    ContentId, EntityId, TeamId,
     arc::{
         graphics::Color,
         math::{Rect, Vec2},
@@ -29,42 +30,53 @@ struct CarriedPowerWorld<'a> {
     world: &'a World,
     rules: &'a Rules,
     payloads: &'a mut [Payload],
-    values: BTreeMap<TilePosition, CarriedPowerValues>,
+    values: BTreeMap<u64, CarriedPowerValues>,
 }
 impl PowerWorld for CarriedPowerWorld<'_> {
-    fn building(&self, index: TilePosition) -> &crate::world::Building {
-        let Payload::Build(payload) = &self.payloads[index as usize] else {
-            unreachable!("the isolated graph contains building payloads")
-        };
-        &payload.build
+    fn building(&self, reference: &BuildingRef) -> &crate::world::Building {
+        self.payloads
+            .iter()
+            .find_map(|payload| match payload {
+                Payload::Build(payload) if payload.build.reference == *reference => {
+                    Some(&payload.build)
+                }
+                _ => None,
+            })
+            .unwrap()
     }
-    fn building_mut(&mut self, index: TilePosition) -> &mut crate::world::Building {
-        let Payload::Build(payload) = &mut self.payloads[index as usize] else {
-            unreachable!("the isolated graph contains building payloads")
-        };
-        &mut payload.build
+    fn building_mut(&mut self, reference: &BuildingRef) -> &mut crate::world::Building {
+        self.payloads
+            .iter_mut()
+            .find_map(|payload| match payload {
+                Payload::Build(payload) if payload.build.reference == *reference => {
+                    Some(&mut payload.build)
+                }
+                _ => None,
+            })
+            .unwrap()
     }
     fn block(&self, id: ContentId) -> &crate::world::Block {
         self.world.block(id)
     }
-    fn power_production(&self, index: TilePosition) -> f32 {
-        self.values[&index].produced.unwrap()
+    fn power_production(&self, reference: &BuildingRef) -> f32 {
+        self.values[&reference.object_id()].produced.unwrap()
     }
-    fn requested_power(&self, index: TilePosition) -> f32 {
-        if let Some(requested) = self.values[&index].requested {
+    fn requested_power(&self, reference: &BuildingRef) -> f32 {
+        let values = &self.values[&reference.object_id()];
+        if let Some(requested) = values.requested {
             return requested;
         }
-        let building = self.building(index);
+        let building = self.building(reference);
         self.block(building.block)
             .cons_power
             .as_ref()
             .unwrap()
-            .requested_power(building, self.values[&index].should_consume.unwrap())
+            .requested_power(building, values.should_consume.unwrap())
     }
-    fn cheating(&self, index: TilePosition) -> bool {
-        self.rules.teams.get(self.building(index).team).cheat
+    fn cheating(&self, reference: &BuildingRef) -> bool {
+        self.rules.teams.get(self.building(reference).team).cheat
     }
-    fn power_connections(&self, _index: TilePosition) -> Vec<TilePosition> {
+    fn power_connections(&self, _reference: &BuildingRef) -> Vec<BuildingRef> {
         unreachable!("PayloadComp populates its isolated graph with add, never a tile flood fill")
     }
 }
@@ -131,7 +143,7 @@ pub enum UnitPayloadEnterError {
 
 impl Unit {
     /// PowerGraph(false) resolves all carried powered buildings together before
-    /// their updates. Local graph keys are payload slots, not emptyTile aliases.
+    /// their updates. Graph membership retains each original building reference.
     pub fn update_payload_power(
         &mut self,
         world: &World,
@@ -139,9 +151,13 @@ impl Unit {
         game: &GameState,
         delta: f32,
     ) -> Result<(), PayloadRuntimeError> {
+        if let Some(graph) = &mut self.payload_power {
+            graph.clear();
+        }
         let rules = &game.rules;
         let mut values = BTreeMap::new();
-        for (index, payload) in self.payloads.iter_mut().enumerate() {
+        let mut references = Vec::new();
+        for payload in &mut self.payloads {
             let Payload::Build(payload) = payload else {
                 continue;
             };
@@ -190,8 +206,9 @@ impl Unit {
                     .payloads
                     .payload_requested_power(&payload.build, state, &world.blocks)
             });
+            references.push(payload.build.object_ref());
             values.insert(
-                index as TilePosition,
+                payload.build.reference.object_id(),
                 CarriedPowerValues {
                     produced,
                     should_consume,
@@ -199,25 +216,21 @@ impl Unit {
                 },
             );
         }
-        if let Some(graph) = &mut self.payload_power {
-            graph.clear();
-        }
         if !values.is_empty() && self.payload_power.is_none() {
             self.payload_power = Some(PowerGraph::without_updater());
         }
         if let Some(graph) = &mut self.payload_power {
-            let indices: Vec<_> = values.keys().copied().collect();
             let mut adapter = CarriedPowerWorld {
                 world,
                 rules,
                 payloads: &mut self.payloads,
                 values,
             };
-            for index in indices {
+            for reference in references {
                 // Java assigns power.graph = null before every add. init marks
                 // that same lack of an attached graph in the Rust power module.
-                adapter.building_mut(index).power.as_mut().unwrap().init = false;
-                graph.add(&mut adapter, index);
+                adapter.building_mut(&reference).power.as_mut().unwrap().init = false;
+                graph.add(&mut adapter, &reference);
             }
             graph.update(&mut adapter, delta);
         }

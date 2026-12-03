@@ -4,6 +4,7 @@ use crate::{
     EntityId,
     arc::{graphics::Color, math::geom::Geometry},
     core::World,
+    entities::UnitWorld,
     graphics::{
         Pal,
         draw::{DrawList, FontKind, align},
@@ -125,16 +126,16 @@ impl Default for CanvasEditDialog {
     }
 }
 impl CanvasEditDialog {
-    pub fn show_world(&mut self, id: EntityId, world: &World) {
-        let building = &world.buildings[&id];
+    pub fn show_world(&mut self, reference: BuildingRef, world: &World, units: &UnitWorld) {
+        let building = world.resolve_building_ref(units, &reference, None);
         let LogicDefinition::Canvas(definition) = &world.processors.definitions[&building.block]
         else {
             unreachable!()
         };
-        let LogicState::Canvas(canvas) = &world.processors.states[&id] else {
+        let LogicState::Canvas(canvas) = super::building_view::logic_state(world, units, &reference) else {
             unreachable!()
         };
-        self.show(id, definition, canvas);
+        self.show(building.id, definition, canvas);
         self.target_ref = Some(building.reference.clone());
     }
     fn show(&mut self, building: EntityId, definition: &CanvasBlock, canvas: &CanvasBuild) {
@@ -173,14 +174,9 @@ impl CanvasEditDialog {
             modified: self.modified.clone(),
         }
     }
-    pub fn valid(&self, world: &World) -> bool {
-        let reference = self.target_ref.as_ref().unwrap();
-        world
-            .buildings
-            .get(&reference.current_id())
-            .is_some_and(|building| {
-                building.reference == *reference && world.building_is_valid(building)
-            })
+    pub fn valid(&self, world: &World, units: &UnitWorld) -> bool {
+        let building = world.resolve_building_ref(units, self.target(), None);
+        world.building_is_valid(building)
     }
     /// Dialog.hide changes visibility before its hidden callback saves. The
     /// source callback only disposes the image after save returns normally.
@@ -199,6 +195,12 @@ impl CanvasEditDialog {
     }
     pub fn pixmap(&self) -> Ref<'_, CanvasPixmap> {
         Ref::map(self.pixmap.borrow(), |image| image.as_ref().unwrap())
+    }
+    pub fn pending_configuration_ref(&self, world: &World, units: &UnitWorld) -> Option<Object> {
+        let LogicState::Canvas(canvas) = super::building_view::logic_state(world, units, self.target()) else {
+            unreachable!("Canvas dialog retains its CanvasBuild")
+        };
+        self.pending_configuration(canvas)
     }
     pub fn pending_configuration(&self, canvas: &CanvasBuild) -> Option<Object> {
         self.modified.get().then(|| {

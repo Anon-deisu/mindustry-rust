@@ -34,6 +34,8 @@ pub struct StatementElem {
 #[derive(Clone, Debug, PartialEq)]
 pub enum CanvasAction {
     AddAt(usize),
+    SelectEffect(StatementId),
+    EffectColor(StatementId),
     TextField(Vec<TextFieldCommand>),
     TextError(String),
 }
@@ -45,6 +47,7 @@ enum Hit {
     Copy(StatementId),
     Delete(StatementId),
     Field(StatementId, usize),
+    EffectColor(StatementId),
     Jump(StatementId),
     Choice(usize),
 }
@@ -63,6 +66,7 @@ struct Drag {
 
 pub struct LCanvas {
     pub statements: Vec<StatementElem>,
+    pub effect_entries: crate::logic::logic_fx::LogicFxRef,
     pub privileged: bool,
     pub localized: bool,
     pub logic_unit_build: bool,
@@ -85,6 +89,7 @@ impl Default for LCanvas {
     fn default() -> Self {
         Self {
             statements: Vec::new(),
+            effect_entries: Default::default(),
             privileged: false,
             localized: true,
             logic_unit_build: true,
@@ -106,6 +111,10 @@ impl Default for LCanvas {
     }
 }
 impl LCanvas {
+    fn fields(&self, statement: &LStatement) -> Vec<StatementField> {
+        statement_editor::fields_with_effects(statement, &self.effect_entries.borrow())
+    }
+
     pub fn cancel_native_repeat(&mut self, field_id: u64) {
         for field in self.editors.values_mut() { field.cancel_native_repeat(field_id); }
     }
@@ -139,13 +148,14 @@ impl LCanvas {
     }
     pub fn prepare(&mut self, metrics: &impl TextMetrics) {
         for (id, card) in self.cards() {
-            let fields = statement_editor::fields(&self.statement(id).statement);
+            let fields = self.fields(&self.statement(id).statement);
             for (position, field) in fields.into_iter().enumerate() {
-                if !field.choices.is_empty() {
+                if field.button || !field.choices.is_empty() {
                     continue;
                 }
                 let key = (id, field.index);
-                let bounds = self.field_bounds(card, position);
+                let mut bounds = self.field_bounds(card, position);
+                if self.statement(id).statement.opcode == "effect" && field.index == 4 { bounds.width -= 40.0 * self.scale; }
                 let value = self.statement(id).statement.fields[field.index].clone();
                 let editor = self
                     .editors
@@ -189,9 +199,9 @@ impl LCanvas {
             .statements
             .iter()
             .flat_map(|element| {
-                statement_editor::fields(&element.statement)
+                self.fields(&element.statement)
                     .into_iter()
-                    .filter(|field| field.choices.is_empty())
+                    .filter(|field| !field.button && field.choices.is_empty())
                     .map(move |field| (element.id, field.index))
             })
             .collect();
@@ -347,7 +357,7 @@ impl LCanvas {
         ((self.target_width() - 16.0 * self.scale) / (200.0 * self.scale)) as usize
     }
     fn height(&self, element: &StatementElem) -> f32 {
-        let count = statement_editor::fields(&element.statement).len();
+        let count = self.fields(&element.statement).len();
         (49.0 + count.div_ceil(self.columns()) as f32 * 64.0) * self.scale
     }
     fn total_height(&self) -> f32 {
@@ -438,6 +448,10 @@ impl LCanvas {
             38.0 * self.scale,
         )
     }
+    fn effect_color_button(&self, bounds: Bounds) -> Bounds {
+        Bounds::new(bounds.x + bounds.width - 40.0 * self.scale, bounds.y,
+            40.0 * self.scale, bounds.height)
+    }
     fn selection_pane(&self) -> Bounds {
         Bounds::new(
             self.screen[0] / 2.0 - 240.0 * self.scale,
@@ -488,11 +502,15 @@ impl LCanvas {
             if element.statement.opcode == "jump" && has(self.jump_node(card)) {
                 return Some(Hit::Jump(id));
             }
-            for (position, field) in statement_editor::fields(&element.statement)
+            for (position, field) in self.fields(&element.statement)
                 .iter()
                 .enumerate()
             {
-                if has(self.field_bounds(card, position)) {
+                let bounds = self.field_bounds(card, position);
+                if element.statement.opcode == "effect" && field.index == 4 && has(self.effect_color_button(bounds)) {
+                    return Some(Hit::EffectColor(id));
+                }
+                if has(bounds) {
                     return Some(Hit::Field(id, field.index));
                 }
             }
@@ -572,11 +590,11 @@ impl LCanvas {
                         self.connecting = Some(id);
                     }
                     Some(Hit::Field(id, index)) => {
-                        let field = statement_editor::fields(&self.statement(id).statement)
+                        let field = self.fields(&self.statement(id).statement)
                             .into_iter()
                             .find(|f| f.index == index)
                             .unwrap();
-                        if field.choices.is_empty() {
+                        if !field.button && field.choices.is_empty() {
                             self.focused = Some((id, index));
                             self.editors.get_mut(&(id, index)).unwrap().input(
                                 &UiInput::PointerMoved {
@@ -616,14 +634,18 @@ impl LCanvas {
                 let pressed = self.pressed.take();
                 if pressed == hit {
                     match pressed {
+                        Some(Hit::EffectColor(id)) => return Some(CanvasAction::EffectColor(id)),
                         Some(Hit::Delete(id)) => self.remove(id),
                         Some(Hit::Copy(id)) => {
                             self.copy(id);
                         }
                         Some(Hit::Add(id)) => return Some(CanvasAction::AddAt(self.index(id) + 1)),
                         Some(Hit::Field(id, field)) => {
+                            if self.statement(id).statement.opcode == "effect" && field == 0 {
+                                return Some(CanvasAction::SelectEffect(id));
+                            }
                             let mut descriptor =
-                                statement_editor::fields(&self.statement(id).statement)
+                                self.fields(&self.statement(id).statement)
                                     .into_iter()
                                     .find(|f| f.index == field)
                                     .unwrap();
@@ -778,7 +800,7 @@ impl LCanvas {
                     FontKind::Icon,
                 );
             }
-            for (position, field) in statement_editor::fields(&element.statement)
+            for (position, field) in self.fields(&element.statement)
                 .iter()
                 .enumerate()
             {
@@ -930,9 +952,17 @@ impl LCanvas {
             align::LEFT,
             FontKind::Default,
         );
-        if field.choices.is_empty() {
+        if !field.button && field.choices.is_empty() {
             let editor = self.editors.get_mut(&(element.id, field.index)).unwrap();
             editor.draw(list, metrics, 1.0);
+            if element.statement.opcode == "effect" && field.index == 4 {
+                let button = self.effect_color_button(bounds);
+                styles.get("logict").drawable("up").unwrap().draw(list, button, self.scale, 1.0);
+                list.color = WHITE;
+                list.text(icon_code("pencilSmall").unwrap().to_string(),
+                    [button.x + button.width/2.0, button.y + button.height/2.0],
+                    self.scale, 0.0, align::CENTER, crate::ui::fonts::icon_font("pencilSmall"));
+            }
         } else {
             styles
                 .get("nodeField")

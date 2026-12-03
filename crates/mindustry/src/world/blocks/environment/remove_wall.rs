@@ -33,10 +33,21 @@ impl RemoveWall {
         access: &mut crate::entities::UnitCombatAccess<'_>,
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
     ) -> std::io::Result<()> {
-        world.set_block(x, y, 0, 0, 0, combat, access, frame)?;
-        let overlay = world.tile(x, y).unwrap().overlay;
+        let tile = world.tiles.getn(x, y).object_ref();
+        Self::place_ended_on_tile(world, &tile, combat, access, frame, None)
+    }
+    pub fn place_ended_on_tile(
+        world: &mut World,
+        tile: &crate::world::TileRef,
+        combat: &mut crate::entities::CombatWorld,
+        access: &mut crate::entities::UnitCombatAccess<'_>,
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+        detached_unit: Option<&mut crate::entities::Unit>,
+    ) -> std::io::Result<()> {
+        world.set_block_on_tile(tile, 0, 0, 0, combat, access, frame, detached_unit)?;
+        let overlay = world.resolve_tile(tile).overlay;
         if world.floors[&overlay].wall_ore {
-            world.set_overlay(x, y, 0);
+            world.set_overlay_on_tile(tile, 0);
         }
         Ok(())
     }

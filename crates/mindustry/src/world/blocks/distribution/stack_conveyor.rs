@@ -152,110 +152,322 @@ impl StackConveyor {
             }
         }
     }
-    /// Updates the canonical state before recursively notifying neighbours, as
-    /// neighbours must observe this conveyor's new docking mode during blending.
+    /// Retains the original receiver through recursive neighbour callbacks.
     pub fn on_proximity_update(
         world: &mut World,
         position: TilePosition,
         access: &mut crate::entities::UnitCombatAccess<'_>,
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
     ) {
-        let building = world.build_at(position).unwrap();
-        let LogisticsBlock::StackConveyor(config) =
-            world.logistics.definitions[&building.block].clone()
+        let receiver = world.build_at(position).unwrap().object_ref();
+        Self::on_proximity_update_ref(world, &receiver, access, frame);
+    }
+    pub fn on_proximity_update_ref(
+        world: &mut World,
+        receiver: &crate::world::BuildingRef,
+        access: &mut crate::entities::UnitCombatAccess<'_>,
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+    ) {
+        use super::state_refs;
+        use crate::world::blocks::defense::block_unit_world::resolve_building;
+        let building = resolve_building(world, access, receiver, None, None);
+        frame.recache_building(world, building);
+        let previous = Self::state_ref(world, access, receiver).unwrap().state;
+        let LogisticsState::StackConveyor(current) =
+            state_refs::state_mut(world, access, receiver, None, None).unwrap()
         else {
             unreachable!()
         };
-        let previous = Self::state(world, position).unwrap().state;
-        Self::state_mut(world, position).unwrap().state = StackConveyorState::Move;
-        let building = world.build_at(position).unwrap();
-        let rotation = building.rotation;
-        let connects = |state: StackConveyorState, relative: i32| {
-            crate::world::blocks::distribution::TransportWorldView::nearby(
-                world,
-                position,
-                (rotation - relative).rem_euclid(4),
-            )
-            .is_some_and(|p| {
-                let other = world.build_at(p).unwrap();
-                other.team == building.team
-                    && config.blends(world, building, rotation, other, state)
-            })
+        current.state = StackConveyorState::Move;
+        let building = resolve_building(world, access, receiver, None, None);
+        let LogisticsBlock::StackConveyor(config) = &world.logistics.definitions[&building.block]
+        else {
+            unreachable!()
         };
-        let front = crate::world::blocks::distribution::TransportWorldView::nearby(
-            world, position, rotation,
-        );
-        let back = crate::world::blocks::distribution::TransportWorldView::nearby(
-            world,
-            position,
-            (rotation + 2) % 4,
-        );
-        // buildBlending[0] == 0 iff neither side connects.
-        let straight =
-            !connects(StackConveyorState::Move, 1) && !connects(StackConveyorState::Move, 3);
-        let mut state = StackConveyorState::Move;
+        let rotation = building.rotation;
+        let output_router = config.output_router;
+        let straight = Self::build_blending_ref(world, access, receiver)[0] == 0;
+        let back = Self::end_ref(world, building, rotation + 2);
         if straight
-            && connects(StackConveyorState::Move, 0)
-            && (!connects(StackConveyorState::Move, 2)
-                || back.is_some_and(|p| {
-                    Self::state(world, p).is_some_and(|s| s.state == StackConveyorState::Unload)
+            && Self::connects_ref(world, access, receiver, 0)
+            && (!Self::connects_ref(world, access, receiver, 2)
+                || back.as_ref().is_some_and(|reference| {
+                    Self::state_ref(world, access, reference)
+                        .is_some_and(|state| state.state == StackConveyorState::Unload)
                 }))
         {
-            state = StackConveyorState::Load;
+            let LogisticsState::StackConveyor(current) =
+                state_refs::state_mut(world, access, receiver, None, None).unwrap()
+            else {
+                unreachable!()
+            };
+            current.state = StackConveyorState::Load;
         }
-        if config.output_router
+        if output_router
             && straight
-            && !connects(StackConveyorState::Move, 0)
-            && connects(StackConveyorState::Move, 2)
+            && !Self::connects_ref(world, access, receiver, 0)
+            && Self::connects_ref(world, access, receiver, 2)
         {
-            state = StackConveyorState::Unload;
+            let LogisticsState::StackConveyor(current) =
+                state_refs::state_mut(world, access, receiver, None, None).unwrap()
+            else {
+                unreachable!()
+            };
+            current.state = StackConveyorState::Unload;
         }
-        if !config.output_router && !front.is_some_and(|p| Self::state(world, p).is_some()) {
-            state = StackConveyorState::Unload;
-        }
-        let mut blend_proximity = 0;
-        for relative in 0..4 {
-            if connects(state, relative)
-                && (state != StackConveyorState::Unload
-                    || config.output_router
-                    || relative == 0
-                    || crate::world::blocks::distribution::TransportWorldView::nearby(
-                        world,
-                        position,
-                        (rotation - relative).rem_euclid(4),
-                    )
-                    .is_some_and(|p| Self::state(world, p).is_some()))
-            {
-                blend_proximity |= 1 << relative;
-            }
-        }
-        let proximity = building.proximity.clone();
-        if state == StackConveyorState::Load
-            && proximity.iter().any(|&p| {
-                Self::state(world, p).is_some()
-                    && crate::world::blocks::distribution::TransportWorldView::nearby(
-                        world,
-                        p,
-                        world.build_at(p).unwrap().rotation,
-                    ) == Some(position)
-            })
+        let building = resolve_building(world, access, receiver, None, None);
+        let front = Self::end_ref(world, building, rotation);
+        if !output_router
+            && !front
+                .as_ref()
+                .is_some_and(|reference| Self::state_ref(world, access, reference).is_some())
         {
-            state = StackConveyorState::Move;
+            let LogisticsState::StackConveyor(current) =
+                state_refs::state_mut(world, access, receiver, None, None).unwrap()
+            else {
+                unreachable!()
+            };
+            current.state = StackConveyorState::Unload;
         }
-        let current = Self::state_mut(world, position).unwrap();
-        current.state = state;
-        current.blend_proximity = blend_proximity;
-        if state != previous {
-            current.proximity_updating = true;
-            for other in proximity {
-                if !Self::state(world, other)
-                    .is_some_and(|s| s.proximity_updating && s.state != StackConveyorState::Unload)
-                {
-                    world.building_proximity_updated_with_context(other, access, frame);
+        let mut next = Self::state_ref(world, access, receiver).unwrap().state;
+        if !frame.services.headless {
+            let building = resolve_building(world, access, receiver, None, None);
+            let LogisticsBlock::StackConveyor(config) =
+                &world.logistics.definitions[&building.block]
+            else {
+                unreachable!()
+            };
+            let mut bits = 0;
+            for relative in 0..4 {
+                if let Some(other_ref) = Self::nearby_ref(world, building, rotation - relative) {
+                    let other = resolve_building(world, access, &other_ref, None, None);
+                    if other.team == Self::tile_team(world, access, building)
+                        && config.blends_ref(world, access, building, rotation, other)
+                        && (next != StackConveyorState::Unload
+                            || output_router
+                            || relative == 0
+                            || Self::state_ref(world, access, &other_ref).is_some())
+                    {
+                        bits |= 1 << relative;
+                    }
                 }
             }
-            Self::state_mut(world, position).unwrap().proximity_updating = false;
+            let LogisticsState::StackConveyor(current) =
+                state_refs::state_mut(world, access, receiver, None, None).unwrap()
+            else {
+                unreachable!()
+            };
+            current.blend_proximity = bits;
         }
+        if next == StackConveyorState::Load {
+            for other_ref in &resolve_building(world, access, receiver, None, None).proximity {
+                if Self::state_ref(world, access, other_ref).is_some() {
+                    let other = resolve_building(world, access, other_ref, None, None);
+                    if Self::end_ref(world, other, other.rotation).as_ref() == Some(receiver) {
+                        next = StackConveyorState::Move;
+                        break;
+                    }
+                }
+            }
+            let LogisticsState::StackConveyor(current) =
+                state_refs::state_mut(world, access, receiver, None, None).unwrap()
+            else {
+                unreachable!()
+            };
+            current.state = next;
+        }
+        if next != previous {
+            let LogisticsState::StackConveyor(current) =
+                state_refs::state_mut(world, access, receiver, None, None).unwrap()
+            else {
+                unreachable!()
+            };
+            current.proximity_updating = true;
+            let mut index = 0;
+            loop {
+                let Some(other) = resolve_building(world, access, receiver, None, None)
+                    .proximity
+                    .get(index)
+                    .cloned()
+                else {
+                    break;
+                };
+                index += 1;
+                if !Self::state_ref(world, access, &other).is_some_and(|state| {
+                    state.proximity_updating && state.state != StackConveyorState::Unload
+                }) {
+                    world.building_proximity_updated_ref(&other, access, frame);
+                }
+            }
+            let LogisticsState::StackConveyor(current) =
+                state_refs::state_mut(world, access, receiver, None, None).unwrap()
+            else {
+                unreachable!()
+            };
+            current.proximity_updating = false;
+        }
+    }
+    fn connects_ref(
+        world: &World,
+        access: &crate::entities::UnitCombatAccess<'_>,
+        receiver: &crate::world::BuildingRef,
+        relative: i32,
+    ) -> bool {
+        use crate::world::blocks::defense::block_unit_world::resolve_building;
+        let building = resolve_building(world, access, receiver, None, None);
+        let LogisticsBlock::StackConveyor(config) = &world.logistics.definitions[&building.block]
+        else {
+            unreachable!()
+        };
+        Self::nearby_ref(world, building, building.rotation - relative).is_some_and(|reference| {
+            let other = resolve_building(world, access, &reference, None, None);
+            other.team == Self::tile_team(world, access, building)
+                && config.blends_ref(world, access, building, building.rotation, other)
+        })
+    }
+    fn build_blending_ref(
+        world: &World,
+        access: &crate::entities::UnitCombatAccess<'_>,
+        receiver: &crate::world::BuildingRef,
+    ) -> [i32; 5] {
+        use crate::world::blocks::defense::block_unit_world::resolve_building;
+        let blends = |direction| Self::connects_ref(world, access, receiver, direction);
+        let number = if blends(2) && blends(1) && blends(3) {
+            0
+        } else if blends(1) && blends(3) {
+            1
+        } else if blends(1) && blends(2) {
+            2
+        } else if blends(3) && blends(2) {
+            3
+        } else if blends(1) {
+            4
+        } else if blends(3) {
+            5
+        } else {
+            -1
+        };
+        let mut bits = [0, 1, 1, 0, 0];
+        autotiler::transform_case(number, &mut bits);
+        for direction in 0..4 {
+            if blends(direction) {
+                bits[3] |= 1 << direction;
+            }
+        }
+        for direction in 0..4 {
+            if blends(direction) {
+                let building = resolve_building(world, access, receiver, None, None);
+                if let Some(other) =
+                    Self::nearby_ref(world, building, building.rotation - direction)
+                {
+                    if !world
+                        .block(resolve_building(world, access, &other, None, None).block)
+                        .square_sprite
+                    {
+                        bits[4] |= 1 << direction;
+                    }
+                }
+            }
+        }
+        bits
+    }
+    fn end_ref(
+        world: &World,
+        building: &Building,
+        direction: i32,
+    ) -> Option<crate::world::BuildingRef> {
+        let [dx, dy] = autotiler::direction(direction);
+        let distance = world.block(building.block).size / 2 + 1;
+        world.current_build_ref(crate::arc::math::geom::Point2::pack(
+            building.tile_x() + dx * distance,
+            building.tile_y() + dy * distance,
+        ))
+    }
+    fn tile_team(
+        world: &World,
+        access: &crate::entities::UnitCombatAccess<'_>,
+        building: &Building,
+    ) -> crate::TeamId {
+        use crate::world::blocks::defense::block_unit_world::resolve_building;
+        world
+            .resolve_tile(building.tile_ref())
+            .build
+            .as_ref()
+            .map_or(crate::game::team::DERELICT, |reference| {
+                resolve_building(world, access, reference, None, None).team
+            })
+    }
+    fn state_ref<'a>(
+        world: &'a World,
+        access: &'a crate::entities::UnitCombatAccess<'_>,
+        reference: &crate::world::BuildingRef,
+    ) -> Option<&'a StackConveyorBuild> {
+        match super::state_refs::state(world, access, reference, None, None) {
+            Some(LogisticsState::StackConveyor(state)) => Some(state),
+            _ => None,
+        }
+    }
+    fn nearby_ref(
+        world: &World,
+        building: &Building,
+        direction: i32,
+    ) -> Option<crate::world::BuildingRef> {
+        let [dx, dy] = autotiler::direction(direction);
+        world.current_build_ref(crate::arc::math::geom::Point2::pack(
+            building.tile_x() + dx,
+            building.tile_y() + dy,
+        ))
+    }
+    fn blends_ref(
+        &self,
+        world: &World,
+        access: &crate::entities::UnitCombatAccess<'_>,
+        source: &Building,
+        rotation: i32,
+        other: &Building,
+    ) -> bool {
+        let own_tile = world.resolve_tile(source.tile_ref());
+        let state = own_tile
+            .build
+            .as_ref()
+            .and_then(|reference| Self::state_ref(world, access, reference))
+            .map(|state| state.state);
+        let block = world.block(other.block);
+        let other_stack = matches!(
+            world.logistics.definitions.get(&other.block),
+            Some(LogisticsBlock::StackConveyor(_))
+        );
+        if state == Some(StackConveyorState::Load) {
+            return autotiler::outputs_items(world, block)
+                && autotiler::looking_at_either(world, source, rotation, other);
+        }
+        if state == Some(StackConveyorState::Unload) && !self.output_router {
+            let points_back = autotiler::facing(
+                other.tile_x(),
+                other.tile_y(),
+                other.rotation,
+                source.tile_x(),
+                source.tile_y(),
+            );
+            let other_state = Self::state_ref(world, access, &other.object_ref());
+            return block.accepts_items
+                && (!block.no_side_blend
+                    || autotiler::looking_at_either(world, source, rotation, other))
+                && (!autotiler::rotated_output_to(
+                    world,
+                    block,
+                    other.tile_x(),
+                    other.tile_y(),
+                    own_tile,
+                ) || !points_back
+                    || (other_stack && points_back))
+                && !other_state.is_some_and(|state| state.state == StackConveyorState::Unload)
+                && !other_state
+                    .is_some_and(|state| state.state == StackConveyorState::Move && !points_back);
+        }
+        autotiler::outputs_items(world, block)
+            && autotiler::blends_armored(world, source, rotation, other, other_stack)
+            && other_stack
     }
 }
 

@@ -856,8 +856,10 @@ fn with_entity_reader<T>(
     read: impl FnOnce(&mut EntityReader<'_>) -> io::Result<T>,
 ) -> io::Result<T> {
     let mut random = std::mem::replace(&mut logic.world.rng, Rand::new(0));
+    let mut power_graphs = Vec::new();
     let result = read(&mut EntityReader {
         world: &logic.world,
+        power_graphs: &mut power_graphs,
         units: &logic.units,
         registry,
         header,
@@ -865,6 +867,9 @@ fn with_entity_reader<T>(
         time: logic.time.time,
     });
     logic.world.rng = random;
+    for graph in power_graphs {
+        logic.world.logistics.graphs.insert(graph.id(), graph);
+    }
     result
 }
 

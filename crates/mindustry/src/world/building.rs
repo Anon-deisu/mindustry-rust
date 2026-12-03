@@ -24,7 +24,7 @@ pub struct Building {
     pub health: f32,
     pub max_health: f32,
     pub dead: bool,
-    pub proximity: Vec<TilePosition>,
+    pub proximity: Vec<super::BuildingRef>,
     pub cdump: i32,
     pub rotation: i32,
     pub enabled: bool,

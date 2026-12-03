@@ -413,6 +413,7 @@ pub struct Mods {
     pub mods: Vec<LoadedMod>,
     pub bundles: HashMap<String, Vec<PathBuf>>,
     research: Vec<super::content_research::PendingResearch>,
+    pending_initialization: Vec<(ContentLoadRun, crate::ctype::ContentKey)>,
     requires_reload: bool,
 }
 
@@ -424,6 +425,7 @@ impl Mods {
             mods: Vec::new(),
             bundles: HashMap::new(),
             research: Vec::new(),
+            pending_initialization: Vec::new(),
             requires_reload: false,
         }
     }
@@ -698,6 +700,7 @@ impl Mods {
             options.failed_to_launch && settings.get_bool_or("modcrashdisable", true);
         self.mods.clear();
         self.research.clear();
+        self.pending_initialization.clear();
         for file in candidates {
             let loaded = (|| -> Result<Option<LoadedMod>, String> {
                 let root = super::mod_source::open_root(&file, &self.cache_directory)
@@ -947,9 +950,23 @@ impl Mods {
         world: &mut crate::core::World,
         mut units: Option<&mut crate::entities::UnitWorld>,
         registry: &mut crate::content::ContentRegistry,
+        bundle: Option<&mut crate::ui::Bundle>,
+    ) -> io::Result<ModLoadReport> {
+        let mut report = self.prepare_content_with_bundle(world, units.as_deref_mut(), registry, bundle)?;
+        let initialized = self.initialize_content(world, units)?;
+        report.failures.extend(initialized.failures);
+        report.warnings.extend(initialized.warnings);
+        Ok(report)
+    }
+    /// Declare and resolve mod fields before schematics and the content init pass.
+    pub fn prepare_content_with_bundle(
+        &mut self,
+        world: &mut crate::core::World,
+        mut units: Option<&mut crate::entities::UnitWorld>,
+        registry: &mut crate::content::ContentRegistry,
         mut bundle: Option<&mut crate::ui::Bundle>,
     ) -> io::Result<ModLoadReport> {
-        use super::content_parser::{ContentParser, initialize, unlockable_mut};
+        use super::content_parser::{ContentParser, unlockable_mut};
         let (runs, warnings) = self.content_load_runs()?;
         let mut report = ModLoadReport {
             warnings,
@@ -1021,12 +1038,10 @@ impl Mods {
             }
         }
         for (run, content) in initialized {
-            if let Err(message) = initialize(world, units.as_deref_mut(), content.key) {
-                self.content_error(&run, Some(content.key), message.clone());
-                report.failures.push(ModLoadFailure {
-                    file: run.file,
-                    message,
-                });
+            if let Some(entry) = self.pending_initialization.iter_mut().find(|entry| entry.1 == content.key) {
+                entry.0 = run;
+            } else {
+                self.pending_initialization.push((run, content.key));
             }
         }
         // Content is loaded before live buildings exist. Their fixed-size
@@ -1040,6 +1055,23 @@ impl Mods {
             super::data_patcher::refresh_block_views(world, index as crate::ContentId);
         }
         world.processors.register_blocks(&world.blocks, registry);
+        Ok(report)
+    }
+    /// The original init pass is separate from ContentLoader's global postInit pass.
+    pub fn initialize_content(
+        &mut self,
+        world: &mut crate::core::World,
+        mut units: Option<&mut crate::entities::UnitWorld>,
+    ) -> io::Result<ModLoadReport> {
+        let mut pending = std::mem::take(&mut self.pending_initialization);
+        pending.sort_by_key(|(_, key)| (key.content_type as u8, key.id));
+        let mut report = ModLoadReport::default();
+        for (run, key) in pending {
+            if let Err(message) = super::content_parser::initialize_init(world, units.as_deref_mut(), key) {
+                self.content_error(&run, Some(key), message.clone());
+                report.failures.push(ModLoadFailure { file: run.file, message });
+            }
+        }
         Ok(report)
     }
     /// Applies files to their matching locale layer, in dependency override order.

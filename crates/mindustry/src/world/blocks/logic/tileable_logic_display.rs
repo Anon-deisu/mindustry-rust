@@ -142,6 +142,15 @@ impl TileableLogicDisplayBuild {
         self.bits = Self::proximity_bits(building, world);
     }
     pub fn proximity_bits(building: &Building, world: &World) -> u8 {
+        Self::proximity_bits_with(building, world, |reference| {
+            world.buildings[&reference.id()].team
+        })
+    }
+    pub fn proximity_bits_with(
+        building: &Building,
+        world: &World,
+        mut team: impl FnMut(&crate::world::BuildingRef) -> crate::TeamId,
+    ) -> u8 {
         let mut bits = 0;
         for (i, direction) in Geometry::D8.iter().enumerate() {
             let x = building.tile_x() + direction.x;
@@ -149,9 +158,8 @@ impl TileableLogicDisplayBuild {
             if world
                 .tile(x, y)
                 .filter(|tile| tile.block == building.block)
-                .and_then(|tile| tile.build_id())
-                .map(|id| &world.buildings[&id])
-                .is_some_and(|other| other.team == building.team)
+                .and_then(|tile| tile.build.as_ref())
+                .is_some_and(|reference| team(reference) == building.team)
             {
                 bits |= 1 << i;
             }

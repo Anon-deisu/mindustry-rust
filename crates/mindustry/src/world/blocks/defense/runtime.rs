@@ -506,34 +506,61 @@ impl DefenseRuntime {
         }
         true
     }
-    pub fn door_proximity_added(world: &mut World, id: EntityId) {
-        let building = &world.buildings[&id];
-        if !matches!(
-            world.defense.blocks.get(&building.block),
-            Some(DefenseBlock::Door(_))
-        ) {
+    pub fn door_proximity_added(
+        world: &mut World,
+        id: EntityId,
+        access: &mut crate::entities::UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) {
+        let reference = world.buildings[&id].object_ref();
+        Self::door_proximity_added_ref(world, &reference, access, frame);
+    }
+    pub fn door_proximity_added_ref(
+        world: &mut World,
+        reference: &crate::world::BuildingRef,
+        access: &mut crate::entities::UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) {
+        Self::door_proximity_added_ref_detached(world, reference, access, frame, None);
+    }
+    pub fn door_proximity_added_ref_detached(
+        world: &mut World,
+        reference: &crate::world::BuildingRef,
+        access: &mut crate::entities::UnitCombatAccess<'_>,
+        _frame: &mut UnitFrameContext<'_, '_>,
+        detached_unit: Option<&mut crate::entities::Unit>,
+    ) {
+        let building = super::block_unit_world::resolve_building(
+            world, access, reference, detached_unit.as_deref(), None,
+        );
+        if !matches!(world.defense.blocks.get(&building.block), Some(DefenseBlock::Door(_))) {
             return;
         }
-        let reference = building.object_ref();
         super::door::DoorBuild::update_chained(
-            &reference,
+            reference,
             &mut super::door_context::DoorProximityContext {
                 world,
+                units: access.world,
                 detached: None,
+                detached_unit,
             },
         );
     }
     pub fn door_proximity_removed(
         world: &mut World,
+        units: &mut UnitWorld,
         building: &mut Building,
         state: &mut super::door::DoorBuild,
+        detached_unit: Option<&mut crate::entities::Unit>,
     ) {
         let reference = building.object_ref();
         super::door::DoorBuild::on_proximity_removed(
             &reference,
             &mut super::door_context::DoorProximityContext {
                 world,
+                units,
                 detached: Some((building, state)),
+                detached_unit,
             },
         );
     }

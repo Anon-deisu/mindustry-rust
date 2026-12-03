@@ -422,7 +422,7 @@ impl<S: GameService> ServiceRuntime<S> {
             .filter(|graph| graph.updater_active)
         {
             if graph.all.len() > 1
-                && PowerWorld::building(world, graph.all[0]).team == player_team
+                && PowerWorld::building(world, &graph.all[0]).team == player_team
                 && graph.has_power_balance_samples()
             {
                 let balance = graph.power_balance() * 60.0;

@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/world/blocks/ConstructBlock.java
 use crate::{
-    core::{runtime_context::UnitFrameContext, World, WorldEvent},
-    entities::{CombatWorld, UnitCombatAccess},
+    core::{runtime_context::UnitFrameContext, World},
+    entities::{CombatWorld, UnitCombatAccess, unit_ref::UnitRef},
     game::Rules,
     io::type_io::Object,
     world::{modules::ItemModule, Block, Building, BuildingRef},
@@ -43,9 +43,10 @@ impl ConstructBlock {
         true
     }
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct ConstructActor {
     pub id: EntityId,
+    pub unit: UnitRef,
     pub team: TeamId,
     pub is_player: bool,
 }
@@ -95,7 +96,7 @@ pub struct ConstructState {
     pub progress: f32,
     pub build_cost: f32,
     pub last_config: Option<Rc<Object>>,
-    pub last_builder: Option<EntityId>,
+    pub last_builder: Option<UnitRef>,
     pub was_constructing: bool,
     pub active_deconstruct: bool,
     pub construct_color: f32,
@@ -221,7 +222,7 @@ impl ConstructState {
         self.was_constructing = true;
         self.active_deconstruct = false;
         if actor.is_player {
-            self.last_builder = Some(actor.id);
+            self.last_builder = Some(actor.unit.clone());
         }
         self.last_config = config;
         if block.requirements.len() != self.accumulator.as_ref().unwrap().len()
@@ -283,7 +284,7 @@ impl ConstructState {
             }
             if can_finish {
                 if self.last_builder.is_none() {
-                    self.last_builder = Some(actor.id);
+                    self.last_builder = Some(actor.unit.clone());
                 }
                 return true;
             }
@@ -311,7 +312,7 @@ impl ConstructState {
         self.active_deconstruct = true;
         let refund = rules.deconstruct_refund_multiplier;
         if actor.is_player {
-            self.last_builder = Some(actor.id);
+            self.last_builder = Some(actor.unit.clone());
         }
         if block.requirements.len() != self.accumulator.as_ref().unwrap().len()
             || self.total_accumulator.as_ref().unwrap().len() != block.requirements.len()
@@ -367,7 +368,7 @@ impl ConstructState {
                 }
             }
             if self.last_builder.is_none() {
-                self.last_builder = Some(actor.id);
+                self.last_builder = Some(actor.unit.clone());
             }
             return true;
         }
@@ -442,12 +443,6 @@ impl ConstructState {
 }
 
 pub enum ConstructEvent {
-    BuildBegin {
-        tile: TilePosition,
-        team: TeamId,
-        builder: Option<EntityId>,
-        breaking: bool,
-    },
     Rotated {
         building: EntityId,
         builder: Option<EntityId>,
@@ -461,40 +456,12 @@ pub enum ConstructEvent {
         tile: TilePosition,
         block: ContentId,
     },
-    PathChanged(TilePosition),
-    BuildEnd {
-        tile: TilePosition,
-        builder: Option<EntityId>,
-        team: TeamId,
-        breaking: bool,
-        config: Option<Rc<Object>>,
-    },
-    HealthChanged(EntityId),
-    PlayerPlaced {
-        building: EntityId,
-        config: Option<Rc<Object>>,
-    },
-    Placed(EntityId),
-    PlaceEnded {
-        tile: TilePosition,
-        block: ContentId,
-        builder: Option<EntityId>,
-        rotation: i32,
-        config: Option<Rc<Object>>,
-    },
-    VisualFinish {
-        tile: TilePosition,
-        block: ContentId,
-        team: TeamId,
-        breaking: bool,
-    },
+
 }
 #[derive(Default)]
 pub struct ConstructRuntime {
     pub states: BTreeMap<EntityId, ConstructState>,
     pub events: Vec<ConstructEvent>,
-    pub local_player: Option<EntityId>,
-    pub headless: bool,
     pub sounds: ConstructSounds,
 }
 impl ConstructRuntime {
@@ -566,40 +533,26 @@ impl ConstructRuntime {
     }
 
     pub fn finish_deconstruct_at(
-        world: &mut World,
-        tile: TilePosition,
-        block: ContentId,
-        builder: Option<EntityId>,
-        combat: &mut CombatWorld,
-        access: &mut UnitCombatAccess<'_>,
-        frame: &mut UnitFrameContext<'_, '_>,
+        world: &mut World, tile: TilePosition, block: ContentId, builder: Option<EntityId>,
+        combat: &mut CombatWorld, access: &mut UnitCombatAccess<'_>, frame: &mut UnitFrameContext<'_, '_>,
     ) -> std::io::Result<()> {
-        let Some(existing) = world.tile_at(tile) else {
-            return Ok(());
-        };
-        let (x, y, entity) = (existing.x as i32, existing.y as i32, existing.build_id());
-        let team = entity.map_or(0, |id| world.buildings[&id].team);
-        world
-            .construction
-            .events
-            .push(ConstructEvent::VisualFinish {
-                tile,
-                block,
-                team,
-                breaking: true,
-            });
-        world.construction.events.push(ConstructEvent::BuildEnd {
-            tile,
-            builder,
-            team,
-            breaking: true,
-            config: None,
+        let Some(tile) = world.tile_ref_at(tile) else { return Ok(()); };
+        let builder = builder.and_then(|id| access.unit_ref(id));
+        Self::deconstruct_finish_ref(world, &tile, block, builder, combat, access, frame, None)
+    }
+    pub fn deconstruct_finish_ref(
+        world: &mut World, tile: &crate::world::TileRef, block: ContentId, builder: Option<UnitRef>,
+        combat: &mut CombatWorld, access: &mut UnitCombatAccess<'_>, frame: &mut UnitFrameContext<'_, '_>,
+        mut detached: Option<&mut crate::entities::Unit>,
+    ) -> std::io::Result<()> {
+        let team = world.tile_build_ref(tile).map_or(crate::game::team::DERELICT, |reference| {
+            super::defense::block_unit_world::resolve_building(world, access, &reference, detached.as_deref(), None).team
         });
-        if let Some(id) = entity {
-            world.remove_building_with_context(id, combat, access, frame, None)?;
-        } else {
-            world.set_block(x, y, 0, 0, 0, combat, access, frame)?;
-        }
+        super::construct_visual::finish(world, tile, block, team, true, combat, frame)?;
+        frame.fire_combat_event(world, access, combat, &mut crate::game::event_type::BlockBuildEndEvent {
+            tile: tile.clone(), team, unit: builder, breaking: true, config: Object::Null,
+        }, detached.as_deref_mut(), None, None)?;
+        world.set_block_on_tile(tile, 0, crate::game::team::DERELICT, 0, combat, access, frame, detached)?;
         Ok(())
     }
 
@@ -631,10 +584,8 @@ impl ConstructRuntime {
         state.set_construct(previous, world.block(target), &frame.state.rules);
         state.prev_build = prev_build;
         world.construction.states.insert(id, state);
-        world
-            .construction
-            .events
-            .push(ConstructEvent::PathChanged(world.buildings[&id].tile));
+        let tile = world.buildings[&id].tile_ref().clone();
+        Self::update_path(world, &tile, access, frame);
         Ok(id)
     }
     pub fn begin_deconstruct(
@@ -661,11 +612,15 @@ impl ConstructRuntime {
         world.construction.states.insert(id, state);
         let build = world.buildings.get_mut(&id).unwrap();
         build.health = build.max_health * health_fraction;
-        world
-            .construction
-            .events
-            .push(ConstructEvent::PathChanged(build.tile));
+        let tile = build.tile_ref().clone();
+        Self::update_path(world, &tile, access, frame);
         Ok(id)
+    }
+    fn update_path(world: &World, tile: &crate::world::TileRef, access: &mut UnitCombatAccess<'_>, frame: &mut UnitFrameContext<'_, '_>) {
+        let status_damage = |id: ContentId| access.world.status_effects[id as usize].damage;
+        let building_solid = |building: &Building| world.defense.check_solid(building).unwrap_or_else(|| building.check_solid());
+        let adapter = crate::ai::WorldPathAdapter { world, rules: &frame.state.rules, status_damage: &status_damage, building_solid: &building_solid };
+        frame.paths.update_tile(&adapter, world.resolve_tile(tile), &mut access.world.ai.control_pathfinder, frame.services.net.client());
     }
     pub fn update_one(
         world: &mut World,
@@ -715,7 +670,7 @@ impl ConstructRuntime {
         });
         let finished = state.construct(
             block,
-            actor,
+            actor.clone(),
             team,
             inventory,
             amount,
@@ -728,7 +683,7 @@ impl ConstructRuntime {
             Self::finish_construct(
                 world,
                 id,
-                Some(actor),
+                Some(actor.clone()),
                 actor.team,
                 config,
                 true,
@@ -766,7 +721,7 @@ impl ConstructRuntime {
         });
         let finished = state.deconstruct(
             block,
-            actor,
+            actor.clone(),
             inventory,
             core_capacity,
             amount,
@@ -775,41 +730,19 @@ impl ConstructRuntime {
         );
         world.construction.states.insert(id, state);
         if finished {
-            Self::finish_deconstruct(world, id, Some(actor.id), combat, access, frame, detached)?;
+            Self::finish_deconstruct(world, id, Some(actor.unit), combat, access, frame, detached)?;
         }
         Ok(finished)
     }
     pub fn finish_deconstruct(
-        world: &mut World,
-        id: EntityId,
-        builder: Option<EntityId>,
-        combat: &mut CombatWorld,
-        access: &mut UnitCombatAccess<'_>,
-        frame: &mut UnitFrameContext<'_, '_>,
-        detached: Option<&mut crate::entities::Unit>,
+        world: &mut World, id: EntityId, builder: Option<UnitRef>, combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>, frame: &mut UnitFrameContext<'_, '_>, detached: Option<&mut crate::entities::Unit>,
     ) -> std::io::Result<()> {
         let state = &world.construction.states[&id];
-        let building = &world.buildings[&id];
-        let tile = building.tile;
-        let team = building.team;
-        world
-            .construction
-            .events
-            .push(ConstructEvent::VisualFinish {
-                tile,
-                block: state.current,
-                team,
-                breaking: true,
-            });
-        world.construction.events.push(ConstructEvent::BuildEnd {
-            tile,
-            builder: state.last_builder.or(builder),
-            team,
-            breaking: true,
-            config: None,
-        });
-        world.remove_building_with_context(id, combat, access, frame, detached)?;
-        Ok(())
+        let tile = world.buildings[&id].tile_ref().clone();
+        let block = state.current;
+        let builder = state.last_builder.clone().or(builder);
+        crate::net::construction_calls::deconstruct_finish(world, access, combat, frame, Some(&tile), Some(block), builder.as_ref(), detached)
     }
     pub fn finish_construct(
         world: &mut World,
@@ -821,159 +754,138 @@ impl ConstructRuntime {
         combat: &mut CombatWorld,
         access: &mut UnitCombatAccess<'_>,
         frame: &mut UnitFrameContext<'_, '_>,
-        detached: Option<&mut crate::entities::Unit>,
+        mut detached: Option<&mut crate::entities::Unit>,
     ) -> std::io::Result<Option<EntityId>> {
         let state = &world.construction.states[&id];
         let building = &world.buildings[&id];
-        let tile = building.tile;
-        let (x, y, rotation, health_fraction) = (
-            building.tile_x(),
-            building.tile_y(),
-            building.rotation,
-            building.healthf(),
-        );
+        let original_tile = building.tile_ref().clone();
+        let rotation = building.rotation;
         let block = state.current;
-        let last_builder = state.last_builder.or(builder.map(|actor| actor.id));
-        let player_placed = !world.construction.headless
-            && world.construction.local_player == last_builder
-            && last_builder.is_some();
-        // Keep the original ConstructState in its owner until tile replacement
-        // retires the complete object. These are references to the old objects,
-        // not copies of their Building bodies or subclass state.
-        let previous = state.prev_build.clone();
-        let new_id = Self::finish_at(
-            world,
-            x,
-            y,
-            block,
-            team,
-            rotation,
-            health_fraction,
-            last_builder,
-            config.clone(),
-            Some(&previous),
-            player_placed,
-            combat,
-            access,
-            frame,
-            detached,
-        )?;
+        let last_builder = state.last_builder.clone().or(builder.map(|actor| actor.unit));
         if call_placed {
-            if let Some(id) = new_id {
-                world.defense.turrets.placed(&world.buildings[&id]);
-                world.construction.events.push(ConstructEvent::Placed(id));
+            crate::net::construction_calls::construct_finish(world, access, combat, frame,
+                Some(&original_tile), Some(block), last_builder.as_ref(), rotation as i8, team, config, detached.as_deref_mut())?;
+        } else {
+            Self::construct_finish_ref(world, &original_tile, block, last_builder, rotation, team, config,
+                combat, access, frame, detached.as_deref_mut())?;
+        }
+        if call_placed {
+            if let Some(reference) = world.tile_build_ref(&original_tile) {
+                super::construction_lifecycle::placed(world, combat, access, frame, &reference, detached.as_deref_mut())?;
             }
         }
-        world
-            .construction
-            .events
-            .push(ConstructEvent::PathChanged(tile));
-        Ok(new_id)
+        Ok(world.tile_build_ref(&original_tile).map(|reference| reference.id()))
     }
-    pub fn finish_at(
-        world: &mut World,
-        x: i32,
-        y: i32,
-        block: ContentId,
-        team: TeamId,
-        rotation: i32,
-        health_fraction: f32,
-        builder: Option<EntityId>,
-        config: Option<Rc<Object>>,
-        previous: Option<&[BuildingRef]>,
-        player_placed: bool,
-        combat: &mut CombatWorld,
-        access: &mut UnitCombatAccess<'_>,
-        frame: &mut UnitFrameContext<'_, '_>,
+    pub fn construct_finish_body(
+        world: &mut World, access: &mut UnitCombatAccess<'_>, combat: &mut CombatWorld,
+        frame: &mut UnitFrameContext<'_, '_>, tile: Option<&crate::world::TileRef>, block: Option<ContentId>,
+        builder: Option<&UnitRef>, rotation: i8, team: TeamId, config: Option<Rc<Object>>,
+        detached: Option<&mut crate::entities::Unit>,
+    ) -> std::io::Result<()> {
+        let Some(tile) = tile else { return Ok(()); };
+        Self::construct_finish_ref(world, tile, block.unwrap(), builder.cloned(), rotation as i32,
+            team, config, combat, access, frame, detached)?;
+        Ok(())
+    }
+    pub fn deconstruct_finish_body(
+        world: &mut World, access: &mut UnitCombatAccess<'_>, combat: &mut CombatWorld,
+        frame: &mut UnitFrameContext<'_, '_>, tile: Option<&crate::world::TileRef>, block: Option<ContentId>,
+        builder: Option<&UnitRef>, detached: Option<&mut crate::entities::Unit>,
+    ) -> std::io::Result<()> {
+        let Some(tile) = tile else { return Ok(()); };
+        Self::deconstruct_finish_ref(world, tile, block.unwrap(), builder.cloned(), combat, access, frame, detached)
+    }
+    /// The actual remote body captures health and previous receivers at call entry.
+    pub fn construct_finish_ref(
+        world: &mut World, tile: &crate::world::TileRef, block: ContentId, builder: Option<UnitRef>,
+        rotation: i32, team: TeamId, config: Option<Rc<Object>>, combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>, frame: &mut UnitFrameContext<'_, '_>,
+        detached: Option<&mut crate::entities::Unit>,
+    ) -> std::io::Result<Option<EntityId>> {
+        let receiver = world.tile_build_ref(tile);
+        let health = receiver.as_ref().map_or(1.0, |reference| {
+            super::defense::block_unit_world::resolve_building(world, access, reference, detached.as_deref(), None).healthf()
+        });
+        let previous = receiver.as_ref().and_then(|reference| {
+            let building = super::defense::block_unit_world::resolve_building(world, access, reference, detached.as_deref(), None);
+            if world.block(building.block).subclass.as_deref() != Some("ConstructBlock") { return None; }
+            world.construction.states.get(&building.id)
+                .or_else(|| world.building_ref_parts(access.world).find_payload(reference).and_then(|payload| payload.construction.as_deref()))
+                .map(|state| state.prev_build.clone())
+        });
+        Self::finish_on_tile(world, tile, block, team, rotation, health, builder,
+            config, previous.as_deref(), combat, access, frame, detached)
+    }
+    fn finish_on_tile(
+        world: &mut World, tile: &crate::world::TileRef, block: ContentId, team: TeamId, rotation: i32,
+        health_fraction: f32, builder: Option<UnitRef>, config: Option<Rc<Object>>,
+        previous: Option<&[BuildingRef]>, combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>, frame: &mut UnitFrameContext<'_, '_>,
         mut detached: Option<&mut crate::entities::Unit>,
     ) -> std::io::Result<Option<EntityId>> {
-        // Retain the actual builder across tile lifecycle callbacks. The
-        // current update owner may be temporarily outside UnitWorld.units.
-        let builder_ref = builder.and_then(|id| {
-            detached.as_deref().filter(|unit| unit.id == id)
-                .map(crate::entities::Unit::unit_ref)
-                .or_else(|| access.unit_ref(id))
-        });
         let kind = world.block(block).kind;
-        let new_id = match kind {
-            crate::world::BlockKind::OverlayFloor | crate::world::BlockKind::OreBlock => {
-                world.set_overlay(x, y, block);
-                None
-            }
+        match kind {
+            crate::world::BlockKind::OverlayFloor | crate::world::BlockKind::OreBlock => world.set_overlay_on_tile(tile, block),
             crate::world::BlockKind::Floor => {
-                world.set_floor(x, y, block);
-                let overlay = world.tile(x, y).unwrap().overlay;
+                world.set_floor_on_tile(tile, block);
+                let overlay = world.resolve_tile(tile).overlay;
                 if !world.block(overlay).is_overlay() && !world.floors[&block].supports_overlay {
-                    world.set_overlay(x, y, 0);
+                    world.set_overlay_on_tile(tile, 0);
                 }
-                None
             }
             crate::world::BlockKind::Block => {
-                world.set_block_with_detached(x, y, block, team, rotation, combat, access, frame, detached.as_deref_mut())?
+                world.set_block_on_tile(tile, block, team, rotation, combat, access, frame, detached.as_deref_mut())?;
             }
-        };
-        if let Some(id) = world.tile(x, y).unwrap().build_id()
-            .filter(|id| world.buildings[id].block == block)
-        {
+        }
+        if let Some(receiver) = world.tile_build_ref(tile).filter(|reference| {
+            super::defense::block_unit_world::resolve_building(world, access, reference, detached.as_deref(), None).block == block
+        }) {
             let health = world.block(block).health as f32 * health_fraction;
-            world.buildings.get_mut(&id).unwrap().health = health;
+            world.resolve_building_ref_mut_with_detached(access.world, &receiver, None, detached.as_deref_mut(), None).health = health;
             if let Some(config) = &config {
-                let receiver = world.buildings[&id].object_ref();
                 crate::world::building_configuration::configured_parts_detached(
-                    world, access.world, combat, frame, &receiver,
-                    builder_ref.as_ref(), config, detached.as_deref_mut(),
+                    world, access.world, combat, frame, &receiver, builder.as_ref(), config, detached.as_deref_mut(),
                 )?;
             }
             if let Some(previous) = previous.filter(|previous| !previous.is_empty()) {
-                let receiver = world.buildings[&world.tile(x, y).unwrap().build_id().unwrap()].object_ref();
-                super::construct_overwrite::overwrote(
-                    world, &receiver, previous, combat, access, frame, detached.as_deref_mut(),
-                )?;
+                let receiver = world.tile_build_ref(tile).unwrap();
+                super::construct_overwrite::overwrote(world, &receiver, previous, combat, access, frame, detached.as_deref_mut())?;
             }
-            world
-                .construction
-                .events
-                .push(ConstructEvent::HealthChanged(id));
-            if player_placed {
-                world
-                    .construction
-                    .events
-                    .push(ConstructEvent::PlayerPlaced {
-                        building: id,
-                        config: config.clone(),
-                    });
+            if let Some(builder) = &builder {
+                use crate::entities::units::unit_controller::UnitControllerKind;
+                let controller = access.world.resolve_ref(world, builder, detached.as_deref()).controller;
+                let name = match controller {
+                    UnitControllerKind::Player(player) => Some(frame.players.player(player).colored_name()),
+                    UnitControllerKind::Logic(Some(controller)) => world.buildings.get(&controller).and_then(|build| build.last_accessed.clone()),
+                    _ => None,
+                };
+                if let Some(name) = name {
+                    let receiver = world.tile_build_ref(tile).unwrap();
+                    world.resolve_building_ref_mut_with_detached(access.world, &receiver, None, detached.as_deref_mut(), None).last_accessed = Some(name);
+                }
             }
-        }
-        let tile = world.tile(x, y).unwrap().pos();
-        world
-            .construction
-            .events
-            .push(ConstructEvent::VisualFinish {
-                tile,
-                block,
-                team,
-                breaking: false,
+            let receiver = world.tile_build_ref(tile).unwrap();
+            let mut indexer = std::mem::take(&mut world.block_indexer);
+            indexer.notify_health_changed(super::defense::block_unit_world::resolve_building(world, access, &receiver, detached.as_deref(), None));
+            world.block_indexer = indexer;
+            let player_placed = !frame.services.headless && builder.as_ref().is_some_and(|builder| {
+                frame.services.local_player_id.and_then(|id| frame.players.players.get(&id))
+                    .and_then(|player| player.unit.as_ref()) == Some(builder)
             });
-        if let Some(id) = new_id {
-            world.defense.turrets.place_ended(&world.buildings[&id]);
+            if player_placed {
+                let receiver = world.tile_build_ref(tile).unwrap();
+                super::construction_lifecycle::player_placed(world, combat, access, frame, &receiver, config.as_deref(), detached.as_deref_mut())?;
+            }
         }
-        world.construction.events.push(ConstructEvent::PlaceEnded {
-            tile,
-            block,
-            builder,
-            rotation,
-            config: config.clone(),
-        });
-        world.construction.events.push(ConstructEvent::BuildEnd {
-            tile,
-            builder,
-            team,
-            breaking: false,
-            config,
-        });
-        world.events.push(WorldEvent::TileChanged(tile));
-        Ok(new_id)
+        super::construct_visual::finish(world, tile, block, team, false, combat, frame)?;
+        super::construction_lifecycle::place_ended(world, combat, access, frame, block, tile, builder.as_ref(), rotation, config.as_deref(), detached.as_deref_mut())?;
+        frame.fire_combat_event(world, access, combat, &mut crate::game::event_type::BlockBuildEndEvent {
+            tile: tile.clone(), team, unit: builder, breaking: false,
+            config: config.as_deref().cloned().unwrap_or(Object::Null),
+        }, detached, None, None)?;
+        Ok(world.tile_build_ref(tile).map(|reference| reference.id()))
     }
+
 }
 fn round(value: f32) -> i32 {
     (value + 0.5).floor() as i32

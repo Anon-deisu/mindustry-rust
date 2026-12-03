@@ -46,3 +46,8 @@ pub mod sector_select_dialog;
 pub mod settings_menu_dialog;
 pub mod trace_dialog;
 pub mod weather_dialog;
+
+pub mod effects_dialog;
+pub mod effect_bounds;
+
+pub(crate) mod building_view;

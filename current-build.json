@@ -1,21 +1,21 @@
 {
   "executable": "Mindustry.exe",
   "launcher": "Play-Mindustry.cmd",
-  "snapshot": "diagnostic52",
-  "base_source_commit": "1caa987fac66e47827a1924aedced2aafd956a77",
-  "source_manifest": "docs/snapshots/diagnostic52-src.json",
-  "sha256": "87dcba725cee9313dd7cbe90eb0bc2a95bcaf3db0434446235940f1d9116374f",
+  "snapshot": "diagnostic64",
+  "base_source_commit": "428ab5e6c7eea0663f58872fb8f44e12739a282d",
+  "source_manifest": "docs/snapshots/diagnostic64-src.json",
+  "sha256": "5af519aca30dc594332b9e2c31143dcc7d6f1362b8c1d915ea9c49efc7f7f219",
   "assets": "target/assets",
   "verification": [
-    "docs/snapshots/build52-evidence.json",
-    "docs/snapshots/native52-save-run.json",
-    "docs/snapshots/native52-sand-run.json",
-    "docs/snapshots/native52-result.md"
+    "docs/snapshots/build64-evidence.json",
+    "docs/snapshots/native64-save-run.json",
+    "docs/snapshots/native64-mod-run.json",
+    "docs/snapshots/native64-result.md"
   ],
-  "verified_scope": "Workspace check/build, real Maze landing/build/save165/demolish183/reset empty/load165+Duo/postload183; Database opens Copper, localized search selects Sand, returns and closes. Not complete gameplay/UI/GC acceptance.",
+  "verified_scope": "Workspace check/build; actual no-mod Maze save165/demolish183/reset empty/load165+Duo/postload183. Supported Item data mod discovery/Chinese bundle/search/details accepted. Mod sprite visual/atlas pixel fidelity and full mods/gameplay not accepted.",
   "performance_feature": "OS sampler and menu setting were verified in base44a; same source retained",
   "visual_fidelity": "Pending visual inspection",
-  "previous_sha256": "2107a4603ec7af79bdf53766c8b59887a9c566c52ddd1369e72733c5502a382e",
-  "updated_utc": "2026-12-03T09:24:05.152059+00:00",
+  "previous_sha256": "87dcba725cee9313dd7cbe90eb0bc2a95bcaf3db0434446235940f1d9116374f",
+  "updated_utc": "2026-12-03T10:06:13.119861+00:00",
   "replacement_policy": "Replace only after successful build, native startup and previously working basic build interaction; otherwise retain verified artifact."
 }

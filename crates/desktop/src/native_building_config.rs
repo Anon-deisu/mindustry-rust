@@ -25,7 +25,7 @@ use mindustry::{
     world::blocks::logic::{
         LogicBlock,
         canvas_block::CanvasPixmap,
-        runtime::{LogicRuntime, LogicState},
+        runtime::LogicRuntime,
     },
 };
 use std::{error::Error, io, path::PathBuf};
@@ -70,11 +70,12 @@ impl super::Application {
                     self.ui.message_config.hide();
                 }
                 BuildingConfigCommand::OpenLogic { building } => {
+                    self.ui.logic_dialog.canvas.effect_entries = self.logic.effects.logic_fx.clone();
                     self.ui.logic_dialog.in_editor = self.ui.editor.shown;
                     if let Err(error) = self
                         .ui
                         .logic_dialog
-                        .show_processor(building, &self.logic.world)
+                        .show_processor(building, &self.logic.world, &self.logic.units)
                     {
                         // LogicDialog.show logs malformed saved code and opens
                         // its empty canvas, retaining the real processor target.
@@ -84,17 +85,18 @@ impl super::Application {
                     self.refresh_logic_clipboard()?;
                 }
                 BuildingConfigCommand::OpenCanvas { building } => {
-                    self.ui.canvas.show_world(building, &self.logic.world);
+                    self.ui.canvas.show_world(building, &self.logic.world, &self.logic.units);
                 }
                 BuildingConfigCommand::EditMessage { building } => {
                     self.ui.message_config.show(
                         building,
                         &self.logic.world,
+                        &self.logic.units,
                         self.native.as_ref().unwrap().renderer.font_metrics(),
                     );
                 }
                 BuildingConfigCommand::PickLightColor { building, color } => {
-                    self.ui.show_light_color(&self.logic.world, building, color);
+                    self.ui.show_light_color(building, color);
                 }
                 BuildingConfigCommand::PlaySound { building, sound } => {
                     let building = &self.logic.world.buildings[&building];
@@ -185,6 +187,26 @@ impl super::Application {
                 }
                 self.ui.logic_dialog.applied();
             }
+            LogicDialogAction::SelectEffect(statement) => {
+                self.ui.effects_statement = Some(statement);
+                let entries = self.logic.effects.logic_fx.borrow().entries().cloned().collect();
+                let native = self.native.as_ref().unwrap();
+                let size = native.window.inner_size();
+                let lighting = mindustry::graphics::light_renderer::Lighting {
+                    lighting: self.logic.state.is_game() && self.logic.state.rules.lighting,
+                    ambient_light: self.logic.state.rules.ambient_light,
+                    draw_light: self.ui.settings.settings.get_bool("drawlight"),
+                    enable_light: self.logic.state.is_game() && self.logic.state.rules.lighting,
+                    screen_width: size.width, screen_height: size.height,
+                };
+                self.ui.effects.localized = self.ui.settings.settings.get_bool("logiclocalization");
+                self.ui.effects.paused = self.logic.state.is_paused();
+                self.ui.effects.animate_shields = self.ui.settings.settings.get_bool("animatedwater");
+                self.ui.effects.show(
+                    entries, true, &mut self.logic.effects, &self.logic.world,
+                    &self.logic.units, &native.renderer, &native.renderer, &mut self.lights, &lighting,
+                )?;
+            }
             LogicDialogAction::CopyClipboard(text) => self.copy_text(&text)?,
             LogicDialogAction::LoadClipboard => {
                 let text = self.clipboard_text()?.ok_or_else(|| {
@@ -245,13 +267,8 @@ impl super::Application {
                 }
                 // CanvasEditDialog.save explicitly checks canvas.isValid().
                 // Logic and light callbacks do not share this restriction.
-                if self.ui.canvas.valid(&self.logic.world) {
-                    let id = self.ui.canvas.building_id();
-                    let LogicState::Canvas(canvas) = &self.logic.world.processors.states[&id]
-                    else {
-                        unreachable!("Canvas dialog retains its CanvasBuild")
-                    };
-                    if let Some(configuration) = self.ui.canvas.pending_configuration(canvas) {
+                if self.ui.canvas.valid(&self.logic.world, &self.logic.units) {
+                    if let Some(configuration) = self.ui.canvas.pending_configuration_ref(&self.logic.world, &self.logic.units) {
                         self.submit_tile_configuration(
                             self.ui.canvas.target().clone(),
                             configuration,

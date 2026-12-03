@@ -7,10 +7,12 @@ mod campaign_context;
 mod construct_gpu;
 mod desktop_launcher;
 mod effects;
+mod editor_image_import;
 mod fog_gpu;
 mod font;
 mod inspection;
 mod light_gpu;
+mod map_preview_gpu;
 mod launch_render;
 mod native_building_config;
 mod native_campaign;
@@ -71,6 +73,14 @@ use winit::{
     window::{Fullscreen, Icon, Window, WindowId},
 };
 
+fn mod_load_messages(report: mindustry::modding::mods::ModLoadReport) -> Vec<String> {
+    let mut messages = report.warnings;
+    messages.extend(report.failures.into_iter().map(|failure| {
+        format!("{}: {}", failure.file.display(), failure.message)
+    }));
+    messages
+}
+
 struct NativeWindow {
     renderer: Renderer,
     context: PossiblyCurrentContext,
@@ -112,6 +122,10 @@ struct Application {
     net_client: mindustry::core::net_client::NetClient,
     net_server: mindustry::core::net_server::NetServer,
     mods: mindustry::modding::Mods,
+    file_tree: std::rc::Rc<mindustry::core::FileTree>,
+    scripts: Option<mindustry::modding::scripts::Scripts>,
+    mod_messages: Vec<String>,
+    launch_id_file: PathBuf,
     schematics: mindustry::game::SchematicsLibrary,
     schematic_tags: Vec<String>,
     player_units: mindustry::core::runtime_context::RuntimePlayerUnitResolver,
@@ -221,6 +235,34 @@ impl Application {
         let ui_scale = ui.settings.settings.get_int("uiscale") as f32 / 100.0;
         let fps_cap = ui.settings.settings.get_int("fpscap");
         ui.set_contributors(&fs::read_to_string(config.assets.join("contributors"))?);
+        let data_directory = ui.settings.settings.get_data_directory();
+        fs::create_dir_all(&data_directory)?;
+        let launch_id_file = data_directory.join("launchid.dat");
+        let failed_to_launch = launch_id_file.exists();
+        if !failed_to_launch {
+            fs::write(&launch_id_file, "go away")?;
+        }
+        fs::create_dir_all(data_directory.join("assetCache"))?;
+        let mut asset_cache = mindustry::modding::data_asset_cache::DataAssetCache::new(
+            data_directory.join("assetCache"),
+        );
+        asset_cache.load()?;
+        let version = Version::custom();
+        let mut mods = mindustry::modding::Mods::new(
+            data_directory.join("mods"), data_directory.join("mods-cache"),
+        );
+        let mut mod_messages = mod_load_messages(mods.load(
+            &mut ui.settings.settings,
+            &mindustry::modding::mods::ModLoadOptions {
+                version: &version, headless: false, failed_to_launch,
+                // Original standalone defaults. No JVM provider is substituted.
+                skip_mod_code: false, workshop_files: &[],
+            },
+        )?);
+        let mut file_tree = mindustry::core::FileTree::new(Some(config.assets.clone()));
+        mods.build_files(&mut file_tree)?;
+        let file_tree = std::rc::Rc::new(file_tree);
+        mod_messages.extend(mod_load_messages(mods.load_bundles(&mut ui.bundle)));
         let mut loader = ContentLoader::new();
         let mindustry::core::content_loader::BaseContent {
             world,
@@ -238,67 +280,25 @@ impl Application {
             Some(&ui.bundle),
         )?;
         let loadouts = mindustry::content::Loadouts::load(&loader.registry)?;
-        let universe = mindustry::game::Universe::new(&ui.settings.settings, world.items.len());
-        let data_directory = ui.settings.settings.get_data_directory();
         fs::create_dir_all(data_directory.join("saves"))?;
         fs::create_dir_all(data_directory.join("previews"))?;
-        fs::create_dir_all(data_directory.join("assetCache"))?;
         fs::create_dir_all(data_directory.join("schematics"))?;
         fs::create_dir_all(data_directory.join("maps"))?;
-        let mut asset_cache = mindustry::modding::data_asset_cache::DataAssetCache::new(
-            data_directory.join("assetCache"),
-        );
-        asset_cache.load()?;
         mindustry::net::administration::install_config_defaults(&mut ui.settings.settings, false);
         let net_server = mindustry::core::net_server::NetServer::new(
             mindustry::net::administration::Administration::load(&ui.settings.settings)?,
             false,
         );
         let schematic_tags = ui.settings.settings.get_json("schematic-tags", Vec::new);
-        let mut saves = mindustry::game::Saves::new(
+        let saves = mindustry::game::Saves::new(
             data_directory.join("saves"),
             data_directory.join("previews"),
         );
-        let mut maps = Vec::new();
-        for name in mindustry::maps::maps::DEFAULT_MAP_NAMES {
-            let path = config
-                .assets
-                .join("maps/default")
-                .join(format!("{name}.msav"));
-            let mut map = mindustry::io::map_io::read_map_info(&path, &world, &loader.registry)?;
-            map.custom = false;
-            maps.push(map);
-        }
-        for path in map_files(&data_directory.join("maps"))? {
-            match mindustry::io::map_io::read_map_info(&path, &world, &loader.registry) {
-                Ok(map) => maps.push(map),
-                Err(error) => eprintln!(
-                    "Failed to load custom map file '{}': {error}",
-                    path.display()
-                ),
-            }
-        }
-        ui.set_maps(maps);
         let mut logic = Logic::new(
             world,
             statuses,
             loader.registry.count(mindustry::ctype::ContentType::Unit),
         );
-        let seed = logic.world.rng.next_long();
-        let menu_renderer = MenuRenderer::generate(
-            &mut logic.world,
-            &mut mindustry::arc::math::Rand::new(seed),
-            false,
-        );
-        let audio = if config.audio {
-            Some(NativeAudio::new(&config.assets)?)
-        } else {
-            None
-        };
-        let mut sound = SoundControl::default();
-        if let Some(audio) = &audio {
-            sound.reload(|name| audio.music_id(name));
-        }
         logic.weather.definitions = loader.weather_defs;
         mindustry::content::Bullets::load(&mut logic.combat);
         let units = mindustry::content::UnitTypes::load(
@@ -317,24 +317,69 @@ impl Application {
             &mut logic.units,
             &mut loader.registry,
         )?;
-        let tech_tree = mindustry::content::runtime_context::initialize(
-            &mut logic,
-            &loader.registry,
-            &mut planets,
-            &mut sector_presets,
-            &mut ui.settings.settings,
-            Some(&ui.bundle),
-            &serpulo_items,
-        )?;
-        let save_report = saves.load_slots(
-            &loader.registry,
-            Some(&ui.custom.list.maps),
-            &mut ui.settings.settings,
-            &mut planets.all,
-            &sector_presets.all,
-        )?;
-        for (path, error) in save_report.failures {
-            eprintln!("[Saves] {}: {error}", path.display());
+        let mut scripts = if mods.has_scripts() {
+            Some(mindustry::modding::scripts::Scripts::new()?)
+        } else {
+            None
+        };
+        if let Some(scripts) = &mut scripts {
+            mod_messages.extend(mod_load_messages(scripts.load_mods(&mods)?));
+            for log in scripts.take_logs()? {
+                eprintln!("[{}] {}: {}", log.level, log.source, log.message);
+            }
+        }
+        mod_messages.extend(mod_load_messages(mods.prepare_content_with_bundle(
+            &mut logic.world, Some(&mut logic.units), &mut loader.registry, Some(&mut ui.bundle),
+        )?));
+        let universe = mindustry::game::Universe::new(&ui.settings.settings, logic.world.items.len());
+        let mut tech_tree = mindustry::content::runtime_context::load_tech_tree(
+            &mut logic, &mut planets, &mut sector_presets, &mut ui.settings.settings,
+            Some(&ui.bundle), &serpulo_items,
+        );
+        {
+            let mut context = mindustry::content::runtime_context::RuntimeTechContext {
+                world: &mut logic.world, units: &mut logic.units,
+                weathers: &mut logic.weather.definitions, planets: &mut planets,
+                presets: &mut sector_presets, settings: &mut ui.settings.settings,
+                bundle: Some(&ui.bundle),
+            };
+            mod_messages.extend(mod_load_messages(mods.finish_research(
+                &mut tech_tree, &mut context, &loader.registry,
+            )));
+        }
+        let mut maps = Vec::new();
+        for name in mindustry::maps::maps::DEFAULT_MAP_NAMES {
+            let path = config.assets.join("maps/default").join(format!("{name}.msav"));
+            let mut map = mindustry::io::map_io::read_map_info(&path, &logic.world, &loader.registry)?;
+            map.custom = false;
+            maps.push(map);
+        }
+        for path in map_files(&data_directory.join("maps"))? {
+            match mindustry::io::map_io::read_map_info(&path, &logic.world, &loader.registry) {
+                Ok(map) => maps.push(map),
+                Err(error) => eprintln!(
+                    "Failed to load custom map file '{}': {error}",
+                    path.display()
+                ),
+            }
+        }
+        ui.set_maps(maps);
+        let seed = logic.world.rng.next_long();
+        let menu_renderer = MenuRenderer::generate(
+            &mut logic.world,
+            &mut mindustry::arc::math::Rand::new(seed),
+            false,
+        );
+        let audio = if config.audio {
+            Some(NativeAudio::new_with_tree(
+                &config.assets, std::rc::Rc::clone(&file_tree), !mods.ordered_mods().is_empty(),
+            )?)
+        } else {
+            None
+        };
+        let mut sound = SoundControl::default();
+        if let Some(audio) = &audio {
+            sound.reload(|name| audio.music_id(name));
         }
         let inspection = if let Some(path) = &config.input_script {
             inspection::Inspection::read(path)?
@@ -351,6 +396,7 @@ impl Application {
         );
         let visual_effects = effects::VisualEffects::new(&mut logic);
         let simulation_events = mindustry::core::simulation_events::SimulationEventBus::new();
+        mindustry::core::simulation_events::register_logic_block_built(&simulation_events);
         mindustry::core::simulation_events::register_logic_play(&simulation_events);
         mindustry::core::simulation_events::register_logic_world_loaded(&simulation_events);
         mindustry::core::simulation_events::register_logic_unit_destroyed(&simulation_events);
@@ -395,10 +441,11 @@ impl Application {
             net: mindustry::net::Net::default(),
             net_client: mindustry::core::net_client::NetClient::new(),
             net_server,
-            mods: mindustry::modding::Mods::new(
-                data_directory.join("mods"),
-                data_directory.join("mods-cache"),
-            ),
+            mods,
+            file_tree,
+            scripts,
+            mod_messages,
+            launch_id_file,
             schematics: mindustry::game::SchematicsLibrary::new(data_directory.join("schematics")),
             schematic_tags,
             player_units: mindustry::core::runtime_context::RuntimePlayerUnitResolver::new(),
@@ -431,9 +478,7 @@ impl Application {
             native_launch: launch_render::NativeLaunchState::default(),
         };
         application.initialize_native_campaign()?;
-        // This standalone launcher uses Platform.getWorkshopContent's original
-        // empty result; it does not initialize a Steam Workshop provider.
-        application.initialize_native_ui(&[])?;
+
         Ok(application)
     }
     fn create_window(&mut self, event_loop: &ActiveEventLoop) -> Result<(), Box<dyn Error>> {
@@ -493,6 +538,20 @@ impl Application {
             })
         };
         let mut renderer = Renderer::new(gl, &self.config.assets)?;
+        renderer.repack_mod_atlas(
+            &self.mods,
+            &self.config.assets,
+            &mut self.logic.world,
+            &mut self.logic.units,
+            self.ui.settings.settings.get_bool_or("linear", true),
+        )?;
+        renderer.load_mod_icons(&self.mods)?;
+        for loaded in &self.mods.mods {
+            let name = format!("mod-icon:{}", loaded.name);
+            if mindustry::graphics::draw::RegionSource::has_region(&renderer, &name) {
+                self.ui.mods.set_icon(loaded.name.clone(), mindustry::graphics::draw::RegionSource::region(&renderer, &name));
+            }
+        }
         renderer.register_launch_clouds(&self.config.assets)?;
         renderer.load_fonts(
             &self.config.assets,
@@ -505,6 +564,31 @@ impl Application {
             1,
             &mindustry::ui::dialogs::color_picker::hue_rgba(),
         )?;
+        // This standalone launcher uses Platform.getWorkshopContent's original
+        // empty result; it does not initialize a Steam Workshop provider.
+        self.initialize_native_ui(&[])?;
+        self.mod_messages.extend(mod_load_messages(self.mods.initialize_content(
+            &mut self.logic.world, Some(&mut self.logic.units),
+        )?));
+        mindustry::content::runtime_context::initialize_progression(
+            &mut self.logic, &self.content, &mut self.planets,
+            &mut self.sector_presets, &mut self.ui.settings.settings,
+            Some(&self.ui.bundle), &self.tech_tree,
+        )?;
+        let save_report = self.saves.load_slots(
+            &self.content,
+            Some(&self.ui.custom.list.maps),
+            &mut self.ui.settings.settings,
+            &mut self.planets.all,
+            &self.sector_presets.all,
+        )?;
+        for (path, error) in save_report.failures {
+            eprintln!("[Saves] {}: {error}", path.display());
+        }
+        for message in &self.mod_messages {
+            eprintln!("[Mods] {message}");
+        }
+
         renderer.prepare_units(&mut self.logic.units.unit_types)?;
         renderer.prepare_content_icons(&self.logic.world, &self.logic.units.status_effects)?;
         for item in &mut self.logic.world.items {
@@ -552,6 +636,17 @@ impl Application {
         );
         for missing in renderer.prepare_blocks(&mut self.logic.world, &self.config.assets)? {
             eprintln!("[Icons] {missing}");
+        }
+        {
+            let mut patch_context = mindustry::modding::data_patcher::PatchContext {
+                world: &mut self.logic.world, units: Some(&mut self.logic.units),
+                combat: Some(&mut self.logic.combat), registry: &mut self.content,
+                headless: false, editor: self.logic.state.rules.editor,
+                planet: Some(self.planets.all[self.logic.state.rules.planet as usize].name.as_str()),
+            };
+            for message in mod_load_messages(self.mods.load_mod_patches(&mut patch_context)) {
+                eprintln!("[Mods] {message}");
+            }
         }
         renderer.load_content_icons(&self.config.assets)?;
         renderer.prepare_icons(&["warning", "cancel"])?;
@@ -605,6 +700,17 @@ impl Application {
         if let Some(path) = self.config.map.take() {
             self.play_map(&path, Gamemode::Survival)?;
         }
+        if self.scripts.as_ref().is_some_and(|scripts| scripts.has_errored()) {
+            self.ui.show_error_message("@mod.scripts.disable");
+        }
+        if self.mods.has_content_errors() {
+            self.ui.show_error_message(self.mod_messages.join("\n"));
+        }
+        self.logic.world.app_tasks.post(mindustry::entities::application_tasks::ApplicationTask::FinishLaunch {
+            remaining_posts: 4,
+            path: self.launch_id_file.clone(),
+            version: Version::custom(),
+        });
         self.last_frame = Instant::now();
         Ok(())
     }
@@ -1124,6 +1230,18 @@ impl Application {
             &mut mindustry::core::runtime_context::RuntimeServices<'_>,
         ) -> std::io::Result<R>,
     ) -> std::io::Result<R> {
+        self.with_ui_maps_simulation(|editor, pause, _, logic, services| action(editor, pause, logic, services))
+    }
+    fn with_ui_maps_simulation<R>(
+        &mut self,
+        action: impl FnOnce(
+            &mut mindustry::ui::dialogs::map_editor_dialog::MapEditorDialog,
+            &mut mindustry::ui::ModalPauseState,
+            &[mindustry::maps::Map],
+            &mut Logic,
+            &mut mindustry::core::runtime_context::RuntimeServices<'_>,
+        ) -> std::io::Result<R>,
+    ) -> std::io::Result<R> {
         let size = self.native.as_ref().unwrap().window.inner_size();
         let effect_viewport = self.camera.view(size.width, size.height);
         let (regions, minimap) = self
@@ -1158,7 +1276,7 @@ impl Application {
             local_player_id: Some(self.local_player_id),
             headless: false,
         };
-        action(&mut self.ui.editor, &mut self.ui.modal_pause, &mut self.logic, &mut services)
+        action(&mut self.ui.editor, &mut self.ui.modal_pause, &self.ui.custom.list.maps, &mut self.logic, &mut services)
     }
     // Split native input state from the canonical simulation service borrows.
     fn with_input_simulation<R>(
@@ -1289,8 +1407,8 @@ impl Application {
         match self
             .ui
             .inventory
-            .build
-            .and_then(|id| self.logic.world.buildings.get(&id))
+            .target()
+            .map(|reference| self.logic.world.resolve_building_ref(&self.logic.units, reference, None))
         {
             Some(build) => {
                 let block = self.logic.world.block(build.block);
@@ -1529,7 +1647,7 @@ impl Application {
                         .unwrap_or_else(|| block.is_accessible());
                     self.ui
                         .inventory
-                        .show_for(&self.logic.world, id, accessible);
+                        .show_for(&self.logic.world, &self.logic.units, id, accessible);
                 }
                 mindustry::input::DesktopInputEvent::HideInventory => self.ui.inventory.hide(),
                 _ => {}
@@ -1718,6 +1836,7 @@ impl Application {
         );
         self.update_audio(delta);
         self.ui.update(delta);
+        self.ui.effects.update(self.logic.time.delta);
         self.ui.update_canvas(&self.logic, delta * 60.0);
         self.ui.update_logic_dialog(&self.logic, delta * 60.0);
         if !self.logic.state.is_menu() {
@@ -2296,6 +2415,13 @@ impl ApplicationHandler for Application {
         }
     }
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        if self.error.is_none() {
+            if let Err(error) = mindustry::entities::application_tasks::finish_launch(
+                &mut self.ui.settings.settings, &self.launch_id_file, &Version::custom(),
+            ) {
+                self.error = Some(error.to_string());
+            }
+        }
         if let Err(error) = self.ui.settings.settings.force_save() {
             self.error = Some(error.to_string());
         }

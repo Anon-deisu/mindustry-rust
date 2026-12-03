@@ -44,7 +44,7 @@ impl LiquidWorldView<RefKey> for TransferView<'_, '_> {
         ItemWorldView::building(self, source)
             .proximity
             .iter()
-            .any(|&tile| self.tile_key(tile) == Some(destination))
+            .any(|reference| *reference == ItemWorldView::building(self, destination).object_ref())
     }
     fn is_conduit(&self, key: RefKey) -> bool {
         matches!(self.state(key), Some(LogisticsState::Conduit(_)))
@@ -337,11 +337,15 @@ pub fn dump_liquid_ref(
             detached_unit.as_deref(),
             detached_building.as_deref(),
         );
-        let other = world
-            .build_at(building.proximity[(i + dump) % building.proximity.len()])
-            .unwrap();
+        let target = building.proximity[(i + dump) % building.proximity.len()].clone();
+        let other = resolve_building(
+            world,
+            access,
+            &target,
+            detached_unit.as_deref(),
+            detached_building.as_deref(),
+        );
         let direction = Tile::relative_float(building.x, building.y, other.x, other.y) as i32;
-        let target = other.object_ref();
         i += 1;
         if output_dir != -1 && (output_dir + building.rotation) % 4 != direction {
             continue;

@@ -75,8 +75,11 @@ impl DirectionBridge {
         world: &World,
         b: &crate::world::Building,
     ) -> Option<TilePosition> {
+        Self::find_link_with_range(world, b, self.range)
+    }
+    pub fn find_link_with_range(world: &World, b: &crate::world::Building, range: i32) -> Option<TilePosition> {
         let [dx, dy] = crate::world::blocks::autotiler::direction(b.rotation);
-        for distance in 1..=self.range {
+        for distance in 1..=range {
             if let Some(other) = world.build(b.tile_x() + dx * distance, b.tile_y() + dy * distance)
             {
                 if other.block == b.block
@@ -92,22 +95,6 @@ impl DirectionBridge {
 }
 #[derive(Clone, Debug, Default)]
 pub struct DirectionBridgeBuild {
-    pub occupied: [Option<TilePosition>; 4],
-    pub last_link: Option<TilePosition>,
-}
-impl DirectionBridgeBuild {
-    pub fn clean_occupied(&mut self, world: &World, position: TilePosition) {
-        for direction in 0..4 {
-            if let Some(other) = self.occupied[direction] {
-                let valid = world
-                    .build_at(other)
-                    .is_some_and(|build| build.rotation == direction as i32 && !build.dead)
-                    && DirectionBridge::state(world, other)
-                        .is_some_and(|state| state.last_link == Some(position));
-                if !valid {
-                    self.occupied[direction] = None;
-                }
-            }
-        }
-    }
+    pub occupied: [Option<crate::world::BuildingRef>; 4],
+    pub last_link: Option<crate::world::BuildingRef>,
 }

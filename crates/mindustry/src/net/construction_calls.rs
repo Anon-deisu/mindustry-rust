@@ -1,0 +1,198 @@
+// Source: core/src/mindustry/world/blocks/ConstructBlock.java
+// Source: annotations/src/main/java/mindustry/annotations/remote/CallGenerator.java
+use crate::{
+    ContentId, TeamId,
+    core::{World, runtime_context::UnitFrameContext},
+    entities::{CombatWorld, Unit, UnitCombatAccess, UnitRef, UnitWorld},
+    io::{
+        player_serialization,
+        type_io::{self, Object},
+    },
+    net::{rpc::RpcPacket, rpc_schema::RpcId},
+    world::{TileRef, blocks::construct_block::ConstructRuntime},
+};
+use std::{io, rc::Rc};
+
+pub fn handles(id: RpcId) -> bool {
+    matches!(id, RpcId::ConstructFinish | RpcId::DeconstructFinish)
+}
+
+/// Generated Call.constructFinish: invoke the source body before serialization.
+pub fn construct_finish(
+    world: &mut World,
+    access: &mut UnitCombatAccess<'_>,
+    combat: &mut CombatWorld,
+    frame: &mut UnitFrameContext<'_, '_>,
+    tile: Option<&TileRef>,
+    block: Option<ContentId>,
+    builder: Option<&UnitRef>,
+    rotation: i8,
+    team: TeamId,
+    config: Option<Rc<Object>>,
+    mut detached: Option<&mut Unit>,
+) -> io::Result<()> {
+    if frame.services.net.invokes_locally(RpcId::ConstructFinish) {
+        ConstructRuntime::construct_finish_body(
+            world,
+            access,
+            combat,
+            frame,
+            tile,
+            block,
+            builder,
+            rotation,
+            team,
+            config.clone(),
+            detached.as_deref_mut(),
+        )?;
+    }
+    if frame.services.net.transmits(RpcId::ConstructFinish) {
+        let packet = RpcPacket::new(RpcId::ConstructFinish, |output| {
+            output.write_i32(tile.map_or(-1, TileRef::pos))?;
+            output.write_i16(block.unwrap_or(-1))?;
+            player_serialization::write_unit_reference_with_detached(
+                output,
+                builder,
+                world,
+                access.world,
+                frame.services.player_units,
+                detached.as_deref(),
+            )?;
+            output.write_i8(rotation)?;
+            output.write_u8(team)?;
+            type_io::write_object(output, config.as_deref().unwrap_or(&Object::Null))
+        })?;
+        frame.services.net.send_rpc(&packet)?;
+    }
+    Ok(())
+}
+
+pub fn deconstruct_finish(
+    world: &mut World,
+    access: &mut UnitCombatAccess<'_>,
+    combat: &mut CombatWorld,
+    frame: &mut UnitFrameContext<'_, '_>,
+    tile: Option<&TileRef>,
+    block: Option<ContentId>,
+    builder: Option<&UnitRef>,
+    mut detached: Option<&mut Unit>,
+) -> io::Result<()> {
+    if frame.services.net.invokes_locally(RpcId::DeconstructFinish) {
+        ConstructRuntime::deconstruct_finish_body(
+            world,
+            access,
+            combat,
+            frame,
+            tile,
+            block,
+            builder,
+            detached.as_deref_mut(),
+        )?;
+    }
+    if frame.services.net.transmits(RpcId::DeconstructFinish) {
+        let packet = RpcPacket::new(RpcId::DeconstructFinish, |output| {
+            output.write_i32(tile.map_or(-1, TileRef::pos))?;
+            output.write_i16(block.unwrap_or(-1))?;
+            player_serialization::write_unit_reference_with_detached(
+                output,
+                builder,
+                world,
+                access.world,
+                frame.services.player_units,
+                detached.as_deref(),
+            )
+        })?;
+        frame.services.net.send_rpc(&packet)?;
+    }
+    Ok(())
+}
+
+/// Decode against actual canonical content and entities, then call the source
+/// body directly; a received packet never forwards through a generated wrapper.
+pub fn read_call(
+    world: &mut World,
+    units: &mut UnitWorld,
+    combat: &mut CombatWorld,
+    frame: &mut UnitFrameContext<'_, '_>,
+    packet: &RpcPacket,
+    tech_node_exists: &impl Fn(
+        crate::ctype::ContentKey,
+        &World,
+        &UnitWorld,
+        &UnitFrameContext<'_, '_>,
+    ) -> io::Result<bool>,
+) -> io::Result<()> {
+    match packet.id {
+        RpcId::ConstructFinish => {
+            let (tile, block, builder, rotation, team, config) = packet.read(|input| {
+                let tile = world.tile_ref_at(input.read_i32()?);
+                let block = world
+                    .blocks
+                    .get(input.read_i16()? as usize)
+                    .map(|block| block.id);
+                let builder = player_serialization::read_unit_reference(
+                    input,
+                    world,
+                    units,
+                    &frame.state.rules,
+                    frame.services.player_units,
+                )?;
+                let rotation = input.read_i8()?;
+                let team = input.read_u8()?;
+                let config = type_io::read_object_net(
+                    input,
+                    world,
+                    units,
+                    frame.services.registry,
+                    &|key| tech_node_exists(key, world, units, frame),
+                )?;
+                let config = match config {
+                    Object::Null => None,
+                    value => Some(Rc::new(value)),
+                };
+                Ok((tile, block, builder, rotation, team, config))
+            })?;
+            ConstructRuntime::construct_finish_body(
+                world,
+                &mut UnitCombatAccess::new(units),
+                combat,
+                frame,
+                tile.as_ref(),
+                block,
+                builder.as_ref(),
+                rotation,
+                team,
+                config,
+                None,
+            )
+        }
+        RpcId::DeconstructFinish => {
+            let (tile, block, builder) = packet.read(|input| {
+                let tile = world.tile_ref_at(input.read_i32()?);
+                let block = world
+                    .blocks
+                    .get(input.read_i16()? as usize)
+                    .map(|block| block.id);
+                let builder = player_serialization::read_unit_reference(
+                    input,
+                    world,
+                    units,
+                    &frame.state.rules,
+                    frame.services.player_units,
+                )?;
+                Ok((tile, block, builder))
+            })?;
+            ConstructRuntime::deconstruct_finish_body(
+                world,
+                &mut UnitCombatAccess::new(units),
+                combat,
+                frame,
+                tile.as_ref(),
+                block,
+                builder.as_ref(),
+                None,
+            )
+        }
+        _ => unreachable!("construction receiver handles only completion RPCs"),
+    }
+}

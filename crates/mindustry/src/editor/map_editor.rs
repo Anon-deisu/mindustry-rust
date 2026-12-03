@@ -103,6 +103,73 @@ impl MapEditor {
         Ok(())
     }
 
+    /// MapEditor.beginEdit(Pixmap), including MapIO.readImage's exact RGBA palette.
+    // Source: core/src/mindustry/io/MapIO.java (readImage)
+    pub fn begin_edit_image(
+        &mut self,
+        world: &mut World,
+        width: i32,
+        height: i32,
+        pixel_rgba: impl Fn(i32, i32) -> u32,
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) -> std::io::Result<()> {
+        use crate::content::Blocks;
+        self.clear_op();
+        self.brush_size = 1.0;
+        self.draw_block = Blocks::STONE;
+        self.tags.clear();
+        world.resize(width, height);
+        for x in 0..width {
+            for y in 0..height {
+                let index = (y * width + x) as usize;
+                world.create_map_tile(index, Blocks::STONE, Blocks::AIR);
+                world.tiles.geti_mut(index).kind = crate::world::tile::TileKind::Editor;
+            }
+        }
+        self.loading = true;
+        for index in 0..(width * height) as usize {
+            let x = index as i32 % width;
+            let y = index as i32 / width;
+            let block = world.color_mapper.get(pixel_rgba(x, height - 1 - y));
+            let definition = &world.blocks[block as usize];
+            if definition.has_building() {
+                continue;
+            }
+            if definition.is_overlay() {
+                EditorTile::set_overlay(self, world, x, y, block, false);
+            } else if definition.is_floor() {
+                EditorTile::set_floor(self, world, x, y, block, false);
+            } else {
+                // Both original setBlock overloads use Team.derelict and rotation zero.
+                EditorTile::set_block(
+                    self, world, x, y, block, crate::game::team::DERELICT, 0, false,
+                    combat, access, frame,
+                )?;
+            }
+        }
+        for index in 0..(width * height) as usize {
+            if world.tiles.geti(index).floor == Blocks::AIR {
+                EditorTile::set_floor(
+                    self, world, index as i32 % width, index as i32 / width,
+                    Blocks::STONE, false,
+                );
+            }
+        }
+        self.loading = false;
+        if !frame.services.headless {
+            // EditorRenderer.resize clears StaticWall darkness before recaching.
+            for tile in world.tiles.iter_mut() {
+                if world.static_walls.contains_key(&tile.block) {
+                    tile.data = 0;
+                }
+            }
+            self.invalidations.resized = Some((width, height));
+        }
+        Ok(())
+    }
+
     pub fn load(&mut self, action: impl FnOnce(&mut Self)) {
         self.loading = true;
         action(self);

@@ -296,6 +296,16 @@ impl CanvasBuild {
         self.blending = Self::proximity_blending(building, world);
     }
     pub fn proximity_blending(building: &Building, world: &World) -> u8 {
+        Self::proximity_blending_with(building, world, |reference| {
+            let other = &world.buildings[&reference.id()];
+            (other.block, other.tile_x(), other.tile_y())
+        })
+    }
+    pub fn proximity_blending_with(
+        building: &Building,
+        world: &World,
+        mut resolve: impl FnMut(&crate::world::BuildingRef) -> (crate::ContentId, i32, i32),
+    ) -> u8 {
         let size = world.block(building.block).size;
         let mut blending = 0;
         for (i, direction) in Geometry::D4.iter().enumerate() {
@@ -303,10 +313,10 @@ impl CanvasBuild {
             let y = building.tile_y() + direction.y * size;
             if world
                 .tile(x, y)
-                .and_then(|tile| tile.build_id())
-                .map(|id| &world.buildings[&id])
-                .is_some_and(|other| {
-                    other.block == building.block && other.tile_x() == x && other.tile_y() == y
+                .and_then(|tile| tile.build.as_ref())
+                .is_some_and(|reference| {
+                    let (block, tile_x, tile_y) = resolve(reference);
+                    block == building.block && tile_x == x && tile_y == y
                 })
             {
                 blending |= 1 << i;

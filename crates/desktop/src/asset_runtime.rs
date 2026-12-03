@@ -419,7 +419,7 @@ fn png_dimensions(path: &Path) -> io::Result<Option<(i32, i32)>> {
 
 /// PixmapPacker's default GuillotineStrategy, with padding=2 and duplicateBorder.
 /// The insertion tree searches only the last page, exactly as the Arc strategy.
-struct PatchPacker {
+pub(crate) struct PatchPacker {
     width: u32,
     height: u32,
     pages: Vec<PackingPage>,
@@ -481,7 +481,7 @@ impl PackingNode {
 }
 
 impl PatchPacker {
-    fn new(width: u32, height: u32) -> Self {
+    pub(crate) fn new(width: u32, height: u32) -> Self {
         Self {
             width,
             height,
@@ -498,7 +498,34 @@ impl PatchPacker {
         });
     }
 
-    fn pack(&mut self, mut name: String, mut image: RgbaImage) -> Result<(), String> {
+    pub(crate) fn has(&self, name: &str) -> bool {
+        self.get_region(name).is_some()
+    }
+
+    /// PixmapPacker.getRegion returns a view into the original packed page.
+    /// Callers borrow that page and rectangle rather than duplicate the packer.
+    pub(crate) fn get_region(&self, name: &str) -> Option<(&RgbaImage, &PatchAtlasRegion)> {
+        self.pages.iter().find_map(|page| {
+            page.rects.get(name).map(|rect| (&page.image, rect))
+        })
+    }
+
+    pub(crate) fn pack(&mut self, name: String, image: RgbaImage) -> Result<(), String> {
+        let original = [image.width, image.height];
+        self.pack_region(name, image, None, None, original, [0, 0])
+    }
+
+    /// The canonical pack entry shared by network assets and Mods MultiPacker.
+    /// Supplied split/pad metadata denotes an already cropped nine-patch.
+    pub(crate) fn pack_region(
+        &mut self,
+        mut name: String,
+        mut image: RgbaImage,
+        splits: Option<[i32; 4]>,
+        pads: Option<[i32; 4]>,
+        original: [u32; 2],
+        offset: [i32; 2],
+    ) -> Result<(), String> {
         let previous = self
             .pages
             .iter()
@@ -512,12 +539,12 @@ impl PatchPacker {
             y: 0,
             width: image.width,
             height: image.height,
-            original: [image.width, image.height],
-            offset: [0, 0],
-            splits: None,
-            pads: None,
+            original,
+            offset,
+            splits,
+            pads,
         };
-        if nine_patch {
+        if nine_patch && splits.is_none() {
             let width = image
                 .width
                 .checked_sub(2)
@@ -531,11 +558,14 @@ impl PatchPacker {
             rect.pads = nine_pads(&image, rect.splits);
             cropped.draw_region(&image, 1, 1, width as i32, height as i32, 0, 0, false);
             image = cropped;
-            name = name.split('.').next().unwrap().to_owned();
-            rect.name = name.clone();
             rect.width = width;
             rect.height = height;
             rect.original = [width, height];
+            rect.offset = [0, 0];
+        }
+        if nine_patch {
+            name = name.split('.').next().unwrap().to_owned();
+            rect.name = name.clone();
         }
         if rect.width > self.width || rect.height > self.height {
             return Err(format!("Page size too small for pixmap: {name}"));
@@ -609,7 +639,7 @@ impl PatchPacker {
         Ok(())
     }
 
-    fn into_pages(self) -> Vec<PatchAtlasPage> {
+    pub(crate) fn into_pages(self) -> Vec<PatchAtlasPage> {
         self.pages
             .into_iter()
             .map(|page| PatchAtlasPage {

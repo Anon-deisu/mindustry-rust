@@ -3,19 +3,19 @@
 use std::collections::{BTreeSet, HashSet, VecDeque};
 use std::sync::atomic::{AtomicI32, Ordering};
 
-use crate::world::{Block, Building};
-use crate::{ContentId, TilePosition};
+use crate::world::{Block, Building, BuildingRef};
+use crate::ContentId;
 
-/// Access to the live buildings owned by the world. Graphs store tile IDs, not
-/// copies of buildings, so batteries and consumers share their real modules.
+/// Resolves the original buildings retained by each graph, including retired
+/// and carried owners. Coordinates are not graph member identities.
 pub trait PowerWorld {
-    fn building(&self, position: TilePosition) -> &Building;
-    fn building_mut(&mut self, position: TilePosition) -> &mut Building;
+    fn building(&self, reference: &BuildingRef) -> &Building;
+    fn building_mut(&mut self, reference: &BuildingRef) -> &mut Building;
     fn block(&self, id: ContentId) -> &Block;
-    fn power_production(&self, position: TilePosition) -> f32;
-    fn requested_power(&self, position: TilePosition) -> f32;
-    fn cheating(&self, position: TilePosition) -> bool;
-    fn power_connections(&self, position: TilePosition) -> Vec<TilePosition>;
+    fn power_production(&self, reference: &BuildingRef) -> f32;
+    fn requested_power(&self, reference: &BuildingRef) -> f32;
+    fn cheating(&self, reference: &BuildingRef) -> bool;
+    fn power_connections(&self, reference: &BuildingRef) -> Vec<BuildingRef>;
 }
 
 static NEXT_GRAPH_ID: AtomicI32 = AtomicI32::new(0);
@@ -30,10 +30,10 @@ fn equal(a: f32, b: f32) -> bool {
 
 #[derive(Debug)]
 pub struct PowerGraph {
-    pub producers: Vec<TilePosition>,
-    pub consumers: Vec<TilePosition>,
-    pub batteries: Vec<TilePosition>,
-    pub all: Vec<TilePosition>,
+    pub producers: Vec<BuildingRef>,
+    pub consumers: Vec<BuildingRef>,
+    pub batteries: Vec<BuildingRef>,
+    pub all: Vec<BuildingRef>,
     pub updater_active: bool,
     has_updater: bool,
     power_balance: [f32; 60],
@@ -134,7 +134,7 @@ impl PowerGraph {
 
     pub fn power_produced(&self, world: &impl PowerWorld, delta: f32) -> f32 {
         let mut total = 0.0;
-        for &id in &self.producers {
+        for id in &self.producers {
             total += world.power_production(id) * world.building(id).delta(delta);
         }
         total
@@ -142,7 +142,7 @@ impl PowerGraph {
 
     pub fn power_needed(&self, world: &impl PowerWorld, delta: f32) -> f32 {
         let mut total = 0.0;
-        for &id in &self.consumers {
+        for id in &self.consumers {
             let building = world.building(id);
             if building.should_consume_power {
                 total += world.requested_power(id) * building.delta(delta);
@@ -153,7 +153,7 @@ impl PowerGraph {
 
     pub fn battery_stored(&self, world: &impl PowerWorld) -> f32 {
         let mut total = 0.0;
-        for &id in &self.batteries {
+        for id in &self.batteries {
             let b = world.building(id);
             if b.enabled {
                 total += b.power.as_ref().unwrap().status
@@ -165,7 +165,7 @@ impl PowerGraph {
 
     pub fn battery_capacity(&self, world: &impl PowerWorld) -> f32 {
         let mut total = 0.0;
-        for &id in &self.batteries {
+        for id in &self.batteries {
             let b = world.building(id);
             if b.enabled {
                 total += (1.0 - b.power.as_ref().unwrap().status)
@@ -177,7 +177,7 @@ impl PowerGraph {
 
     pub fn total_battery_capacity(&self, world: &impl PowerWorld) -> f32 {
         let mut total = 0.0;
-        for &id in &self.batteries {
+        for id in &self.batteries {
             let b = world.building(id);
             if b.enabled {
                 total += world.block(b.block).cons_power.as_ref().unwrap().capacity;
@@ -193,7 +193,7 @@ impl PowerGraph {
         }
         let used = stored.min(needed);
         let fraction = (needed / stored).min(1.0);
-        for &id in &self.batteries {
+        for id in &self.batteries {
             let b = world.building_mut(id);
             if b.enabled {
                 b.power.as_mut().unwrap().status *= 1.0 - fraction;
@@ -208,7 +208,7 @@ impl PowerGraph {
         if equal(capacity, 0.0) {
             return 0.0;
         }
-        for &id in &self.batteries {
+        for id in &self.batteries {
             let b = world.building(id);
             if b.enabled && world.block(b.block).cons_power.as_ref().unwrap().capacity > 0.0 {
                 let status = &mut world.building_mut(id).power.as_mut().unwrap().status;
@@ -243,7 +243,7 @@ impl PowerGraph {
         } else {
             (produced / needed).min(1.0)
         };
-        for &id in &self.consumers {
+        for id in &self.consumers {
             let b = world.building(id);
             let cons = world.block(b.block).cons_power.as_ref().unwrap();
             let status = if cons.buffered {
@@ -267,8 +267,8 @@ impl PowerGraph {
     }
 
     pub fn update(&mut self, world: &mut impl PowerWorld, delta: f32) {
-        if self.consumers.first().is_some_and(|&id| world.cheating(id)) {
-            for &id in &self.consumers {
+        if self.consumers.first().is_some_and(|id| world.cheating(id)) {
+            for id in &self.consumers {
                 world.building_mut(id).power.as_mut().unwrap().status = 1.0;
             }
             self.last_power_needed = 1.0;
@@ -303,7 +303,7 @@ impl PowerGraph {
         }
     }
 
-    pub fn add(&mut self, world: &mut impl PowerWorld, id: TilePosition) {
+    pub fn add(&mut self, world: &mut impl PowerWorld, id: &BuildingRef) {
         let block = world.block(world.building(id).block);
         let produces = block.outputs_power;
         let consumes = block.consumes_power;
@@ -345,17 +345,17 @@ impl PowerGraph {
         }
         power.graph = self.graph_id;
         power.init = true;
-        let id = building.tile;
-        self.all.push(id);
+        let id = building.object_ref();
+        self.all.push(id.clone());
         if produces && consumes && !buffered {
-            self.producers.push(id);
-            self.consumers.push(id);
+            self.producers.push(id.clone());
+            self.consumers.push(id.clone());
         } else if produces && consumes {
-            self.batteries.push(id);
+            self.batteries.push(id.clone());
         } else if produces {
-            self.producers.push(id);
+            self.producers.push(id.clone());
         } else if consumes && has_consumer {
-            self.consumers.push(id);
+            self.consumers.push(id.clone());
         }
     }
 
@@ -369,7 +369,7 @@ impl PowerGraph {
             return other.merge(self, world);
         }
         other.updater_active = false;
-        for &id in &other.all {
+        for id in &other.all {
             self.add(world, id);
         }
         self.check_add();
@@ -390,33 +390,33 @@ impl PowerGraph {
         self.updater_active = false;
     }
 
-    pub fn remove_list(&mut self, tile: TilePosition) {
+    pub fn remove_list(&mut self, tile: &BuildingRef) {
         for list in [
             &mut self.all,
             &mut self.producers,
             &mut self.consumers,
             &mut self.batteries,
         ] {
-            if let Some(index) = list.iter().position(|&id| id == tile) {
+            if let Some(index) = list.iter().position(|id| id == tile) {
                 list.swap_remove(index);
             }
         }
     }
 
     /// Returns the replaced graph IDs whose updater entities Java add() removes.
-    pub fn reflow(&mut self, world: &mut impl PowerWorld, tile: TilePosition) -> BTreeSet<i32> {
-        let mut queue = VecDeque::from([tile]);
+    pub fn reflow(&mut self, world: &mut impl PowerWorld, tile: &BuildingRef) -> BTreeSet<i32> {
+        let mut queue = VecDeque::from([tile.clone()]);
         let mut closed = HashSet::new();
         let mut replaced = BTreeSet::new();
         while let Some(child) = queue.pop_front() {
-            let old_graph = world.building(child).power.as_ref().unwrap().graph;
+            let old_graph = world.building(&child).power.as_ref().unwrap().graph;
             if old_graph != self.graph_id {
                 replaced.insert(old_graph);
             }
-            self.add(world, child);
+            self.add(world, &child);
             self.check_add();
-            for next in world.power_connections(child) {
-                if closed.insert(next) {
+            for next in world.power_connections(&child) {
+                if closed.insert(world.building(&next).pos()) {
                     queue.push_back(next);
                 }
             }
@@ -428,25 +428,25 @@ impl PowerGraph {
     pub fn remove(
         &mut self,
         world: &mut impl PowerWorld,
-        tile: TilePosition,
+        tile: &BuildingRef,
         delta: f32,
     ) -> Vec<Self> {
         let mut graphs = Vec::new();
         for other in world.power_connections(tile) {
-            if world.building(other).power.as_ref().unwrap().graph != self.graph_id {
+            if world.building(&other).power.as_ref().unwrap().graph != self.graph_id {
                 continue;
             }
             let mut graph = Self::new();
             graph.check_add();
-            graph.add(world, other);
+            graph.add(world, &other);
             let mut queue = VecDeque::from([other]);
             while let Some(child) = queue.pop_front() {
-                graph.add(world, child);
-                for next in world.power_connections(child) {
-                    if next != tile
-                        && world.building(next).power.as_ref().unwrap().graph != graph.graph_id
+                graph.add(world, &child);
+                for next in world.power_connections(&child) {
+                    if &next != tile
+                        && world.building(&next).power.as_ref().unwrap().graph != graph.graph_id
                     {
-                        graph.add(world, next);
+                        graph.add(world, &next);
                         queue.push_back(next);
                     }
                 }

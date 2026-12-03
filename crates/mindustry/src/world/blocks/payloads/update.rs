@@ -525,52 +525,66 @@ impl PayloadRuntime {
             Ok(())
         }
     }
-    pub fn proximity_updated(world: &mut World, id: EntityId) {
-        let definition = world
-            .payloads
-            .definitions
-            .get(&world.buildings[&id].block)
-            .cloned();
-        match definition {
-            Some(PayloadDefinition::Conveyor(block)) => Self::update_proximity(world, id, &block),
-            Some(PayloadDefinition::Router(block)) => {
-                Self::update_proximity(world, id, &block.conveyor)
-            }
-            _ => {}
-        }
+    pub fn proximity_updated_ref(
+        world: &mut World,
+        receiver: &crate::world::BuildingRef,
+        access: &mut crate::entities::UnitCombatAccess<'_>,
+        _frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+    ) {
+        Self::proximity_updated_ref_detached(world, access.world, receiver, None);
     }
-    pub fn update_proximity(world: &mut World, id: EntityId, block: &PayloadConveyor) {
-        let next = proximity_target(world, &world.buildings[&id], block);
-        let blocked = conveyor_blocked(
-            world,
-            &world.buildings[&id],
-            block,
-            next.as_ref().map(|next| &world.buildings[&next.id()]),
-        );
-        let state = world.payloads.states.get_mut(&id).unwrap().conveyor_mut();
-        state.next = next;
-        state.blocked = blocked;
-    }
-    fn update_proximity_ref(
+
+    pub fn proximity_updated_ref_detached(
         world: &mut World,
         units: &mut UnitWorld,
         receiver: &crate::world::BuildingRef,
-        block: &PayloadConveyor,
-        detached: Option<&mut crate::entities::Unit>,
+        mut detached: Option<&mut crate::entities::Unit>,
     ) {
+        // The receiver may belong to the retired store or an original payload.
+        // Its own coordinates still query CURRENT world neighbours, as nearby()
+        // does in PayloadConveyorBuild.onProximityUpdate.
+        let type_id = resolve_payload_build(world, units, receiver, detached.as_deref()).block;
+        if !matches!(
+            world.payloads.definitions.get(&type_id),
+            Some(PayloadDefinition::Conveyor(_) | PayloadDefinition::Router(_))
+        ) {
+            return;
+        }
+        // The Router also calls this hook directly when selecting its next
+        // direction; retain the original super.onProximityUpdate here.
+        with_payload_state(world, units, receiver, detached.as_deref_mut(), |building, _| {
+            building.no_sleep();
+        });
         let building = resolve_payload_build(world, units, receiver, detached.as_deref());
-        let next = proximity_target(world, building, block);
+        let block = match world.payloads.definitions.get(&building.block) {
+            Some(PayloadDefinition::Conveyor(block)) => block,
+            Some(PayloadDefinition::Router(block)) => &block.conveyor,
+            _ => unreachable!("Payload conveyor proximity receiver retains its subtype"),
+        };
+        let next = proximity_target(world, units, building, block, detached.as_deref());
+        with_payload_state(world, units, receiver, detached.as_deref_mut(), |_, state| {
+            state.conveyor_mut().next = next;
+        });
+        // Java publishes next before checkBlocked reads this.next.
+        let building = resolve_payload_build(world, units, receiver, detached.as_deref());
+        let block = match &world.payloads.definitions[&building.block] {
+            PayloadDefinition::Conveyor(block) => block,
+            PayloadDefinition::Router(block) => &block.conveyor,
+            _ => unreachable!("Payload conveyor proximity receiver retains its subtype"),
+        };
+        let next = payload_state(world, units, receiver, detached.as_deref())
+            .conveyor()
+            .next
+            .as_ref();
         let blocked = conveyor_blocked(
             world,
             building,
             block,
-            next.as_ref()
+            next
                 .map(|next| resolve_payload_build(world, units, next, detached.as_deref())),
         );
         with_payload_state(world, units, receiver, detached, |_, state| {
-            let state = state.conveyor_mut();
-            state.next = next;
-            state.blocked = blocked;
+            state.conveyor_mut().blocked = blocked;
         });
     }
     fn check_blocked_ref(
@@ -605,11 +619,6 @@ impl PayloadRuntime {
         delta: f32,
         mut detached: Option<&mut crate::entities::Unit>,
     ) -> Result<(), PayloadRuntimeError> {
-        let building = resolve_payload_build(world, units, receiver, detached.as_deref());
-        let PayloadDefinition::Router(block) = world.payloads.definitions[&building.block].clone()
-        else {
-            unreachable!()
-        };
         let PayloadState::Router(state) =
             payload_state(world, units, receiver, detached.as_deref())
         else {
@@ -629,11 +638,10 @@ impl PayloadRuntime {
                         building.rotation = state.rec_dir;
                     },
                 );
-                Self::update_proximity_ref(
+                Self::proximity_updated_ref_detached(
                     world,
                     units,
                     receiver,
-                    &block.conveyor,
                     detached.as_deref_mut(),
                 );
             } else {
@@ -657,11 +665,10 @@ impl PayloadRuntime {
                             }
                         },
                     );
-                    Self::update_proximity_ref(
+                    Self::proximity_updated_ref_detached(
                         world,
                         units,
                         receiver,
-                        &block.conveyor,
                         detached.as_deref_mut(),
                     );
                     let next = payload_state(world, units, receiver, detached.as_deref())
@@ -710,11 +717,10 @@ impl PayloadRuntime {
                 }
             }
         } else {
-            Self::update_proximity_ref(
+            Self::proximity_updated_ref_detached(
                 world,
                 units,
                 receiver,
-                &block.conveyor,
                 detached.as_deref_mut(),
             );
         }
@@ -946,14 +952,18 @@ pub(crate) fn with_payload_state<R>(
 }
 fn proximity_target(
     world: &World,
+    units: &UnitWorld,
     base: &crate::world::Building,
     block: &PayloadConveyor,
+    detached: Option<&crate::entities::Unit>,
 ) -> Option<crate::world::BuildingRef> {
     let (dx, dy) = [(1, 0), (0, 1), (-1, 0), (0, -1)][base.rotation.rem_euclid(4) as usize];
     let stride = block.block.size / 2 + 1;
     world
-        .build(base.tile_x() + dx * stride, base.tile_y() + dy * stride)
-        .filter(|other| {
+        .tile(base.tile_x() + dx * stride, base.tile_y() + dy * stride)
+        .and_then(|tile| tile.build.as_ref())
+        .filter(|reference| {
+            let other = resolve_payload_build(world, units, reference, detached);
             let size = world.block(other.block).size;
             (size == block.block.size
                 && base.tile_x() + dx * size == other.tile_x()
@@ -967,7 +977,7 @@ fn proximity_target(
                             <= (size - block.block.size) as f32 * TILE_SIZE / 2.0
                     })
         })
-        .map(|building| building.object_ref())
+        .cloned()
 }
 fn conveyor_blocked(
     world: &World,

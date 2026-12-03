@@ -224,8 +224,8 @@ event!(UnlockEvent {
 event!(ResearchEvent {
     content: ContentKey
 });
-event!(BlockBuildBeginEvent { tile: TilePosition, team: TeamId, unit: Option<EntityId>, breaking: bool });
-event!(BlockBuildEndEvent { tile: TilePosition, team: TeamId, unit: Option<EntityId>, breaking: bool, config: Object });
+event!(BlockBuildBeginEvent { tile: crate::world::TileRef, team: TeamId, unit: Option<crate::entities::unit_ref::UnitRef>, breaking: bool });
+event!(BlockBuildEndEvent { tile: crate::world::TileRef, team: TeamId, unit: Option<crate::entities::unit_ref::UnitRef>, breaking: bool, config: Object });
 event!(BuildRotateEvent { build: EntityId, unit: Option<EntityId>, previous: i32 });
 event!(BuildSelectEvent {
     tile: TilePosition,

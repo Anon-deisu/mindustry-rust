@@ -671,6 +671,76 @@ impl TurretRuntime {
         let state = TurretBuild::new(config);
         self.states.insert(building.id, state);
     }
+    /// Subclass continuation after the original Building.placed callback.
+    pub fn placed_ref(
+        world: &mut World,
+        reference: &crate::world::BuildingRef,
+        access: &mut crate::entities::UnitCombatAccess<'_>,
+        detached_unit: Option<&mut crate::entities::Unit>,
+    ) {
+        use crate::world::building_ref::{BuildingRefTarget, with_building_ref_detached};
+        with_building_ref_detached(
+            world, access.world, reference, detached_unit,
+            |target, world, _, _| match target {
+                BuildingRefTarget::Live(id) => {
+                    let building = &world.buildings[&id];
+                    world.defense.turrets.placed(building);
+                }
+                BuildingRefTarget::Payload(payload) => {
+                    let block = payload.build.block;
+                    let runtime = &world.defense.turrets;
+                    if let Some(config) = runtime.tractor_blocks.get(&block) {
+                        payload.defense.as_mut().unwrap().tractor.as_mut().unwrap()
+                            .base.placed(&config.base);
+                    } else if let Some(config) = runtime.point_blocks.get(&block) {
+                        payload.defense.as_mut().unwrap().point.as_mut().unwrap()
+                            .base.base.placed(&config.base.base);
+                    } else if let Some(config) = runtime.blocks.get(&block) {
+                        let state = payload.defense.as_mut().unwrap().turret.as_mut().unwrap();
+                        state.activation_timer = config.activation_time;
+                        if matches!(config, TurretDefinition::Laser(_)) {
+                            state.reload_counter = config.reload;
+                        }
+                    }
+                }
+            },
+        );
+    }
+    /// Turret.placeEnded is a Block callback: rotate belongs to the requested
+    /// definition, while rotation comes from the actual original Tile occupant.
+    pub fn place_ended_ref(
+        world: &mut World,
+        requested_block: ContentId,
+        tile: &crate::world::TileRef,
+        access: &mut crate::entities::UnitCombatAccess<'_>,
+        detached_unit: Option<&mut crate::entities::Unit>,
+    ) {
+        let Some(config) = world.defense.turrets.blocks.get(&requested_block) else {
+            return;
+        };
+        if !config.block.rotate {
+            return;
+        }
+        let Some(reference) = world.resolve_tile(tile).build.clone() else {
+            return;
+        };
+        use crate::world::building_ref::{BuildingRefTarget, with_building_ref_detached};
+        with_building_ref_detached(
+            world, access.world, &reference, detached_unit,
+            |target, world, _, _| match target {
+                BuildingRefTarget::Live(id) => {
+                    if let Some(state) = world.defense.turrets.states.get_mut(&id) {
+                        state.rotation = world.buildings[&id].rotation as f32 * 90.0;
+                    }
+                }
+                BuildingRefTarget::Payload(payload) => {
+                    if let Some(state) = payload.defense.as_mut().and_then(|state| state.turret.as_mut()) {
+                        state.rotation = payload.build.rotation as f32 * 90.0;
+                    }
+                }
+            },
+        );
+    }
     pub fn placed(&mut self, building: &Building) {
         if let Some(config) = self.tractor_blocks.get(&building.block) {
             self.tractor_states
@@ -1642,7 +1712,9 @@ impl TurretBuild {
         }
         if config.heat_requirement > 0.0 {
             let (heat, side_heat, _) =
-                crate::world::blocks::heat::runtime::calculate_heat(context.world, building, false);
+                crate::world::blocks::heat::runtime::calculate_heat(
+                    context.world, &mut crate::entities::UnitCombatAccess::new(context.units), building, false, None,
+                );
             self.heat_req = heat;
             self.side_heat = side_heat;
         }

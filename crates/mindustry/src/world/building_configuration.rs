@@ -602,7 +602,9 @@ pub fn configured_parts_detached(
     }
     if let Object::Building(position) = value {
         if let Some(source) = world.build_at(*position).map(Building::object_ref) {
-            let config = configuration_for_reference(world, units, &source)?;
+            let config = configuration_for_reference_detached(
+                world, units, &source, &[], detached.as_deref().as_slice(),
+            )?;
             if !matches!(config, Object::Null | Object::Building(_)) {
                 return configured_parts_detached(world, units, combat, frame, reference, builder, &config, detached);
             }
@@ -824,9 +826,7 @@ fn configure_payload_reference(
     })
 }
 
-/// Building.updateProximity invoked by rotation, at the original synchronous
-/// call site. Its retained receiver must still be the same object in the map
-/// while the existing tile-based proximity virtual dispatch is in use.
+/// Building.updateProximity invoked by rotation on the original receiver.
 pub fn update_proximity_parts(
     world: &mut World,
     units: &mut UnitWorld,
@@ -834,21 +834,8 @@ pub fn update_proximity_parts(
     frame: &mut UnitFrameContext<'_, '_>,
     reference: &BuildingRef,
 ) -> io::Result<()> {
-    let building = world.resolve_building_ref(units, reference, None);
-    let id = building.id;
-    if world
-        .buildings
-        .get(&id)
-        .is_none_or(|current| current.reference != *reference)
-    {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "Building.updateProximity requires the carried/retired proximity virtual-dispatch adapter",
-        ));
-    }
     let mut access = UnitCombatAccess::new(units);
-    world.update_building_proximity_with_context(id, &mut access, frame);
-    frame.recache_building(world, world.resolve_building_ref(&access, reference, None));
+    world.update_building_proximity_ref(reference, &mut access, frame);
     Ok(())
 }
 

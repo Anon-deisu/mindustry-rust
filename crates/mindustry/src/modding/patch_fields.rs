@@ -1024,11 +1024,82 @@ fn liquid_stack(value: &Jval, registry: &ContentRegistry) -> Result<LiquidStack,
     Ok(stack)
 }
 fn weapon(value: &Jval, registry: &ContentRegistry) -> Result<Weapon, String> {
-    let mut weapon = Weapon::default();
-    assign_inline(&mut weapon, value, registry)?;
-    weapon.init();
-    weapon.load_parts();
+    use crate::type_::weapons::{PointDefenseBulletWeapon, PointDefenseWeapon, RepairBeamWeapon};
+    let Jval::Object(fields) = value else {
+        return Err("Weapon constructor requires an object".into());
+    };
+    let class = fields.iter().find(|(name, _)| name == "type")
+        .map(|(_, value)| string(value)).transpose()?.unwrap_or_default();
+    // ContentParser.resolve capitalizes the first character for ClassMap lookup.
+    // Fully qualified names below identify the same implemented native classes.
+    let class = if class.starts_with("mindustry.type.") {
+        class
+    } else {
+        let mut chars = class.chars();
+        match chars.next() {
+            Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+            None => String::new(),
+        }
+    };
+    let mut weapon = match class.as_str() {
+        "" | "Weapon" | "mindustry.type.Weapon" => Weapon::default(),
+        "RepairBeamWeapon" | "mindustry.type.weapons.RepairBeamWeapon" =>
+            Weapon::repair_beam("", RepairBeamWeapon::default()),
+        "PointDefenseWeapon" | "mindustry.type.weapons.PointDefenseWeapon" =>
+            Weapon::point_defense("", PointDefenseWeapon::default()),
+        "PointDefenseBulletWeapon" | "mindustry.type.weapons.PointDefenseBulletWeapon" =>
+            Weapon::point_defense_bullet("", PointDefenseBulletWeapon::default()),
+        "BuildWeapon" | "MineWeapon" | "mindustry.type.weapons.BuildWeapon" |
+        "mindustry.type.weapons.MineWeapon" => return Err(format!(
+            "Weapon class {class} requires its constructor-owned BulletType registration context"
+        )),
+        _ => return Err(format!("Weapon class {class} has no native ContentParser constructor")),
+    };
+    for (name, value) in fields {
+        if name == "type" { continue; }
+        let mut field = Field::Object(&mut weapon);
+        for segment in name.split('.') {
+            field = field.child(segment, registry)?;
+        }
+        field.assign(value, registry)?;
+    }
+    // ContentParser constructs and reads fields only. UnitType.init/load own
+    // weapon initialization and region-part loading after all fields are read.
     Ok(weapon)
+}
+pub(crate) fn weapon_subtype_field<'a>(
+    behavior: &'a mut crate::type_::weapon::WeaponBehavior,
+    name: &str,
+) -> Result<Field<'a>, String> {
+    use crate::type_::weapon::WeaponBehavior;
+    let field = match behavior {
+        WeaponBehavior::RepairBeam(value) => match name {
+            "targetBuildings" => Field::Bool(&mut value.target_buildings),
+            "targetUnits" => Field::Bool(&mut value.target_units),
+            "repairSpeed" => Field::F32(&mut value.repair_speed),
+            "fractionRepairSpeed" => Field::F32(&mut value.fraction_repair_speed),
+            "beamWidth" => Field::F32(&mut value.beam_width),
+            "pulseRadius" => Field::F32(&mut value.pulse_radius),
+            "pulseStroke" => Field::F32(&mut value.pulse_stroke),
+            "widthSinMag" => Field::F32(&mut value.width_sin_mag),
+            "widthSinScl" => Field::F32(&mut value.width_sin_scl),
+            "recentDamageMultiplier" => Field::F32(&mut value.recent_damage_multiplier),
+            "laserColor" => Field::Color(&mut value.laser_color),
+            "laserTopColor" => Field::Color(&mut value.laser_top_color),
+            "healColor" => Field::Color(&mut value.heal_color),
+            "healEffect" => Field::EffectName(&mut value.heal_effect),
+            _ => return Err(format!("Unknown or not-yet-mapped RepairBeamWeapon field '{name}'")),
+        },
+        WeaponBehavior::PointDefense(value) => match name {
+            "color" => Field::Color(&mut value.color),
+            "beamEffect" => Field::EffectName(&mut value.beam_effect),
+            _ => return Err(format!("Unknown or not-yet-mapped PointDefenseWeapon field '{name}'")),
+        },
+        WeaponBehavior::PointDefenseBullet(value) if name == "damageTargetWeight" =>
+            Field::F32(&mut value.damage_target_weight),
+        _ => return Err(format!("Unknown or not-yet-mapped Weapon field '{name}'")),
+    };
+    Ok(field)
 }
 fn engine(value: &Jval, registry: &ContentRegistry) -> Result<UnitEngine, String> {
     let mut engine = UnitEngine::new(0.0, 0.0, 0.0, 0.0);

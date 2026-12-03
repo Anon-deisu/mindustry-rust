@@ -22,7 +22,9 @@ pub trait LiquidWorldView<K: Copy + Eq = TilePosition> {
     fn nearby(&self, position: K, direction: i32) -> Option<K>;
     fn relative_direction(&self, source: K, destination: K) -> i32;
     fn proximity_contains(&self, source: K, destination: K) -> bool {
-        self.building(source).proximity.contains(&self.building(destination).tile)
+        self.building(source)
+            .proximity
+            .contains(&self.building(destination).object_ref())
     }
     fn is_conduit(&self, position: K) -> bool {
         matches!(self.block(self.building(position).block).subclass.as_deref(), Some("Conduit" | "ArmoredConduit"))
@@ -45,8 +47,9 @@ pub trait LiquidWorldView<K: Copy + Eq = TilePosition> {
 pub trait LiquidWorld<K: Copy + Eq = TilePosition>: LiquidWorldView<K> {
     fn building_mut(&mut self, position: K) -> &mut Building;
     fn move_liquid_forward(&mut self, position: K, leaks: bool, liquid: ContentId);
-    fn dump_liquid(&mut self, position: K, liquid: ContentId);
     fn flow_timer(&mut self, position: K, interval: f32) -> bool;
 }
 
 pub mod transfer_refs;
+
+pub mod update_refs;

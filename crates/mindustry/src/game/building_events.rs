@@ -8,6 +8,28 @@ use crate::{
 };
 use std::rc::Rc;
 
+/// Logic.checkOverlappingPlans mutates the original plan objects before removing
+/// their entries from the team queue; builders may still retain those objects.
+pub fn check_overlapping_plans(
+    world: &World,
+    state: &mut GameState,
+    team: TeamId,
+    tile: &crate::world::TileRef,
+) {
+    let tile = world.resolve_tile(tile);
+    let bounds = crate::world::build::Build::bounds(
+        world.block(tile.block), tile.x as i32, tile.y as i32,
+    );
+    state.teams.get_mut(team).plans.borrow_mut().retain(|reference| {
+        let mut plan = reference.borrow_mut();
+        let overlaps = bounds.overlaps(crate::world::build::Build::bounds(
+            world.block(plan.block), plan.x as i32, plan.y as i32,
+        ));
+        if overlaps { plan.removed = true; }
+        !overlaps
+    });
+}
+
 /// The source event retains the original Tile, including the canonical emptyTile.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SourceTileRef(crate::world::TileRef);

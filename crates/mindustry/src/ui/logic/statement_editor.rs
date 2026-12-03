@@ -16,6 +16,7 @@ pub struct StatementField {
     pub index: usize,
     pub label: &'static str,
     pub choices: Vec<&'static str>,
+    pub button: bool,
 }
 
 pub fn spec(opcode: &str) -> &'static StatementSpec {
@@ -185,6 +186,7 @@ fn field(statement: &LStatement, index: usize, label: &'static str) -> Statement
         index,
         label,
         choices,
+        button: statement.opcode == "effect" && index == 0,
     }
 }
 
@@ -372,6 +374,18 @@ pub fn fields(statement: &LStatement) -> Vec<StatementField> {
         .collect()
 }
 
+pub fn fields_with_effects(statement: &LStatement, effects: &crate::logic::logic_fx::LogicFx) -> Vec<StatementField> {
+    if statement.opcode != "effect" { return fields(statement); }
+    let mut indexes = vec![(0, "type"), (1, "x"), (2, "y")];
+    if let Some(entry) = effects.get(&statement.fields[0]) {
+        let entry = entry.borrow();
+        if entry.color { indexes.push((4, "color")); }
+        if entry.size || entry.rotate { indexes.push((3, if entry.size { "size" } else { "rotation" })); }
+        if entry.data.is_some() { indexes.push((5, "data")); }
+    }
+    indexes.into_iter().map(|(index, label)| field(statement, index, label)).collect()
+}
+
 pub fn choice_label(
     statement: &LStatement,
     index: usize,
@@ -379,6 +393,11 @@ pub fn choice_label(
     bundle: &Bundle,
     localized: bool,
 ) -> String {
+    if statement.opcode == "effect" && index == 0 {
+        return if localized {
+            bundle.get(&format!("name.token.{value}")).unwrap_or(value).into()
+        } else { value.into() };
+    }
     let kind = spec(&statement.opcode).fields[index].0;
     let symbol = match kind {
         "LogicOp" => Some(LogicOp::from_name(value).unwrap().symbol()),

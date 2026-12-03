@@ -90,9 +90,7 @@ impl ProductionTransferContext<'_, '_, '_, '_> {
                 self.world, self.access, &reference,
                 self.detached_unit.as_deref_mut(), Some(source),
             );
-            let target = self.world
-                .build_at(source.proximity[(index + dump) % source.proximity.len()])
-                .unwrap().object_ref();
+            let target = source.proximity[(index + dump) % source.proximity.len()].clone();
             let accepted = {
                 let view = transfer_refs::TransferView::new(
                     self.world, self.access, self.detached_unit.as_deref(), Some(source),
@@ -1049,50 +1047,66 @@ impl ProductionRuntime {
             *seed = crate::arc::math::Mathf::random_seed_i32(tile as i64, 0, i32::MAX - 1);
         }
     }
-    pub fn proximity_updated(world: &mut World, id: EntityId) {
-        let building = &world.buildings[&id];
+    pub fn proximity_updated_ref(
+        world: &mut World,
+        receiver: &BuildingRef,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) {
+        Self::proximity_updated_ref_detached(world, receiver, access, frame, None);
+    }
+
+    pub fn proximity_updated_ref_detached(
+        world: &mut World,
+        receiver: &BuildingRef,
+        access: &mut UnitCombatAccess<'_>,
+        _frame: &mut UnitFrameContext<'_, '_>,
+        mut detached_unit: Option<&mut Unit>,
+    ) {
+        use crate::world::blocks::defense::block_unit_world::{
+            building_ref_parts_mut, resolve_building,
+        };
+        enum Update {
+            Drill(i32),
+            Pump(Option<ContentId>),
+            Beam(super::beam_drill::BeamFacing),
+        }
+        // These calculations perform no lifecycle callback. End their shared
+        // borrows before mutating the original receiver's subclass body.
+        let building = resolve_building(world, access, receiver, detached_unit.as_deref(), None);
         let Some(definition) = world.production.blocks.get(&building.block) else {
             return;
         };
-        match definition {
+        let update = match definition {
             ProductionBlock::Drill(drill)
             | ProductionBlock::BurstDrill(BurstDrill { drill, .. }) => {
-                let count = drill
-                    .count_ore(drill_samples(world, building, drill))
-                    .map_or(0, |(_, count)| count);
-                match world.production.states.get_mut(&id).unwrap() {
-                    ProductionState::Drill { dominant_items, .. }
-                    | ProductionState::BurstDrill { dominant_items, .. } => *dominant_items = count,
-                    _ => unreachable!(),
-                }
+                Update::Drill(drill.count_ore(drill_samples(world, building, drill))
+                    .map_or(0, |(_, count)| count))
             }
-            ProductionBlock::Pump(pump) => {
-                let drop = linked_tiles(world, building, &pump.block)
-                    .into_iter()
-                    .filter_map(|tile| world.floors[&tile.floor].liquid_drop)
-                    .last();
-                let ProductionState::Pump { liquid_drop, .. } =
-                    world.production.states.get_mut(&id).unwrap()
-                else {
-                    unreachable!()
-                };
-                *liquid_drop = drop;
-            }
-            ProductionBlock::BeamDrill(beam) => {
-                let facing = beam.scan(
-                    world,
-                    building.tile_x(),
-                    building.tile_y(),
-                    building.rotation,
-                );
-                let ProductionState::BeamDrill(state) =
-                    world.production.states.get_mut(&id).unwrap()
-                else {
-                    unreachable!()
-                };
-                state.facing = facing;
-            }
-            _ => {}
+            ProductionBlock::Pump(pump) => Update::Pump(
+                linked_tiles(world, building, &pump.block).into_iter()
+                    .filter_map(|tile| world.floors[&tile.floor].liquid_drop).last(),
+            ),
+            ProductionBlock::BeamDrill(beam) => Update::Beam(beam.scan(
+                world, building.tile_x(), building.tile_y(), building.rotation,
+            )),
+            _ => return,
+        };
+        let state = if world.buildings.get(&receiver.id())
+            .is_some_and(|building| building.object_ref() == *receiver)
+        {
+            world.production.states.get_mut(&receiver.id()).unwrap()
+        } else {
+            &mut building_ref_parts_mut(world, access)
+                .find_payload(receiver, detached_unit.as_deref_mut(), None).unwrap()
+                .production.as_mut().unwrap().state
+        };
+        match (update, state) {
+            (Update::Drill(count), ProductionState::Drill { dominant_items, .. }
+                | ProductionState::BurstDrill { dominant_items, .. }) => *dominant_items = count,
+            (Update::Pump(drop), ProductionState::Pump { liquid_drop, .. }) => *liquid_drop = drop,
+            (Update::Beam(facing), ProductionState::BeamDrill(state)) => state.facing = facing,
+            _ => unreachable!("production definition owns its original subtype state"),
         }
     }
 
@@ -1297,7 +1311,7 @@ impl ProductionRuntime {
     pub fn update_one(world: &mut World, combat: &mut CombatWorld, access: &mut UnitCombatAccess<'_>, frame: &mut UnitFrameContext<'_, '_>, id: EntityId, delta: f32) -> io::Result<()> {
         if world.buildings[&id].sleeping { return Ok(()); }
         if world.buildings[&id].enabled && matches!(world.production.blocks[&world.buildings[&id].block], ProductionBlock::HeatConductor(_)) {
-            crate::world::blocks::heat::runtime::update_conductor(world, id);
+            crate::world::blocks::heat::runtime::update_conductor(world, access, id);
         }
         let placed = world.tile_at(world.buildings[&id].tile).is_some_and(|tile| tile.build.as_ref() == Some(&world.buildings[&id].reference));
         let base = world.buildings.remove(&id).unwrap();
@@ -1395,8 +1409,10 @@ impl ProductionRuntime {
                     let (amount, side_heat, _) =
                         crate::world::blocks::heat::runtime::calculate_heat(
                             world,
+                            access,
                             &build.base,
                             false,
+                            detached_unit.as_deref_mut(),
                         );
                     let state = world.production.heat_states.get_mut(&id).unwrap();
                     state.heat = amount;

@@ -101,16 +101,16 @@ pub enum BuildingConfigCommand {
         text: Vec<u16>,
     },
     OpenLogic {
-        building: EntityId,
+        building: crate::world::BuildingRef,
     },
     OpenCanvas {
-        building: EntityId,
+        building: crate::world::BuildingRef,
     },
     EditMessage {
-        building: EntityId,
+        building: crate::world::BuildingRef,
     },
     PickLightColor {
-        building: EntityId,
+        building: crate::world::BuildingRef,
         color: i32,
     },
     Campaign {
@@ -276,7 +276,7 @@ impl BlockConfigFragment {
         let Some(id) = self.selected else {
             return true;
         };
-        let building = &world.buildings[&id];
+        let building = world.resolve_building_ref(context.units, self.actor_ref.as_ref().unwrap(), None);
         let other = &world.buildings[&other];
         let block = &world.blocks[building.block as usize];
         let same = building.reference == other.reference;
@@ -345,7 +345,8 @@ impl BlockConfigFragment {
         unlocks: &impl UnlockContext,
         context: &BuildingConfigContext<'_>,
     ) -> bool {
-        let build = &world.buildings[&id];
+        let reference = world.buildings[&id].object_ref();
+        let build = world.resolve_building_ref(context.units, &reference, None);
         let block = &world.blocks[build.block as usize];
         if block.subclass.as_deref() == Some("SwitchBlock") {
             if SwitchBlock::accessible(block, &context.game.rules) {
@@ -381,7 +382,7 @@ impl BlockConfigFragment {
                     unreachable!()
                 };
                 let PayloadState::Units(UnitState::Reconstructor(state)) =
-                    &world.payloads.states[&id]
+                    crate::ui::dialogs::building_view::payload_state(world, context.units, &reference)
                 else {
                     unreachable!()
                 };
@@ -440,7 +441,7 @@ impl BlockConfigFragment {
             });
         }
         if panel == Panel::Dummy {
-            let DefenseState::TargetDummy(state) = &world.defense.states[&id] else {
+            let DefenseState::TargetDummy(state) = crate::ui::dialogs::building_view::defense_state(world, context.units, &reference) else {
                 unreachable!()
             };
             self.dummy_text = [
@@ -505,7 +506,7 @@ impl BlockConfigFragment {
         } else {
             None
         };
-        self.display_holder = self.holder(world);
+        self.display_holder = self.holder(world, context.units);
         true
     }
     fn contents<'a>(
@@ -513,7 +514,7 @@ impl BlockConfigFragment {
         world: &'a World,
         context: &'a BuildingConfigContext<'_>,
     ) -> Vec<SelectableContent<'a>> {
-        let building = &world.buildings[&self.actor_building.unwrap()];
+        let building = world.resolve_building_ref(context.units, self.actor_ref.as_ref().unwrap(), None);
         let rules = &context.game.rules;
         let visible = |block: &crate::world::Block| {
             block.is_visible(
@@ -631,9 +632,8 @@ impl BlockConfigFragment {
             _ => Vec::new(),
         }
     }
-    fn holder(&self, world: &World) -> Option<ContentKey> {
-        let id = self.actor_building.unwrap();
-        if matches!(world.cargo.definitions.get(&world.buildings[&id].block), Some(CargoDefinition::UnloadPoint(_))) {
+    fn holder(&self, world: &World, units: &UnitWorld) -> Option<ContentKey> {
+        if matches!(world.cargo.definitions.get(&world.resolve_building_ref(units, self.actor_ref.as_ref().unwrap(), None).block), Some(CargoDefinition::UnloadPoint(_))) {
             let body = world.cargo.state_ref(self.actor_ref.as_ref().unwrap());
             let body = body.borrow();
             let CargoState::UnloadPoint(state) = &*body else {
@@ -643,11 +643,11 @@ impl BlockConfigFragment {
         }
         if self.panel == Some(Panel::Factory) {
             let PayloadDefinition::Units(UnitDefinition::Factory(factory)) =
-                &world.payloads.definitions[&world.buildings[&id].block]
+                &world.payloads.definitions[&world.resolve_building_ref(units, self.actor_ref.as_ref().unwrap(), None).block]
             else {
                 unreachable!()
             };
-            let PayloadState::Units(UnitState::Factory(state)) = &world.payloads.states[&id] else {
+            let PayloadState::Units(UnitState::Factory(state)) = crate::ui::dialogs::building_view::payload_state(world, units, self.actor_ref.as_ref().unwrap()) else {
                 unreachable!()
             };
             state.unit_type(factory).map(|id| ContentKey {
@@ -664,8 +664,7 @@ impl BlockConfigFragment {
                     | Panel::PayloadSource
             )
         ) {
-            match world
-                .building_configuration(id)
+            match crate::world::building_configuration::configuration_for_reference(world, units, self.actor_ref.as_ref().unwrap())
                 .expect("registered content configuration provider")
             {
                 Object::Content(content_type, id) => Some(ContentKey { content_type, id }),
@@ -681,8 +680,7 @@ impl BlockConfigFragment {
         world: &World,
         context: &BuildingConfigContext<'_>,
     ) -> (Vec<ContentId>, Option<ContentId>, usize, f32) {
-        let id = self.actor_building.unwrap();
-        let building = &world.buildings[&id];
+        let building = world.resolve_building_ref(context.units, self.actor_ref.as_ref().unwrap(), None);
         match self.panel.unwrap() {
             Panel::Factory => {
                 if !self.factory_has_units {
@@ -693,7 +691,7 @@ impl BlockConfigFragment {
                 else {
                     unreachable!()
                 };
-                let PayloadState::Units(UnitState::Factory(state)) = &world.payloads.states[&id]
+                let PayloadState::Units(UnitState::Factory(state)) = crate::ui::dialogs::building_view::payload_state(world, context.units, self.actor_ref.as_ref().unwrap())
                 else {
                     unreachable!()
                 };
@@ -715,7 +713,7 @@ impl BlockConfigFragment {
                     unreachable!()
                 };
                 let PayloadState::Units(UnitState::Reconstructor(state)) =
-                    &world.payloads.states[&id]
+                    crate::ui::dialogs::building_view::payload_state(world, context.units, self.actor_ref.as_ref().unwrap())
                 else {
                     unreachable!()
                 };
@@ -765,23 +763,19 @@ impl BlockConfigFragment {
             self.force_hide();
             return;
         }
-        let Some(id) = self.selected else {
+        let Some(_) = self.selected else {
             return;
         };
-        let Some(build) = world.buildings.get(&id) else {
-            self.hide_config();
-            return;
-        };
+        let build = world.resolve_building_ref(context.units, self.actor_ref.as_ref().unwrap(), None);
         let block = &world.blocks[build.block as usize];
-        if build.reference != *self.actor_ref.as_ref().unwrap()
-            || block.is_air()
+        if block.is_air()
             || !world.building_is_valid(build)
             || (self.panel == Some(Panel::Core) && !context.game.rules.core_build_and_config)
         {
             self.hide_config();
             return;
         }
-        self.display_holder = self.holder(world);
+        self.display_holder = self.holder(world, context.units);
         self.scale = scale;
         let point = world_to_screen(build.x, build.y - block.size as f32 * TILE_SIZE / 2.0 - 1.0);
         let center = point[0] - margins[0];
@@ -911,9 +905,9 @@ impl BlockConfigFragment {
             _ => None,
         }
     }
-    fn configure(&mut self, building: EntityId, value: BuildingConfigValue) {
+    fn configure(&mut self, _building: EntityId, value: BuildingConfigValue) {
         self.actions
-            .push(BuildingConfigCommand::Configure { building, value });
+            .push(BuildingConfigCommand::ConfigureRef { building: self.actor_ref.as_ref().unwrap().clone(), value });
     }
     pub fn input(
         &mut self,
@@ -969,10 +963,10 @@ impl BlockConfigFragment {
                 .min_by(|(_, a), (_, b)| (*a - x).abs().total_cmp(&(*b - x).abs()))
                 .map_or(0, |(index, _)| index);
         }
-        let block = world.buildings[&id].block;
+        let block = world.resolve_building_ref(context.units, self.actor_ref.as_ref().unwrap(), None).block;
         let before = self.actions.len();
         if self.selector.is_some() {
-            let holder = self.holder(world);
+            let holder = self.holder(world, context.units);
             let items = self.contents(world, context);
             let selector = self.selector.as_mut().unwrap();
             selector.input(
@@ -1063,20 +1057,19 @@ impl BlockConfigFragment {
                     match pressed {
                         Some(Hit::Pencil) => {
                             self.actions.push(match self.panel.unwrap() {
-                                Panel::Logic => BuildingConfigCommand::OpenLogic { building: id },
-                                Panel::Canvas => BuildingConfigCommand::OpenCanvas { building: id },
+                                Panel::Logic => BuildingConfigCommand::OpenLogic { building: self.actor_ref.as_ref().unwrap().clone() },
+                                Panel::Canvas => BuildingConfigCommand::OpenCanvas { building: self.actor_ref.as_ref().unwrap().clone() },
                                 Panel::Message => {
-                                    BuildingConfigCommand::EditMessage { building: id }
+                                    BuildingConfigCommand::EditMessage { building: self.actor_ref.as_ref().unwrap().clone() }
                                 }
                                 Panel::Light => {
-                                    let Object::Integer(color) = world
-                                        .building_configuration(id)
+                                    let Object::Integer(color) = crate::world::building_configuration::configuration_for_reference(world, context.units, self.actor_ref.as_ref().unwrap())
                                         .expect("light configuration provider")
                                     else {
                                         unreachable!()
                                     };
                                     BuildingConfigCommand::PickLightColor {
-                                        building: id,
+                                        building: self.actor_ref.as_ref().unwrap().clone(),
                                         color,
                                     }
                                 }
@@ -1092,15 +1085,15 @@ impl BlockConfigFragment {
                                 self.hide_config();
                             }
                         }
-                        Some(Hit::Team(team)) if team != world.buildings[&id].team => {
+                        Some(Hit::Team(team)) if team != world.resolve_building_ref(context.units, self.actor_ref.as_ref().unwrap(), None).team => {
                             self.configure(id, BuildingConfigValue::Integer(team as i32))
                         }
                         Some(Hit::Dummy(index @ 0..=1)) => {
-                            let DefenseState::TargetDummy(state) = &world.defense.states[&id]
+                            let DefenseState::TargetDummy(state) = crate::ui::dialogs::building_view::defense_state(world, context.units, self.actor_ref.as_ref().unwrap())
                             else {
                                 unreachable!()
                             };
-                            let mut values = state.config(world.buildings[&id].team);
+                            let mut values = state.config(world.resolve_building_ref(context.units, self.actor_ref.as_ref().unwrap(), None).team);
                             values[index] = 1 - values[index];
                             self.configure(id, BuildingConfigValue::Ints(values.to_vec()));
                         }
@@ -1126,7 +1119,7 @@ impl BlockConfigFragment {
                         self.dummy_cursor += 1;
                     }
                 }
-                self.submit_dummy(world, id, index);
+                self.submit_dummy(world, context, id, index);
             }
             UiInput::KeyBackspace if self.dummy_focus.is_some() => {
                 let index = self.dummy_focus.unwrap();
@@ -1134,7 +1127,7 @@ impl BlockConfigFragment {
                     self.dummy_cursor -= 1;
                     self.dummy_text[index - 2].remove(self.dummy_cursor);
                 }
-                self.submit_dummy(world, id, index);
+                self.submit_dummy(world, context, id, index);
             }
             UiInput::KeyDelete if self.dummy_focus.is_some() => {
                 let index = self.dummy_focus.unwrap();
@@ -1143,7 +1136,7 @@ impl BlockConfigFragment {
                 {
                     self.dummy_text[index - 2].remove(self.dummy_cursor);
                 }
-                self.submit_dummy(world, id, index);
+                self.submit_dummy(world, context, id, index);
             }
             UiInput::SelectAll if self.dummy_focus.is_some() => {
                 self.dummy_selection = Some(0);
@@ -1197,16 +1190,16 @@ impl BlockConfigFragment {
             _ => unreachable!(),
         }
     }
-    fn submit_dummy(&mut self, world: &World, id: EntityId, index: usize) {
+    fn submit_dummy(&mut self, world: &World, context: &BuildingConfigContext<'_>, id: EntityId, index: usize) {
         if let Some(value) = self.dummy_value(index) {
-            let DefenseState::TargetDummy(state) = &world.defense.states[&id] else {
+            let DefenseState::TargetDummy(state) = crate::ui::dialogs::building_view::defense_state(world, context.units, self.actor_ref.as_ref().unwrap()) else {
                 unreachable!()
             };
             self.configure(
                 id,
                 BuildingConfigValue::Ints(
                     state
-                        .configure_int(world.buildings[&id].team, index, value)
+                        .configure_int(world.resolve_building_ref(context.units, self.actor_ref.as_ref().unwrap(), None).team, index, value)
                         .to_vec(),
                 ),
             );
@@ -1255,14 +1248,6 @@ impl BlockConfigFragment {
         styles: &Styles,
     ) {
         if !self.visible {
-            return;
-        }
-        let id = self.actor_building.unwrap();
-        if !world
-            .buildings
-            .get(&id)
-            .is_some_and(|build| build.reference == *self.actor_ref.as_ref().unwrap())
-        {
             return;
         }
         list.z = crate::graphics::Layer::MAX + 1.0;
@@ -1410,7 +1395,7 @@ impl BlockConfigFragment {
                     button(
                         list,
                         bounds,
-                        world.buildings[&id].team == team.id,
+                        world.resolve_building_ref(context.units, self.actor_ref.as_ref().unwrap(), None).team == team.id,
                         Hit::Team(team.id),
                         "clearTogglei",
                     );
@@ -1424,7 +1409,7 @@ impl BlockConfigFragment {
                 }
             }
             Panel::Dummy => {
-                let DefenseState::TargetDummy(state) = &world.defense.states[&id] else {
+                let DefenseState::TargetDummy(state) = crate::ui::dialogs::building_view::defense_state(world, context.units, self.actor_ref.as_ref().unwrap()) else {
                     unreachable!()
                 };
                 styles.drawables["black6"].draw(list, self.bounds, self.scale, 1.0);
@@ -1441,7 +1426,7 @@ impl BlockConfigFragment {
                     let cell = self.dummy_cell(index);
                     if index < 2 {
                         let checked = if index == 0 {
-                            state.unit_team != world.buildings[&id].team
+                            state.unit_team != world.resolve_building_ref(context.units, self.actor_ref.as_ref().unwrap(), None).team
                         } else {
                             state.boosting
                         };

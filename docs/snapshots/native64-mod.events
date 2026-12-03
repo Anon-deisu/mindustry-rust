@@ -1,0 +1,24 @@
+20 move 307.5 367.5
+21 left down
+22 left up
+35 move 652.5 472.5
+36 left down
+37 left up
+50 trace fixture-database-open
+55 move 675 126
+56 left down
+57 left up
+60 text 棱晶验证矿
+75 trace fixture-search
+75 capture target/verification/native64-mod-filtered.png
+80 move 154.5 336
+81 left down
+82 left up
+100 trace fixture-details
+100 capture target/verification/native64-mod-details.png
+110 key escape down
+111 key escape up
+125 trace fixture-return
+130 key escape down
+131 key escape up
+145 trace fixture-menu

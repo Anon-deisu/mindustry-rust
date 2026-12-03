@@ -518,7 +518,7 @@ impl LogicRuntime {
                 return Ok(());
             }
             Some(LogicState::TileableDisplay(_)) => {
-                self.update_tileable(id, world);
+                self.update_tileable(id, world, units);
                 return Ok(());
             }
             _ => {}

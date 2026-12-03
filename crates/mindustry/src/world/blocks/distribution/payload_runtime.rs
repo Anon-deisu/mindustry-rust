@@ -30,9 +30,9 @@ impl World {
                 .unwrap()
                 .links
                 .clear();
-            for other in crate::world::blocks::power::PowerWorld::power_connections(self, position)
-            {
-                self.merge_power_graphs(other, position);
+            let receiver = self.build_at(position).unwrap().object_ref();
+            for other in crate::world::blocks::power::PowerWorld::power_connections(self, &receiver) {
+                self.merge_power_graphs_ref(&other, &receiver);
             }
         }
     }

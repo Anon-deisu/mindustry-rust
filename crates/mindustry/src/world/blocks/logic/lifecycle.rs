@@ -39,14 +39,30 @@ impl LogicRuntime {
         detached_unit: Option<&mut crate::entities::Unit>,
         detached_payload: Option<&mut crate::world::blocks::payloads::BuildPayload>,
     ) {
+        Self::proximity_update_ref_with_building(world, access, reference, detached_unit, detached_payload, None);
+    }
+    fn proximity_update_ref_with_building(
+        world: &mut World,
+        access: &mut crate::entities::UnitCombatAccess<'_>,
+        reference: &crate::world::BuildingRef,
+        detached_unit: Option<&mut crate::entities::Unit>,
+        detached_payload: Option<&mut crate::world::blocks::payloads::BuildPayload>,
+        detached_building: Option<&Building>,
+    ) {
         let detached_units: Vec<_> = detached_unit.as_deref().into_iter().collect();
         let detached_payloads: Vec<_> = detached_payload.as_deref().into_iter().collect();
+        let detached_buildings: Vec<_> = detached_building.into_iter().collect();
         let parts = world.building_ref_parts(access.world);
-        let building = parts.resolve(reference, &[], &detached_units, &detached_payloads);
+        let building = parts.resolve(reference, &detached_buildings, &detached_units, &detached_payloads);
         let bits = match world.processors.definitions.get(&building.block) {
-            Some(LogicDefinition::Canvas(_)) => CanvasBuild::proximity_blending(building, world),
+            Some(LogicDefinition::Canvas(_)) => CanvasBuild::proximity_blending_with(building, world, |neighbor| {
+                let neighbor = parts.resolve(neighbor, &detached_buildings, &detached_units, &detached_payloads);
+                (neighbor.block, neighbor.tile_x(), neighbor.tile_y())
+            }),
             Some(LogicDefinition::TileableDisplay(_)) => {
-                super::TileableLogicDisplayBuild::proximity_bits(building, world)
+                super::TileableLogicDisplayBuild::proximity_bits_with(building, world, |neighbor| {
+                    parts.resolve(neighbor, &detached_buildings, &detached_units, &detached_payloads).team
+                })
             }
             _ => return,
         };
@@ -66,8 +82,8 @@ impl LogicRuntime {
         world: &mut World,
         access: &mut crate::entities::UnitCombatAccess<'_>,
         reference: &crate::world::BuildingRef,
-        detached_unit: Option<&mut crate::entities::Unit>,
-        detached_payload: Option<&mut crate::world::blocks::payloads::BuildPayload>,
+        mut detached_unit: Option<&mut crate::entities::Unit>,
+        mut detached_payload: Option<&mut crate::world::blocks::payloads::BuildPayload>,
     ) {
         let detached_units: Vec<_> = detached_unit.as_deref().into_iter().collect();
         let detached_payloads: Vec<_> = detached_payload.as_deref().into_iter().collect();
@@ -79,60 +95,74 @@ impl LogicRuntime {
         ) {
             return;
         }
-        let neighbors: Vec<_> = crate::arc::math::geom::Geometry::D8_EDGE
-            .iter()
-            .filter_map(|direction| {
-                world
-                    .build(
-                        building.tile_x() + direction.x,
-                        building.tile_y() + direction.y,
-                    )
-                    .filter(|other| other.block == building.block && other.team == building.team)
-                    .map(Building::object_ref)
-            })
-            .collect();
+        let (x, y, block, team) = (building.tile_x(), building.tile_y(), building.block, building.team);
         let LogicState::TileableDisplay(display) = state_for_reference(
-            world,
-            access.world,
-            reference,
-            detached_unit,
-            detached_payload,
-        ) else {
-            unreachable!()
-        };
+            world, access.world, reference, detached_unit.as_deref_mut(), detached_payload.as_deref_mut(),
+        ) else { unreachable!() };
         display.needs_update = true;
-        for neighbor in neighbors {
-            Self::proximity_update_ref(world, access, &neighbor, None, None);
-        }
+        Self::update_tileable_others(world, access, x, y, block, team, detached_unit, detached_payload, None);
     }
-    pub fn proximity_update(world: &mut World, id: EntityId) {
-        match world.processors.states.get(&id) {
-            Some(LogicState::Canvas(_)) => {
-                let blending = CanvasBuild::proximity_blending(&world.buildings[&id], world);
-                let LogicState::Canvas(canvas) = world.processors.states.get_mut(&id).unwrap()
-                else {
-                    unreachable!()
-                };
-                canvas.blending = blending;
+    pub fn proximity_update(
+        world: &mut World,
+        access: &mut crate::entities::UnitCombatAccess<'_>,
+        id: EntityId,
+    ) {
+        let reference = world.buildings[&id].object_ref();
+        Self::proximity_update_ref(world, access, &reference, None, None);
+    }
+    pub fn proximity_added(
+        world: &mut World,
+        access: &mut crate::entities::UnitCombatAccess<'_>,
+        id: EntityId,
+    ) {
+        let reference = world.buildings[&id].object_ref();
+        Self::proximity_added_ref(world, access, &reference, None, None);
+    }
+    pub fn proximity_removed(
+        world: &mut World,
+        access: &mut crate::entities::UnitCombatAccess<'_>,
+        building: &Building,
+        mut detached_unit: Option<&mut crate::entities::Unit>,
+    ) {
+        if !matches!(world.processors.definitions.get(&building.block), Some(LogicDefinition::TileableDisplay(_))) {
+            return;
+        }
+        for neighbor in &building.proximity {
+            let other = crate::world::blocks::defense::block_unit_world::resolve_building(
+                world, access, neighbor, detached_unit.as_deref(), Some(building),
+            );
+            if matches!(world.processors.definitions.get(&other.block), Some(LogicDefinition::TileableDisplay(_))) {
+                let LogicState::TileableDisplay(display) = state_for_reference(
+                    world, access.world, neighbor, detached_unit.as_deref_mut(), None,
+                ) else { unreachable!() };
+                display.needs_update = true;
             }
-            Some(LogicState::TileableDisplay(_)) => Self::tileable_proximity_update(world, id),
-            _ => {}
         }
+        Self::update_tileable_others(world, access, building.tile_x(), building.tile_y(), building.block, building.team, detached_unit, None, Some(building));
     }
-    pub fn proximity_added(world: &mut World, id: EntityId) {
-        if matches!(
-            world.processors.states.get(&id),
-            Some(LogicState::TileableDisplay(_))
-        ) {
-            Self::tileable_proximity_added(world, id);
-        }
-    }
-    pub fn proximity_removed(world: &mut World, building: &Building) {
-        if matches!(
-            world.processors.definitions.get(&building.block),
-            Some(LogicDefinition::TileableDisplay(_))
-        ) {
-            Self::tileable_proximity_removed(world, building);
+    fn update_tileable_others(
+        world: &mut World,
+        access: &mut crate::entities::UnitCombatAccess<'_>,
+        x: i32, y: i32, block: crate::ContentId, team: crate::TeamId,
+        mut detached_unit: Option<&mut crate::entities::Unit>,
+        mut detached_payload: Option<&mut crate::world::blocks::payloads::BuildPayload>,
+        detached_building: Option<&Building>,
+    ) {
+        // updateOthers reads each current-world tile immediately before that
+        // original neighbor's callback; it does not snapshot all four first.
+        for direction in crate::arc::math::geom::Geometry::D8_EDGE {
+            let neighbor = world.tile(x + direction.x, y + direction.y)
+                .filter(|tile| tile.block == block)
+                .and_then(|tile| tile.build.clone());
+            if let Some(neighbor) = neighbor {
+                let detached_units: Vec<_> = detached_unit.as_deref().into_iter().collect();
+                let detached_payloads: Vec<_> = detached_payload.as_deref().into_iter().collect();
+                let detached_buildings: Vec<_> = detached_building.into_iter().collect();
+                let parts = world.building_ref_parts(access.world);
+                if parts.resolve(&neighbor, &detached_buildings, &detached_units, &detached_payloads).team == team {
+                    Self::proximity_update_ref_with_building(world, access, &neighbor, detached_unit.as_deref_mut(), detached_payload.as_deref_mut(), detached_building);
+                }
+            }
         }
     }
     pub fn dropped_payload(world: &mut World, id: EntityId) -> Result<bool, PayloadRuntimeError> {
@@ -140,7 +170,9 @@ impl LogicRuntime {
             world.processors.states.get(&id),
             Some(LogicState::Canvas(_))
         ) {
-            Self::proximity_update(world, id);
+            let blending = CanvasBuild::proximity_blending(&world.buildings[&id], world);
+            let LogicState::Canvas(canvas) = world.processors.states.get_mut(&id).unwrap() else { unreachable!() };
+            canvas.blending = blending;
             Ok(true)
         } else if world.block(world.buildings[&id].block).subclass.as_deref() == Some("CanvasBlock")
         {
@@ -153,7 +185,7 @@ impl LogicRuntime {
     }
 }
 
-fn state_for_reference<'a>(
+pub(super) fn state_for_reference<'a>(
     world: &'a mut World,
     units: &'a mut crate::entities::UnitWorld,
     reference: &crate::world::BuildingRef,

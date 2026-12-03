@@ -6,8 +6,10 @@ use crate::{
     world::{Building, BuildingRef},
 };
 use std::{
-    collections::{HashSet, VecDeque},
+    cell::RefCell,
+    collections::VecDeque,
     io::{Read, Write},
+    rc::Rc,
 };
 
 #[derive(Clone, Debug)]
@@ -41,12 +43,15 @@ impl Door {
             context.door_sound(id, &self.door_sound);
             context.effect(id);
         }
-        let chain = if context.door(id).chained.is_empty() {
-            vec![id.clone()]
+        let chain = if context.door(id).chained.borrow().is_empty() {
+            Rc::new(RefCell::new(vec![id.clone()]))
         } else {
             context.door(id).chained.clone()
         };
-        for other in chain {
+        let mut index = 0;
+        while index < chain.borrow().len() {
+            let other = chain.borrow()[index].clone();
+            index += 1;
             if (!open && context.any_entities(&other)) || context.door(&other).open == open {
                 continue;
             }
@@ -111,11 +116,11 @@ pub trait DoorContext: DoorChainContext {
 #[derive(Clone, Debug, Default)]
 pub struct DoorBuild {
     pub open: bool,
-    pub chained: Vec<BuildingRef>,
+    pub chained: Rc<RefCell<Vec<BuildingRef>>>,
 }
 impl DoorBuild {
     pub fn origin(&self, own: &BuildingRef) -> BuildingRef {
-        self.chained.first().cloned().unwrap_or_else(|| own.clone())
+        self.chained.borrow().first().cloned().unwrap_or_else(|| own.clone())
     }
     pub fn check_solid(&self) -> bool {
         !self.open
@@ -130,19 +135,18 @@ impl DoorBuild {
         interactable
     }
     pub fn update_chained(id: &BuildingRef, context: &mut impl DoorChainContext) {
+        let chain = Rc::new(RefCell::new(Vec::new()));
+        context.door_mut(id).chained = chain.clone();
         let mut queue = VecDeque::from([id.clone()]);
-        let mut visited = HashSet::from([id.clone()]);
-        let mut chain = Vec::new();
         while let Some(next) = queue.pop_back() {
-            chain.push(next.clone());
+            chain.borrow_mut().push(next.clone());
             for other in context.adjacent_doors(&next) {
-                if visited.insert(other.clone()) {
+                let door = context.door_mut(&other);
+                if !Rc::ptr_eq(&door.chained, &chain) {
+                    door.chained = chain.clone();
                     queue.push_front(other);
                 }
             }
-        }
-        for other in &chain {
-            context.door_mut(other).chained.clone_from(&chain);
         }
     }
     pub fn on_proximity_removed(id: &BuildingRef, context: &mut impl DoorChainContext) {

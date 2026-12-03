@@ -354,15 +354,24 @@ pub(crate) fn definition_mut<'a>(
 
 pub(crate) fn initialize(
     world: &mut World,
+    mut units: Option<&mut UnitWorld>,
+    key: ContentKey,
+) -> Result<(), String> {
+    initialize_init(world, units.as_deref_mut(), key)?;
+    unlockable_mut(world, units, key)?.post_init();
+    Ok(())
+}
+
+pub(crate) fn initialize_init(
+    world: &mut World,
     units: Option<&mut UnitWorld>,
     key: ContentKey,
 ) -> Result<(), String> {
     match key.content_type {
-        ContentType::Item => world.items[key.id as usize].post_init(),
+        ContentType::Item => {},
         ContentType::Liquid => {
             let liquid = &mut world.liquids[key.id as usize];
             liquid.init();
-            liquid.post_init();
         }
         ContentType::Status => {
             let units = units.ok_or("Missing status owner")?;
@@ -391,7 +400,7 @@ pub(crate) fn initialize(
                     },
                 );
             }
-            units.status_effects[key.id as usize].post_init();
+
         }
         _ => return Err("Unimplemented initialization for this content type".into()),
     }

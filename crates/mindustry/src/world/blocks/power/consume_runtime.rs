@@ -17,7 +17,7 @@ use crate::{
         blocks::{
             defense::block_unit_world,
             distribution::runtime::{LogisticsBlock, LogisticsState},
-            liquid::LiquidWorld,
+            liquid::transfer_refs::dump_liquid_ref,
         },
         building_ref::BuildingRefPartsMut,
         consumers::ConsumerContext,
@@ -192,7 +192,7 @@ pub fn update(
         },
     );
     if let Some(liquid) = output {
-        LiquidWorld::dump_liquid(world, position, liquid);
+        dump_liquid_ref(world, combat, access, frame, &reference, liquid, 2.0, -1, None, None)?;
         let explode = with_generator(
             world,
             access,

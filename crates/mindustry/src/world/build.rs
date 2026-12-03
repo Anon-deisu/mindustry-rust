@@ -437,29 +437,11 @@ impl Build {
         let old = tile.build.clone();
         let rotation = tile.build_id().map_or(0, |id| world.buildings[&id].rotation);
         let health_fraction = tile.build_id().map_or(1.0, |id| world.buildings[&id].healthf());
-        let builder = actor.map(|a| a.id);
+        let builder = actor.as_ref().map(|a| a.id);
         if world.block(previous).instant_deconstruct {
-            if let Some(old) = old {
-                world.remove_building_with_context(old.id(), combat, access, frame, detached.as_deref_mut())?;
-            } else {
-                world.set_block_with_detached(x, y, 0, team, 0, combat, access, frame, detached.as_deref_mut())?;
-            }
-            world
-                .construction
-                .events
-                .push(ConstructEvent::VisualFinish {
-                    tile: position,
-                    block: previous,
-                    team,
-                    breaking: true,
-                });
-            world.construction.events.push(ConstructEvent::BuildEnd {
-                tile: position,
-                builder,
-                team,
-                breaking: true,
-                config: None,
-            });
+            let tile = world.tile_ref_at(position).unwrap();
+            ConstructRuntime::deconstruct_finish_ref(world, &tile, previous, actor.as_ref().map(|actor| actor.unit.clone()),
+                combat, access, frame, detached.as_deref_mut())?;
             return Ok(None);
         }
         let previous_build = old.into_iter().collect();
@@ -477,12 +459,11 @@ impl Build {
             frame,
             detached.as_deref_mut(),
         )?;
-        world.construction.events.push(ConstructEvent::BuildBegin {
-            tile: position,
-            team,
-            builder,
-            breaking: true,
-        });
+        let event_tile = world.buildings[&id].tile_ref().clone();
+        frame.fire_combat_event(world, access, combat, &mut crate::game::event_type::BlockBuildBeginEvent {
+            tile: event_tile, team,
+            unit: actor.as_ref().map(|actor| actor.unit.clone()), breaking: true,
+        }, detached.as_deref_mut(), None, None)?;
         Ok(Some(id))
     }
 
@@ -520,8 +501,9 @@ impl Build {
         if !valid {
             return Ok(None);
         }
-        let position = world.raw_tile(x, y).pos();
-        let builder = actor.map(|a| a.id);
+        let original_tile = world.raw_tile(x, y).object_ref();
+        let position = original_tile.pos();
+        let builder = actor.as_ref().map(|a| a.id);
         if let Some(existing) = world.build(x, y) {
             let id = existing.id;
             if existing.team == team && existing.block == result && world.block(result).quick_rotate
@@ -556,13 +538,14 @@ impl Build {
                     building: id,
                     builder,
                 });
-                world.construction.events.push(ConstructEvent::BuildEnd {
-                    tile: position,
-                    builder,
-                    team,
-                    breaking: false,
-                    config,
-                });
+                let repaired = world.tile_build_ref(&original_tile).unwrap();
+                let repaired_config = crate::world::building_configuration::configuration_for_reference_detached(
+                    world, access.world, &repaired, &[], detached.as_deref().as_slice(),
+                )?;
+                frame.fire_combat_event(world, access, combat, &mut crate::game::event_type::BlockBuildEndEvent {
+                    tile: original_tile.clone(), team, unit: actor.as_ref().map(|actor| actor.unit.clone()),
+                    breaking: false, config: repaired_config,
+                }, detached.as_deref_mut(), None, None)?;
                 return Ok(Some(id));
             }
         }
@@ -591,19 +574,14 @@ impl Build {
                 }
             }
         }
-        world.construction.events.push(ConstructEvent::BuildBegin {
-            tile: position,
-            team,
-            builder,
-            breaking: false,
-        });
         if world.block(result).instant_build {
-            let local = !world.construction.headless
-                && builder.is_some()
-                && builder == world.construction.local_player;
-            return ConstructRuntime::finish_at(
-                world, x, y, result, team, rotation, 1.0, builder, config, None, local, combat,
-                access, frame, detached.as_deref_mut(),
+            let event_tile = original_tile.clone();
+            frame.fire_combat_event(world, access, combat, &mut crate::game::event_type::BlockBuildBeginEvent {
+                tile: event_tile.clone(), team, unit: actor.as_ref().map(|actor| actor.unit.clone()), breaking: false,
+            }, detached.as_deref_mut(), None, None)?;
+            return ConstructRuntime::construct_finish_ref(
+                world, &event_tile, result, actor.map(|actor| actor.unit), rotation, team, config,
+                combat, access, frame, detached.as_deref_mut(),
             );
         }
         let previous = world.raw_tile(x, y).block;
@@ -618,7 +596,7 @@ impl Build {
                 }
             }
         }
-        Ok(Some(ConstructRuntime::begin_construct(
+        let id = ConstructRuntime::begin_construct(
             world,
             x,
             y,
@@ -631,6 +609,11 @@ impl Build {
             access,
             frame,
             detached.as_deref_mut(),
-        )?))
+        )?;
+        let event_tile = world.buildings[&id].tile_ref().clone();
+        frame.fire_combat_event(world, access, combat, &mut crate::game::event_type::BlockBuildBeginEvent {
+            tile: event_tile.clone(), team, unit: actor.as_ref().map(|actor| actor.unit.clone()), breaking: false,
+        }, detached.as_deref_mut(), None, None)?;
+        Ok(Some(id))
     }
 }

@@ -8,6 +8,7 @@
 //! Native CPAL output and Rust Ogg/MP3 decoding for the core audio controllers.
 use mindustry::{
     arc::math::{Mathf, Rand},
+    core::FileTree,
     audio::{
         AmbientEnvironment, AmbientSource, AmbientThread, MusicAssets, MusicBackend, MusicId,
         SoundBackend, SoundControl, SoundData, SoundId,
@@ -24,6 +25,7 @@ use std::{
     fs,
     io::{BufReader, Cursor},
     path::{Path, PathBuf},
+    rc::Rc,
     sync::{
         Arc, RwLock,
         atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering},
@@ -567,8 +569,8 @@ pub struct NativeAudio {
     // OutputStream owns the device callback and must outlive every sink.
     _stream: OutputStream,
     handle: OutputStreamHandle,
-    assets: PathBuf,
-    mod_roots: Vec<PathBuf>,
+    file_tree: Rc<FileTree>,
+    has_ordered_mods: bool,
     sounds: BTreeMap<SoundId, SoundAsset>,
     next_sound: SoundId,
     next_patch_sound: SoundId,
@@ -578,6 +580,7 @@ pub struct NativeAudio {
     music: BTreeMap<MusicId, MusicAsset>,
     next_music: MusicId,
     music_names: HashMap<String, MusicId>,
+    tree_music: HashMap<String, MusicId>,
     voices: BTreeMap<i32, Voice>,
     next_voice: i32,
     filter: Arc<FilterControl>,
@@ -770,6 +773,12 @@ impl NativeAudio {
     }
 
     pub fn new(assets: &Path) -> AudioResult<Self> {
+        Self::new_with_tree(assets, Rc::new(FileTree::new(Some(assets.to_path_buf()))), false)
+    }
+
+    /// Generated requests retain their logical path and protocol ID; the same
+    /// canonical FileTree resolves enabled mod overrides.
+    pub fn new_with_tree(assets: &Path, file_tree: Rc<FileTree>, has_ordered_mods: bool) -> AudioResult<Self> {
         let device = rodio::cpal::default_host()
             .default_output_device()
             .ok_or_else(|| {
@@ -787,8 +796,8 @@ impl NativeAudio {
         let mut audio = Self {
             _stream: stream,
             handle,
-            assets: assets.into(),
-            mod_roots: Vec::new(),
+            file_tree,
+            has_ordered_mods,
             sounds: BTreeMap::new(),
             next_sound: 0,
             next_patch_sound: -3,
@@ -798,6 +807,7 @@ impl NativeAudio {
             music: BTreeMap::new(),
             next_music: 0,
             music_names: HashMap::new(),
+            tree_music: HashMap::new(),
             voices: BTreeMap::new(),
             next_voice: 1,
             filter: Arc::new(FilterControl::new()),
@@ -824,10 +834,15 @@ impl NativeAudio {
         audio.sound_names.insert("none".into(), -1);
         audio.sound_names.insert("unset".into(), -2);
         for path in audio_files(&assets.join("music"))? {
-            audio.register_music(&path)?;
+            let logical = path.strip_prefix(assets)?.to_string_lossy().replace(char::from(92), "/");
+            let id = audio.register_music(&audio.file_tree.resolve(&logical), &logical)?;
+            audio.music_names.insert(path.file_stem().unwrap().to_string_lossy().into_owned(), id);
         }
         for path in audio_files(&assets.join("sounds"))? {
-            audio.register_sound(&path)?;
+            let logical = path.strip_prefix(assets)?.to_string_lossy().replace(char::from(92), "/");
+            let id = audio.register_sound(&audio.file_tree.resolve(&logical), &logical)?;
+            audio.sound_names.insert(path.file_stem().unwrap().to_string_lossy().into_owned(), id);
+            audio.registered_sound_ids.insert(id, id);
         }
         SoundPriority::default().init(&mut audio);
         eprintln!(
@@ -841,7 +856,7 @@ impl NativeAudio {
         Ok(audio)
     }
 
-    fn register_music(&mut self, path: &Path) -> AudioResult<MusicId> {
+    fn register_music(&mut self, path: &Path, logical: &str) -> AudioResult<MusicId> {
         decode_music(path)?;
         let id = self.next_music;
         self.next_music += 1;
@@ -854,18 +869,11 @@ impl NativeAudio {
                 sink: None,
             },
         );
-        self.music_names
-            .insert(path.file_stem().unwrap().to_string_lossy().into_owned(), id);
-        self.music_names.insert(
-            self.asset_relative_path(path)?
-                .to_string_lossy()
-                .replace('\\', "/"),
-            id,
-        );
+        self.music_names.insert(logical.to_owned(), id);
         Ok(id)
     }
 
-    fn register_sound(&mut self, path: &Path) -> AudioResult<SoundId> {
+    fn register_sound(&mut self, path: &Path, logical: &str) -> AudioResult<SoundId> {
         let bytes: Arc<[u8]> = fs::read(path)?.into();
         let decoder = Decoder::new(Cursor::new(bytes))?;
         let sample_rate = decoder.sample_rate();
@@ -884,7 +892,7 @@ impl NativeAudio {
                     sample_rate,
                     duration,
                 }),
-                ui: path
+                ui: Path::new(logical)
                     .parent()
                     .and_then(Path::file_name)
                     .is_some_and(|name| name == "ui"),
@@ -898,48 +906,8 @@ impl NativeAudio {
                 last_volume: 0.0,
             },
         );
-        self.sound_names
-            .insert(path.file_stem().unwrap().to_string_lossy().into_owned(), id);
-        self.sound_names.insert(
-            self.asset_relative_path(path)?
-                .to_string_lossy()
-                .replace('\\', "/"),
-            id,
-        );
-        self.registered_sound_ids.insert(id, id);
+        self.sound_names.insert(logical.to_owned(), id);
         Ok(id)
-    }
-
-    fn asset_relative_path<'a>(&self, path: &'a Path) -> AudioResult<&'a Path> {
-        for root in self
-            .mod_roots
-            .iter()
-            .rev()
-            .chain(std::iter::once(&self.assets))
-        {
-            if let Ok(relative) = path.strip_prefix(root) {
-                return Ok(relative);
-            }
-        }
-        Err(format!("Audio asset has no registered root: {}", path.display()).into())
-    }
-
-    /// Register enabled mods in dependency load order; later audio names override earlier ones.
-    pub fn register_mod(&mut self, root: PathBuf) -> AudioResult<()> {
-        self.mod_roots.push(root.clone());
-        let music = root.join("music");
-        if music.is_dir() {
-            for path in audio_files(&music)? {
-                self.register_music(&path)?;
-            }
-        }
-        let sounds = root.join("sounds");
-        if sounds.is_dir() {
-            for path in audio_files(&sounds)? {
-                self.register_sound(&path)?;
-            }
-        }
-        Ok(())
     }
 
     pub fn music_id(&self, name: &str) -> MusicId {
@@ -1504,32 +1472,21 @@ impl MusicAssets for NativeAudio {
         self.music_names.get(name).copied()
     }
     fn has_ordered_mods(&self) -> bool {
-        !self.mod_roots.is_empty()
+        self.has_ordered_mods
     }
     fn audio_path(&self, name: &str) -> Option<String> {
-        for root in self
-            .mod_roots
-            .iter()
-            .rev()
-            .chain(std::iter::once(&self.assets))
-        {
-            for path in [
-                root.join(format!("{name}.ogg")),
-                root.join(format!("{name}.mp3")),
-            ] {
-                if path.is_file() {
-                    return Some(path.to_string_lossy().into_owned());
-                }
-            }
-        }
-        None
+        self.file_tree.audio_path(name)
     }
     fn load_music(&mut self, name: &str) -> MusicId {
-        let relative = self
-            .audio_path(&format!("music/{name}"))
+        if let Some(&music) = self.tree_music.get(name) {
+            return music;
+        }
+        let logical = self.audio_path(&format!("music/{name}"))
             .expect("music path was resolved before loading");
-        self.register_music(&self.assets.join(relative))
-            .expect("could not decode requested music asset")
+        let music = self.register_music(&self.file_tree.resolve(&logical), &logical)
+            .expect("could not decode requested music asset");
+        self.tree_music.insert(name.to_owned(), music);
+        music
     }
 }
 

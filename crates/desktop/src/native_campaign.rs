@@ -1181,16 +1181,10 @@ impl super::Application {
                 }
             }
             for reference in retained.buildings {
-                let valid_id = logic.world.buildings.get(&reference.current_id())
-                    .filter(|building| {
-                        building.reference == reference && !building.dead
-                            && logic.world.build_at(building.tile)
-                                .is_some_and(|occupant| occupant.reference == reference)
-                    })
-                    .map(|building| building.id);
-                if let Some(id) = valid_id {
-                    logic.world.update_building_proximity_with_context(
-                        id, &mut access, &mut frame,
+                let building = logic.world.resolve_building_ref(access.world, &reference, None);
+                if logic.world.building_is_valid(building) {
+                    logic.world.update_building_proximity_ref(
+                        &reference, &mut access, &mut frame,
                     );
                 }
             }

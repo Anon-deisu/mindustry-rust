@@ -131,8 +131,8 @@ impl PowerNode {
         let source = world.build_at(position).unwrap();
         let mut graphs = BTreeSet::new();
         graphs.insert(source.power.as_ref().unwrap().graph);
-        for &neighbor in &source.proximity {
-            if let Some(power) = &world.build_at(neighbor).unwrap().power {
+        for neighbor in &source.proximity {
+            if let Some(power) = &crate::world::blocks::distribution::runtime::world_power_building(world, neighbor).power {
                 graphs.insert(power.graph);
             }
         }
@@ -149,7 +149,7 @@ impl PowerNode {
                         || block.consumes_power
                         || Self::definition(world, other.tile).is_some())
                     && Self::overlaps(source, other, block, self.laser_range * TILE_SIZE)
-                    && !source.proximity.contains(&other.tile)
+                    && !source.proximity.contains(&other.object_ref())
                     && !Self::insulated(world, position, other.tile)
                     && Self::definition(world, other.tile).is_none_or(|node| {
                         other.power.as_ref().unwrap().links.len() < node.max_nodes as usize

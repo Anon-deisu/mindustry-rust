@@ -24,6 +24,10 @@ impl RemoveOre {
         true
     }
     pub fn place_ended(&self, world: &mut World, x: i32, y: i32) {
-        world.set_overlay(x, y, 0);
+        let tile = world.tiles.getn(x, y).object_ref();
+        Self::place_ended_on_tile(world, &tile);
+    }
+    pub fn place_ended_on_tile(world: &mut World, tile: &crate::world::TileRef) {
+        world.set_overlay_on_tile(tile, 0);
     }
 }

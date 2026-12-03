@@ -52,6 +52,7 @@ pub enum UiAction {
     RulesPlanet(crate::ContentId),
     ApplyGameRules,
     EditorCommand(dialogs::map_editor_dialog::EditorCommand),
+    WaveInfo(crate::editor::wave_info_dialog::WaveInfoCommand),
     LogicDialog(dialogs::logic_dialog::LogicDialogAction),
     PlanetCommand(dialogs::planet_dialog::PlanetCommand),
     ResearchCommand(dialogs::research_dialog::ResearchCommand),
@@ -125,13 +126,13 @@ struct DialogPause {
 /// Canonical pause bookkeeping, separately borrowed from UI Settings.
 #[derive(Default)]
 pub struct ModalPauseState {
-    dialogs: [DialogPause; 8],
+    dialogs: [DialogPause; 9],
     logic_variables_shown: bool,
 }
 
 /// Presentation inputs at the actual show/hide synchronization point.
 pub struct ModalPauseInput {
-    shown: [bool; 8],
+    shown: [bool; 9],
     variables: bool,
 }
 
@@ -225,7 +226,10 @@ pub struct Ui {
     pub about: dialogs::about_dialog::AboutDialog,
     pub custom: dialogs::custom_game_dialog::CustomGameDialog,
     pub editor: dialogs::map_editor_dialog::MapEditorDialog,
+    pub wave_info: crate::editor::wave_info_dialog::WaveInfoDialog,
     pub logic_dialog: dialogs::logic_dialog::LogicDialog,
+    pub effects: dialogs::effects_dialog::EffectsDialog,
+    pub effects_statement: Option<logic::StatementId>,
     pub planet_dialog: dialogs::planet_dialog::PlanetDialog,
     pub research_dialog: dialogs::research_dialog::ResearchDialog,
     pub schematics: dialogs::schematics_dialog::SchematicsDialog,
@@ -498,6 +502,7 @@ impl Ui {
                 self.campaign_complete.shown,
                 self.full_text.shown,
                 self.database.shown,
+                self.wave_info.shown,
             ],
             variables: self.logic_dialog.shown && self.logic_dialog.showing_variables(),
         }
@@ -713,7 +718,7 @@ impl Ui {
         }
     }
     pub fn update_logic_dialog(&mut self, logic: &crate::core::Logic, delta_ticks: f32) {
-        self.message_config.update(&logic.world);
+        self.message_config.update(&logic.world, &logic.units);
         if self.logic_dialog.shown {
             self.logic_dialog
                 .refresh_world_variables(&logic.world, &logic.units, delta_ticks);
@@ -760,12 +765,13 @@ impl Ui {
         &mut self,
         event: UiInput,
         world: &crate::core::World,
+        units: &crate::entities::UnitWorld,
         metrics: &impl element::TextMetrics,
     ) -> Vec<UiAction> {
         if let Some(actions) = self.input_overlay(&event) {
             return actions;
         }
-        self.message_config.input(event, world, metrics)
+        self.message_config.input(event, world, units, metrics)
     }
     pub fn draw_message(
         &mut self,
@@ -806,7 +812,10 @@ impl Ui {
             about,
             custom: dialogs::custom_game_dialog::CustomGameDialog::default(),
             editor: dialogs::map_editor_dialog::MapEditorDialog::default(),
+            wave_info: crate::editor::wave_info_dialog::WaveInfoDialog::default(),
             logic_dialog: dialogs::logic_dialog::LogicDialog::default(),
+            effects: dialogs::effects_dialog::EffectsDialog::default(),
+            effects_statement: None,
             planet_dialog: dialogs::planet_dialog::PlanetDialog::default(),
             research_dialog: dialogs::research_dialog::ResearchDialog::default(),
             schematics: dialogs::schematics_dialog::SchematicsDialog::default(),
@@ -856,7 +865,9 @@ impl Ui {
         self.about.resize(width, height, scale);
         self.custom.resize(width, height, scale);
         self.editor.resize(width, height, scale);
+        self.wave_info.resize(width, height, scale);
         self.logic_dialog.resize(width, height, scale);
+        self.effects.resize(width, height, scale);
         self.planet_dialog.resize(width, height, scale);
         self.research_dialog.resize(width, height, scale);
         self.schematics.resize(width, height, scale);
@@ -1012,7 +1023,9 @@ impl Ui {
             || self.custom.shown()
             || self.game_rules.shown
             || self.editor.shown
+            || self.wave_info.shown
             || self.logic_dialog.shown
+            || self.effects.shown
             || self.planet_dialog.shown
             || self.research_dialog.shown
             || self.schematics.shown
@@ -1498,7 +1511,7 @@ impl Ui {
     }
     pub fn update_canvas(&mut self, logic: &crate::core::Logic, delta_ticks: f32) {
         if self.canvas.shown {
-            let valid = self.canvas.valid(&logic.world);
+            let valid = self.canvas.valid(&logic.world, &logic.units);
             if let Some(action) = self.canvas.update(delta_ticks, valid) {
                 self.pending_actions.push(UiAction::CanvasCommand(action));
             }
@@ -1531,11 +1544,10 @@ impl Ui {
     }
     pub fn show_light_color(
         &mut self,
-        world: &crate::core::World,
-        building: crate::EntityId,
+        building: crate::world::BuildingRef,
         color: i32,
     ) {
-        self.building_color_target = Some(world.buildings[&building].reference.clone());
+        self.building_color_target = Some(building);
         self.building_color.show(
             crate::arc::graphics::Color {
                 a: 0.5,

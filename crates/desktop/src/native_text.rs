@@ -53,9 +53,11 @@ impl super::Application {
         if focused != self.native_text_focused_field {
             if let Some(old) = self.native_text_focused_field {
                 self.ui.database.cancel_native_repeat(old);
+                self.ui.wave_info.cancel_native_repeat(old);
                 self.ui.logic_dialog.cancel_native_repeat(old);
                 self.ui.message_config.cancel_native_repeat(old);
                 self.ui.settings.cancel_native_repeat(old);
+                self.ui.editor.locales.cancel_native_repeat(old);
             }
             self.native.as_ref().unwrap().window.set_ime_allowed(focused.is_some());
             self.native_text_focused_field = focused;
@@ -70,7 +72,7 @@ impl super::Application {
     fn native_text_field_id(&self) -> Option<u64> {
         let ui = &self.ui;
         if ui.loading.captures_input() || ui.error_message.text.is_some()
-            || ui.menus.shown() || ui.controls.shown || ui.difficulty_guide.shown
+            || ui.menus.shown() || ui.controls.shown || ui.difficulty_guide.shown || ui.effects.shown
         { return None; }
         if ui.logic_dialog.shown { return ui.logic_dialog.focused_text_field_id(); }
         if ui.message_config.shown { return ui.message_config.focused_text_field_id(); }
@@ -80,7 +82,10 @@ impl super::Application {
             || ui.load_dialog.shown || ui.save_dialog.shown
         { return None; }
         if ui.settings.shown { return ui.settings.focused_text_field_id(); }
-        ui.database.focused_text_field_id()
+        if ui.database.shown { return ui.database.focused_text_field_id(); }
+        if ui.wave_info.shown { return ui.wave_info.focused_text_field_id(); }
+        if ui.editor.shown && ui.editor.locales.active() { return ui.editor.locales.focused_text_field_id(); }
+        None
     }
 
     pub(super) fn text_modifiers(&self) -> TextModifiers {

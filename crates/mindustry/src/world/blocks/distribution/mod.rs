@@ -69,7 +69,6 @@ pub trait TransportWorldView<K: Copy + Eq = TilePosition> {
     fn block(&self, id: ContentId) -> &Block;
     fn kind(&self, position: K) -> TransportKind;
     fn nearby(&self, position: K, direction: i32) -> Option<K>;
-    fn proximity(&self, position: K) -> Vec<K>;
     fn facing_direction(&self, source: K, destination: K) -> i32;
 }
 
@@ -90,9 +89,6 @@ impl<K: Copy + Eq, T: ItemWorldView<K> + ?Sized> TransportWorldView<K> for T {
     }
     fn nearby(&self, position: K, direction: i32) -> Option<K> {
         ItemWorldView::nearby(self, position, direction)
-    }
-    fn proximity(&self, position: K) -> Vec<K> {
-        ItemWorldView::proximity(self, position)
     }
     fn facing_direction(&self, source: K, destination: K) -> i32 {
         ItemWorldView::facing_direction(self, source, destination)
@@ -145,3 +141,5 @@ pub mod state_store;
 
 pub mod payload_render;
 pub mod stack_refs;
+
+pub mod generic_proximity;

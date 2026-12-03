@@ -9,6 +9,7 @@ pub mod java_adapter;
 pub mod mod_listing;
 pub mod mod_source;
 pub mod mods;
+mod mod_patches;
 pub mod scripts;
 mod patch_assets;
 mod patch_blocks;

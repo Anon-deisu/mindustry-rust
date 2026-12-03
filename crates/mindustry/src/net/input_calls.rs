@@ -319,18 +319,36 @@ pub fn call_input(
     player: Option<EntityId>,
     call: InputCall,
 ) -> io::Result<()> {
+    call_input_detached(frame, world, units, combat, player, call, None)
+}
+
+fn call_input_detached(
+    frame: &mut UnitFrameContext<'_, '_>,
+    world: &mut World,
+    units: &mut UnitWorld,
+    combat: &mut CombatWorld,
+    player: Option<EntityId>,
+    call: InputCall,
+    mut detached_unit: Option<&mut crate::entities::Unit>,
+) -> io::Result<()> {
     let player_reference = player.map(|player| frame.players.player(player).reference.clone());
     if frame.services.net.invokes_locally(call.id()) {
-        input_body(frame, world, units, combat, player, &call)?;
+        if let InputCall::TileConfig { build, value } = &call {
+            tile_config_body_detached(frame, world, units, combat, player,
+                build.as_ref(), value, detached_unit.as_deref_mut())?;
+        } else {
+            input_body(frame, world, units, combat, player, &call)?;
+        }
     }
     if frame.services.net.transmits(call.id()) {
-        let packet = encode_call(
+        let packet = encode_call_detached(
             frame,
             world,
             units,
             player_reference.as_ref().map(|player| player.id()),
             &call,
             frame.services.net.server(),
+            detached_unit.as_deref(),
         )?;
         frame.services.net.send_rpc(&packet)?;
     }
@@ -346,17 +364,23 @@ pub fn tile_config(
     build: Option<&BuildingRef>,
     value: &Object,
 ) -> io::Result<()> {
-    call_input(
-        frame,
-        world,
-        units,
-        combat,
-        player,
-        InputCall::TileConfig {
-            build: build.cloned(),
-            value: value.clone(),
-        },
-    )
+    tile_config_detached(frame, world, units, combat, player, build, value, None)
+}
+
+/// The generated TileConfig call while the original builder is being updated.
+/// Its receiver may be in that builder's payload; it is never inserted into live maps.
+pub fn tile_config_detached(
+    frame: &mut UnitFrameContext<'_, '_>,
+    world: &mut World,
+    units: &mut UnitWorld,
+    combat: &mut CombatWorld,
+    player: Option<EntityId>,
+    build: Option<&BuildingRef>,
+    value: &Object,
+    detached_unit: Option<&mut crate::entities::Unit>,
+) -> io::Result<()> {
+    call_input_detached(frame, world, units, combat, player,
+        InputCall::TileConfig { build: build.cloned(), value: value.clone() }, detached_unit)
 }
 
 /// Building.configure stores the last selected configuration before invoking Call.
@@ -368,11 +392,24 @@ pub fn building_configure(
     build: &BuildingRef,
     value: &Object,
 ) -> io::Result<()> {
-    let block = world.resolve_building_ref(units, build, None).block;
+    building_configure_detached(frame, world, units, combat, build, value, None)
+}
+
+pub fn building_configure_detached(
+    frame: &mut UnitFrameContext<'_, '_>,
+    world: &mut World,
+    units: &mut UnitWorld,
+    combat: &mut CombatWorld,
+    build: &BuildingRef,
+    value: &Object,
+    detached_unit: Option<&mut crate::entities::Unit>,
+) -> io::Result<()> {
+    let block = world.resolve_building_ref_with_detached(units, build, &[],
+        detached_unit.as_deref().as_slice(), &[]).block;
     world.blocks[block as usize].last_config =
         (!matches!(value, Object::Null)).then(|| std::rc::Rc::new(value.clone()));
     let player = frame.services.local_player_id;
-    tile_config(frame, world, units, combat, player, Some(build), value)
+    tile_config_detached(frame, world, units, combat, player, Some(build), value, detached_unit)
 }
 
 /// Building.configureAny does not change lastConfig and passes a null player.
@@ -384,7 +421,19 @@ pub fn building_configure_any(
     build: &BuildingRef,
     value: &Object,
 ) -> io::Result<()> {
-    tile_config(frame, world, units, combat, None, Some(build), value)
+    building_configure_any_detached(frame, world, units, combat, build, value, None)
+}
+
+pub fn building_configure_any_detached(
+    frame: &mut UnitFrameContext<'_, '_>,
+    world: &mut World,
+    units: &mut UnitWorld,
+    combat: &mut CombatWorld,
+    build: &BuildingRef,
+    value: &Object,
+    detached_unit: Option<&mut crate::entities::Unit>,
+) -> io::Result<()> {
+    tile_config_detached(frame, world, units, combat, None, Some(build), value, detached_unit)
 }
 
 pub fn call_unit_control(
@@ -460,6 +509,18 @@ fn encode_call(
     call: &InputCall,
     sending_server: bool,
 ) -> io::Result<RpcPacket> {
+    encode_call_detached(frame, world, units, player, call, sending_server, None)
+}
+
+fn encode_call_detached(
+    frame: &UnitFrameContext<'_, '_>,
+    world: &World,
+    units: &UnitWorld,
+    player: Option<EntityId>,
+    call: &InputCall,
+    sending_server: bool,
+    detached_unit: Option<&crate::entities::Unit>,
+) -> io::Result<RpcPacket> {
     if let InputCall::UnitControl { unit } = call {
         return crate::input::remote_control::encode_unit_control(
             frame,
@@ -485,7 +546,10 @@ fn encode_call(
         }
         match call {
             InputCall::TileConfig { build, value } => {
-                write_building(output, world, units, build.as_ref())?;
+                output.write_i32(build.as_ref().map_or(-1, |reference| {
+                    world.resolve_building_ref_with_detached(units, reference, &[],
+                        detached_unit.as_slice(), &[]).tile
+                }))?;
                 type_io::write_object(output, value)
             }
             InputCall::TileTap { tile } => output.write_i32(tile.unwrap_or(-1)),
@@ -893,10 +957,21 @@ fn can_interact(
     player: Option<EntityId>,
     build: &BuildingRef,
 ) -> bool {
+    can_interact_detached(frame, world, units, player, build, None)
+}
+
+fn can_interact_detached(
+    frame: &UnitFrameContext<'_, '_>,
+    world: &World,
+    units: &UnitWorld,
+    player: Option<EntityId>,
+    build: &BuildingRef,
+    detached_unit: Option<&crate::entities::Unit>,
+) -> bool {
     player.is_none_or(|player| {
         Teams::can_interact(
             frame.players.player(player).team,
-            world.resolve_building_ref(units, build, None).team,
+            world.resolve_building_ref_with_detached(units, build, &[], detached_unit.as_slice(), &[]).team,
         )
     }) || frame.state.rules.editor
 }
@@ -910,6 +985,19 @@ fn tile_config_body(
     build: Option<&BuildingRef>,
     value: &Object,
 ) -> io::Result<()> {
+    tile_config_body_detached(frame, world, units, combat, player, build, value, None)
+}
+
+fn tile_config_body_detached(
+    frame: &mut UnitFrameContext<'_, '_>,
+    world: &mut World,
+    units: &mut UnitWorld,
+    combat: &mut CombatWorld,
+    player: Option<EntityId>,
+    build: Option<&BuildingRef>,
+    value: &Object,
+    mut detached_unit: Option<&mut crate::entities::Unit>,
+) -> io::Result<()> {
     let Some(build) = build else {
         if frame.services.net.server() {
             return Err(ValidateException::io(player, "building is null"));
@@ -918,9 +1006,9 @@ fn tile_config_body(
     };
     if frame.services.net.server() {
         let mut action = action(player, ActionType::Configure);
-        action.tile = Some(world.resolve_building_ref(units, build, None).tile);
+        action.tile = Some(world.resolve_building_ref_with_detached(units, build, &[], detached_unit.as_deref().as_slice(), &[]).tile);
         action.config = (!matches!(value, Object::Null)).then_some(value);
-        if !can_interact(frame, world, units, player, build) || !allow_action(frame, &action)? {
+        if !can_interact_detached(frame, world, units, player, build, detached_unit.as_deref()) || !allow_action(frame, &action)? {
             let player = player.unwrap();
             let connection = frame
                 .services
@@ -930,10 +1018,10 @@ fn tile_config_body(
                 .find(|connection| connection.player == Some(player))
                 .map(|connection| connection.id);
             if let Some(connection) = connection {
-                let value = crate::world::building_configuration::configuration_for_reference(
-                    world, units, build,
+                let value = crate::world::building_configuration::configuration_for_reference_detached(
+                    world, units, build, &[], detached_unit.as_deref().as_slice(),
                 )?;
-                let undo = encode_call(
+                let undo = encode_call_detached(
                     frame,
                     world,
                     units,
@@ -943,6 +1031,7 @@ fn tile_config_body(
                         value,
                     },
                     true,
+                    detached_unit.as_deref(),
                 )?;
                 frame.services.net.send_rpc_to(connection, &undo)?;
             }
@@ -957,18 +1046,18 @@ fn tile_config_body(
     }
     if let Some(player) = player {
         world
-            .resolve_building_ref_mut(units, build, None)
+            .resolve_building_ref_mut_with_detached(units, build, None, detached_unit.as_deref_mut(), None)
             .update_last_access(frame.players.player(player));
     }
     let by = player.and_then(|player| {
         let player = frame.players.player(player);
-        if player.dead(world, units) {
+        if player.unit.as_ref().is_none_or(|reference| !units.resolve_ref(world, reference, detached_unit.as_deref()).is_valid()) {
             None
         } else {
             player.unit.clone()
         }
     });
-    crate::world::building_configuration::configured_parts(
+    crate::world::building_configuration::configured_parts_detached(
         world,
         units,
         combat,
@@ -976,6 +1065,7 @@ fn tile_config_body(
         build,
         by.as_ref(),
         value,
+        detached_unit.as_deref_mut(),
     )?;
     frame.fire_combat_event(
         world,
@@ -986,7 +1076,7 @@ fn tile_config_body(
             player,
             value: value.clone(),
         },
-        None,
+        detached_unit,
         None,
         None,
     )

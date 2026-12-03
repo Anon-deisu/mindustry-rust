@@ -1,16 +1,17 @@
 // Source: core/src/mindustry/entities/comp/BuildingComp.java
 // Source: core/src/mindustry/world/blocks/heat/HeatConductor.java
 use crate::{
+    ContentId, EntityId, TeamId,
     core::World,
+    entities::{Unit, UnitCombatAccess},
     world::{
+        Building, BuildingRef, TILE_SIZE, Tile,
         blocks::{
             distribution::runtime::{LogisticsBlock, LogisticsState},
             heat::HeatBlock,
             production::ProductionBlock,
         },
-        Building, Tile, TILE_SIZE,
     },
-    ContentId, EntityId, TeamId, TilePosition,
 };
 use std::collections::BTreeSet;
 
@@ -33,24 +34,36 @@ impl Default for HeatState {
 
 pub fn calculate_heat(
     world: &mut World,
+    access: &mut UnitCombatAccess<'_>,
     source: &Building,
     track_cycles: bool,
+    detached_unit: Option<&mut Unit>,
 ) -> (f32, [f32; 4], BTreeSet<EntityId>) {
-    calculate(world, &HeatGeometry::from(source), track_cycles)
+    calculate(
+        world,
+        access,
+        &HeatGeometry::from(source),
+        track_cycles,
+        detached_unit,
+        Some(source),
+    )
 }
 
-/// A read-only geometric view keeps the canonical Building present during recursion.
+/// Geometry is not mutated by recursive HeatConductor.updateHeat. The neighbor
+/// entries remain the original Building objects, including retired/payload ones.
 struct HeatGeometry {
+    reference: BuildingRef,
     id: EntityId,
     team: TeamId,
     block: ContentId,
     x: f32,
     y: f32,
-    proximity: Vec<TilePosition>,
+    proximity: Vec<BuildingRef>,
 }
 impl From<&Building> for HeatGeometry {
     fn from(building: &Building) -> Self {
         Self {
+            reference: building.object_ref(),
             id: building.id,
             team: building.team,
             block: building.block,
@@ -60,33 +73,115 @@ impl From<&Building> for HeatGeometry {
         }
     }
 }
+
+fn map_owns_heat(world: &World, reference: &BuildingRef, detached: Option<&Building>) -> bool {
+    world
+        .buildings
+        .get(&reference.id())
+        .is_some_and(|building| building.reference == *reference)
+        || detached.is_some_and(|building| building.reference == *reference)
+}
+
+fn heat_state<'a>(
+    world: &'a World,
+    access: &'a UnitCombatAccess<'_>,
+    reference: &BuildingRef,
+    detached_unit: Option<&'a Unit>,
+    detached_building: Option<&Building>,
+) -> &'a HeatState {
+    if map_owns_heat(world, reference, detached_building) {
+        return &world.production.heat_states[&reference.id()];
+    }
+    use crate::world::building_ref::find_in_unit;
+    let parts = crate::world::blocks::defense::block_unit_world::building_ref_parts(world, access);
+    let payload = detached_unit
+        .and_then(|unit| find_in_unit(unit, reference))
+        .or_else(|| parts.find_payload(reference))
+        .unwrap();
+    payload.production.as_ref().unwrap().heat.as_ref().unwrap()
+}
+
+fn heat_state_mut<'a>(
+    world: &'a mut World,
+    access: &'a mut UnitCombatAccess<'_>,
+    reference: &BuildingRef,
+    detached_unit: Option<&'a mut Unit>,
+    detached_building: Option<&Building>,
+) -> &'a mut HeatState {
+    if map_owns_heat(world, reference, detached_building) {
+        return world
+            .production
+            .heat_states
+            .get_mut(&reference.id())
+            .unwrap();
+    }
+    crate::world::blocks::defense::block_unit_world::building_ref_parts_mut(world, access)
+        .find_payload(reference, detached_unit, None)
+        .unwrap()
+        .production
+        .as_mut()
+        .unwrap()
+        .heat
+        .as_mut()
+        .unwrap()
+}
+
 fn calculate(
     world: &mut World,
+    access: &mut UnitCombatAccess<'_>,
     source: &HeatGeometry,
     track_cycles: bool,
+    mut detached_unit: Option<&mut Unit>,
+    detached_building: Option<&Building>,
 ) -> (f32, [f32; 4], BTreeSet<EntityId>) {
+    use crate::world::blocks::defense::block_unit_world::resolve_building;
     let mut heat = 0.0;
     let mut side_heat = [0.0; 4];
     let mut came_from = BTreeSet::new();
     if track_cycles {
-        let state = world.production.heat_states.get_mut(&source.id).unwrap();
+        let state = heat_state_mut(
+            world,
+            access,
+            &source.reference,
+            detached_unit.as_deref_mut(),
+            detached_building,
+        );
         state.side_heat = [0.0; 4];
         state.came_from.clear();
     }
-    for position in &source.proximity {
-        let Some(other) = world.build_at(*position) else {
-            continue;
-        };
+    for reference in &source.proximity {
+        let other = resolve_building(
+            world,
+            access,
+            reference,
+            detached_unit.as_deref(),
+            detached_building,
+        );
         if other.team != source.team {
             continue;
         }
         let (split, conductor_state, neighbor_heat) =
             match world.production.blocks.get(&other.block) {
-                Some(ProductionBlock::HeatProducer(_)) => {
-                    (false, None, world.production.heat_states[&other.id].heat)
-                }
+                Some(ProductionBlock::HeatProducer(_)) => (
+                    false,
+                    None,
+                    heat_state(
+                        world,
+                        access,
+                        reference,
+                        detached_unit.as_deref(),
+                        detached_building,
+                    )
+                    .heat,
+                ),
                 Some(ProductionBlock::HeatConductor(block)) => {
-                    let state = &world.production.heat_states[&other.id];
+                    let state = heat_state(
+                        world,
+                        access,
+                        reference,
+                        detached_unit.as_deref(),
+                        detached_building,
+                    );
                     (block.split_heat, Some(state), state.heat)
                 }
                 _ => {
@@ -96,7 +191,14 @@ fn calculate(
                         continue;
                     };
                     let LogisticsState::NuclearReactor(state) =
-                        world.logistics.states.get_ref(&other.reference).unwrap()
+                        crate::world::blocks::distribution::state_refs::state(
+                            world,
+                            access,
+                            reference,
+                            detached_unit.as_deref(),
+                            detached_building,
+                        )
+                        .unwrap()
                     else {
                         unreachable!("nuclear reactor state matches its registered definition")
                     };
@@ -129,37 +231,76 @@ fn calculate(
                 if let Some(state) = conductor_state {
                     came_from.extend(state.came_from.iter().copied());
                 }
-                world
-                    .production
-                    .heat_states
-                    .get_mut(&source.id)
-                    .unwrap()
-                    .came_from = came_from.clone();
+                let state = heat_state_mut(
+                    world,
+                    access,
+                    &source.reference,
+                    detached_unit.as_deref_mut(),
+                    detached_building,
+                );
+                state.side_heat = side_heat;
+                state.came_from.clone_from(&came_from);
             }
-            // The source intentionally reads the old neighbor heat before updating it.
+            // Java intentionally reads the old neighbor heat before updating it.
             if conductor {
-                update_conductor(world, id);
+                update_conductor_ref(
+                    world,
+                    access,
+                    reference,
+                    detached_unit.as_deref_mut(),
+                    detached_building,
+                );
             }
         }
     }
     (heat, side_heat, came_from)
 }
 
-pub fn update_conductor(world: &mut World, id: EntityId) {
+pub fn update_conductor(world: &mut World, access: &mut UnitCombatAccess<'_>, id: EntityId) {
+    let reference = world.buildings[&id].object_ref();
+    update_conductor_ref(world, access, &reference, None, None);
+}
+
+pub fn update_conductor_ref(
+    world: &mut World,
+    access: &mut UnitCombatAccess<'_>,
+    reference: &BuildingRef,
+    mut detached_unit: Option<&mut Unit>,
+    detached_building: Option<&Building>,
+) {
     let update_id = world.production.update_id;
-    let state = world.production.heat_states.get_mut(&id).unwrap();
+    let state = heat_state_mut(
+        world,
+        access,
+        reference,
+        detached_unit.as_deref_mut(),
+        detached_building,
+    );
     if state.last_update == update_id {
         return;
     }
     state.last_update = update_id;
-    let building = &world.buildings[&id];
+    let building = crate::world::blocks::defense::block_unit_world::resolve_building(
+        world,
+        access,
+        reference,
+        detached_unit.as_deref(),
+        detached_building,
+    );
     let geometry = HeatGeometry::from(building);
     let result = if building.enabled {
-        Some(calculate(world, &geometry, true))
+        Some(calculate(
+            world,
+            access,
+            &geometry,
+            true,
+            detached_unit.as_deref_mut(),
+            detached_building,
+        ))
     } else {
         None
     };
-    let state = world.production.heat_states.get_mut(&id).unwrap();
+    let state = heat_state_mut(world, access, reference, detached_unit, detached_building);
     match result {
         Some((heat, side_heat, came_from)) => {
             state.heat = heat;

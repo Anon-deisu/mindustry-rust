@@ -1,7 +1,6 @@
 // Source: core/src/mindustry/world/blocks/distribution/Duct.java
 use super::ItemWorld;
 use super::ItemWorldView;
-use crate::world::ItemContext;
 use crate::{
     ContentId, TilePosition,
     graphics::building_cache_layer::BuildingCacheLayer,
@@ -55,44 +54,13 @@ pub struct DuctBuild {
     pub x_scale: i32,
     pub y_scale: i32,
     pub blending: i32,
-    pub next: Option<TilePosition>,
-    pub previous: Option<TilePosition>,
+    pub next: Option<crate::world::BuildingRef>,
+    pub previous: Option<crate::world::BuildingRef>,
     pub capped: bool,
     pub back_capped: bool,
 }
 impl DuctBuild {
     pub const VERSION: u8 = 1;
-    pub fn update(
-        &mut self,
-        config: &Duct,
-        world: &mut impl ItemWorld,
-        position: TilePosition,
-        delta: f32,
-        item_context: ItemContext<'_>,
-    ) {
-        self.progress += world.building(position).edelta(delta) / config.speed * 2.0;
-        if let (Some(item), Some(next)) = (self.current, self.next) {
-            if self.progress >= 1.0 - 1.0 / config.speed
-                && world.building(next).team == world.building(position).team
-                && world.accept_item(next, position, item, item_context)
-            {
-                world.handle_item(next, position, item, item_context);
-                world
-                    .building_mut(position)
-                    .items
-                    .as_mut()
-                    .unwrap()
-                    .remove(item, 1);
-                self.current = None;
-                self.progress %= 1.0 - 1.0 / config.speed;
-            }
-        } else {
-            self.progress = 0.0;
-        }
-        if self.current.is_none() && world.building(position).items.as_ref().unwrap().total() > 0 {
-            self.current = world.building(position).items.as_ref().unwrap().first();
-        }
-    }
     pub fn accept_item<K: Copy + Eq>(
         &self,
         config: &Duct,
@@ -113,7 +81,7 @@ impl DuctBuild {
                     && block.is_duct)
                     || facing == build.rotation
             } else {
-                !(block.rotate && self.next.is_some_and(|tile| world.same_at(source, tile)))
+                !(block.rotate && self.next.as_ref().is_some_and(|next| world.building(source).reference == *next))
                     && facing != -1
                     && (facing - build.rotation).abs() != 2
             }
@@ -172,24 +140,22 @@ impl DuctBuild {
         }
         removed
     }
-    pub fn on_proximity_update(
+    pub fn apply_proximity(
         &mut self,
-        world: &impl super::TransportWorldView,
-        position: TilePosition,
         bits: [i32; 5],
+        next: Option<crate::world::BuildingRef>,
+        previous: Option<crate::world::BuildingRef>,
+        front_connected: bool,
+        back_connected: bool,
     ) {
         self.blend_bits = bits[0];
         self.x_scale = bits[1];
         self.y_scale = bits[2];
         self.blending = bits[4];
-        let b = world.building(position);
-        self.next = world.nearby(position, b.rotation);
-        self.previous = world.nearby(position, (b.rotation + 2) % 4);
-        let connected = |id| {
-            world.building(id).team == b.team && world.block(world.building(id).block).has_items
-        };
-        self.capped = !self.next.is_some_and(connected);
-        self.back_capped = self.blend_bits == 0 && !self.previous.is_some_and(connected);
+        self.next = next;
+        self.previous = previous;
+        self.capped = !front_connected;
+        self.back_capped = self.blend_bits == 0 && !back_connected;
     }
     pub fn item_offset(&self, config: &Duct, rotation: i32, tile_size: f32) -> [f32; 2] {
         let direction = |r: i32| match r.rem_euclid(4) {

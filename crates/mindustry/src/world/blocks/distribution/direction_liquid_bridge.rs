@@ -1,9 +1,7 @@
 // Source: core/src/mindustry/world/blocks/distribution/DirectionLiquidBridge.java
 use super::{
-    ItemWorld,
     direction_bridge::{DirectionBridge, DirectionBridgeBuild},
 };
-use crate::world::blocks::liquid::LiquidWorld;
 use crate::{
     ContentId, TilePosition,
     core::World,
@@ -35,41 +33,6 @@ impl DirectionLiquidBridge {
         block.liquid_capacity = 20.0;
         block.has_liquids = true;
         block.region_rotated1 = 2;
-    }
-    pub fn update(
-        &self,
-        state: &mut DirectionBridgeBuild,
-        world: &mut World,
-        position: TilePosition,
-    ) {
-        let link = self.bridge.find_link(world, position);
-        state.last_link = link;
-        let b = world.build_at(position).unwrap();
-        let rotation = b.rotation;
-        let current = b.liquids.as_ref().unwrap().current();
-        if let Some(link) = link {
-            world.move_liquid(position, link, current);
-            DirectionBridge::state_mut(world, link).unwrap().occupied[(rotation % 4) as usize] =
-                Some(position);
-        } else if world
-            .build_at(position)
-            .unwrap()
-            .liquids
-            .as_ref()
-            .unwrap()
-            .current_amount()
-            > 0.0001
-        {
-            let time = world.time;
-            if world
-                .build_at_mut(position)
-                .unwrap()
-                .timer(Self::TIMER_FLOW, 1.0, time)
-            {
-                LiquidWorld::move_liquid_forward(world, position, false, current);
-            }
-        }
-        state.clean_occupied(world, position);
     }
     pub fn accept_liquid(
         &self,
@@ -127,6 +90,6 @@ impl DirectionLiquidBridge {
             && (fluids.current() == liquid || fluids.current_amount() < 0.2)
             && relative != b.rotation
             && (state.occupied[((relative + 2) % 4) as usize].is_none()
-                || state.occupied[((relative + 2) % 4) as usize] == Some(source.tile))
+                || state.occupied[((relative + 2) % 4) as usize].as_ref() == Some(&source.object_ref()))
     }
 }

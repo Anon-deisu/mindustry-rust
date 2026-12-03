@@ -314,6 +314,50 @@ impl UnitFrameContext<'_, '_> {
     }
 }
 
+/// The two Logic BlockBuildEnd listeners retain their original registration
+/// order. Later service and UI listeners observe completed plans/stat updates.
+pub fn register_logic_block_built(events: &SimulationEventBus) {
+    use crate::game::event_type::BlockBuildEndEvent;
+    events.on(&EventListener::<SimulationEvents, BlockBuildEndEvent>::new(|_, context, event| {
+        if !event.breaking {
+            crate::game::building_events::check_overlapping_plans(
+                context.world, context.state, event.team, &event.tile,
+            );
+            if event.team == context.state.rules.default_team {
+                let block = context.world.resolve_tile(&event.tile).block;
+                let count = context.state.stats.placed_block_count.entry(block).or_default();
+                *count = count.wrapping_add(1);
+            }
+        }
+        Ok(())
+    }));
+    events.on(&EventListener::<SimulationEvents, BlockBuildEndEvent>::new(|_, context, event| {
+        let own_team = event.team == context.state.rules.default_team
+            || event.unit.as_ref().is_some_and(|unit| context.unit(unit).team == context.state.rules.default_team);
+        if own_team {
+            let count = if event.breaking {
+                &mut context.state.stats.buildings_deconstructed
+            } else {
+                &mut context.state.stats.buildings_built
+            };
+            *count = count.wrapping_add(1);
+            if context.state.is_campaign() && !context.net.client() {
+                let planet = context.state.get_planet() as usize;
+                let stats = context.planets[planet].stat_parent.map_or(planet, |parent| parent as usize);
+                let block = context.world.resolve_tile(&event.tile).block;
+                let counts = if event.breaking {
+                    &mut context.planets[stats].campaign_stats.buildings_deconstructed
+                } else {
+                    &mut context.planets[stats].campaign_stats.buildings_built
+                };
+                let count = counts.entry(block).or_default();
+                *count = count.wrapping_add(1);
+            }
+        }
+        Ok(())
+    }));
+}
+
 /// First Logic BlockDestroyEvent listener; addPlan sees the still-live source tile.
 pub fn register_logic_block_destroyed_ghost(events: &SimulationEventBus) {
     events.on(&EventListener::<SimulationEvents, BlockDestroyEvent>::new(|_, context, event| {

@@ -286,10 +286,23 @@ impl InputHandler {
         amount: i32,
         frame: &mut UnitFrameContext<'_, '_>,
     ) -> i32 {
+        let Some(build) = world.buildings.get(&building) else { return 0; };
+        let reference = build.object_ref();
+        self.request_item_ref(world, units, player_handle, &reference, item, amount, frame)
+    }
+
+    pub fn request_item_ref(
+        &mut self,
+        world: &mut World,
+        units: &mut UnitWorld,
+        player_handle: &EntityHandle,
+        building: &crate::world::BuildingRef,
+        item: ContentId,
+        amount: i32,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) -> i32 {
         let player = frame.players.resolve_handle(player_handle);
-        let Some(build) = world.buildings.get(&building) else {
-            return 0;
-        };
+        let build = world.resolve_building_ref(units, building, None);
         if !crate::game::Teams::can_interact(player.team, build.team)
             || (player.x - build.x).powi(2) + (player.y - build.y).powi(2)
                 > Self::ITEM_TRANSFER_RANGE.powi(2)
@@ -298,7 +311,7 @@ impl InputHandler {
         {
             return 0;
         }
-        let reference = build.object_ref();
+        let reference = building.clone();
         let target_unit = player.unit(world, units).unwrap().unit_ref();
         let definition = units.unit_type_ref(player.unit(world, units).unwrap().type_id);
         let accepted = player
@@ -334,7 +347,7 @@ impl InputHandler {
             }
         }
         self.events.push(InputEvent::Withdraw {
-            building,
+            building: building.current_id(),
             player: frame.players.resolve_handle(player_handle).id,
             item,
             requested: amount,

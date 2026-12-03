@@ -94,14 +94,13 @@ impl UnloaderBuild {
     ) -> Vec<ContainerStat> {
         let mut possible_blocks = Vec::new();
         let build = resolve_building(world, access, receiver, detached_unit, detached_building);
-        for &position in &build.proximity {
-            let other = world.build_at(position).unwrap();
+        for reference in &build.proximity {
+            let other = resolve_building(world, access, reference, detached_unit, detached_building);
             if !Teams::can_interact(build.team, other.team) {
                 continue;
             }
-            let reference = other.object_ref();
             let state =
-                state_refs::state(world, access, &reference, detached_unit, detached_building);
+                state_refs::state(world, access, reference, detached_unit, detached_building);
             let not_storage = !matches!(
                 state,
                 Some(LogisticsState::Core(_) | LogisticsState::Storage { .. })
@@ -110,7 +109,7 @@ impl UnloaderBuild {
                 world,
                 access,
                 frame,
-                &reference,
+                reference,
                 detached_unit,
                 detached_building,
             ) && (config.allow_core_unload
@@ -119,7 +118,7 @@ impl UnloaderBuild {
                 && other.items.is_some();
             if not_storage || can_unload {
                 possible_blocks.push(ContainerStat {
-                    building: reference,
+                    building: reference.clone(),
                     load_factor: 0.0,
                     can_load: false,
                     can_unload: false,

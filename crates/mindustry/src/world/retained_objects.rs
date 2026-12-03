@@ -24,6 +24,7 @@ pub(crate) enum Node {
     Building(u64),
     Unit(u64),
     Tile(u64),
+    PowerGraph(i32),
     Shared(u8, usize),
 }
 #[derive(Default)]
@@ -31,11 +32,13 @@ struct Entry {
     references: usize,
     owner: usize,
     incoming: usize,
+    rooted: bool,
     edges: Vec<Node>,
 }
 #[derive(Default)]
 pub(crate) struct Graph {
     nodes: BTreeMap<Node, Entry>,
+    scanned_power: BTreeSet<i32>,
 }
 impl Graph {
     fn object(&mut self, node: Node, references: usize) {
@@ -47,10 +50,14 @@ impl Graph {
         self.nodes.entry(from).or_default().edges.push(to);
         self.nodes.entry(to).or_default().incoming += 1;
     }
+    fn root(&mut self, node: Node) {
+        self.nodes.entry(node).or_default().rooted = true;
+    }
     fn ownership(&mut self, owner: Node, child: Node) {
         // Java owns child payloads in the forward direction only. A surviving
         // child is moved into a canonical retired slot when its owner is swept.
         self.nodes.entry(owner).or_default().edges.push(child);
+        self.nodes.entry(child).or_default();
     }
     pub(crate) fn shared(&mut self, from: Node, key: Node, references: usize) -> bool {
         let first = self
@@ -71,7 +78,7 @@ impl Graph {
         let mut pending: Vec<Node> = self
             .nodes
             .iter()
-            .filter_map(|(&key, e)| (e.references > e.owner + e.incoming).then_some(key))
+            .filter_map(|(&key, e)| (e.rooted || e.references > e.owner + e.incoming).then_some(key))
             .collect();
         let mut marked = BTreeSet::new();
         while let Some(key) = pending.pop() {
@@ -96,10 +103,20 @@ fn scan_building(g: &mut Graph, build: &Building) {
     if let Some(tile) = build.tile_ref_opt() {
         g.edge(node, Node::Tile(tile.object_id()));
     }
+    for other in &build.proximity {
+        g.building(node, other);
+    }
+    if let Some(power) = &build.power {
+        g.ownership(node, Node::PowerGraph(power.graph));
+    }
 }
 fn scan_unit(g: &mut Graph, unit: &Unit) {
     let node = Node::Unit(unit.object_id);
     g.object(node, unit.reference.reference_count());
+    if let Some(power) = &unit.payload_power {
+        g.ownership(node, Node::PowerGraph(power.id()));
+        scan_power_graph(g, power);
+    }
     for build in [&unit.target_dummy_building, &unit.tether_building]
         .into_iter()
         .flatten()
@@ -146,6 +163,9 @@ fn scan_build_payload(g: &mut Graph, payload: &BuildPayload) {
         scan_cargo(g, node, state);
     }
     if let Some(state) = &payload.construction {
+        if let Some(builder) = &state.last_builder {
+            g.unit(node, builder);
+        }
         for build in &state.prev_build {
             g.building(node, build);
         }
@@ -228,8 +248,11 @@ fn scan_defense(
     use crate::world::blocks::defense::runtime::DefenseState;
     match &state.defense {
         Some(DefenseState::Door(s)) => {
-            for build in &s.chained {
-                g.building(node, build);
+            let chain = Node::Shared(6, Rc::as_ptr(&s.chained) as usize);
+            if g.shared(node, chain, Rc::strong_count(&s.chained)) {
+                for build in s.chained.borrow().iter() {
+                    g.building(chain, build);
+                }
             }
         }
         Some(DefenseState::Regen(s)) => {
@@ -282,6 +305,12 @@ fn scan_logistics(
                 g.building(node, &entry.building);
             }
         }
+        LogisticsState::Duct(s) => {
+            for reference in [&s.next, &s.previous].into_iter().flatten() { g.building(node, reference); }
+        }
+        LogisticsState::Conveyor(s) => {
+            for reference in [&s.next, &s.next_conveyor].into_iter().flatten() { g.building(node, reference); }
+        }
         LogisticsState::StackConveyor(_)
         | LogisticsState::LaunchPad(_)
         | LogisticsState::LandingPad(_)
@@ -291,7 +320,6 @@ fn scan_logistics(
         | LogisticsState::ItemBridge(_)
         | LogisticsState::BufferedItemBridge(_)
         | LogisticsState::LiquidBridge(_)
-        | LogisticsState::Conveyor(_)
         | LogisticsState::Router(_)
         | LogisticsState::Junction(_)
         | LogisticsState::OverflowGate
@@ -309,7 +337,6 @@ fn scan_logistics(
         | LogisticsState::ConsumeGenerator(_)
         | LogisticsState::NuclearReactor(_)
         | LogisticsState::ImpactReactor(_)
-        | LogisticsState::Duct(_)
         | LogisticsState::DuctJunction(_)
         | LogisticsState::DuctRouter(_)
         | LogisticsState::StackRouter(_)
@@ -348,9 +375,86 @@ fn scan_controller(g: &mut Graph, node: Node, controller: &crate::ai::types::Con
     }
 }
 
+// PowerModule.graph is an original object reference represented by its canonical
+// graph ID. Its semantic ownership edge must not be counted as an Rc handle.
+fn scan_power_graph(g: &mut Graph, power: &crate::world::blocks::power::PowerGraph) {
+    let node = Node::PowerGraph(power.id());
+    if power.updater_active {
+        g.root(node);
+    }
+    if !g.scanned_power.insert(power.id()) {
+        return;
+    }
+    g.nodes.entry(node).or_default();
+    // Each sequence owns a distinct handle, even when the same Building occurs
+    // in all and producers/consumers/batteries.
+    for list in [&power.all, &power.producers, &power.consumers, &power.batteries] {
+        for building in list {
+            g.building(node, building);
+        }
+    }
+}
+fn root_active_building_power(g: &mut Graph, building: &Building) {
+    if let Some(power) = &building.power {
+        g.root(Node::PowerGraph(power.graph));
+    }
+}
+fn root_active_unit_power(g: &mut Graph, unit: &Unit) {
+    if let Some(power) = &unit.payload_power {
+        scan_power_graph(g, power);
+        g.root(Node::PowerGraph(power.id()));
+    }
+    for payload in &unit.payloads {
+        root_active_payload_power(g, payload);
+    }
+}
+fn root_active_payload_power(g: &mut Graph, payload: &Payload) {
+    match payload {
+        Payload::Build(payload) => {
+            root_active_building_power(g, &payload.build);
+            if let Some(state) = &payload.payloads {
+                root_active_payload_state_power(g, state);
+            }
+        }
+        Payload::Unit(payload) => root_active_unit_power(g, &payload.unit),
+    }
+}
+fn root_active_payload_state_power(g: &mut Graph, state: &PayloadState) {
+    for slot in PayloadSlot::ALL {
+        if let Some(payload) = state.payload_in_slot(slot) {
+            root_active_payload_power(g, payload);
+        }
+    }
+}
+fn preserve_unit_power(world: &mut World, live: &BTreeSet<Node>, unit: &mut Unit) {
+    if let Some(power) = unit.payload_power.take() {
+        if live.contains(&Node::PowerGraph(power.id())) {
+            // A rooted Building can retain its original graph after the Unit
+            // owner dies. Move the same graph body, never clear its member lists.
+            world.logistics.retired_graphs.insert(power.id(), power);
+        }
+    }
+}
+
 /// Called after every detached simulation owner has returned to its canonical slot.
 pub(crate) fn collect(world: &mut World, units: &mut UnitWorld) {
     let mut graph = Graph::default();
+    for power in world.logistics.graphs.values().chain(world.logistics.retired_graphs.values()) {
+        scan_power_graph(&mut graph, power);
+    }
+    for building in world.buildings.values() {
+        root_active_building_power(&mut graph, building);
+    }
+    for state in world.payloads.states.values() {
+        root_active_payload_state_power(&mut graph, state);
+    }
+    for unit in units.units.values() {
+        root_active_unit_power(&mut graph, unit);
+    }
+    for unit in units.block_units.values() {
+        root_active_unit_power(&mut graph, &unit.unit);
+    }
+
     for tile in world.tiles.retired.values() {
         scan_tile(&mut graph, tile);
     }
@@ -363,7 +467,12 @@ pub(crate) fn collect(world: &mut World, units: &mut UnitWorld) {
     for (&object, controller) in &units.retired_controllers {
         scan_controller(&mut graph, Node::Unit(object), controller);
     }
+    crate::world::blocks::power::placement_callbacks::visit_retained_graphs(|id| {
+        graph.root(Node::PowerGraph(id));
+    });
     let live = graph.reachable();
+    world.logistics.graphs.retain(|id, _| live.contains(&Node::PowerGraph(*id)));
+    world.logistics.retired_graphs.retain(|id, _| live.contains(&Node::PowerGraph(*id)));
     world
         .tiles
         .retired
@@ -386,6 +495,7 @@ pub(crate) fn collect(world: &mut World, units: &mut UnitWorld) {
     }
     for object in dead_units {
         let mut unit = units.retired_units.remove(&object).unwrap();
+        preserve_unit_power(world, &live, &mut unit);
         for payload in unit.payloads.drain(..) {
             preserve_children(world, units, &live, payload);
         }
@@ -424,6 +534,7 @@ fn preserve_children(
             if live.contains(&Node::Unit(payload.unit.object_id)) {
                 units.retain_removed_with_controller(*payload.unit, payload.controller_state);
             } else {
+                preserve_unit_power(world, live, &mut payload.unit);
                 for child in payload.unit.payloads.drain(..) {
                     preserve_children(world, units, live, child);
                 }

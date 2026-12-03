@@ -1,0 +1,44 @@
+{
+  "fixture_root": "target\\verification\\native64-mod-data\\mods\\port64-fixture",
+  "mod_name": "port64-fixture",
+  "expected_content_name": "port64-fixture-prism-token",
+  "expected_bundle_key": "item.port64-fixture-prism-token.name",
+  "query_unicode_scalars": [
+    "0x68f1",
+    "0x6676",
+    "0x9a8c",
+    "0x8bc1",
+    "0x77ff"
+  ],
+  "expected_atlas_region": "port64-fixture-prism-token",
+  "sprite": {
+    "width": 32,
+    "height": 32,
+    "format": "RGBA8 PNG",
+    "rgba_sha256": "213cd728deaebf4cf52fb2723799c7baba13889b57a26e5217996c808a2fb574"
+  },
+  "files": {
+    "bundles/bundle.properties": {
+      "sha256": "3d2d879f6cfd5ddc23aef520f675abc60f7e06e47fc2771ed90fbb94366b0440",
+      "bytes": 144
+    },
+    "bundles/bundle_zh_CN.properties": {
+      "sha256": "002f4cec678a3579bb45d141f69b6623d2c608c5340e968f164f545fe7ddf574",
+      "bytes": 135
+    },
+    "content/items/prism-token.json": {
+      "sha256": "c41af7077e7f2961d2ee0ee4a9eeabd242fe6e80e770d3809c8c58b81f03c9af",
+      "bytes": 240
+    },
+    "mod.json": {
+      "sha256": "61cecc7521d10391bdb6b5b44d0a672fae05d0de59d44486918ab9200c95908c",
+      "bytes": 308
+    },
+    "sprites/prism-token.png": {
+      "sha256": "3c207e0d12a274da061184e8d0a32bdcdc6bd9365ab925f1fd093be937d850d6",
+      "bytes": 223
+    }
+  },
+  "input_sha256": "80b460d2291240f26433a13da6f950c9dfd09c5a979c24216284071fe8ff8ebd",
+  "runtime_executed": false
+}

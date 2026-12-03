@@ -671,7 +671,7 @@ impl UnitWorld {
     }
     fn apply_leg_step(
         &mut self,
-        unit: &Unit,
+        unit: &mut Unit,
         definition: &UnitType,
         world: &mut World,
         combat: &mut CombatWorld,
@@ -743,14 +743,18 @@ impl UnitWorld {
             )?;
             if let Some(tile) = world.tile_world(step.x, step.y) {
                 if world.block(tile.block).unit_move_breakable {
-                    crate::world::blocks::construct_block::ConstructRuntime::finish_deconstruct_at(
+                    let tile_ref = tile.object_ref();
+                    let block = tile.block;
+                    let builder = unit.unit_ref();
+                    crate::net::construction_calls::deconstruct_finish(
                         world,
-                        tile.pos(),
-                        tile.block,
-                        Some(unit.id),
-                        combat,
                         &mut super::unit_combat_access::UnitCombatAccess::new(self),
+                        combat,
                         frame,
+                        Some(&tile_ref),
+                        Some(block),
+                        Some(&builder),
+                        Some(unit),
                     )?;
                 }
             }
@@ -846,7 +850,7 @@ impl UnitWorld {
                 let steps = legs.update(&unit, def, world, delta);
                 unit.legs = Some(legs);
                 for step in steps {
-                    if let Err(error) = self.apply_leg_step(&unit, def, world, combat, frame, step)
+                    if let Err(error) = self.apply_leg_step(&mut unit, def, world, combat, frame, step)
                     {
                         self.restore_updated_unit(unit);
                         return Err(error);

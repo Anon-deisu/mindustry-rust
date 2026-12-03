@@ -49,6 +49,7 @@ use std::{
 
 pub enum NativeUiFileRequest {
     EditorImport,
+    EditorImageImport,
     EditorExport,
     SchematicImport,
     SchematicExport {
@@ -79,12 +80,19 @@ struct CommunityFetch {
     result: Receiver<Result<Vec<ServerGroup>, String>>,
 }
 
+enum EditorLoadTask {
+    Catalog(usize),
+    File(PathBuf),
+    Image(PathBuf),
+}
+
 #[derive(Default)]
 pub struct NativeUiState {
     discovery: Option<(u64, Receiver<DiscoveryEvent>)>,
     pings: Vec<ServerPing>,
     community: Option<CommunityFetch>,
     difficulty_guides: Vec<(Instant, mindustry::ContentId)>,
+    editor_loads: Vec<(Instant, EditorLoadTask)>,
     pub editor_playtest: Option<PathBuf>,
     pub exit_requested: bool,
 }
@@ -147,6 +155,29 @@ impl super::Application {
         action: UiAction,
     ) -> Result<Option<UiAction>, Box<dyn Error>> {
         match action {
+            UiAction::WaveInfo(command) => {
+                use mindustry::editor::wave_info_dialog::WaveInfoCommand;
+                match command {
+                    WaveInfoCommand::Copy(text) => {
+                        self.copy_text(&text)?;
+                        self.ui.show_info_fade("@waves.copied");
+                    }
+                    WaveInfoCommand::Paste => {
+                        if let Some(text) = self.clipboard_text()? {
+                            if let Err(error) = self.ui.wave_info.accept_clipboard(
+                                &text, &self.content, &self.logic.units,
+                                self.native.as_ref().unwrap().renderer.font_metrics(),
+                            ) {
+                                eprintln!("[Waves] {error}");
+                                self.ui.show_error_message("@waves.invalid");
+                            }
+                        }
+                    }
+                    WaveInfoCommand::Info(text) => self.ui.show_info_fade(text),
+                    WaveInfoCommand::Error(text) => self.ui.show_error_message(text),
+                    WaveInfoCommand::TextField(_) => unreachable!("WaveInfo text commands route through the native field dispatcher"),
+                }
+            }
             UiAction::Database => {
                 let visibility = super::visibility(&self.logic);
                 self.ui.database.show(&mindustry::ui::dialogs::database_context::DatabaseContext {
@@ -268,12 +299,93 @@ impl super::Application {
 
     fn editor_command(&mut self, command: EditorCommand) -> Result<(), Box<dyn Error>> {
         match command {
+            EditorCommand::Locales => {
+                let text = self.ui.editor.editor.tags.get("locales").map(String::as_str).unwrap_or("{}");
+                let parsed = mindustry::editor::map_locales_model::MapLocalesModel::read_json(text);
+                let (locales, error) = match parsed {
+                    Ok(locales) => (locales, None),
+                    Err(error) => (mindustry::type_::MapLocales::default(), Some(error)),
+                };
+                let configured = self.ui.settings.settings.get_string("locale").unwrap();
+                let system_language = self.ui.system_locale.split('_').next().unwrap();
+                let selected = mindustry::type_::MapLocales::current_locale(configured, system_language).to_owned();
+                let names = self.ui.language.locales.iter().map(|name| (
+                    name.clone(), mindustry::ui::dialogs::language_dialog::LanguageDialog::get_display_name(name),
+                )).collect();
+                let raw_locale = configured.to_owned();
+                let renderer = &self.native.as_ref().unwrap().renderer;
+                let visibility = super::visibility(&self.logic);
+                let context = mindustry::ui::dialogs::database_context::DatabaseContext {
+                    logic: &self.logic, planets: &self.planets, presets: &self.sector_presets,
+                    registry: &self.content, visibility: &visibility,
+                    advanced_launch_pad_unlocked: super::advanced_launch_unlocked(&self.logic),
+                };
+                let mut icons: Vec<(String,String)> = mindustry::editor::map_locale_icons::CODES.iter()
+                    .map(|(name, code)| ((*name).to_owned(),code.to_string())).collect();
+                let mut regions = std::collections::HashMap::new();
+                for kind in [mindustry::ctype::ContentType::Item,mindustry::ctype::ContentType::Block,
+                    mindustry::ctype::ContentType::Liquid,mindustry::ctype::ContentType::Status,mindustry::ctype::ContentType::Unit] {
+                    for key in context.keys().into_iter().filter(|key| key.content_type==kind) {
+                        let content = context.content(key);
+                        if let Some(region) = &content.ui_icon {
+                            if mindustry::graphics::draw::RegionSource::is_found(renderer,region) {
+                                let value = renderer.content_icons().unicode(&content.name).map_or('\0',|c|c).to_string();
+                                regions.insert(value.clone(),region.clone());
+                                icons.push((content.localized_name.clone(),value));
+                            }
+                        }
+                    }
+                }
+                for team in mindustry::game::Team::base_teams() {
+                    let name=format!("team-{}",team.name);
+                    if mindustry::graphics::draw::RegionSource::has_region(renderer,&name) {
+                        let value=team.emoji().to_string();
+                        regions.insert(value.clone(),mindustry::graphics::draw::RegionSource::region(renderer,&name));
+                        icons.push((team.localized(&self.ui.bundle).to_owned(),value));
+                    }
+                }
+                self.ui.editor.locales.show(locales, selected, names);
+                self.ui.editor.locales.set_configured_locale(raw_locale);
+                self.ui.editor.locales.set_icons(icons);
+                self.ui.editor.locales.set_icon_regions(regions);
+                self.ui.editor.menu_shown = false;
+                if let Some(error) = error { self.ui.show_error_message(error); }
+            }
+            EditorCommand::Waves => {
+                let clipboard = self.clipboard_text()?;
+                self.ui.wave_info.set_clipboard_available(clipboard.as_deref());
+                self.ui.wave_info.show(
+                    &self.logic.state.rules, &mut self.waves, &self.content,
+                    &self.logic.units, self.native.as_ref().unwrap().renderer.font_metrics(),
+                ).map_err(io::Error::other)?;
+                self.ui.editor.menu_shown = false;
+                self.sync_native_modal_pause()?;
+            }
             EditorCommand::Save => {
                 self.save_editor_map()?;
             }
-            EditorCommand::Import => {
+            EditorCommand::Import => self.ui.editor.map_load.show_import(),
+            EditorCommand::ImportMap => {
+                self.prepare_editor_map_previews()?;
+                self.ui.editor.map_load.show();
+                self.ui.editor.map_load.import_shown = false;
+                self.ui.editor.menu_shown = false;
+            }
+            EditorCommand::ImportFile => {
                 let request = FileChooser::open(["msav"]).submit(&self.ui.bundle)?;
                 self.queue_native_ui_file(request, NativeUiFileRequest::EditorImport)?;
+                self.ui.editor.map_load.import_shown = false;
+                self.ui.editor.menu_shown = false;
+            }
+            EditorCommand::ImportImage => {
+                let request = FileChooser::open(["png"]).submit(&self.ui.bundle)?;
+                self.queue_native_ui_file(request, NativeUiFileRequest::EditorImageImport)?;
+                self.ui.editor.map_load.import_shown = false;
+                self.ui.editor.menu_shown = false;
+            }
+            EditorCommand::LoadMap(index) => {
+                self.schedule_editor_load(EditorLoadTask::Catalog(index));
+                self.ui.editor.map_load.hide();
             }
             EditorCommand::Export => {
                 let name = self
@@ -411,6 +523,51 @@ impl super::Application {
         self.import_editor_map(&map.file)?;
         self.ui_actions.editor_playtest = None;
         Ok(true)
+    }
+
+    fn schedule_editor_load(&mut self, task: EditorLoadTask) {
+        self.ui.loading.show("@loading");
+        // UI.loadAnd -> Time.runTask(7f), using the existing native Timer wall clock.
+        self.ui_actions.editor_loads.push((Instant::now() +
+            Duration::from_millis((7.0_f32 / 60.0 * 1000.0) as u64), task));
+    }
+
+    fn load_editor_catalog_map(&mut self, index: usize) -> io::Result<()> {
+        self.with_ui_maps_simulation(|editor, _, maps, logic, services| {
+            let map = &maps[index];
+            let registry = services.registry;
+            let mut frame = mindustry::core::runtime_context::UnitFrameContext {
+                state: &mut logic.state, paths: &mut logic.pathfinder, fog: &mut logic.fog,
+                players: &mut logic.players, effects: &mut logic.effects,
+                spawner: &mut logic.spawner, unit_physics: &mut logic.physics, services,
+            };
+            let mut access = mindustry::entities::UnitCombatAccess::new(&mut logic.units);
+            editor.editor.begin_edit_map(&mut logic.world, registry, map, mindustry::content::Blocks::STONE,
+                &mut logic.combat, &mut access, &mut frame)
+        })?;
+        self.map_render_dirty = true;
+        Ok(())
+    }
+
+    fn import_editor_file_source(&mut self, path: &Path) -> Result<(), Box<dyn Error>> {
+        if mindustry::io::map_io::is_image(path) {
+            self.ui.show_info("@editor.errorimage");
+            return Ok(());
+        }
+        let map = mindustry::io::map_io::create_map(path, true, Version::custom().build)?;
+        self.with_editor_simulation(|editor, logic, services| {
+            let registry = services.registry;
+            let mut frame = mindustry::core::runtime_context::UnitFrameContext {
+                state: &mut logic.state, paths: &mut logic.pathfinder, fog: &mut logic.fog,
+                players: &mut logic.players, effects: &mut logic.effects,
+                spawner: &mut logic.spawner, unit_physics: &mut logic.physics, services,
+            };
+            let mut access = mindustry::entities::UnitCombatAccess::new(&mut logic.units);
+            editor.editor.begin_edit_map(&mut logic.world, registry, &map,
+                mindustry::content::Blocks::STONE, &mut logic.combat, &mut access, &mut frame)
+        })?;
+        self.map_render_dirty = true;
+        Ok(())
     }
 
     fn import_editor_map(&mut self, path: &Path) -> Result<(), Box<dyn Error>> {
@@ -683,7 +840,8 @@ impl super::Application {
         };
         let result = (|| -> Result<(), Box<dyn Error>> {
             match purpose {
-                NativeUiFileRequest::EditorImport => self.import_editor_map(&files[0])?,
+                NativeUiFileRequest::EditorImport => self.schedule_editor_load(EditorLoadTask::File(files[0].clone())),
+                NativeUiFileRequest::EditorImageImport => self.schedule_editor_load(EditorLoadTask::Image(files[0].clone())),
                 NativeUiFileRequest::EditorExport => {
                     let mut map = self
                         .ui
@@ -1358,6 +1516,21 @@ impl super::Application {
     pub(super) fn update_native_ui(&mut self) {
         self.poll_native_ui();
         let now = Instant::now();
+        let mut index = 0;
+        while index < self.ui_actions.editor_loads.len() {
+            if self.ui_actions.editor_loads[index].0 > now { index += 1; continue; }
+            let (_, task) = self.ui_actions.editor_loads.remove(index);
+            let result: Result<(), Box<dyn Error>> = match task {
+                EditorLoadTask::Catalog(index) => self.load_editor_catalog_map(index).map_err(Into::into),
+                EditorLoadTask::File(path) => self.import_editor_file_source(&path),
+                EditorLoadTask::Image(path) => self.import_editor_image(&path),
+            };
+            if let Err(error) = result {
+                eprintln!("[Editor] {error}");
+                self.ui.show_error_message(format!("{}\n{error}", self.ui.bundle.resolve("@editor.errorload")));
+            }
+            self.ui.loading.hide();
+        }
         let mut index = 0;
         while index < self.ui_actions.difficulty_guides.len() {
             if self.ui_actions.difficulty_guides[index].0 > now {

@@ -132,11 +132,11 @@ impl Consumer {
             ),
             Self::Liquid(c) => stats.add_liquid(stat, c.liquid, c.amount * 60.0, true),
             Self::Liquids(c) => stats.add(stat, stat_values::liquids(1.0, true, &c.liquids)),
-            Self::ItemFilter(_)
-            | Self::ItemEfficiency(_)
-            | Self::ItemFlammable(_)
-            | Self::ItemExplosive(_)
-            | Self::ItemRadioactive(_) => {
+            Self::ItemEfficiency(c) => c.display(stats, content.items),
+            Self::ItemFlammable(c) => c.display(stats, content.items),
+            Self::ItemExplosive(c) => c.display(stats, content.items),
+            Self::ItemRadioactive(c) => c.display(stats, content.items),
+            Self::ItemFilter(_) => {
                 let stacks = content
                     .items
                     .iter()

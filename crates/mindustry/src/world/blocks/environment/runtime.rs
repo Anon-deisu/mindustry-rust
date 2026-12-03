@@ -332,39 +332,45 @@ impl EnvironmentRuntime {
         access: &mut crate::entities::UnitCombatAccess<'_>,
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
     ) -> std::io::Result<()> {
-        let Some(definition) = world.environment.definitions.get(&block).cloned() else {
-            return Ok(());
-        };
-        match definition {
-            EnvironmentBlock::CharacterOverlay(value) => {
-                value.place_ended(world.tile_mut(x, y).unwrap(), rotation, config)
-            }
-            EnvironmentBlock::RuneOverlay(value) => {
-                value.place_ended(world.tile_mut(x, y).unwrap(), config)
-            }
-            EnvironmentBlock::RemoveOre(value) => value.place_ended(world, x, y),
-            EnvironmentBlock::RemoveWall(value) => {
-                value.place_ended(world, x, y, combat, access, frame)?
-            }
-            EnvironmentBlock::ColoredFloor(value) => {
-                value.place_ended(world.tile_mut(x, y).unwrap(), config)
-            }
-            EnvironmentBlock::ColoredWall(value) => {
-                value.place_ended(world.tile_mut(x, y).unwrap(), config)
-            }
-            EnvironmentBlock::Cliff(_)
-            | EnvironmentBlock::SeaBush(_)
-            | EnvironmentBlock::Seaweed(_)
-            | EnvironmentBlock::StaticTree(_)
-            | EnvironmentBlock::TallBlock(_)
-            | EnvironmentBlock::TreeBlock(_)
-            | EnvironmentBlock::WobbleProp(_)
-            | EnvironmentBlock::ShallowLiquid(_)
-            | EnvironmentBlock::TiledFloor(_)
-            | EnvironmentBlock::TiledWall(_)
-            | EnvironmentBlock::SteamVent(_) => {}
-        }
+        let tile = world.tiles.getn(x, y).object_ref();
+        Self::place_ended_ref(world, block, &tile, rotation, config, combat, access, frame, None)?;
         Ok(())
+    }
+    pub fn place_ended_ref(
+        world: &mut World,
+        block: ContentId,
+        tile: &crate::world::TileRef,
+        rotation: i32,
+        config: Option<i32>,
+        combat: &mut crate::entities::CombatWorld,
+        access: &mut crate::entities::UnitCombatAccess<'_>,
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+        detached_unit: Option<&mut crate::entities::Unit>,
+    ) -> std::io::Result<bool> {
+        // Borrow the canonical definition and original Tile independently.
+        match world.environment.definitions.get(&block) {
+            Some(EnvironmentBlock::CharacterOverlay(value)) => {
+                value.place_ended(world.tiles.resolve_mut(tile), rotation, config);
+            }
+            Some(EnvironmentBlock::RuneOverlay(value)) => {
+                value.place_ended(world.tiles.resolve_mut(tile), config);
+            }
+            Some(EnvironmentBlock::ColoredFloor(value)) => {
+                value.place_ended(world.tiles.resolve_mut(tile), config);
+            }
+            Some(EnvironmentBlock::ColoredWall(value)) => {
+                value.place_ended(world.tiles.resolve_mut(tile), config);
+            }
+            Some(EnvironmentBlock::RemoveOre(_)) => {
+                RemoveOre::place_ended_on_tile(world, tile);
+            }
+            Some(EnvironmentBlock::RemoveWall(_)) => {
+                RemoveWall::place_ended_on_tile(world, tile, combat, access, frame, detached_unit)?;
+            }
+            Some(_) => {}
+            None => return Ok(false),
+        }
+        Ok(true)
     }
     pub fn can_place_on(&self, world: &World, tile: &Tile, block: ContentId) -> Option<bool> {
         match self.definitions.get(&block)? {

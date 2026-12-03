@@ -43,6 +43,7 @@ use std::io;
 #[derive(Clone, Debug, PartialEq)]
 pub enum LogicDialogAction {
     Apply,
+    SelectEffect(crate::ui::logic::StatementId),
     CopyClipboard(String),
     LoadClipboard,
     SetTag(String),
@@ -122,6 +123,8 @@ pub struct LogicDialog {
     pub globals: Vec<GlobalEntry>,
     pub tag: String,
     pub in_editor: bool,
+    effect_color: super::color_picker::ColorPicker,
+    effect_color_statement: Option<crate::ui::logic::StatementId>,
     processor_ref: Option<BuildingRef>,
     executor_vars: Vec<VarRef>,
     original: String,
@@ -152,6 +155,8 @@ impl Default for LogicDialog {
             globals: Vec::new(),
             tag: String::new(),
             in_editor: false,
+            effect_color: Default::default(),
+            effect_color_statement: None,
             processor_ref: None,
             executor_vars: Vec::new(),
             original: String::new(),
@@ -179,7 +184,7 @@ impl LogicDialog {
     }
 
     pub fn focused_text_field_id(&self) -> Option<u64> {
-        if !self.shown { return None; }
+        if !self.shown || self.effect_color.shown { return None; }
         match &self.page {
             Page::Canvas => self.canvas.focused_text_field_id(),
             Page::Add { .. } => self.search_editor.as_ref()
@@ -231,6 +236,7 @@ impl LogicDialog {
         }
     }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
+        self.effect_color.resize(width, height, scale);
         self.width = width;
         self.height = height;
         self.scale = scale;
@@ -275,11 +281,11 @@ impl LogicDialog {
         self.shown = true;
         result
     }
-    pub fn show_processor(&mut self, id: EntityId, world: &World) -> Result<(), ParseError> {
-        let LogicState::Processor(processor) = &world.processors.states[&id] else {
+    pub fn show_processor(&mut self, reference: BuildingRef, world: &World, units: &crate::entities::UnitWorld) -> Result<(), ParseError> {
+        let LogicState::Processor(processor) = super::building_view::logic_state(world, units, &reference) else {
             unreachable!()
         };
-        let privileged = world.block(world.buildings[&id].block).privileged;
+        let privileged = world.block(world.resolve_building_ref(units, &reference, None).block).privileged;
         let mut parser = LParser::new(&processor.code, privileged);
         parser.status_names = world
             .processors
@@ -289,8 +295,8 @@ impl LogicDialog {
             .filter_map(|s| s.strip_prefix("@status-").map(str::to_owned))
             .collect();
         let result = self.show_parsed(&processor.code, privileged, parser);
-        self.processor = Some(id);
-        self.processor_ref = Some(world.buildings[&id].reference.clone());
+        self.processor = Some(reference.current_id());
+        self.processor_ref = Some(reference);
         self.executor_vars = processor.executor.vars.clone();
         self.has_executor = !processor.executor.vars.is_empty();
         self.tag = processor.tag.clone().unwrap_or_default();
@@ -707,6 +713,16 @@ impl LogicDialog {
         bundle: &Bundle,
         metrics: &impl TextMetrics,
     ) -> Option<LogicDialogAction> {
+        if self.effect_color.shown {
+            if let Some(color) = self.effect_color.input(event) {
+                let statement = self.effect_color_statement.take().unwrap();
+                let hex = color.to_string();
+                let count = if color.a >= 1.0 { 6 } else { 8 };
+                self.canvas.choose(statement, 4, &format!("%{}", &hex[..count]));
+            }
+            if !self.effect_color.shown { self.effect_color_statement = None; }
+            return None;
+        }
         self.prepare(metrics);
         if let UiInput::PointerMoved { x, y } = &event {
             self.pointer = [*x, *y];
@@ -794,6 +810,17 @@ impl LogicDialog {
             if let Some(action) = self.canvas.input(event, metrics) {
                 match action {
                     CanvasAction::AddAt(position) => self.show_add_dialog(position),
+                    CanvasAction::EffectColor(id) => {
+                        let value = &self.canvas.statements.iter().find(|entry| entry.id == id).unwrap().statement.fields[4];
+                        let mut current = Pal::ACCENT;
+                        // LStatement.col deliberately keeps accent for an invalid color literal.
+                        if let Some(hex) = value.strip_prefix('%') {
+                            if let Ok(color) = Color::value_of(hex) { current = color; }
+                        }
+                        self.effect_color_statement = Some(id);
+                        self.effect_color.show(current, true);
+                    }
+                    CanvasAction::SelectEffect(id) => return Some(LogicDialogAction::SelectEffect(id)),
                     CanvasAction::TextField(commands) => {
                         return Some(LogicDialogAction::TextField(commands));
                     }
@@ -884,6 +911,7 @@ impl LogicDialog {
             if self.canvas.has_popup() {
                 self.canvas.draw(list, bundle, styles, metrics);
             }
+            if self.effect_color.shown { self.effect_color.draw(list, bundle, styles); }
             return;
         }
         let title = match self.page {

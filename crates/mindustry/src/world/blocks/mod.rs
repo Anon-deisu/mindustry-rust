@@ -3,6 +3,7 @@ pub mod autotiler;
 pub mod campaign;
 pub mod construct_block;
 pub(crate) mod construct_overwrite;
+pub mod construction_lifecycle;
 pub mod defense;
 pub mod distribution;
 pub mod environment;
@@ -18,3 +19,5 @@ pub mod tile_bitmask;
 pub mod units;
 
 pub use attributes::Attributes;
+
+pub mod construct_visual;

@@ -238,6 +238,18 @@ impl SpawnGroup {
         };
         Ok(out)
     }
+    /// Source: io/versions/LegacyIO.java unitMap and SpawnGroup.read internal-unit filter.
+    pub fn from_json_runtime(value: &Value, registry: &ContentRegistry, units: &crate::entities::UnitWorld) -> Result<Self, String> {
+        Self::from_json_with_units(value, registry, |name| {
+            let name = match name {
+                "titan" => "mace", "chaos-array" => "scepter", "eradicator" => "reign",
+                "eruptor" => "atrax", "wraith" => "flare", "ghoul" => "horizon",
+                "revenant" => "zenith", "lich" => "antumbra", "reaper" => "eclipse",
+                "draug" => "mono", "phantom" | "spirit" => "poly", name => name,
+            };
+            registry.id(ContentType::Unit, name).filter(|&id| !units.unit_type(id).internal)
+        })
+    }
     pub fn from_json(value: &Value, registry: &ContentRegistry) -> Result<Self, String> {
         Self::from_json_with_units(value, registry, |name| registry.id(ContentType::Unit, name))
     }

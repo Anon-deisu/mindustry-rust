@@ -177,7 +177,7 @@ impl ItemWorldView<RefKey> for TransferView<'_, '_> {
         self.building(key)
             .proximity
             .iter()
-            .map(|&tile| self.tile_key(tile).unwrap())
+            .map(|reference| self.capture(reference))
             .collect()
     }
     fn facing_direction(&self, source: RefKey, destination: RefKey) -> i32 {
@@ -778,10 +778,7 @@ pub fn dump_item_ref(
         if i >= building.proximity.len() {
             break;
         }
-        let target = world
-            .build_at(building.proximity[(i + dump) % building.proximity.len()])
-            .unwrap()
-            .object_ref();
+        let target = building.proximity[(i + dump) % building.proximity.len()].clone();
         let range = item.map_or(0..item_count, |item| item as usize..item as usize + 1);
         for item in range {
             let item = item as ContentId;

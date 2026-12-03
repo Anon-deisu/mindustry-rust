@@ -1134,8 +1134,8 @@ thread_local! {
 }
 
 pub(crate) enum BuildingRemovalStep {
-    ProximityUpdate(crate::TilePosition),
-    ProximityRebuild(crate::EntityId),
+    ProximityUpdate(BuildingRef),
+    ProximityRebuild(BuildingRef),
     BeforeTile(crate::world::TileRef),
     AfterTile(crate::world::TileRef),
 }
@@ -1162,36 +1162,27 @@ pub(crate) fn proximity_buildings(
     })
 }
 impl World {
-    fn collect_building_proximity(
+    fn collect_building_proximity_ref(
         &mut self,
-        id: crate::EntityId,
-    ) -> (crate::TilePosition, Vec<crate::TilePosition>) {
-        let building = &self.buildings[&id];
-        let (x, y, team, position, size) = (
-            building.tile_x(),
-            building.tile_y(),
-            building.team,
-            building.tile,
+        reference: &BuildingRef,
+        access: &mut UnitCombatAccess<'_>,
+    ) -> Vec<BuildingRef> {
+        let building = resolve_building(self, access, reference, None, None);
+        let (x, y, team, size) = (
+            building.tile_x(), building.tile_y(), building.team,
             self.block(building.block).size,
         );
-        self.buildings.get_mut(&id).unwrap().proximity.clear();
+        resolve_building_mut(self, access, reference, None, None).proximity.clear();
         let nearby = proximity_buildings(self, x, y, size, Some(team));
-        for reference in &nearby {
-            let other = self.buildings.get_mut(&reference.id()).unwrap();
-            if !other.proximity.contains(&position) {
-                other.proximity.push(position);
+        for other_ref in &nearby {
+            let other = resolve_building_mut(self, access, other_ref, None, None);
+            if !other.proximity.contains(reference) {
+                other.proximity.push(reference.clone());
             }
         }
-        let positions: Vec<_> = nearby
-            .iter()
-            .map(|reference| self.buildings[&reference.id()].tile)
-            .collect();
-        self.buildings
-            .get_mut(&id)
-            .unwrap()
-            .proximity
-            .extend(&positions);
-        (position, positions)
+        resolve_building_mut(self, access, reference, None, None)
+            .proximity.extend(nearby.iter().cloned());
+        nearby
     }
     pub fn update_building_proximity(
         &mut self, id: crate::EntityId, access: &mut UnitCombatAccess<'_>,
@@ -1205,13 +1196,23 @@ impl World {
         access: &mut UnitCombatAccess<'_>,
         frame: &mut UnitFrameContext<'_, '_>,
     ) {
-        let (position, positions) = self.collect_building_proximity(id);
-        self.building_proximity_added(position);
-        super::runtime::DefenseRuntime::door_proximity_added(self, id);
-        self.building_proximity_updated_with_context(position, access, frame);
-        for position in positions {
-            self.building_proximity_updated_with_context(position, access, frame);
+        let reference = self.buildings[&id].object_ref();
+        self.update_building_proximity_ref(&reference, access, frame);
+    }
+    pub fn update_building_proximity_ref(
+        &mut self,
+        reference: &BuildingRef,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) {
+        let nearby = self.collect_building_proximity_ref(reference, access);
+        self.building_proximity_added_ref(reference, access, frame);
+        super::runtime::DefenseRuntime::door_proximity_added_ref(self, reference, access, frame);
+        self.building_proximity_updated_ref(reference, access, frame);
+        for other in nearby {
+            self.building_proximity_updated_ref(&other, access, frame);
         }
+        frame.recache_building(self, resolve_building(self, access, reference, None, None));
     }
     pub fn building_proximity_updated_with_context(
         &mut self,
@@ -1219,18 +1220,27 @@ impl World {
         access: &mut UnitCombatAccess<'_>,
         frame: &mut UnitFrameContext<'_, '_>,
     ) {
-        let reference = self.build_at(position).unwrap().object_ref();
-        if is_core(self, self.build_at(position).unwrap()) {
+        let reference = self.current_build_ref(position).unwrap();
+        self.building_proximity_updated_ref(&reference, access, frame);
+    }
+    pub fn building_proximity_updated_ref(
+        &mut self,
+        reference: &BuildingRef,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) {
+        let building = resolve_building(self, access, reference, None, None);
+        if is_core(self, building) {
             crate::world::blocks::storage::core_lifecycle::on_proximity_update(
-                self, access, frame.state, &reference,
+                self, access, frame.state, reference,
             );
         } else if matches!(
-            self.logistics.definitions.get(&self.build_at(position).unwrap().block),
+            self.logistics.definitions.get(&building.block),
             Some(crate::world::blocks::distribution::runtime::LogisticsBlock::Unloader(_))
         ) {
-            self.unloader_proximity_updated_with_context(&reference, access, frame);
+            self.unloader_proximity_updated_with_context(reference, access, frame);
         } else {
-            self.building_proximity_updated(position, access, frame);
+            self.building_proximity_updated_ref_dispatch(reference, access, frame);
         }
     }
 }
@@ -1365,19 +1375,12 @@ pub fn change_team_base(
         return Ok(());
     }
     let source_tile = building.tile_ref().clone();
-    let placed = world.buildings.get(&id).is_some_and(|building| building.reference == *reference);
     let valid = world.building_is_valid(building);
-    if has_power && update_power && !placed {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "Building.changeTeam requires the carried/retired PowerGraph updater's canonical BuildingRef traversal",
-        ));
-    }
     if valid {
         let mut indexer = std::mem::take(&mut world.block_indexer);
         indexer.remove_index_with(
             world,
-            world.tile_at(position).unwrap(),
+            world.resolve_tile(&source_tile),
             detached_building.as_deref(),
         );
         world.block_indexer = indexer;
@@ -1391,11 +1394,11 @@ pub fn change_team_base(
     )
     .team = next;
     if has_power && update_power {
-        world.change_team_power(position);
+        world.change_team_power_ref(reference, &mut access, detached_unit.as_deref_mut(), detached_building.as_deref_mut());
     }
     if valid {
         let mut indexer = std::mem::take(&mut world.block_indexer);
-        indexer.add_index(world, world.tile_at(position).unwrap());
+        indexer.add_index(world, world.resolve_tile(&source_tile));
         world.block_indexer = indexer;
         let mut event = BuildTeamChangeEvent::default();
         event.set(previous, reference.clone());
@@ -1421,21 +1424,11 @@ pub fn change_team_base(
         };
         frame.paths.update_tile(
             &adapter,
-            world.tile_at(position).unwrap(),
+            world.resolve_tile(&source_tile),
             &mut access.world.ai.control_pathfinder,
             frame.services.net.client(),
         );
-        world.update_building_proximity_with_context(id, &mut access, frame);
-        frame.recache_building(
-            world,
-            resolve_building(
-                world,
-                &access,
-                reference,
-                detached_unit.as_deref(),
-                detached_building.as_deref(),
-            ),
-        );
+        world.update_building_proximity_ref(reference, &mut access, frame);
     }
     check_allow_update(
         world,

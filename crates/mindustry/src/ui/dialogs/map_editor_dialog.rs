@@ -27,8 +27,14 @@ use std::rc::Rc;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EditorCommand {
+    Waves,
+    Locales,
     Save,
     Import,
+    ImportMap,
+    ImportFile,
+    ImportImage,
+    LoadMap(usize),
     Export,
     Playtest,
     Exit,
@@ -37,6 +43,8 @@ pub enum EditorCommand {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Hit {
+    Waves,
+    Locales,
     Menu,
     Back,
     Save,
@@ -66,6 +74,8 @@ pub struct MapEditorDialog {
     pub shown: bool,
     pub editor: MapEditor,
     pub generate: MapGenerateDialog,
+    pub map_load: crate::editor::map_load_dialog::MapLoadDialog,
+    pub locales: crate::editor::map_locales_dialog::MapLocalesDialog,
     pub saved: bool,
     pub menu_shown: bool,
     pub tool: EditorTool,
@@ -95,6 +105,8 @@ impl Default for MapEditorDialog {
             shown: false,
             editor: MapEditor::new(Blocks::STONE),
             generate: MapGenerateDialog::default(),
+            map_load: crate::editor::map_load_dialog::MapLoadDialog::default(),
+            locales: crate::editor::map_locales_dialog::MapLocalesDialog::default(),
             saved: true,
             menu_shown: false,
             tool: EditorTool::Zoom,
@@ -223,6 +235,8 @@ impl MapEditorDialog {
         self.height = height;
         self.scale = scale;
         self.generate.resize(width, height, scale);
+        self.map_load.resize(width, height, scale);
+        self.locales.resize(width, height, scale);
         self.color_picker.resize(width, height, scale);
     }
     pub fn view_bounds(&self) -> Bounds {
@@ -297,6 +311,8 @@ impl MapEditorDialog {
             for (index, (hit, label)) in [
                 (Hit::Save, "@editor.savemap"),
                 (Hit::Generate, "@editor.generate"),
+                (Hit::Waves, "@editor.waves"),
+                (Hit::Locales, "@editor.locales"),
                 (Hit::Import, "@editor.import"),
                 (Hit::Export, "@editor.export"),
                 (Hit::Playtest, "@editor.playtest"),
@@ -613,6 +629,8 @@ impl MapEditorDialog {
                     Some(Hit::Menu) => self.menu_shown = true,
                     Some(Hit::Back) => self.menu_shown = false,
                     Some(Hit::Save) => commands.push(EditorCommand::Save),
+                    Some(Hit::Waves) => commands.push(EditorCommand::Waves),
+                    Some(Hit::Locales) => commands.push(EditorCommand::Locales),
                     Some(Hit::Generate) => {
                         self.generate.show(world);
                         self.menu_shown = false;

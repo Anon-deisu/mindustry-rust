@@ -9,6 +9,7 @@ pub mod power_distributor;
 pub mod power_generator;
 pub mod power_graph;
 pub mod power_node;
+pub mod placement_callbacks;
 pub mod render;
 pub mod runtime;
 pub mod solar_generator;

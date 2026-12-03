@@ -838,6 +838,15 @@ impl Logic {
         let queue = self.world.app_tasks.clone();
         queue.try_run(|task| {
             match task {
+                crate::entities::application_tasks::ApplicationTask::FinishLaunch { remaining_posts, path, version } => {
+                    if remaining_posts > 1 {
+                        self.world.app_tasks.post(crate::entities::application_tasks::ApplicationTask::FinishLaunch {
+                            remaining_posts: remaining_posts - 1, path, version,
+                        });
+                    } else {
+                        crate::entities::application_tasks::finish_launch(services.settings, &path, &version)?;
+                    }
+                }
                 crate::entities::application_tasks::ApplicationTask::SetState(state) => {
                     self.set_state(state, services)?
                 }
@@ -1224,7 +1233,7 @@ impl Logic {
         environment.lighting = self.state.rules.lighting;
         environment.ambient_alpha = self.state.rules.ambient_light.a;
         environment.attributes = self.state.env_attrs.clone();
-        self.world.update_power_graphs(delta);
+        self.world.update_power_graphs_ref(delta, &mut crate::entities::UnitCombatAccess::new(&mut self.units));
         ProductionRuntime::begin_update(&mut self.world);
         let mut processors = std::mem::take(&mut self.world.processors);
         processors.begin_update(&self.world, &self.units, &self.state);

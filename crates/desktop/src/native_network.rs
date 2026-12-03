@@ -2112,6 +2112,47 @@ fn receive_client_rpc(
                 )
             })?;
         }
+        id if mindustry::net::construction_calls::handles(id) => {
+            // Weather definitions stay borrowed from this same Logic while its
+            // simulation fields are split for the synchronous construction body.
+            context.with_services(client, logic, net, |logic, services| {
+                let weathers = &logic.weather.definitions;
+                let mut frame = UnitFrameContext {
+                    state: &mut logic.state,
+                    paths: &mut logic.pathfinder,
+                    fog: &mut logic.fog,
+                    players: &mut logic.players,
+                    effects: &mut logic.effects,
+                    spawner: &mut logic.spawner,
+                    unit_physics: &mut logic.physics,
+                    services,
+                };
+                mindustry::net::construction_calls::read_call(
+                    &mut logic.world, &mut logic.units, &mut logic.combat,
+                    &mut frame, &packet,
+                    &|key, world, units, frame| {
+                        use mindustry::ctype::ContentType;
+                        let content = match key.content_type {
+                            ContentType::Block => &world.blocks[key.id as usize].content,
+                            ContentType::Item => &world.items[key.id as usize].unlockable,
+                            ContentType::Liquid => &world.liquids[key.id as usize].unlockable,
+                            ContentType::Unit => &units.unit_type(key.id).unlockable,
+                            ContentType::Status => &units.status_effects[key.id as usize].unlockable,
+                            ContentType::Weather => &weathers[key.id as usize].unlockable,
+                            ContentType::Planet => &frame.services.planets[key.id as usize].unlockable,
+                            ContentType::Sector => &frame.services.presets[key.id as usize].unlockable,
+                            // TeamEntry has no canonical collection in this port.
+                            ContentType::Team => return Err(io::Error::new(
+                                io::ErrorKind::Unsupported,
+                                "TeamEntry canonical content owner is not implemented",
+                            )),
+                            _ => unreachable!("TypeIO validates UnlockableContent before tech-node lookup"),
+                        };
+                        Ok(content.tech_node.is_some())
+                    },
+                )
+            })?;
+        }
         RpcId::UnitSpawn => {
             context.with_services(client, logic, net, |logic, services| {
                 mindustry::net::snapshot::read_unit_spawn(logic, &packet, services)

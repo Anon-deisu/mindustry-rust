@@ -37,7 +37,11 @@ pub fn transform_case(number: i32, bits: &mut [i32; 5]) {
     }
 }
 pub fn build_blending(world: &World, position: TilePosition, rotation: i32) -> [i32; 5] {
-    let build = world.build_at(position).unwrap();
+    build_blending_for(world, world.build_at(position).unwrap(), rotation)
+}
+/// The source Tile receiver may belong to a retained original Building.
+/// Only adjacent tile queries address the current World.
+pub fn build_blending_for(world: &World, build: &Building, rotation: i32) -> [i32; 5] {
     let mut connects = [false; 4];
     let mut nonsquare = 0;
     for relative in 0..4 {
@@ -69,6 +73,37 @@ pub fn build_blending(world: &World, position: TilePosition, rotation: i32) -> [
     for (i, &connect) in connects.iter().enumerate() {
         if connect {
             bits[3] |= 1 << i;
+        }
+    }
+    bits
+}
+/// Original repeated blend evaluation on a retained Tile receiver.
+pub fn build_blending_ref(world: &World, access: &crate::entities::UnitCombatAccess<'_>, build: &Building, rotation: i32) -> [i32; 5] {
+    use crate::world::blocks::defense::block_unit_world::resolve_building;
+    let connects = |relative| {
+        let [dx, dy] = direction(rotation - relative);
+        let other = world.tile(build.tile_x() + dx, build.tile_y() + dy).and_then(|tile| tile.build.as_ref());
+        other.is_some_and(|reference| {
+            let other = resolve_building(world, access, reference, None, None);
+            let team = world.resolve_tile(build.tile_ref()).build.as_ref()
+                .map_or(crate::game::team::DERELICT, |reference| resolve_building(world, access, reference, None, None).team);
+            other.team == team && blends(world, build, rotation, other)
+        })
+    };
+    let number = if connects(2) && connects(1) && connects(3) { 0 }
+        else if connects(1) && connects(3) { 1 }
+        else if connects(1) && connects(2) { 2 }
+        else if connects(3) && connects(2) { 3 }
+        else if connects(1) { 4 } else if connects(3) { 5 } else { -1 };
+    let mut bits = [0, 1, 1, 0, 0];
+    transform_case(number, &mut bits);
+    for relative in 0..4 { if connects(relative) { bits[3] |= 1 << relative; } }
+    for relative in 0..4 {
+        if connects(relative) {
+            let [dx, dy] = direction(rotation - relative);
+            if let Some(reference) = world.tile(build.tile_x() + dx, build.tile_y() + dy).and_then(|tile| tile.build.as_ref()) {
+                if !world.block(resolve_building(world, access, reference, None, None).block).square_sprite { bits[4] |= 1 << relative; }
+            }
         }
     }
     bits
@@ -182,7 +217,7 @@ pub fn looking_at_either(
         world.block(other.block),
         other.tile_x(),
         other.tile_y(),
-        world.tile_at(source.tile).unwrap(),
+        world.resolve_tile(source.tile_ref()),
     ) || facing(
         other.tile_x(),
         other.tile_y(),
@@ -203,7 +238,7 @@ pub fn blends_armored(
         world.block(other.block),
         other.tile_x(),
         other.tile_y(),
-        world.tile_at(source.tile).unwrap(),
+        world.resolve_tile(source.tile_ref()),
     );
     facing(
         source.tile_x(),

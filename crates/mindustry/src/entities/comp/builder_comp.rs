@@ -212,6 +212,7 @@ impl Unit {
         }
         let actor = ConstructActor {
             id: self.id,
+            unit: self.unit_ref(),
             team: self.team,
             is_player: self.is_player(),
         };
@@ -385,7 +386,7 @@ impl Unit {
                         Build::begin_place(
                             world,
                             &mut crate::entities::UnitCombatAccess::new(units),
-                            Some(actor),
+                            Some(actor.clone()),
                             result,
                             self.team,
                             x,
@@ -430,7 +431,7 @@ impl Unit {
                 Build::begin_break(
                     world,
                     &mut crate::entities::UnitCombatAccess::new(units),
-                    Some(actor),
+                    Some(actor.clone()),
                     self.team,
                     x,
                     y,
@@ -486,7 +487,7 @@ impl Unit {
                 let finished = ConstructRuntime::deconstruct(
                     world,
                     id,
-                    actor,
+                    actor.clone(),
                     core,
                     capacity,
                     bs,
@@ -516,7 +517,7 @@ impl Unit {
                 let finished = ConstructRuntime::construct(
                     world,
                     id,
-                    actor,
+                    actor.clone(),
                     core,
                     bs,
                     config,

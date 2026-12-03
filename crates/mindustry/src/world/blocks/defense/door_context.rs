@@ -19,10 +19,23 @@ use crate::{
 };
 use std::io;
 
-/// Proximity callbacks need only World and the actual removed door, not Frame services.
+/// Proximity chains resolve the same DoorBuild through live, retired and payload owners.
 pub struct DoorProximityContext<'a> {
     pub world: &'a mut World,
+    pub units: &'a mut crate::entities::UnitWorld,
     pub detached: Option<(&'a mut Building, &'a mut DoorBuild)>,
+    pub detached_unit: Option<&'a mut crate::entities::Unit>,
+}
+impl DoorProximityContext<'_> {
+    fn building(&self, reference: &BuildingRef) -> &Building {
+        self.world.resolve_building_ref_with_detached(
+            self.units,
+            reference,
+            self.detached.as_ref().map(|(building, _)| &**building).as_slice(),
+            self.detached_unit.as_deref().as_slice(),
+            &[],
+        )
+    }
 }
 impl DoorChainContext for DoorProximityContext<'_> {
     fn door_mut(&mut self, reference: &BuildingRef) -> &mut DoorBuild {
@@ -31,33 +44,25 @@ impl DoorChainContext for DoorProximityContext<'_> {
                 return state;
             }
         }
-        let DefenseState::Door(state) = self.world.defense.states.get_mut(&reference.id()).unwrap()
-        else {
+        let state = if self.world.buildings.get(&reference.id())
+            .is_some_and(|building| building.reference == *reference)
+        {
+            self.world.defense.states.get_mut(&reference.id()).unwrap()
+        } else {
+            self.world.building_ref_parts_mut(self.units)
+                .find_payload(reference, self.detached_unit.as_deref_mut(), None)
+                .unwrap().defense.as_mut().unwrap().defense.as_mut().unwrap()
+        };
+        let DefenseState::Door(state) = state else {
             unreachable!("Proximity chain contains DoorBuild objects");
         };
         state
     }
     fn adjacent_doors(&self, reference: &BuildingRef) -> Vec<BuildingRef> {
-        let building = match &self.detached {
-            Some((building, _)) if building.reference == *reference => &**building,
-            _ => &self.world.buildings[&reference.id()],
-        };
-        building
-            .proximity
-            .iter()
-            .filter_map(|&position| {
-                let id = self.world.tile_at(position).and_then(|tile| tile.build_id())?;
-                let other = match &self.detached {
-                    Some((building, _)) if building.id == id => &**building,
-                    _ => &self.world.buildings[&id],
-                };
-                matches!(
-                    self.world.defense.blocks.get(&other.block),
-                    Some(DefenseBlock::Door(_))
-                )
-                .then(|| other.object_ref())
-            })
-            .collect()
+        self.building(reference).proximity.iter().filter(|other| {
+            matches!(self.world.defense.blocks.get(&self.building(other).block),
+                Some(DefenseBlock::Door(_)))
+        }).cloned().collect()
     }
 }
 
@@ -424,30 +429,9 @@ impl DoorChainContext for DoorRuntimeContext<'_, '_, '_, '_> {
         state
     }
     fn adjacent_doors(&self, reference: &BuildingRef) -> Vec<BuildingRef> {
-        self.building(reference)
-            .proximity
-            .iter()
-            .filter_map(|&position| {
-                let id = self
-                    .core
-                    .world
-                    .tile_at(position)
-                    .and_then(|tile| tile.build_id())?;
-                let building = if let Some((building, _)) = &self.detached {
-                    if building.id == id {
-                        &**building
-                    } else {
-                        &self.core.world.buildings[&id]
-                    }
-                } else {
-                    &self.core.world.buildings[&id]
-                };
-                matches!(
-                    self.core.world.defense.blocks.get(&building.block),
-                    Some(DefenseBlock::Door(_))
-                )
-                .then(|| building.object_ref())
-            })
-            .collect()
+        self.building(reference).proximity.iter().filter(|other| {
+            matches!(self.core.world.defense.blocks.get(&self.building(other).block),
+                Some(DefenseBlock::Door(_)))
+        }).cloned().collect()
     }
 }

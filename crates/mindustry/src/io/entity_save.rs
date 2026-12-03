@@ -89,6 +89,9 @@ pub struct EntityWriter<'a> {
 }
 pub struct EntityReader<'a> {
     pub world: &'a World,
+    /// Original graphs constructed while the reader borrows content immutably.
+    /// The owning read entry transfers these bodies to World before returning.
+    pub power_graphs: &'a mut Vec<crate::world::blocks::power::PowerGraph>,
     pub units: &'a UnitWorld,
     pub registry: &'a ContentRegistry,
     pub header: &'a ContentHeader,
