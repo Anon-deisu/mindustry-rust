@@ -141,6 +141,7 @@ impl Application {
             if content_was_shown && !self.ui.content_info.shown && self.ui.database.shown {
                 // The covering dialog was removed: Arc's scene hit test re-enters
                 // the underlying image at the current pointer, not its old hover.
+                self.ui.database.resume_pointer(self.input.pointer);
                 self.refresh_native_database_cursor();
             }
             return Ok(Some(result));

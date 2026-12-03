@@ -529,7 +529,7 @@ impl RegenContext for LeafRuntimeContext<'_, '_, '_, '_> {
         source: &mut Building,
     ) -> std::io::Result<()> {
         // Source world.build(pos) resolves the actual tile occupant, including an active detached self.
-        let Some(id) = self.core.world.tile_at(pos).and_then(|tile| tile.build) else {
+        let Some(id) = self.core.world.tile_at(pos).and_then(|tile| tile.build_id()) else {
             return Ok(());
         };
         let reference = if id == source.id {

@@ -89,12 +89,12 @@ impl SuicideAI {
                         // Every source loop branch returns on its first d4c point (east).
                         let tile = context.world.tile(x + 1, y);
                         if tile.is_some_and(|tile| {
-                            tile.build.map(WeaponTargetId::Building) == Some(target.id)
+                            tile.build_id().map(WeaponTargetId::Building) == Some(target.id)
                         }) {
                             return false;
                         }
                         if tile
-                            .and_then(|tile| tile.build)
+                            .and_then(|tile| tile.build_id())
                             .is_some_and(|id| context.world.buildings[&id].team != unit.team)
                         {
                             blocked_by_block = true;

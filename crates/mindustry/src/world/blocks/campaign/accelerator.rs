@@ -451,7 +451,7 @@ impl AcceleratorBuild {
         !building.dead
             && world
                 .tile_at(building.tile)
-                .is_some_and(|tile| tile.build == Some(building.id))
+                .is_some_and(|tile| tile.build.as_ref() == Some(&building.reference))
             && !network_client
             && state.is_campaign()
             && building.efficiency > 0.0

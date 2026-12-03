@@ -192,17 +192,15 @@ impl<S: GameService> ServiceRuntime<S> {
 
     pub fn block_destroyed(
         &mut self,
-        world: &World,
         state: &GameState,
         player_team: TeamId,
-        tile: impl Into<crate::game::building_events::SourceTileRef>,
+        team: TeamId,
     ) {
         crate::game::building_events::record_service_destroyed_stat(
-            world,
             state,
             &mut self.stats,
             player_team,
-            tile,
+            team,
         );
     }
 

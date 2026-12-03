@@ -329,8 +329,12 @@ pub fn register_logic_block_destroyed_ghost(events: &SimulationEventBus) {
             ),
             sun_id: crate::content::Planets::SUN,
         };
-        crate::game::building_events::record_ghost_plan(context.world, &environment, event.tile)
-            .map_err(io::Error::other)
+        let detached_buildings: Vec<&Building> = context.detached_buildings.iter().map(|building| &**building).collect();
+        let detached_units: Vec<&Unit> = context.detached_units.iter().map(|unit| &**unit).collect();
+        crate::game::building_events::record_ghost_plan(
+            context.world, &environment, context.units.world, &event.tile,
+            &detached_buildings, &detached_units,
+        ).map_err(io::Error::other)
     }));
 }
 
@@ -338,8 +342,11 @@ pub fn register_logic_block_destroyed_ghost(events: &SimulationEventBus) {
 /// registered between this and the ghost-plan listener by the application owner.
 pub fn register_logic_block_destroyed_stats(events: &SimulationEventBus) {
     events.on(&EventListener::<SimulationEvents, BlockDestroyEvent>::new(|_, context, event| {
+        let team = event.tile.building_ref(context.world)
+            .map_or(crate::game::team::DERELICT, |reference| context.building(reference).team);
+        let block = event.tile.block(context.world);
         crate::game::building_events::record_destroyed_stats(
-            context.world, context.state, context.planets, context.net.client(), event.tile,
+            context.state, context.planets, context.net.client(), team, block,
         );
         Ok(())
     }));
@@ -348,8 +355,10 @@ pub fn register_logic_block_destroyed_stats(events: &SimulationEventBus) {
 pub fn register_service_block_destroyed(events: &SimulationEventBus) {
     events.on(&EventListener::<SimulationEvents, BlockDestroyEvent>::new(|_, context, event| {
         let player_team = context.players.player(context.local_player_id.unwrap()).team;
+        let team = event.tile.building_ref(context.world)
+            .map_or(crate::game::team::DERELICT, |reference| context.building(reference).team);
         context.service.as_deref_mut().unwrap().block_destroyed(
-            context.world, context.state, player_team, event.tile,
+            context.state, player_team, team,
         );
         Ok(())
     }));

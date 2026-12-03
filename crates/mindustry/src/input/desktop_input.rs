@@ -95,6 +95,38 @@ impl DesktopInput {
             }
         }
     }
+    /// DesktopInput.update camera branch, after its menu/dialog early return.
+    /// Scroll ownership is distinct from mouse ownership: category buttons and
+    /// configuration controls without a ScrollPane do not capture wheel zoom.
+    pub fn camera_zoom_amount(
+        &self,
+        input: &InputState,
+        bindings: &KeyBindings,
+        scene_has_dialog: bool,
+        scene_has_scroll: bool,
+        chat_shown: bool,
+        player_is_builder: bool,
+        block_rotates: bool,
+    ) -> f32 {
+        if scene_has_dialog {
+            return 0.0;
+        }
+        let diagonal = input.down(bindings, Binding::DiagonalPlacement);
+        let zoom = Self::axis_tap(input, bindings, Binding::Zoom);
+        if (!scene_has_scroll || diagonal)
+            && !chat_shown
+            && zoom.abs() > 0.0
+            && !input.down(bindings, Binding::RotatePlaced)
+            && (diagonal
+                || bindings.get(Binding::Zoom) != bindings.get(Binding::Rotate)
+                || ((!player_is_builder || !self.handler.is_placing() || !block_rotates)
+                    && self.handler.select_plans.is_empty()))
+        {
+            zoom
+        } else {
+            0.0
+        }
+    }
     pub fn update(
         &mut self,
         input: &InputState,

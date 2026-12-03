@@ -46,7 +46,7 @@ impl DoorChainContext for DoorProximityContext<'_> {
             .proximity
             .iter()
             .filter_map(|&position| {
-                let id = self.world.tile_at(position).and_then(|tile| tile.build)?;
+                let id = self.world.tile_at(position).and_then(|tile| tile.build_id())?;
                 let other = match &self.detached {
                     Some((building, _)) if building.id == id => &**building,
                     _ => &self.world.buildings[&id],
@@ -65,20 +65,26 @@ pub struct DoorRuntimeContext<'a, 'b, 'frame, 'services> {
     pub core: &'a mut BlockUnitWorldContext<'b, 'frame, 'services>,
     /// onProximityRemoved can run after the owner left World but before its final retirement.
     pub detached: Option<(&'a mut Building, &'a mut DoorBuild)>,
+    /// Actual carrier/builder held outside UnitWorld during its synchronous update.
+    pub detached_unit: Option<&'a mut crate::entities::Unit>,
 }
 impl DoorRuntimeContext<'_, '_, '_, '_> {
     fn building(&self, reference: &BuildingRef) -> &Building {
-        self.core.world.resolve_building_ref(
+        self.core.world.resolve_building_ref_with_detached(
             self.core.units,
             reference,
-            self.detached.as_ref().map(|(building, _)| &**building),
+            self.detached.as_ref().map(|(building, _)| &**building).as_slice(),
+            self.detached_unit.as_deref().as_slice(),
+            &[],
         )
     }
     fn building_mut(&mut self, reference: &BuildingRef) -> &mut Building {
-        self.core.world.resolve_building_ref_mut(
+        self.core.world.resolve_building_ref_mut_with_detached(
             self.core.units,
             reference,
             self.detached.as_mut().map(|(building, _)| &mut **building),
+            self.detached_unit.as_deref_mut(),
+            None,
         )
     }
 }
@@ -98,10 +104,9 @@ impl DoorContext for DoorRuntimeContext<'_, '_, '_, '_> {
         {
             &self.core.world.defense.states[&reference.id()]
         } else {
-            self.core
-                .world
-                .building_ref_parts(self.core.units)
-                .find_payload(reference)
+            self.detached_unit.as_deref()
+                .and_then(|unit| crate::world::building_ref::find_in_unit(unit, reference))
+                .or_else(|| self.core.world.building_ref_parts(self.core.units).find_payload(reference))
                 .unwrap()
                 .defense
                 .as_ref()
@@ -126,13 +131,13 @@ impl DoorContext for DoorRuntimeContext<'_, '_, '_, '_> {
         let rectangle = Rect::new(x - side / 2.0, y - side / 2.0, side, side);
         self.core
             .units
-            .units_in_rect(self.core.world, None, rectangle)
+            .units_in_rect_with(self.core.world, None, rectangle, self.detached_unit.as_deref())
             .into_iter()
             .any(|reference| {
                 let unit = self
                     .core
                     .units
-                    .resolve_ref(self.core.world, &reference, None);
+                    .resolve_ref(self.core.world, &reference, self.detached_unit.as_deref());
                 unit.is_grounded()
                     && !self.core.units.unit_type(unit.type_id).allow_leg_step
                     && unit.hitbox.hitbox_tile(unit.x, unit.y).overlaps(rectangle)
@@ -181,10 +186,12 @@ impl DoorContext for DoorRuntimeContext<'_, '_, '_, '_> {
         );
     }
     fn recache(&mut self, reference: &BuildingRef) {
-        let building = self.core.world.resolve_building_ref(
+        let building = self.core.world.resolve_building_ref_with_detached(
             self.core.units,
             reference,
-            self.detached.as_ref().map(|(building, _)| &**building),
+            self.detached.as_ref().map(|(building, _)| &**building).as_slice(),
+            self.detached_unit.as_deref().as_slice(),
+            &[],
         );
         self.core.frame.recache_building(self.core.world, building);
     }
@@ -199,7 +206,7 @@ impl DoorContext for DoorRuntimeContext<'_, '_, '_, '_> {
             retired_units: &self.core.units.retired_units,
         };
         let detached = self.detached.as_ref().map(|(building, _)| &**building);
-        let building = parts.resolve(reference, detached.as_slice(), &[], &[]);
+        let building = parts.resolve(reference, detached.as_slice(), self.detached_unit.as_deref().as_slice(), &[]);
         update_pathfinder(
             self.core.world,
             &self.core.units.status_effects,
@@ -402,7 +409,7 @@ impl DoorChainContext for DoorRuntimeContext<'_, '_, '_, '_> {
             self.core
                 .world
                 .building_ref_parts_mut(self.core.units)
-                .find_payload(reference, None, None)
+                .find_payload(reference, self.detached_unit.as_deref_mut(), None)
                 .unwrap()
                 .defense
                 .as_mut()
@@ -425,7 +432,7 @@ impl DoorChainContext for DoorRuntimeContext<'_, '_, '_, '_> {
                     .core
                     .world
                     .tile_at(position)
-                    .and_then(|tile| tile.build)?;
+                    .and_then(|tile| tile.build_id())?;
                 let building = if let Some((building, _)) = &self.detached {
                     if building.id == id {
                         &**building

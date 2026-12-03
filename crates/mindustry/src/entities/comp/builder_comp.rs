@@ -90,7 +90,7 @@ impl Unit {
             let Some(tile) = world.tile(plan.x, plan.y) else {
                 return false;
             };
-            let build = tile.build.and_then(|id| world.buildings.get(&id));
+            let build = tile.build_id().and_then(|id| world.buildings.get(&id));
             let same_derelict = build.is_some_and(|b| {
                 Some(tile.block) == plan.block
                     && b.tile_x() == plan.x
@@ -299,7 +299,7 @@ impl Unit {
                         advanced_launch_pad_unlocked,
                     ))
             });
-            let construction = tile.build.and_then(|id| {
+            let construction = tile.build_id().and_then(|id| {
                 world
                     .construction
                     .states
@@ -619,7 +619,7 @@ impl Unit {
         draw.color.a = self.build_alpha;
         if !active
             && !tile
-                .build
+                .build_id()
                 .is_some_and(|id| world.construction.states.contains_key(&id))
         {
             let radius = size as f32 * 4.0;

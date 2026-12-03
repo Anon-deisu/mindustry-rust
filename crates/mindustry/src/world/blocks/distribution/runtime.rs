@@ -1418,7 +1418,7 @@ impl LiquidWorld for World {
         let Some(next) = self.tile(b.tile_x() + dx, b.tile_y() + dy) else {
             return;
         };
-        if let Some(id) = next.build {
+        if let Some(id) = next.build_id() {
             let destination = self.buildings[&id].tile;
             self.move_liquid(position, destination, liquid);
         } else if leaks && !self.block(next.block).solid && !self.block(next.block).has_liquids {

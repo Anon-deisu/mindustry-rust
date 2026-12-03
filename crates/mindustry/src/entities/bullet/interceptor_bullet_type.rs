@@ -13,12 +13,12 @@ pub struct InterceptorTarget {
     pub position: Vec2,
     pub delta: Vec2,
     pub hit_size: f32,
-    pub damage: f32,
 }
 
 pub trait InterceptorContext: BulletContext {
     fn interceptor_target(&self, bullet: &Bullet) -> Option<InterceptorTarget>;
     fn interceptor_clear_target(&mut self, bullet: &mut Bullet);
+    fn interceptor_target_damage(&self, target: &EntityHandle) -> f32;
     fn interceptor_damage_target(&mut self, target: &EntityHandle, amount: f32);
     fn interceptor_remove_target(&mut self, target: &EntityHandle) -> io::Result<()>;
 }
@@ -69,9 +69,9 @@ impl InterceptorBulletType {
                     bullet.y = point.y;
                     context.hit(bullet, &self.basic.base, point.x, point.y)?;
                     bullet.remove(&self.basic.base, context)?;
-                    // Upstream compares against definition.damage, then subtracts
-                    // the runtime bullet.damage (including its owner multiplier).
-                    if other.damage > self.damage {
+                    // Read the same target after hit/remove callbacks, then compare
+                    // against definition.damage and subtract runtime bullet.damage.
+                    if context.interceptor_target_damage(&other.identity) > self.damage {
                         context.interceptor_damage_target(&other.identity, bullet.damage);
                     } else {
                         context.interceptor_remove_target(&other.identity)?;

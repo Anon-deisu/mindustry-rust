@@ -129,7 +129,7 @@ fn blends_direction(
         return false;
     }
     let [dx, dy] = autotiler::direction(real_direction);
-    let team = tile.build.map_or(DERELICT, |id| world.buildings[&id].team);
+    let team = tile.build_id().map_or(DERELICT, |id| world.buildings[&id].team);
     world
         .build(tile.x as i32 + dx, tile.y as i32 + dy)
         .is_some_and(|other| {
@@ -206,7 +206,7 @@ fn blends(
         Some(LogisticsBlock::StackConveyor(config)) => {
             let other_stack = matches!(other_definition, Some(LogisticsBlock::StackConveyor(_)));
             if let Some(state) = tile
-                .build
+                .build_id()
                 .and_then(|id| stack_state(world, &world.buildings[&id]))
             {
                 if state == StackConveyorState::Load {

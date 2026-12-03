@@ -629,7 +629,6 @@ impl Logic {
             self.update_pooling();
             self.combat.update_physics(self.world.get_quad_bounds());
             self.units.update_physics(self.world.get_quad_bounds());
-            self.units.collect_retired();
             {
                 let mut frame = UnitFrameContext {
                     state: &mut self.state,
@@ -692,7 +691,7 @@ impl Logic {
         if self.state.is_playing() {
             self.units.ai.end_avoidance();
         }
-        self.world.collect_retired_buildings();
+        crate::world::retained_objects::collect(&mut self.world, &mut self.units);
         Ok(())
     }
 

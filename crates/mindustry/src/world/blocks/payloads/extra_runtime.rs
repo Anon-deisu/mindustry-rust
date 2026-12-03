@@ -1348,6 +1348,7 @@ fn update_source(
                 team,
                 (world.item_count, world.liquid_count),
                 graph_id,
+                world.empty_tile_ref(),
             );
             payload.initialize_state(world);
             with_extra(

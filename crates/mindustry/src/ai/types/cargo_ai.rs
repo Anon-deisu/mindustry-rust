@@ -319,8 +319,7 @@ impl CargoContext for CargoWorld<'_, '_, '_> {
         state.stale
     }
     fn is_payload(&self, building: &BuildingRef, unit: &Unit) -> bool {
-        let empty = i16::MAX as i32 - 20;
-        self.building(building, unit).tile == ((empty << 16) | (empty & 0xffff))
+        self.building(building, unit).tile_ref() == &self.world.empty_tile_ref()
     }
     fn accept_stack(&self, building: &BuildingRef, unit: &Unit) -> i32 {
         let building = self.building(building, unit);

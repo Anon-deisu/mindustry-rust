@@ -27,12 +27,7 @@ impl Unit {
         let invalid = self.target_dummy_building.as_ref().is_none_or(|reference| {
             let building =
                 world.resolve_building_ref_with_detached(units, reference, &[], &[self], &[]);
-            crate::world::blocks::defense::block_unit_world::source_tile(building)
-                != crate::game::building_events::SourceTileRef::Empty
-                && (building.dead
-                    || !world
-                        .build_at(building.tile)
-                        .is_some_and(|current| current.reference == *reference))
+            *building.tile_ref() != world.empty_tile_ref() && !world.building_is_valid(building)
         });
         if invalid {
             let reference = self.unit_ref();

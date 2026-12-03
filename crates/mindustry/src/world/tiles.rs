@@ -1,12 +1,15 @@
 // Source: core/src/mindustry/world/Tiles.java
-use super::Tile;
+use super::{Tile, TileRef};
+use std::collections::BTreeMap;
 use crate::{TilePosition, entities::entity_pool::EntityHandle};
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Tiles {
     pub width: i32,
     pub height: i32,
     pub array: Vec<Tile>,
+    pub(crate) retired: BTreeMap<u64, Tile>,
+    empty: Tile,
     puddles: Vec<Option<EntityHandle>>,
     fires: Vec<Option<EntityHandle>>,
     tmp_floor_state: std::cell::RefCell<Option<Vec<i64>>>,
@@ -22,15 +25,40 @@ impl Tiles {
             array: (0..width * height)
                 .map(|i| Tile::new(i % width, i / width))
                 .collect(),
+            retired: BTreeMap::new(),
+            empty: Tile::new(i16::MAX as i32 - 20, i16::MAX as i32 - 20),
             puddles: vec![None; count],
             fires: vec![None; count],
             tmp_floor_state: std::cell::RefCell::new(None),
             tmp_block_state: std::cell::RefCell::new(None),
         }
     }
+    pub fn replace_grid(&mut self, width: i32, height: i32) {
+        let mut next = Self::new(width, height);
+        std::mem::swap(&mut self.empty, &mut next.empty);
+        std::mem::swap(&mut self.retired, &mut next.retired);
+        for tile in self.array.drain(..) { next.retired.insert(tile.object_id(), tile); }
+        *self = next;
+    }
+    pub fn empty_ref(&self) -> TileRef { self.empty.object_ref() }
+    pub fn empty(&self) -> &Tile { &self.empty }
+    pub fn resolve(&self, reference: &TileRef) -> &Tile {
+        if self.empty.object_id() == reference.object_id() { return &self.empty; }
+        if let Some(tile) = self.get(reference.x(), reference.y()) {
+            if tile.object_id() == reference.object_id() { return tile; }
+        }
+        &self.retired[&reference.object_id()]
+    }
+    pub fn resolve_mut(&mut self, reference: &TileRef) -> &mut Tile {
+        if self.empty.object_id() == reference.object_id() { return &mut self.empty; }
+        if self.get(reference.x(), reference.y()).is_some_and(|tile| tile.object_id() == reference.object_id()) {
+            return self.getn_mut(reference.x(), reference.y());
+        }
+        self.retired.get_mut(&reference.object_id()).unwrap()
+    }
     pub fn fill(&mut self) {
-        for (i, tile) in self.array.iter_mut().enumerate() {
-            *tile = Tile::new(i as i32 % self.width, i as i32 / self.width);
+        for i in 0..self.array.len() {
+            self.seti(i, Tile::new(i as i32 % self.width, i as i32 / self.width));
         }
     }
     pub fn in_bounds(&self, x: i32, y: i32) -> bool {
@@ -74,10 +102,11 @@ impl Tiles {
         self.get_mut((pos >> 16) as i16 as i32, pos as i16 as i32)
     }
     pub fn set(&mut self, x: i32, y: i32, tile: Tile) {
-        self.array[(y * self.width + x) as usize] = tile;
+        self.seti((y * self.width + x) as usize, tile);
     }
     pub fn seti(&mut self, index: usize, tile: Tile) {
-        self.array[index] = tile;
+        let old = std::mem::replace(&mut self.array[index], tile);
+        self.retired.insert(old.object_id(), old);
     }
     pub fn iter(&self) -> std::slice::Iter<'_, Tile> {
         self.array.iter()

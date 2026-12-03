@@ -230,11 +230,6 @@ impl UnitDefinition {
             _ => unreachable!("unit block definition matches its state"),
         }
     }
-    pub fn overwrote(&self, state: &UnitState, building: &mut Building, previous: &[Building]) {
-        if let (Self::Reconstructor(_), UnitState::Reconstructor(state)) = (self, state) {
-            state.overwrote(building, previous);
-        }
-    }
     pub fn should_consume(
         &self,
         state: &UnitState,

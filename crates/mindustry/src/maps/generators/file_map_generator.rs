@@ -133,26 +133,26 @@ impl FileMapGenerator {
                     };
                     let mut any_cores = false;
                     for index in 0..world.tiles.array.len() {
-                        let tile = world.tiles.geti(index).clone();
-                        if tile.overlay == Blocks::SPAWN {
+                        let tile = world.tiles.geti(index).object_ref();
+                        if world.resolve_tile(&tile).overlay == Blocks::SPAWN {
                             // Preserve the captured tile, not the source circle callback coordinates.
-                            for x in (tile.x as i32 - 10).max(0)
-                                ..=(tile.x as i32 + 10).min(world.width() - 1)
+                            for x in (tile.x() as i32 - 10).max(0)
+                                ..=(tile.x() as i32 + 10).min(world.width() - 1)
                             {
-                                for y in (tile.y as i32 - 10).max(0)
-                                    ..=(tile.y as i32 + 10).min(world.height() - 1)
+                                for y in (tile.y() as i32 - 10).max(0)
+                                    ..=(tile.y() as i32 + 10).min(world.height() - 1)
                                 {
-                                    if (x - tile.x as i32).pow(2) + (y - tile.y as i32).pow(2)
+                                    if (x - tile.x() as i32).pow(2) + (y - tile.y() as i32).pow(2)
                                         <= 100
                                     {
-                                        let current_overlay = world.tiles.geti(index).overlay;
+                                        let current_overlay = world.resolve_tile(&tile).overlay;
                                         if world.blocks[current_overlay as usize]
                                             .item_drop
                                             .is_some()
                                         {
                                             world.set_overlay(
-                                                tile.x as i32,
-                                                tile.y as i32,
+                                                tile.x() as i32,
+                                                tile.y() as i32,
                                                 Blocks::AIR,
                                             );
                                         }
@@ -164,8 +164,8 @@ impl FileMapGenerator {
                             if tile.pos() == params.core_position_override {
                                 if allow_loadout {
                                     place_launch_loadout(
-                                        tile.x as i32,
-                                        tile.y as i32,
+                                        tile.x() as i32,
+                                        tile.y() as i32,
                                         world,
                                         combat,
                                         &mut access,
@@ -173,8 +173,8 @@ impl FileMapGenerator {
                                     )?;
                                 } else {
                                     world.set_block(
-                                        tile.x as i32,
-                                        tile.y as i32,
+                                        tile.x() as i32,
+                                        tile.y() as i32,
                                         core_type,
                                         default_team,
                                         0,
@@ -185,7 +185,7 @@ impl FileMapGenerator {
                                 }
                                 any_cores = true;
                                 if add_starting_items {
-                                    let id = world.tiles.geti(index).build.unwrap();
+                                    let id = world.resolve_tile(&tile).build_id().unwrap();
                                     let items = world
                                         .buildings
                                         .get_mut(&id)
@@ -196,7 +196,7 @@ impl FileMapGenerator {
                                     items.clear();
                                     items.add_stacks(&frame.state.rules.loadout);
                                 }
-                            } else if let Some(id) = tile.build {
+                            } else if let Some(id) = world.resolve_tile(&tile).build_id() {
                                 let building = &world.buildings[&id];
                                 if world.blocks[building.block as usize]
                                     .flags
@@ -205,8 +205,8 @@ impl FileMapGenerator {
                                     && building.tile != params.core_position_override
                                 {
                                     world.set_block(
-                                        tile.x as i32,
-                                        tile.y as i32,
+                                        tile.x() as i32,
+                                        tile.y() as i32,
                                         Blocks::AIR,
                                         0,
                                         0,
@@ -216,10 +216,10 @@ impl FileMapGenerator {
                                     )?;
                                 }
                             }
-                        } else if let Some(id) = tile.build {
+                        } else if let Some(id) = world.resolve_tile(&tile).build_id() {
                             let building = &world.buildings[&id];
                             if building.tile == tile.pos()
-                                && world.blocks[tile.block as usize]
+                                && world.blocks[world.resolve_tile(&tile).block as usize]
                                     .flags
                                     .contains(&BlockFlag::Core)
                                 && building.team == default_team
@@ -227,8 +227,8 @@ impl FileMapGenerator {
                             {
                                 if allow_loadout {
                                     place_launch_loadout(
-                                        tile.x as i32,
-                                        tile.y as i32,
+                                        tile.x() as i32,
+                                        tile.y() as i32,
                                         world,
                                         combat,
                                         &mut access,
@@ -237,7 +237,7 @@ impl FileMapGenerator {
                                 }
                                 any_cores = true;
                                 if add_starting_items {
-                                    let id = world.tiles.geti(index).build.unwrap();
+                                    let id = world.resolve_tile(&tile).build_id().unwrap();
                                     let items = world
                                         .buildings
                                         .get_mut(&id)

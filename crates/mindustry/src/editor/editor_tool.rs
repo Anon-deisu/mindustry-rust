@@ -81,7 +81,7 @@ impl EditorTool {
         match self {
             Self::Zoom | Self::Line => {}
             Self::Pick => {
-                let Some(tile) = world.tile(x, y).cloned() else {
+                let Some(tile) = world.tile(x, y) else {
                     return Ok(());
                 };
                 editor.draw_block =
@@ -94,7 +94,8 @@ impl EditorTool {
                     } else {
                         tile.block
                     };
-                EnvironmentRuntime::editor_picked(world, &tile, editor.draw_block);
+                let position = tile.pos();
+                EnvironmentRuntime::editor_picked(world, position, editor.draw_block);
             }
             Self::Pencil => {
                 if mode == 2 {
@@ -296,9 +297,10 @@ fn fill(
     access: &mut UnitCombatAccess<'_>,
     frame: &mut UnitFrameContext<'_, '_>,
 ) -> std::io::Result<()> {
-    let Some(origin) = world.tile(x, y).cloned() else {
+    let Some(origin) = world.tile(x, y) else {
         return Ok(());
     };
+    let (origin_block, origin_floor, origin_overlay) = (origin.block, origin.floor, origin.overlay);
     let block = world.blocks[editor.draw_block as usize].clone();
     let team = editor.draw_team;
     let rotation = editor.rotation;
@@ -306,16 +308,16 @@ fn fill(
         EditorTool::Pencil.touched(editor, world, x, y, -1, combat, access, frame)?;
         return Ok(());
     }
-    if (mode == -1 || mode == 0) && world.blocks[origin.block as usize].is_multiblock() {
+    if (mode == -1 || mode == 0) && world.blocks[origin_block as usize].is_multiblock() {
         return Ok(());
     }
     if mode == -1 || mode == 0 {
         let destination = if block.is_overlay() {
-            origin.overlay
+            origin_overlay
         } else if block.is_floor() {
-            origin.floor
+            origin_floor
         } else {
-            origin.block
+            origin_block
         };
         if destination == block.id {
             return Ok(());
@@ -323,19 +325,19 @@ fn fill(
     }
     let origin_team = world.build(x, y).map_or(0, |build| build.team);
     if mode == 1
-        && (!world.blocks[origin.block as usize].synthetic() || origin_team == editor.draw_team)
+        && (!world.blocks[origin_block as usize].synthetic() || origin_team == editor.draw_team)
     {
         return Ok(());
     }
     if mode == 3
-        && (!world.blocks[origin.block as usize].is_static() || origin.block == Blocks::CLIFF)
+        && (!world.blocks[origin_block as usize].is_static() || origin_block == Blocks::CLIFF)
     {
         return Ok(());
     }
     if mode == 4
         && (!block.is_floor()
             || world.floors[&block.id].is_liquid
-            || !world.floors[&origin.floor].is_liquid)
+            || !world.floors[&origin_floor].is_liquid)
     {
         return Ok(());
     }
@@ -348,23 +350,23 @@ fn fill(
                     == origin_team
         }
         2 => {
-            if origin.block != Blocks::AIR {
-                tile.block == origin.block
+            if origin_block != Blocks::AIR {
+                tile.block == origin_block
             } else {
-                origin.overlay != Blocks::AIR && tile.overlay == origin.overlay
+                origin_overlay != Blocks::AIR && tile.overlay == origin_overlay
             }
         }
         3 => world.blocks[tile.block as usize].is_static() && tile.block != Blocks::CLIFF,
-        4 => tile.floor == origin.floor && tile.overlay == origin.overlay,
+        4 => tile.floor == origin_floor && tile.overlay == origin_overlay,
         _ => {
             if block.is_overlay() {
-                tile.overlay == origin.overlay
+                tile.overlay == origin_overlay
                     && (world.floors[&tile.floor].has_surface()
                         || !world.floors[&tile.floor].needs_surface)
             } else if block.is_floor() {
-                tile.floor == origin.floor
+                tile.floor == origin_floor
             } else {
-                tile.block == origin.block
+                tile.block == origin_block
             }
         }
     };
@@ -401,7 +403,7 @@ fn fill(
         match mode {
             1 => EditorTile::set_team(editor, world, x, y, team, false, access, frame),
             2 => {
-                if origin.block != Blocks::AIR {
+                if origin_block != Blocks::AIR {
                     EditorTile::set_block(
                         editor,
                         world,

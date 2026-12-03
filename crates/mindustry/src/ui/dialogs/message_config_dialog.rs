@@ -46,6 +46,10 @@ impl Default for MessageConfigDialog {
     }
 }
 impl MessageConfigDialog {
+    pub fn cancel_native_repeat(&mut self, field_id: u64) {
+        self.area.cancel_native_repeat(field_id);
+    }
+
     pub fn focused_text_field_id(&self) -> Option<u64> {
         (self.shown && self.area.focused()).then(|| self.area.instance_id())
     }
@@ -95,9 +99,7 @@ impl MessageConfigDialog {
             let id = self.target.unwrap();
             if world.buildings.get(&id).is_none_or(|build| {
                 build.reference != *self.target_ref.as_ref().unwrap()
-                    || world
-                        .tile_at(build.tile)
-                        .is_none_or(|tile| tile.build != Some(id))
+                    || world.resolve_tile(build.tile_ref()).build.as_ref() != Some(&build.reference)
             }) {
                 self.hide();
             }
@@ -181,9 +183,8 @@ impl MessageConfigDialog {
         for command in response.commands {
             match command {
                 TextFieldCommand::TraverseFocus { .. } => {
-                    // This dialog contains one TextField; Arc findNextTextField wraps back to it.
-                    self.area.set_focused(true);
-                    self.area.select_all();
+                    // Arc traversal excludes the current field, including the wrap pass.
+                    actions.push(UiAction::TextFieldCommand(TextFieldCommand::OnscreenKeyboard(false)));
                 }
                 TextFieldCommand::Typed(_) => {}
                 command => actions.push(UiAction::TextFieldCommand(command)),

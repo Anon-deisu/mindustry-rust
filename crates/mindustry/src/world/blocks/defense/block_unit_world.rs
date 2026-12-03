@@ -38,11 +38,7 @@ pub struct BlockUnitWorldContext<'a, 'frame, 'services> {
 }
 
 pub fn source_tile(building: &Building) -> SourceTileRef {
-    if building.tile == SourceTileRef::Empty.position() {
-        SourceTileRef::Empty
-    } else {
-        SourceTileRef::World(building.tile)
-    }
+    building.tile_ref().clone().into()
 }
 pub fn building_ref_parts<'a>(
     world: &'a World,
@@ -524,11 +520,10 @@ pub fn killed(
         detached_unit.as_deref(),
         detached_building.as_deref(),
     ));
-    if let SourceTileRef::World(position) = tile {
-        if let Some(id) = world.tile_at(position).unwrap().build {
+    if let Some(occupant) = tile.building_ref(world).cloned() {
             if detached_building
                 .as_ref()
-                .is_some_and(|building| building.id == id)
+                .is_some_and(|building| building.reference == occupant)
             {
                 world.remove_detached_building_with_context(
                     detached_building.as_deref_mut().unwrap(),
@@ -539,14 +534,13 @@ pub fn killed(
                 )?;
             } else {
                 world.remove_building_with_context(
-                    id,
+                    occupant.id(),
                     combat,
                     units,
                     frame,
                     detached_unit.as_deref_mut(),
                 )?;
             }
-        }
     }
     let building = resolve_building_mut(
         world,
@@ -608,10 +602,7 @@ pub fn on_destroyed(
     if world.block(building.block).subclass.as_deref() == Some("ConstructBlock") {
         let (sound_x, sound_y) = sound_position(world, building);
         let (x, y, size) = (building.x, building.y, world.block(building.block).size);
-        let floor = match source_tile(building) {
-            SourceTileRef::World(position) => world.tile_at(position).unwrap().floor,
-            SourceTileRef::Empty => crate::content::Blocks::AIR,
-        };
+        let floor = world.resolve_tile(building.tile_ref()).floor;
         let rubble = !world.floors[&floor].block.solid && world.floors[&floor].has_surface();
         combat
             .events
@@ -779,10 +770,7 @@ pub fn on_destroyed_base(
             power += building.power.as_ref().unwrap().status * consumer.capacity;
         }
     }
-    let floor_id = match source_tile(building) {
-        SourceTileRef::World(position) => world.tile_at(position).unwrap().floor,
-        SourceTileRef::Empty => crate::content::Blocks::AIR,
-    };
+    let floor_id = world.resolve_tile(building.tile_ref()).floor;
     let floor = &world.floors[&floor_id];
     let rubble = block.create_rubble && !floor.block.solid && !floor.is_liquid;
     if frame.state.rules.damage_explosions {
@@ -886,17 +874,9 @@ pub fn on_destroyed_base(
     Ok(())
 }
 fn sound_position(world: &World, building: &Building) -> (f32, f32) {
-    match source_tile(building) {
-        SourceTileRef::World(position) => {
-            let tile = world.tile_at(position).unwrap();
-            let block = world.block(tile.block);
-            (tile.drawx(block), tile.drawy(block))
-        }
-        SourceTileRef::Empty => {
-            let coordinate = (i16::MAX as i32 - 20) as f32 * 8.0;
-            (coordinate, coordinate)
-        }
-    }
+    let tile = world.resolve_tile(building.tile_ref());
+    let block = world.block(tile.block);
+    (tile.drawx(block), tile.drawy(block))
 }
 struct BorrowedRegions<'a>(&'a dyn crate::graphics::draw::RegionSource);
 impl crate::graphics::draw::RegionSource for BorrowedRegions<'_> {
@@ -1156,8 +1136,8 @@ thread_local! {
 pub(crate) enum BuildingRemovalStep {
     ProximityUpdate(crate::TilePosition),
     ProximityRebuild(crate::EntityId),
-    BeforeTile(crate::TilePosition),
-    AfterTile(crate::TilePosition),
+    BeforeTile(crate::world::TileRef),
+    AfterTile(crate::world::TileRef),
 }
 
 /// BuildingComp.tmpTiles retains its backing table across source calls.
@@ -1272,10 +1252,7 @@ pub fn check_allow_update(
     );
     let block = world.block(building.block);
     let rules = &frame.state.rules;
-    let editor_tile = match source_tile(building) {
-        SourceTileRef::World(position) => world.tile_at(position).unwrap().is_editor_tile(),
-        SourceTileRef::Empty => false,
-    };
+    let editor_tile = world.resolve_tile(building.tile_ref()).is_editor_tile();
     let allowed = building.team != 0
         && block.supports_env(rules.env)
         && (editor_tile
@@ -1387,18 +1364,9 @@ pub fn change_team_base(
     if previous == next {
         return Ok(());
     }
-    let placed = world
-        .buildings
-        .get(&id)
-        .is_some_and(|building| building.reference == *reference);
-    let valid = !building.dead
-        && world
-            .tile_at(position)
-            .is_some_and(|tile| tile.build == Some(id))
-        && (placed
-            || detached_building
-                .as_ref()
-                .is_some_and(|building| building.reference == *reference));
+    let source_tile = building.tile_ref().clone();
+    let placed = world.buildings.get(&id).is_some_and(|building| building.reference == *reference);
+    let valid = world.building_is_valid(building);
     if has_power && update_power && !placed {
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,

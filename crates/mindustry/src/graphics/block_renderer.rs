@@ -185,7 +185,7 @@ impl BlockRenderer {
                 if block.cache_layer == CacheLayer::WALLS {
                     continue;
                 }
-                if let Some(id) = tile.build {
+                if let Some(id) = tile.build_id() {
                     if world.buildings[&id].tile != tile.pos()
                         || !visible(world, &world.buildings[&id])
                     {
@@ -194,7 +194,7 @@ impl BlockRenderer {
                 }
                 (
                     tile.block,
-                    tile.build,
+                    tile.build_id(),
                     tile.drawx(block),
                     tile.drawy(block),
                     block.clip_size / 2.0,
@@ -427,7 +427,7 @@ impl BlockRenderer {
         } else {
             format!("{}{}", block.name, variant(tile, block) + 1)
         };
-        if let Some(id) = tile.build {
+        if let Some(id) = tile.build_id() {
             let building = &world.buildings[&id];
             if let Some(name) = world.defense.wall_region(world, building) {
                 let rotation = if block.rotate && block.rotate_draw {

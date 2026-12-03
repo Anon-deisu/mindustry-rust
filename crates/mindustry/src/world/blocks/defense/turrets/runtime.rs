@@ -199,7 +199,7 @@ impl TurretRuntime {
             proxy.unit.added = !building.dead
                 && world
                     .tile_at(building.tile)
-                    .is_some_and(|tile| tile.build == Some(building.id));
+                    .is_some_and(|tile| tile.build.as_ref() == Some(&building.reference));
             return proxy.unit.unit_ref();
         }
         use crate::world::building_ref::{BuildingRefTarget, with_building_ref_detached};
@@ -1336,7 +1336,7 @@ impl TurretBuild {
         proxy.unit.added = !building.dead
             && world
                 .tile_at(building.tile)
-                .is_some_and(|tile| tile.build == Some(building.id));
+                .is_some_and(|tile| tile.build.as_ref() == Some(&building.reference));
         self.control_unit_id
     }
     pub fn ammo_fraction(&self, config: &TurretDefinition, building: &Building) -> f32 {
@@ -1472,12 +1472,12 @@ impl TurretBuild {
                             continue;
                         };
                         let distance = Mathf::dst2(building.x, building.y, fire.x, fire.y);
-                        if tile.build != Some(building.id)
+                        if tile.build.as_ref() != Some(&building.reference)
                             && crate::entities::fires::Fires::has(context.world, tx + x, ty + y)
                             && distance <= range * range
                             && (result.is_none() || distance < nearest)
                             && tile
-                                .build
+                                .build_id()
                                 .is_none_or(|id| context.world.buildings[&id].team == building.team)
                         {
                             result = Some(fire.id);

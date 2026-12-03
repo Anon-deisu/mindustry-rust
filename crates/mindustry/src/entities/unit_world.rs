@@ -294,12 +294,6 @@ impl UnitWorld {
             }
         }
     }
-    pub fn collect_retired(&mut self) {
-        self.retired_units
-            .retain(|_, unit| super::unit_ref::has_external_reference(unit));
-        self.retired_controllers
-            .retain(|object, _| self.retired_units.contains_key(object));
-    }
     pub fn unit(&self, id: EntityId) -> Option<&Unit> {
         self.units
             .get(&id)
@@ -1126,8 +1120,7 @@ impl UnitWorld {
             if unit.is_grounded() && !def.hovering {
                 let building = world
                     .tile_world(unit.x, unit.y)
-                    .and_then(|tile| tile.build)
-                    .map(|id| world.buildings[&id].object_ref());
+                    .and_then(|tile| tile.build.clone());
                 if let Some(building) = building {
                     if let Err(error) =
                         crate::world::blocks::defense::runtime::DefenseRuntime::unit_on(

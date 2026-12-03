@@ -460,7 +460,7 @@ pub fn install_stored_map(
             )?;
             // created() and its synchronous listeners can replace tile.build.
             // SaveVersion reads the tile's object after setBlock, not its return value.
-            let building_id = world.tiles.geti(index).build;
+            let building_id = world.tiles.geti(index).build_id();
             if let Some(id) = building_id {
                 if let Some(context) = entities.as_mut() {
                     context

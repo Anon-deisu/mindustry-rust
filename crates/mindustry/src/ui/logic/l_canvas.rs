@@ -106,6 +106,17 @@ impl Default for LCanvas {
     }
 }
 impl LCanvas {
+    pub fn cancel_native_repeat(&mut self, field_id: u64) {
+        for field in self.editors.values_mut() { field.cancel_native_repeat(field_id); }
+    }
+
+    pub fn focused_text_field_id(&self) -> Option<u64> {
+        if self.has_popup() { return None; }
+        self.focused.and_then(|key| self.editors.get(&key))
+            .filter(|field| field.focused())
+            .map(TextField::instance_id)
+    }
+
     pub fn is_compact(&self) -> bool {
         self.screen[0] < 1080.0 * self.scale
     }

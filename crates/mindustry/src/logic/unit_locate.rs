@@ -139,7 +139,7 @@ impl UnitLocateInstruction {
                 }
             };
             let tile = result.map(|position| world.tile_at(position).unwrap());
-            let building = tile.and_then(|tile| tile.build.map(|id| &world.buildings[&id]));
+            let building = tile.and_then(|tile| tile.build_id().map(|id| &world.buildings[&id]));
             if let Some(tile) = tile.filter(|_| !building_result || building.is_some()) {
                 let (x, y) = if building_result {
                     let building = building.unwrap();

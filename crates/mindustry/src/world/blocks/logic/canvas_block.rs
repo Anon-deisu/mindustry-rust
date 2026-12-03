@@ -303,7 +303,7 @@ impl CanvasBuild {
             let y = building.tile_y() + direction.y * size;
             if world
                 .tile(x, y)
-                .and_then(|tile| tile.build)
+                .and_then(|tile| tile.build_id())
                 .map(|id| &world.buildings[&id])
                 .is_some_and(|other| {
                     other.block == building.block && other.tile_x() == x && other.tile_y() == y

@@ -868,7 +868,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
     fn get_block(&self, x: i32, y: i32, layer: crate::logic::TileLayer) -> Option<LogicObject> {
         let tile = self.world.tile(x, y)?;
         match layer {
-            crate::logic::TileLayer::Building => tile.build.map(LogicObject::Building),
+            crate::logic::TileLayer::Building => tile.build_id().map(LogicObject::Building),
             crate::logic::TileLayer::Floor => Some(LogicObject::Content {
                 kind: 1,
                 id: tile.floor,
@@ -915,7 +915,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                 if (!block.is_floor() || block.is_air())
                     && (tile.block != id
                         || tile
-                            .build
+                            .build_id()
                             .and_then(|id| self.world.buildings.get(&id))
                             .map_or(0, |b| b.team)
                             != team)

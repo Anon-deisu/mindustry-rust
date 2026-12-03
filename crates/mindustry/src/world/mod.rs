@@ -2,6 +2,8 @@ pub mod block;
 mod block_research;
 pub mod building;
 pub mod building_ref;
+pub(crate) mod retained_objects;
+pub(crate) mod retained_logic;
 pub use building_ref::BuildingRef;
 pub mod building_configuration;
 pub use building_configuration::BuildingConfigurationContext;
@@ -22,7 +24,7 @@ pub mod item_buffer;
 
 pub use block::{Block, BlockKind};
 pub use building::Building;
-pub use tile::{Tile, TileKind};
+pub use tile::{Tile, TileKind, TileRef};
 pub use tiles::Tiles;
 pub use directional_item_buffer::DirectionalItemBuffer;
 pub use item_buffer::ItemBuffer;

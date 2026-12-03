@@ -179,7 +179,7 @@ impl BaseGenerator {
             let building = world
                 .tiles
                 .getn(x, y)
-                .build
+                .build_id()
                 .expect("Core loadout did not place its core");
             let capacity = world.blocks[world.buildings[&building].block as usize].item_capacity;
             let items: Vec<_> = world.items.iter().map(|item| item.id).collect();
@@ -379,7 +379,7 @@ impl BaseGenerator {
         }
         for index in 0..world.tiles.array.len() {
             let tile = world.tiles.geti(index);
-            let Some(id) = tile.build else {
+            let Some(id) = tile.build_id() else {
                 continue;
             };
             let building = &world.buildings[&id];

@@ -620,11 +620,13 @@ impl BuildPayload {
         world.dropped_payload(id).map_err(std::io::Error::other)?;
         Ok(id)
     }
-    pub fn new(block: &Block, team: TeamId, content_counts: (usize, usize), graph_id: i32) -> Self {
+    pub fn new(
+        block: &Block, team: TeamId, content_counts: (usize, usize), graph_id: i32,
+        empty_tile: crate::world::TileRef,
+    ) -> Self {
         let mut building = Building::new(block, team, content_counts, graph_id);
         building.set_id(crate::entities::entity_group::next_id());
-        let empty = i16::MAX as i32 - 20;
-        building.tile = (empty << 16) | (empty & 0xffff);
+        building.bind_tile_ref(empty_tile);
         Self::from_building(building)
     }
     pub fn from_building(build: Building) -> Self {

@@ -165,7 +165,7 @@ pub struct StoredBuilding {
     pub revision: i8,
     pub data: Vec<u8>,
 }
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct StoredMap {
     pub tiles: Tiles,
     pub buildings: BTreeMap<usize, StoredBuilding>,

@@ -1728,7 +1728,7 @@ impl SerpuloPlanetGenerator {
                         let distance = Mathf::dst(cx as f32, cy as f32, x as f32, y as f32);
                         let remove_chance = Mathf::lerp(0.05, 0.5, distance / radius as f32);
                         let tile = world.tiles.getn(cx, cy);
-                        if let Some(id) = tile.build {
+                        if let Some(id) = tile.build_id() {
                             let building = &world.buildings[&id];
                             if building.tile == tile.pos() {
                                 if building.team == 0 && self.base.rand.chance(remove_chance as f64)

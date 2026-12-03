@@ -284,7 +284,7 @@ impl Build {
                 };
                 let floor = &world.floors[&check.floor];
                 let old = world.block(check.block);
-                let building = check.build.and_then(|id| world.buildings.get(&id));
+                let building = check.build_id().and_then(|id| world.buildings.get(&id));
                 let old_team = building.map_or(DERELICT, |b| b.team);
                 if (block.size == 2 && world.get_darkness(wx, wy, rules) >= 3.0)
                     || (rules.static_fog
@@ -407,7 +407,7 @@ impl Build {
             && (tile.breakable(block) || rules.allow_environment_deconstruct)
             && Teams::can_interact(
                 team,
-                tile.build.map_or(DERELICT, |id| world.buildings[&id].team),
+                tile.build_id().map_or(DERELICT, |id| world.buildings[&id].team),
             )
     }
 
@@ -434,13 +434,13 @@ impl Build {
         }
         let tile = world.tile_building(x, y).unwrap();
         let (x, y, previous, position) = (tile.x as i32, tile.y as i32, tile.block, tile.pos());
-        let old = tile.build.and_then(|id| world.buildings.get(&id)).cloned();
-        let rotation = old.as_ref().map_or(0, |b| b.rotation);
-        let health_fraction = old.as_ref().map_or(1.0, |b| b.healthf());
+        let old = tile.build.clone();
+        let rotation = tile.build_id().map_or(0, |id| world.buildings[&id].rotation);
+        let health_fraction = tile.build_id().map_or(1.0, |id| world.buildings[&id].healthf());
         let builder = actor.map(|a| a.id);
         if world.block(previous).instant_deconstruct {
             if let Some(old) = old {
-                world.remove_building_with_context(old.id, combat, access, frame, detached.as_deref_mut())?;
+                world.remove_building_with_context(old.id(), combat, access, frame, detached.as_deref_mut())?;
             } else {
                 world.set_block_with_detached(x, y, 0, team, 0, combat, access, frame, detached.as_deref_mut())?;
             }
@@ -613,7 +613,7 @@ impl Build {
             for dy in 0..size {
                 if let Some(building) = world.build(x + offset + dx, y + offset + dy) {
                     if building.team == team && previous_ids.insert(building.id) {
-                        previous_builds.push(building.clone());
+                        previous_builds.push(building.object_ref());
                     }
                 }
             }

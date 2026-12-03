@@ -329,6 +329,11 @@ impl PlacementFragment {
             194.0 * self.scale,
         )
     }
+    /// The block ScrollPane requests scroll focus on enter; its update clears
+    /// that focus as soon as the hovered actor is outside this pane.
+    pub fn has_scroll_focus(&self, point: [f32; 2]) -> bool {
+        self.grid().contains(point[0], point[1])
+    }
     fn category_bounds(&self, index: usize) -> Bounds {
         let frame = self.frame();
         Bounds::new(

@@ -32,7 +32,7 @@ pub(crate) fn finish_building_update(world: &mut World, building: Building) {
     let id = building.id;
     if world
         .tile_at(building.tile)
-        .is_some_and(|tile| tile.build == Some(id))
+        .is_some_and(|tile| tile.build.as_ref() == Some(&building.reference))
     {
         world.buildings.insert(id, building);
     } else {
@@ -558,7 +558,20 @@ impl DefenseRuntime {
         reference: &crate::world::BuildingRef,
         open: bool,
     ) -> std::io::Result<()> {
-        let block = world.resolve_building_ref(units, reference, None).block;
+        Self::configured_door_detached(world, units, combat, frame, reference, open, None)
+    }
+    pub fn configured_door_detached(
+        world: &mut World,
+        units: &mut UnitWorld,
+        combat: &mut CombatWorld,
+        frame: &mut UnitFrameContext<'_, '_>,
+        reference: &crate::world::BuildingRef,
+        open: bool,
+        detached_unit: Option<&mut crate::entities::Unit>,
+    ) -> std::io::Result<()> {
+        let block = world.resolve_building_ref_with_detached(
+            units, reference, &[], detached_unit.as_deref().as_slice(), &[],
+        ).block;
         let DefenseBlock::Door(config) = world.defense.blocks[&block].clone() else {
             unreachable!("Door Boolean configuration dispatch retains its type");
         };
@@ -574,6 +587,7 @@ impl DefenseRuntime {
             &mut super::door_context::DoorRuntimeContext {
                 core: &mut core,
                 detached: None,
+                detached_unit,
             },
         );
         Ok(())
@@ -604,6 +618,7 @@ impl DefenseRuntime {
                 &mut super::door_context::DoorRuntimeContext {
                     core: &mut core,
                     detached: None,
+                    detached_unit: None,
                 },
             )?;
         }
@@ -631,6 +646,7 @@ impl DefenseRuntime {
             &mut super::door_context::DoorRuntimeContext {
                 core: &mut core,
                 detached: None,
+                detached_unit: None,
             },
         )?;
         Ok(true)
@@ -645,7 +661,7 @@ impl DefenseRuntime {
     ) -> std::io::Result<()> {
         let Some(id) = tile
             .and_then(|position| world.tile_at(position))
-            .and_then(|tile| tile.build)
+            .and_then(|tile| tile.build_id())
         else {
             return Ok(());
         };

@@ -31,6 +31,10 @@ pub struct RadarInstruction {
     last_target: Option<UnitRef>,
 }
 impl RadarInstruction {
+    /// Borrow the original cached objects for the canonical retained-object graph.
+    pub(crate) fn retained_cache(&self) -> (Option<&LogicObject>, Option<&UnitRef>) {
+        (self.last_source.as_ref(), self.last_target.as_ref())
+    }
     pub fn new(
         targets: [RadarTarget; 3],
         sort: RadarSort,

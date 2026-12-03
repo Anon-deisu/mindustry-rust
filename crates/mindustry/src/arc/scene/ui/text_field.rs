@@ -62,6 +62,10 @@ pub enum TextFieldInput {
         modifiers: TextModifiers,
     },
     KeyUp(TextFieldKey),
+    /// Native key release without a TextField editing-key mapping. Arc cancels
+    /// its repeat task on every keyUp, including modifiers and printable keys.
+    KeyUpOther,
+    Modifiers(TextModifiers),
     ClipboardPaste(String),
     ClipboardPasteUtf16 {
         field_id: u64,
@@ -73,6 +77,7 @@ pub enum TextFieldInput {
     },
     ImeCommit(String),
     ImeCancel,
+    NativeFocusLost,
     Tick {
         now_millis: u64,
     },
@@ -400,7 +405,7 @@ impl Default for TextField {
             blink_millis: 320,
             continuous_rendering: true,
             mobile: false,
-            mac: false,
+            mac: cfg!(target_os = "macos"),
             filter: None,
             validator: None,
             change_listener: None,
@@ -486,6 +491,10 @@ impl TextField {
     }
     pub fn focused(&self) -> bool {
         self.focused
+    }
+    /// Scene keyboard-focus loss cancels the original KeyRepeatTask.
+    pub fn cancel_native_repeat(&mut self, field_id: u64) {
+        if self.instance_id() == field_id { self.repeat = None; }
     }
     pub fn set_focused(&mut self, focused: bool) {
         self.focused = focused;
@@ -986,7 +995,11 @@ impl TextField {
         }
         match event {
             TextFieldInput::KeyDown { key, modifiers } => self.key_down(*key, *modifiers, metrics),
-            TextFieldInput::KeyUp(_) => {
+            TextFieldInput::Modifiers(modifiers) => {
+                self.modifiers = *modifiers;
+                TextFieldResponse::default()
+            }
+            TextFieldInput::KeyUp(_) | TextFieldInput::KeyUpOther => {
                 self.repeat = None;
                 TextFieldResponse {
                     handled: true,
@@ -1024,6 +1037,10 @@ impl TextField {
                 response
             }
             TextFieldInput::ImeCancel => self.ime_candidate(&[], None, metrics),
+            TextFieldInput::NativeFocusLost => {
+                self.repeat = None;
+                self.ime_candidate(&[], None, metrics)
+            }
             TextFieldInput::PointerClick { count } => {
                 if self.composition.is_none() {
                     match count % 4 {

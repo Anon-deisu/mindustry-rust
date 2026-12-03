@@ -83,6 +83,8 @@ struct Application {
     native: Option<NativeWindow>,
     input: InputState,
     last_frame: Instant,
+    native_text_modifiers: winit::keyboard::ModifiersState,
+    native_text_focused_field: Option<u64>,
     frames: u64,
     draw_list: DrawList,
     error: Option<String>,
@@ -364,6 +366,8 @@ impl Application {
             native: None,
             input: InputState::default(),
             last_frame: Instant::now(),
+            native_text_modifiers: winit::keyboard::ModifiersState::empty(),
+            native_text_focused_field: None,
             frames: 0,
             draw_list: DrawList::new(),
             performance_overlay: performance_overlay::PerformanceOverlay::default(),
@@ -668,11 +672,48 @@ impl Application {
             }
             return;
         }
+        if let Some(key) = key_code(code) {
+            if state == ElementState::Pressed {
+                self.input.key_down(key);
+            } else {
+                self.input.key_up(key);
+            }
+        }
+        let field_focus = self.native_text_focus();
+        let modifiers = self.text_modifiers();
+        if field_focus {
+            self.ui_input(UiInput::TextField(
+                mindustry::arc::scene::ui::text_field::TextFieldInput::Modifiers(modifiers),
+            ), event_loop);
+            self.ui_input(UiInput::TextField(
+                mindustry::arc::scene::ui::text_field::TextFieldInput::Tick {
+                    now_millis: native_text::text_clock_millis(),
+                },
+            ), event_loop);
+            if let Some(key) = native_text::text_key(code) {
+                use mindustry::arc::scene::ui::text_field::{TextFieldInput, TextFieldKey};
+                if state == ElementState::Released {
+                    self.ui_input(UiInput::TextField(TextFieldInput::KeyUp(key)), event_loop);
+                } else if !repeat || matches!(key,
+                    TextFieldKey::Backspace | TextFieldKey::Delete | TextFieldKey::Enter | TextFieldKey::Tab)
+                {
+                    self.ui_input(UiInput::TextField(TextFieldInput::KeyDown { key, modifiers }), event_loop);
+                }
+                // Printable letters still arrive through the text event below.
+                if !matches!(key, TextFieldKey::A | TextFieldKey::C | TextFieldKey::V | TextFieldKey::X | TextFieldKey::Z) {
+                    return;
+                }
+            } else if state == ElementState::Released {
+                self.ui_input(UiInput::TextField(
+                    mindustry::arc::scene::ui::text_field::TextFieldInput::KeyUpOther,
+                ), event_loop);
+            }
+        }
         if state == ElementState::Pressed {
-            if code == KeyCode::Backspace {
+            if code == KeyCode::Backspace && !field_focus {
                 self.ui_input(UiInput::KeyBackspace, event_loop);
             }
-            if !self.input.pressed(Key::ControlLeft) && !self.input.pressed(Key::AltLeft) {
+            if (!modifiers.control || modifiers.alt) && !(cfg!(target_os = "macos") && modifiers.command) {
                 if let Some(text) = text {
                     let text: String = text.chars().filter(|ch| !ch.is_control()).collect();
                     if !text.is_empty() {
@@ -681,12 +722,8 @@ impl Application {
                 }
             }
         }
-        if let Some(key) = key_code(code) {
-            if state == ElementState::Pressed {
-                self.input.key_down(key);
-            } else {
-                self.input.key_up(key);
-            }
+        if field_focus && native_text::text_key(code).is_some() {
+            return;
         }
         if state == ElementState::Pressed && !repeat {
             match code {
@@ -731,6 +768,10 @@ impl Application {
         event_loop.exit();
     }
     fn ui_input(&mut self, event: UiInput, event_loop: &ActiveEventLoop) {
+        self.ui_input_inner(event, event_loop);
+        self.sync_native_text_focus();
+    }
+    fn ui_input_inner(&mut self, event: UiInput, event_loop: &ActiveEventLoop) {
         self.ui
             .prepare(self.native.as_ref().unwrap().renderer.font_metrics());
         match self.input_context_ui(event.clone()) {
@@ -871,6 +912,17 @@ impl Application {
     }
     fn dispatch_ui_actions(&mut self, actions: Vec<UiAction>, event_loop: &ActiveEventLoop) {
         for action in actions {
+            if let UiAction::TextFieldCommand(command) = action {
+                match self.handle_native_text_command(command) {
+                    Ok(native_text::NativeTextDispatch::Input(event)) => self.ui_input(event, event_loop),
+                    Ok(native_text::NativeTextDispatch::Consumed) => {},
+                    Ok(native_text::NativeTextDispatch::TraverseFocus { .. } | native_text::NativeTextDispatch::Typed(_)) => {
+                        unreachable!("Scene owns TextField traversal and typed listeners")
+                    },
+                    Err(error) => self.ui.show_error_message(error.to_string()),
+                }
+                continue;
+            }
             if let Some(audio) = &mut self.audio {
                 audio.play_ui("uiButton");
             }
@@ -1387,6 +1439,26 @@ impl Application {
                 || self.ui.config.has_config_mouse(self.input.pointer)
                 || self.ui.inventory.has_mouse(self.input.pointer)
         };
+        let zoom = self.desktop_input.camera_zoom_amount(
+            &self.input,
+            &self.bindings,
+            self.ui.has_dialog(),
+            if self.ui.inventory.has_mouse(self.input.pointer) {
+                false
+            } else if self.ui.config.has_config_mouse(self.input.pointer) {
+                self.ui.config.has_scroll_focus(self.input.pointer)
+            } else {
+                self.ui.placement.has_scroll_focus(self.input.pointer)
+            },
+            self.ui.chat.shown,
+            self.logic.players.player(self.local_player_id)
+                .is_builder(&self.logic.world, &self.logic.units),
+            self.desktop_input.handler.block
+                .is_some_and(|block| self.logic.world.blocks[block as usize].rotate),
+        );
+        if zoom != 0.0 {
+            self.camera.zoom(zoom);
+        }
         let player = self.logic.players.player(self.local_player_id).reference.clone();
         let events = self.with_input_simulation(
             |desktop, input, bindings, config, _, unlock_events, logic, services| {
@@ -1571,6 +1643,14 @@ impl Application {
             now + std::time::Duration::from_secs_f64(1.0 / self.fps_cap as f64)
         };
         self.update_native_ui();
+        self.sync_native_text_focus();
+        if self.native_text_focus() {
+            self.ui_input(UiInput::TextField(
+                mindustry::arc::scene::ui::text_field::TextFieldInput::Tick {
+                    now_millis: native_text::text_clock_millis(),
+                },
+            ), event_loop);
+        }
         self.native_launch.act_overlay(delta, self.logic.state.is_menu());
         self.performance_overlay.sync_enabled(
             self.ui.settings.settings.get_bool_or(performance_overlay::SETTING, false),
@@ -2135,9 +2215,6 @@ impl ApplicationHandler for Application {
                     MouseScrollDelta::PixelDelta(p) => p.y as f32 / 40.0,
                 };
                 self.input.scroll += amount;
-                if self.logic.state.is_game() {
-                    self.camera.zoom(amount);
-                }
                 self.ui_input(UiInput::Scroll { amount }, event_loop);
             }
             WindowEvent::KeyboardInput { event, .. } => {
@@ -2151,9 +2228,44 @@ impl ApplicationHandler for Application {
                     );
                 }
             }
-            WindowEvent::Focused(false) => self.input.release_all(),
-            WindowEvent::Ime(winit::event::Ime::Commit(text)) => {
-                self.ui_input(UiInput::Text(text), event_loop)
+            WindowEvent::ModifiersChanged(modifiers) => {
+                self.native_text_modifiers = modifiers.state();
+                if self.native_text_focus() {
+                    self.ui_input(UiInput::TextField(
+                        mindustry::arc::scene::ui::text_field::TextFieldInput::Modifiers(self.text_modifiers()),
+                    ), event_loop);
+                }
+            }
+            WindowEvent::Focused(false) => {
+                if self.native_text_focus() {
+                    use mindustry::arc::scene::ui::text_field::TextFieldInput;
+                    self.ui_input(UiInput::TextField(TextFieldInput::NativeFocusLost), event_loop);
+                }
+                self.native_text_modifiers = winit::keyboard::ModifiersState::empty();
+                self.input.release_all();
+            }
+            WindowEvent::Ime(event) => {
+                use mindustry::arc::scene::ui::text_field::TextFieldInput;
+                match event {
+                    winit::event::Ime::Preedit(text, cursor) if self.native_text_focus() => {
+                        // Winit supplies UTF-8 byte offsets; Arc fields use Java char offsets.
+                        let cursor = cursor.map(|(start, end)| (
+                            text[..start].encode_utf16().count(),
+                            text[..end].encode_utf16().count(),
+                        ));
+                        self.ui_input(UiInput::TextField(TextFieldInput::ImePreedit { text, cursor }), event_loop);
+                    }
+                    winit::event::Ime::Commit(text) => {
+                        let event = if self.native_text_focus() {
+                            UiInput::TextField(TextFieldInput::ImeCommit(text))
+                        } else { UiInput::Text(text) };
+                        self.ui_input(event, event_loop);
+                    }
+                    winit::event::Ime::Disabled if self.native_text_focus() => {
+                        self.ui_input(UiInput::TextField(TextFieldInput::ImeCancel), event_loop);
+                    }
+                    _ => {},
+                }
             }
             WindowEvent::RedrawRequested => {
                 if let Err(error) = self.redraw(event_loop) {
@@ -2251,6 +2363,7 @@ fn key_code(code: KeyCode) -> Option<Key> {
         KeyCode::ControlLeft => Key::ControlLeft,
         KeyCode::ControlRight => Key::ControlRight,
         KeyCode::AltLeft => Key::AltLeft,
+        KeyCode::AltRight => Key::AltRight,
         KeyCode::Escape => Key::Escape,
         KeyCode::Space => Key::Space,
         KeyCode::Tab => Key::Tab,

@@ -278,7 +278,7 @@ pub fn control(
             if world.tile(tx, ty).is_some_and(|tile| {
                 !(tile.block == block.id
                     && tile
-                        .build
+                        .build_id()
                         .and_then(|id| world.buildings.get(&id))
                         .is_some_and(|b| b.rotation == rotation))
             }) {
@@ -341,7 +341,7 @@ pub fn control(
                 }));
                 params[3]
                     .borrow_mut()
-                    .setobj(tile.build.map(LogicObject::Building));
+                    .setobj(tile.build_id().map(LogicObject::Building));
                 params[4].borrow_mut().setobj(Some(LogicObject::Content {
                     kind: 1,
                     id: if tile.overlay == 0 {

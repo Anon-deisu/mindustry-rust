@@ -273,7 +273,7 @@ impl BlockIndexer {
         self.remove_index_with(world, tile, None);
     }
     pub fn remove_index_with(&mut self, world: &World, tile: &Tile, detached: Option<&Building>) {
-        if let Some(id) = tile.build {
+        if let Some(id) = tile.build_id() {
             let building = resolve_building(world, id, detached);
             if building.tile != tile.pos() {
                 return;
@@ -428,7 +428,7 @@ impl BlockIndexer {
         best
     }
     fn process(&mut self, world: &World, tile: &Tile) {
-        if let Some(id) = tile.build {
+        if let Some(id) = tile.build_id() {
             let building = &world.buildings[&id];
             if building.tile == tile.pos() {
                 for flag in &world.block(tile.block).flags {

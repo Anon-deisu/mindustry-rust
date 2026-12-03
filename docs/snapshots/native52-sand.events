@@ -1,0 +1,31 @@
+20 move 307.5 367.5
+21 left down
+22 left up
+35 move 652.5 472.5
+36 left down
+37 left up
+50 trace database-open
+55 move 154.5 336
+56 left down
+57 left up
+70 trace database-copper
+75 key escape down
+76 key escape up
+85 trace database-return
+90 move 675 126
+91 left down
+92 left up
+95 text 沙
+105 trace database-search
+105 capture target/verification/native52-sand-filtered.png
+110 move 154.5 336
+111 left down
+112 left up
+125 trace database-search-sand
+125 capture target/verification/native52-sand-lead.png
+130 key escape down
+131 key escape up
+140 trace database-search-return
+145 key escape down
+146 key escape up
+155 trace database-menu

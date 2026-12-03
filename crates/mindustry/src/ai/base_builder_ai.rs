@@ -202,7 +202,7 @@ impl BaseBuilderAI {
                             self.calc_path
                                 .insert(Point2::pack(tile.x as i32 + dx, tile.y as i32 + dy));
                         }
-                        if tile.build.is_some_and(|id| {
+                        if tile.build_id().is_some_and(|id| {
                             let building = &world.buildings[&id];
                             building.team != self.team
                                 && world.block(building.block).flags.contains(&BlockFlag::Core)

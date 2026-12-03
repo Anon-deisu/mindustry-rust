@@ -367,13 +367,6 @@ impl UnitRef {
     }
 }
 
-pub(crate) fn has_external_reference(unit: &Unit) -> bool {
-    unit.reference.reference_count() > 1 || unit.payloads.iter().any(payload_has_external_reference)
-}
-fn payload_has_external_reference(payload: &Payload) -> bool {
-    crate::world::building_ref::payload_has_external_reference(payload)
-}
-
 pub(crate) fn find_unit_payload<'a>(
     payload: &'a Payload,
     reference: &UnitRef,

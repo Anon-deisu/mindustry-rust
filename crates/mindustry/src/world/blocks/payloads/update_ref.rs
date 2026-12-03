@@ -384,6 +384,7 @@ impl PayloadRuntime {
                     team,
                     (world.item_count, world.liquid_count),
                     graph_id,
+                    world.empty_tile_ref(),
                 );
                 payload.initialize_state(world);
                 let payload = Payload::Build(payload);

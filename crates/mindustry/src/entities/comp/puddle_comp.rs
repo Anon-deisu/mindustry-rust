@@ -155,7 +155,7 @@ impl Puddle {
             Puddles::remove_ref(world, identity);
             return Ok(());
         }
-        let Some(tile) = world.tile_at(position).cloned() else {
+        let Some(tile) = world.tile_at(position).map(|tile| tile.object_ref()) else {
             Puddles::remove_ref(world, identity);
             return Ok(());
         };
@@ -177,7 +177,7 @@ impl Puddle {
             let mut targets = 0;
             for (dx, dy) in [(1, 0), (0, 1), (-1, 0), (0, -1)] {
                 let other = world
-                    .tile(tile.x as i32 + dx, tile.y as i32 + dy)
+                    .tile(tile.x() as i32 + dx, tile.y() as i32 + dy)
                     .filter(|other| other.block == 0 || liquid.move_through_blocks)
                     .map(|other| other.pos());
                 if let Some(other) = other {
@@ -208,7 +208,7 @@ impl Puddle {
             Puddles::remove_ref(world, identity);
             return Ok(());
         }
-        if world.tiles.get_puddle(tile.array(world.width())).as_ref() != Some(identity)
+        if world.tiles.get_puddle(world.resolve_tile(&tile).array(world.width())).as_ref() != Some(identity)
             && world.puddles.resolve(identity).added
         {
             Puddles::detach_displaced(world, identity);
@@ -248,7 +248,7 @@ impl Puddle {
                     Puddles::effect(world, "ripple", unit_x, unit_y, ripple_scale, liquid.color);
                 }
             }
-            if liquid.temperature > 0.7 && tile.build.is_some() && chance(&mut world.rng, 0.5) {
+            if liquid.temperature > 0.7 && world.resolve_tile(&tile).build.is_some() && chance(&mut world.rng, 0.5) {
                 Fires::create_for_environment(
                     world,
                     Some(position),

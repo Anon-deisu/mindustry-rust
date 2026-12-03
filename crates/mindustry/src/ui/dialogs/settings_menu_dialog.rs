@@ -329,6 +329,10 @@ pub struct SettingsMenuDialog {
 }
 
 impl SettingsMenuDialog {
+    pub fn cancel_native_repeat(&mut self, field_id: u64) {
+        for widget in self.text_widgets.values_mut() { widget.field_mut().cancel_native_repeat(field_id); }
+    }
+
     pub fn new(_bundle: &Bundle) -> Self {
         let mut result = Self {
             shown: false,
@@ -767,6 +771,7 @@ impl SettingsMenuDialog {
         Self::actions(self.change(&setting.name, SettingValue::Int(value)))
     }
     pub fn focused_text_field_id(&self) -> Option<u64> {
+        if !matches!(self.page, Page::Category(_)) { return None; }
         self.shown
             .then_some(self.focused_text)
             .flatten()

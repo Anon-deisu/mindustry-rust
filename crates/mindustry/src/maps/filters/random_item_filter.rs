@@ -12,7 +12,7 @@ impl RandomItemFilter {
         for index in 0..world.tiles.array.len() {
             let tile = world.tiles.geti(index);
             if is_storage(tile.block) && !is_core(tile.block) {
-                let building_id = tile.build.expect("Storage tile has no building");
+                let building_id = tile.build_id().expect("Storage tile has no building");
                 let capacity = world.blocks[tile.block as usize].item_capacity;
                 for stack in &self.drops {
                     if self.chance >= 1.0 || world.rng.next_float() < self.chance {

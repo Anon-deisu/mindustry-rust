@@ -71,6 +71,14 @@ impl Default for DatabaseDialog {
     }
 }
 impl DatabaseDialog {
+    pub fn cancel_native_repeat(&mut self, field_id: u64) {
+        self.search.cancel_native_repeat(field_id);
+    }
+
+    pub fn focused_text_field_id(&self) -> Option<u64> {
+        (self.shown && self.search.focused()).then(|| self.search.instance_id())
+    }
+
     fn check_tabs(&mut self, context: &DatabaseContext<'_>) {
         if self.all_tabs.is_none() {
             let mut tabs = BTreeSet::new();
@@ -285,6 +293,9 @@ impl DatabaseDialog {
     pub fn hand_cursor(&self, context: &DatabaseContext<'_>) -> bool {
         self.hand_cursor_at(context, self.frame.pointer)
     }
+    pub fn resume_pointer(&mut self, pointer: [f32; 2]) {
+        self.frame.pointer = pointer;
+    }
     pub fn hand_cursor_at(&self, context: &DatabaseContext<'_>, pointer: [f32; 2]) -> bool {
         self.shown
             && !self.mobile
@@ -306,13 +317,13 @@ impl DatabaseDialog {
         let mut actions: Vec<_> = response
             .commands
             .into_iter()
-            .filter(|command| {
-                !matches!(
-                    command,
-                    TextFieldCommand::Typed(_) | TextFieldCommand::TraverseFocus { .. }
-                )
+            .filter_map(|command| match command {
+                TextFieldCommand::Typed(_) => None,
+                TextFieldCommand::TraverseFocus { .. } => Some(UiAction::TextFieldCommand(
+                    TextFieldCommand::OnscreenKeyboard(false),
+                )),
+                command => Some(UiAction::TextFieldCommand(command)),
             })
-            .map(UiAction::TextFieldCommand)
             .collect();
         if response.changed {
             self.search_text = self

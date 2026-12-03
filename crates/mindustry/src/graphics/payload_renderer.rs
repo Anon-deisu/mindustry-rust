@@ -204,8 +204,7 @@ impl<'w, 'r, B: PayloadGraphics> PayloadRenderer<'w, 'r, B> {
         );
         draw.z = previous_z;
         draw.set_z_transform(Some(ZTransform::BuildPayload { base_z: previous_z }));
-        let empty = i16::MAX as i32 - 20;
-        payload.build.tile = empty << 16 | empty & 0xffff;
+        payload.build.bind_tile_ref(world.empty_tile_ref());
 
         let block = world.block(payload.build.block);
         let regions = BackendRegions(Rc::clone(&self.backend));

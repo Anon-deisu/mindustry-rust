@@ -80,8 +80,7 @@ impl Payload {
                 {
                     return Ok(Self::Build(payload));
                 }
-                let empty = i16::MAX as i32 - 20;
-                payload.build.tile = (empty << 16) | (empty & 0xffff);
+                payload.build.bind_tile_ref(world.empty_tile_ref());
                 if world.production.blocks.contains_key(&payload.build.block) {
                     let (building, state, result) = crate::world::blocks::production::runtime::ProductionRuntime::update_payload(
                         world, combat, &mut crate::entities::UnitCombatAccess::new(units), frame,

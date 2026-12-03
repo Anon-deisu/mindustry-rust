@@ -293,8 +293,8 @@ impl BulletCreateEvent {
         self
     }
 }
-reusable_event!(TilePreChangeEvent { tile: TilePosition });
-reusable_event!(TileChangeEvent { tile: TilePosition });
+reusable_event!(TilePreChangeEvent { tile: crate::world::TileRef });
+reusable_event!(TileChangeEvent { tile: crate::world::TileRef });
 reusable_event!(TileFloorChangeEvent {
     tile: TilePosition,
     previous: ContentId,

@@ -1,50 +1,30 @@
 // Source: core/src/mindustry/core/Logic.java (BlockDestroyEvent listeners)
 // Source: core/src/mindustry/entities/comp/BuildingComp.java (addPlan)
 // Source: core/src/mindustry/service/GameService.java (BlockDestroyEvent listener)
-use super::{BlockPlan, GameState, team::DERELICT};
+use super::{BlockPlan, GameState};
 use crate::{
     EntityId, TeamId, TilePosition, core::World, io::type_io::Object, type_::Planet,
     world::build::BuildEnvironment,
 };
 use std::rc::Rc;
 
-/// The source event keeps a Tile object, including Vars.emptyTile for payloads.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SourceTileRef {
-    World(TilePosition),
-    Empty,
+/// The source event retains the original Tile, including the canonical emptyTile.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SourceTileRef(crate::world::TileRef);
+impl From<crate::world::TileRef> for SourceTileRef {
+    fn from(tile: crate::world::TileRef) -> Self { Self(tile) }
 }
-impl From<TilePosition> for SourceTileRef {
-    fn from(position: TilePosition) -> Self {
-        Self::World(position)
-    }
+impl From<&SourceTileRef> for SourceTileRef {
+    fn from(tile: &SourceTileRef) -> Self { tile.clone() }
 }
 impl SourceTileRef {
-    pub fn position(self) -> TilePosition {
-        match self {
-            Self::World(position) => position,
-            Self::Empty => {
-                let value = i16::MAX as i32 - 20;
-                (value << 16) | value
-            }
-        }
-    }
-    pub fn block(self, world: &World) -> crate::ContentId {
-        match self {
-            Self::World(position) => world.tile_at(position).unwrap().block,
-            Self::Empty => crate::content::Blocks::AIR,
-        }
-    }
-    pub fn building(self, world: &World) -> Option<EntityId> {
-        match self {
-            Self::World(position) => world.tile_at(position).unwrap().build,
-            Self::Empty => None,
-        }
-    }
-    pub fn team(self, world: &World) -> TeamId {
-        self.building(world)
-            .map_or(DERELICT, |id| world.buildings[&id].team)
-    }
+    pub fn reference(&self) -> &crate::world::TileRef { &self.0 }
+    pub fn position(&self) -> TilePosition { self.0.pos() }
+    pub fn is_empty(&self, world: &World) -> bool { self.0 == world.empty_tile_ref() }
+    pub fn block(&self, world: &World) -> crate::ContentId { world.resolve_tile(&self.0).block }
+    pub fn building(&self, world: &World) -> Option<EntityId> { world.resolve_tile(&self.0).build_id() }
+    pub fn building_ref<'a>(&self, world: &'a World) -> Option<&'a crate::world::BuildingRef> { world.resolve_tile(&self.0).build.as_ref() }
+
 }
 
 /// The first Logic BlockDestroyEvent listener. It runs while the old tile,
@@ -52,19 +32,34 @@ impl SourceTileRef {
 pub fn record_ghost_plan(
     world: &World,
     environment: &BuildEnvironment<'_>,
-    tile: impl Into<SourceTileRef>,
+    units: &crate::entities::UnitWorld,
+    tile: &SourceTileRef,
+    detached_buildings: &[&crate::world::Building],
+    detached_units: &[&crate::entities::Unit],
 ) -> Result<(), String> {
     if !environment.state.rules.ghost_blocks {
         return Ok(());
     }
-    let tile = tile.into();
-    let Some(building) = tile.building(world) else {
+    let Some(reference) = tile.building_ref(world) else {
         return Ok(());
     };
     if !world.block(tile.block(world)).rebuildable {
         return Ok(());
     }
-    add_plan(world, environment, building, true, false)
+    let parts = world.building_ref_parts(units);
+    let building = parts.resolve(reference, detached_buildings, detached_units, &[]);
+    let payload = detached_units.iter()
+        .find_map(|unit| crate::world::building_ref::find_in_unit(unit, reference))
+        .or_else(|| parts.find_payload(reference));
+    let construction = match payload {
+        Some(payload) => payload.construction.as_deref(),
+        None => world.construction.states.get(&building.id),
+    };
+    add_plan_from_building(world, environment, building, construction, true, false, || {
+        crate::world::building_configuration::configuration_for_reference_detached(
+            world, units, reference, detached_buildings, detached_units,
+        ).map_err(|error| error.to_string())
+    })
 }
 
 /// Adds the original BlockPlan object to the canonical team's front queue.
@@ -174,15 +169,12 @@ fn add_plan_from_building(
 /// Logic's third BlockDestroyEvent listener. The AI core-clear listener is
 /// invoked between this and record_ghost_plan by the synchronous dispatcher.
 pub fn record_destroyed_stats(
-    world: &World,
     state: &mut GameState,
     planets: &mut [Planet],
     network_client: bool,
-    tile: impl Into<SourceTileRef>,
+    team: TeamId,
+    block: crate::ContentId,
 ) {
-    let tile = tile.into();
-    let team = tile.team(world);
-    let block = tile.block(world);
     let own_team = team == state.rules.default_team;
     if own_team {
         state.stats.buildings_destroyed = state.stats.buildings_destroyed.wrapping_add(1);
@@ -209,13 +201,11 @@ pub fn record_destroyed_stats(
 /// GameService's listener receives the active platform's existing statistics.
 /// Its source campaign predicate has no network-client or team-AI exclusion.
 pub fn record_service_destroyed_stat(
-    world: &World,
     state: &GameState,
     stats: &mut crate::service::StatState,
     player_team: TeamId,
-    tile: impl Into<SourceTileRef>,
+    team: TeamId,
 ) {
-    let team = tile.into().team(world);
     if state.is_campaign() && team != player_team {
         stats.increment(crate::service::SStat::BlocksDestroyed);
     }

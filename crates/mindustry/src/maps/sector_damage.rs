@@ -86,7 +86,7 @@ impl SectorDamage {
                                             == frame.state.rules.default_team
                                         {
                                             let size = world.block(other.block).size;
-                                            world.buildings[&other.build.unwrap()].health
+                                            world.buildings[&other.build_id().unwrap()].health
                                                 / (size * size) as f32
                                         } else {
                                             0.0
@@ -115,7 +115,7 @@ impl SectorDamage {
                                 && dx * dx + dy * dy <= radius * radius
                             {
                                 let other = world.tiles.getn(wx, wy);
-                                if let Some(id) = other.build {
+                                if let Some(id) = other.build_id() {
                                     if tile_team(world, other) == frame.state.rules.default_team
                                         && !is_core(world, other.block)
                                     {
@@ -139,8 +139,8 @@ impl SectorDamage {
                     if world
                         .tiles
                         .getn(x, y)
-                        .build
-                        .is_some_and(|id| world.buildings[&id].object_ref() == reference)
+                        .build.as_ref()
+                        .is_some_and(|occupant| *occupant == reference)
                     {
                         let id = building.id;
                         record_plan(world, frame, id)?;
@@ -179,7 +179,7 @@ impl SectorDamage {
                         if other.build.is_some()
                             && tile_team(world, other) == frame.state.rules.default_team
                         {
-                            let id = other.build.unwrap();
+                            let id = other.build_id().unwrap();
                             let core = is_core(world, other.block);
                             let building = world.buildings.get_mut(&id).unwrap();
                             result_damage -= building.health;
@@ -226,7 +226,7 @@ impl SectorDamage {
             200.0
         } else {
             0.0
-        } + tile.build.map_or(0.0, |id| {
+        } + tile.build_id().map_or(0.0, |id| {
             let building = &world.buildings[&id];
             let size = world.block(building.block).size;
             building.health / (size * size) as f32 / 20.0
@@ -246,7 +246,7 @@ fn is_core(world: &World, block: ContentId) -> bool {
 }
 
 fn tile_team(world: &World, tile: &Tile) -> crate::TeamId {
-    tile.build.map_or(DERELICT, |id| world.buildings[&id].team)
+    tile.build_id().map_or(DERELICT, |id| world.buildings[&id].team)
 }
 
 fn record_plan(world: &World, frame: &UnitFrameContext<'_, '_>, id: EntityId) -> io::Result<()> {

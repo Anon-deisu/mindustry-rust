@@ -370,30 +370,36 @@ impl LogicRuntime {
         units: &crate::entities::UnitWorld,
         reference: &crate::world::building_ref::BuildingRef,
     ) -> io::Result<Option<Object>> {
+        Self::configuration_for_reference_detached(world, units, reference, &[], &[])
+    }
+    pub fn configuration_for_reference_detached(
+        world: &World,
+        units: &crate::entities::UnitWorld,
+        reference: &crate::world::building_ref::BuildingRef,
+        detached_buildings: &[&crate::world::Building],
+        detached_units: &[&crate::entities::Unit],
+    ) -> io::Result<Option<Object>> {
         let parts = world.building_ref_parts(units);
-        if let Some(payload) = parts.find_payload(reference) {
-            if world.block(payload.build.block).subclass.as_deref() == Some("SwitchBlock") {
-                return Ok(Some(Object::Boolean(payload.build.enabled)));
-            }
-            match payload.logic.as_deref() {
-                Some(LogicState::Processor(processor)) => processor
-                    .config(&payload.build)
-                    .map(Object::Bytes)
-                    .map(Some),
-                Some(LogicState::Message(message)) => {
-                    Ok(Some(Object::from_utf16(message.message.clone())))
-                }
-                Some(LogicState::Canvas(canvas)) => {
-                    Ok(Some(Object::Bytes(canvas.config().to_vec())))
-                }
-                Some(LogicState::Light(light)) => Ok(Some(Object::Integer(light.config()))),
-                _ => Ok(None),
-            }
-        } else {
-            let building = parts.resolve(reference, &[], &[], &[]);
-            Self::configuration(world, building.id)
+        let payload = detached_units.iter()
+            .find_map(|unit| crate::world::building_ref::find_in_unit(unit, reference))
+            .or_else(|| parts.find_payload(reference));
+        let building = parts.resolve(reference, detached_buildings, detached_units, &[]);
+        if world.block(building.block).subclass.as_deref() == Some("SwitchBlock") {
+            return Ok(Some(Object::Boolean(building.enabled)));
+        }
+        let state = match payload {
+            Some(payload) => payload.logic.as_deref(),
+            None => world.processors.states.get(&building.id),
+        };
+        match state {
+            Some(LogicState::Processor(processor)) => processor.config(building).map(Object::Bytes).map(Some),
+            Some(LogicState::Message(message)) => Ok(Some(Object::from_utf16(message.message.clone()))),
+            Some(LogicState::Canvas(canvas)) => Ok(Some(Object::Bytes(canvas.config().to_vec()))),
+            Some(LogicState::Light(light)) => Ok(Some(Object::Integer(light.config()))),
+            _ => Ok(None),
         }
     }
+
 }
 
 fn read_compressed_links(

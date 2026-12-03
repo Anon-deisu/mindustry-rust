@@ -1,0 +1,433 @@
+// Source: core/src/mindustry/entities/comp/BuildingComp.java (retained object references)
+// Source: core/src/mindustry/world/Tile.java (original tile/build ownership)
+//! Trial deletion over canonical retired owners. Identity handles are counted,
+//! never copied while calculating roots; source-visible references root the same bodies.
+use crate::world::blocks::{
+    payloads::{
+        BuildPayload, Payload,
+        runtime::{PayloadSlot, PayloadState},
+    },
+    units::{CargoState, CargoStateRef},
+};
+use crate::{
+    core::World,
+    entities::{Unit, UnitRef, UnitWorld},
+    world::{Building, BuildingRef, Tile},
+};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Node {
+    Building(u64),
+    Unit(u64),
+    Tile(u64),
+    Shared(u8, usize),
+}
+#[derive(Default)]
+struct Entry {
+    references: usize,
+    owner: usize,
+    incoming: usize,
+    edges: Vec<Node>,
+}
+#[derive(Default)]
+pub(crate) struct Graph {
+    nodes: BTreeMap<Node, Entry>,
+}
+impl Graph {
+    fn object(&mut self, node: Node, references: usize) {
+        let entry = self.nodes.entry(node).or_default();
+        entry.references = references;
+        entry.owner = 1;
+    }
+    pub(crate) fn edge(&mut self, from: Node, to: Node) {
+        self.nodes.entry(from).or_default().edges.push(to);
+        self.nodes.entry(to).or_default().incoming += 1;
+    }
+    fn ownership(&mut self, owner: Node, child: Node) {
+        // Java owns child payloads in the forward direction only. A surviving
+        // child is moved into a canonical retired slot when its owner is swept.
+        self.nodes.entry(owner).or_default().edges.push(child);
+    }
+    pub(crate) fn shared(&mut self, from: Node, key: Node, references: usize) -> bool {
+        let first = self
+            .nodes
+            .get(&key)
+            .is_none_or(|entry| entry.references == 0);
+        self.edge(from, key);
+        self.nodes.get_mut(&key).unwrap().references = references;
+        first
+    }
+    pub(crate) fn unit(&mut self, from: Node, target: &UnitRef) {
+        self.edge(from, Node::Unit(target.object_id()));
+    }
+    pub(crate) fn building(&mut self, from: Node, target: &BuildingRef) {
+        self.edge(from, Node::Building(target.object_id()));
+    }
+    fn reachable(&self) -> BTreeSet<Node> {
+        let mut pending: Vec<Node> = self
+            .nodes
+            .iter()
+            .filter_map(|(&key, e)| (e.references > e.owner + e.incoming).then_some(key))
+            .collect();
+        let mut marked = BTreeSet::new();
+        while let Some(key) = pending.pop() {
+            if marked.insert(key) {
+                pending.extend(self.nodes[&key].edges.iter().copied());
+            }
+        }
+        marked
+    }
+}
+
+fn scan_tile(g: &mut Graph, tile: &Tile) {
+    let node = Node::Tile(tile.object_id());
+    g.object(node, tile.reference_count());
+    if let Some(build) = &tile.build {
+        g.building(node, build);
+    }
+}
+fn scan_building(g: &mut Graph, build: &Building) {
+    let node = Node::Building(build.object_id);
+    g.object(node, build.reference.reference_count());
+    if let Some(tile) = build.tile_ref_opt() {
+        g.edge(node, Node::Tile(tile.object_id()));
+    }
+}
+fn scan_unit(g: &mut Graph, unit: &Unit) {
+    let node = Node::Unit(unit.object_id);
+    g.object(node, unit.reference.reference_count());
+    for build in [&unit.target_dummy_building, &unit.tether_building]
+        .into_iter()
+        .flatten()
+    {
+        g.building(node, build);
+    }
+    for payload in &unit.payloads {
+        scan_payload(g, node, payload);
+    }
+}
+fn scan_payload(g: &mut Graph, owner: Node, payload: &Payload) {
+    match payload {
+        Payload::Build(payload) => {
+            g.ownership(owner, Node::Building(payload.build.object_id));
+            scan_build_payload(g, payload);
+        }
+        Payload::Unit(payload) => {
+            let node = Node::Unit(payload.unit.object_id);
+            g.ownership(owner, node);
+            scan_unit(g, &payload.unit);
+            if let Some(controller) = &payload.controller_state {
+                scan_controller(g, node, controller);
+            }
+        }
+    }
+}
+fn scan_cargo(g: &mut Graph, owner: Node, cargo: &CargoStateRef) {
+    let key = Node::Shared(0, Rc::as_ptr(cargo) as usize);
+    if g.shared(owner, key, Rc::strong_count(cargo)) {
+        match &*cargo.borrow() {
+            CargoState::Loader(loader) => {
+                if let Some(unit) = &loader.unit {
+                    g.unit(key, unit);
+                }
+            }
+            CargoState::UnloadPoint(_) => {}
+        }
+    }
+}
+fn scan_build_payload(g: &mut Graph, payload: &BuildPayload) {
+    let node = Node::Building(payload.build.object_id);
+    scan_building(g, &payload.build);
+    if let Some(state) = &payload.cargo {
+        scan_cargo(g, node, state);
+    }
+    if let Some(state) = &payload.construction {
+        for build in &state.prev_build {
+            g.building(node, build);
+        }
+    }
+    if let Some(state) = &payload.payloads {
+        scan_payload_state(g, node, state);
+    }
+    if let Some(state) = &payload.defense {
+        scan_defense(g, node, state);
+    }
+    if let Some(state) = &payload.logistics {
+        scan_logistics(g, node, state);
+    }
+    if let Some(state) = &payload.logic {
+        super::retained_logic::scan_logic(g, node, state);
+    }
+}
+fn scan_payload_state(g: &mut Graph, node: Node, state: &PayloadState) {
+    use crate::world::blocks::{
+        payloads::{extra_runtime::PayloadExtraState, payload_mass_driver::PayloadDriverReference},
+        units::runtime::UnitState,
+    };
+    for slot in PayloadSlot::ALL {
+        if let Some(payload) = state.payload_in_slot(slot) {
+            scan_payload(g, node, payload);
+        }
+    }
+    match state {
+        PayloadState::Conveyor(s) => {
+            if let Some(build) = &s.next {
+                g.building(node, build);
+            }
+        }
+        PayloadState::Router(s) => {
+            if let Some(build) = &s.conveyor.next {
+                g.building(node, build);
+            }
+        }
+        PayloadState::Units(UnitState::Assembler(s)) => {
+            for unit in &s.units {
+                g.unit(node, unit);
+            }
+            for build in &s.modules {
+                g.building(node, build);
+            }
+        }
+        PayloadState::Units(UnitState::AssemblerModule(s)) => {
+            if let Some(build) = &s.link {
+                g.building(node, build);
+            }
+        }
+        PayloadState::Extra(PayloadExtraState::MassDriver(s)) => {
+            if let Some(build) = &s.last_other {
+                g.building(node, build);
+            }
+            for build in &s.waiting_shooters {
+                g.building(node, build);
+            }
+            match &s.rec_payload {
+                Some(PayloadDriverReference::Build(build)) => g.building(node, build),
+                Some(PayloadDriverReference::Unit(unit)) => g.unit(node, unit),
+                None => {}
+            }
+        }
+        PayloadState::Block(_)
+        | PayloadState::Void(_)
+        | PayloadState::Producer(_)
+        | PayloadState::Loader(_)
+        | PayloadState::Unloader(_)
+        | PayloadState::Units(UnitState::Factory(_) | UnitState::Reconstructor(_))
+        | PayloadState::Extra(PayloadExtraState::Deconstructor(_) | PayloadExtraState::Source(_)) =>
+            {}
+    }
+}
+fn scan_defense(
+    g: &mut Graph,
+    node: Node,
+    state: &crate::world::blocks::defense::runtime::DefensePayloadState,
+) {
+    use crate::world::blocks::defense::runtime::DefenseState;
+    match &state.defense {
+        Some(DefenseState::Door(s)) => {
+            for build in &s.chained {
+                g.building(node, build);
+            }
+        }
+        Some(DefenseState::Regen(s)) => {
+            for build in &s.targets {
+                g.building(node, build);
+            }
+        }
+        Some(DefenseState::TargetDummy(s)) => {
+            if let Some(unit) = &s.unit {
+                g.unit(node, unit);
+            }
+        }
+        Some(
+            DefenseState::AutoDoor(_)
+            | DefenseState::ShockMine(_)
+            | DefenseState::Radar(_)
+            | DefenseState::BaseShield(_)
+            | DefenseState::Shockwave(_)
+            | DefenseState::Wall { .. }
+            | DefenseState::ShieldWall { .. }
+            | DefenseState::Mend { .. }
+            | DefenseState::Overdrive { .. }
+            | DefenseState::Force { .. },
+        )
+        | None => {}
+    }
+    if let Some(tractor) = &state.tractor {
+        if let Some(unit) = &tractor.target {
+            g.unit(node, unit);
+        }
+    }
+}
+fn scan_logistics(
+    g: &mut Graph,
+    node: Node,
+    state: &crate::world::blocks::distribution::runtime::LogisticsState,
+) {
+    use crate::world::blocks::distribution::runtime::LogisticsState;
+    match state {
+        LogisticsState::Storage {
+            linked_core: Some(build),
+        } => g.building(node, build),
+        LogisticsState::MassDriver(s) => {
+            for build in &s.waiting_shooters {
+                g.building(node, build);
+            }
+        }
+        LogisticsState::Unloader(s) => {
+            for entry in &s.possible_blocks {
+                g.building(node, &entry.building);
+            }
+        }
+        LogisticsState::StackConveyor(_)
+        | LogisticsState::LaunchPad(_)
+        | LogisticsState::LandingPad(_)
+        | LogisticsState::Accelerator(_)
+        | LogisticsState::DuctBridge(_)
+        | LogisticsState::DirectionLiquidBridge(_)
+        | LogisticsState::ItemBridge(_)
+        | LogisticsState::BufferedItemBridge(_)
+        | LogisticsState::LiquidBridge(_)
+        | LogisticsState::Conveyor(_)
+        | LogisticsState::Router(_)
+        | LogisticsState::Junction(_)
+        | LogisticsState::OverflowGate
+        | LogisticsState::Sorter(_)
+        | LogisticsState::Conduit(_)
+        | LogisticsState::LiquidRouter
+        | LogisticsState::LiquidJunction
+        | LogisticsState::Storage { linked_core: None }
+        | LogisticsState::Core(_)
+        | LogisticsState::PowerNode
+        | LogisticsState::PowerDiode
+        | LogisticsState::Battery
+        | LogisticsState::SolarGenerator(_)
+        | LogisticsState::ThermalGenerator(_)
+        | LogisticsState::ConsumeGenerator(_)
+        | LogisticsState::NuclearReactor(_)
+        | LogisticsState::ImpactReactor(_)
+        | LogisticsState::Duct(_)
+        | LogisticsState::DuctJunction(_)
+        | LogisticsState::DuctRouter(_)
+        | LogisticsState::StackRouter(_)
+        | LogisticsState::OverflowDuct(_)
+        | LogisticsState::DirectionalUnloader(_) => {}
+    }
+}
+fn scan_controller(g: &mut Graph, node: Node, controller: &crate::ai::types::ControllerState) {
+    use crate::ai::types::{ControllerState, logic_ai::ExecutionCache};
+    match controller {
+        ControllerState::Cargo(ai) => {
+            if let Some(build) = &ai.unload_target {
+                g.building(node, build);
+            }
+        }
+        ControllerState::Logic(ai) => {
+            for cache in ai.execution_cache.values() {
+                if let ExecutionCache::Radar(Some(unit)) = cache {
+                    g.unit(node, unit);
+                }
+            }
+        }
+        ControllerState::Base(_)
+        | ControllerState::Ground(_)
+        | ControllerState::Flying(_)
+        | ControllerState::Missile(_)
+        | ControllerState::Hug(_)
+        | ControllerState::Suicide(_)
+        | ControllerState::NoAI(_)
+        | ControllerState::Command(_)
+        | ControllerState::Repair(_)
+        | ControllerState::Defender(_)
+        | ControllerState::FlyingFollow(_)
+        | ControllerState::Miner(_)
+        | ControllerState::Assembler(_) => {}
+    }
+}
+
+/// Called after every detached simulation owner has returned to its canonical slot.
+pub(crate) fn collect(world: &mut World, units: &mut UnitWorld) {
+    let mut graph = Graph::default();
+    for tile in world.tiles.retired.values() {
+        scan_tile(&mut graph, tile);
+    }
+    for payload in world.retired_buildings.values() {
+        scan_build_payload(&mut graph, payload);
+    }
+    for unit in units.retired_units.values() {
+        scan_unit(&mut graph, unit);
+    }
+    for (&object, controller) in &units.retired_controllers {
+        scan_controller(&mut graph, Node::Unit(object), controller);
+    }
+    let live = graph.reachable();
+    world
+        .tiles
+        .retired
+        .retain(|object, _| live.contains(&Node::Tile(*object)));
+    let dead_buildings: Vec<_> = world
+        .retired_buildings
+        .keys()
+        .copied()
+        .filter(|id| !live.contains(&Node::Building(*id)))
+        .collect();
+    let dead_units: Vec<_> = units
+        .retired_units
+        .keys()
+        .copied()
+        .filter(|id| !live.contains(&Node::Unit(*id)))
+        .collect();
+    for object in dead_buildings {
+        let payload = world.retired_buildings.remove(&object).unwrap();
+        preserve_children(world, units, &live, Payload::Build(payload));
+    }
+    for object in dead_units {
+        let mut unit = units.retired_units.remove(&object).unwrap();
+        for payload in unit.payloads.drain(..) {
+            preserve_children(world, units, &live, payload);
+        }
+    }
+    units
+        .retired_controllers
+        .retain(|object, _| units.retired_units.contains_key(object));
+    world
+        .cargo
+        .state_refs
+        .borrow_mut()
+        .retain(|_, state| state.strong_count() != 0);
+}
+
+fn preserve_children(
+    world: &mut World,
+    units: &mut UnitWorld,
+    live: &BTreeSet<Node>,
+    payload: Payload,
+) {
+    match payload {
+        Payload::Build(mut payload) => {
+            if live.contains(&Node::Building(payload.build.object_id)) {
+                world
+                    .retired_buildings
+                    .insert(payload.build.object_id, payload);
+            } else if let Some(state) = payload.payloads.as_mut() {
+                for slot in PayloadSlot::ALL {
+                    if let Some(child) = state.take_slot(slot) {
+                        preserve_children(world, units, live, child);
+                    }
+                }
+            }
+        }
+        Payload::Unit(mut payload) => {
+            if live.contains(&Node::Unit(payload.unit.object_id)) {
+                units.retain_removed_with_controller(*payload.unit, payload.controller_state);
+            } else {
+                for child in payload.unit.payloads.drain(..) {
+                    preserve_children(world, units, live, child);
+                }
+            }
+        }
+    }
+}

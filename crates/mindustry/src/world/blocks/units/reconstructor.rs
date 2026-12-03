@@ -292,15 +292,6 @@ impl ReconstructorBuild {
             false
         }
     }
-    pub fn overwrote(&self, building: &mut Building, previous: &[Building]) {
-        if previous[0].block == building.block {
-            building
-                .items
-                .as_mut()
-                .unwrap()
-                .add_module(previous[0].items.as_ref().unwrap());
-        }
-    }
     pub fn write_extra(&self, output: &mut dyn Write) -> io::Result<()> {
         output.write_all(&self.unit.progress.to_be_bytes())?;
         let position = self

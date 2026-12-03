@@ -244,10 +244,6 @@ impl World {
         self.retired_buildings
             .insert(payload.build.object_id, payload);
     }
-    pub fn collect_retired_buildings(&mut self) {
-        self.retired_buildings
-            .retain(|_, payload| has_external_reference(payload));
-    }
     pub fn building_ref_parts<'a>(&'a self, units: &'a UnitWorld) -> BuildingRefParts<'a> {
         BuildingRefParts {
             buildings: &self.buildings,
@@ -406,34 +402,6 @@ pub fn find_carried<'a>(
     reference: &BuildingRef,
 ) -> Option<&'a BuildPayload> {
     world.building_ref_parts(units).find_payload(reference)
-}
-
-pub fn has_external_reference(payload: &BuildPayload) -> bool {
-    payload.build.reference.reference_count() > 1
-        || payload
-            .payloads
-            .as_ref()
-            .is_some_and(|state| state_has_external_reference(state))
-}
-pub fn payload_has_external_reference(payload: &Payload) -> bool {
-    match payload {
-        Payload::Build(payload) => has_external_reference(payload),
-        Payload::Unit(payload) => {
-            payload.unit.reference.reference_count() > 1
-                || payload
-                    .unit
-                    .payloads
-                    .iter()
-                    .any(payload_has_external_reference)
-        }
-    }
-}
-pub fn state_has_external_reference(state: &PayloadState) -> bool {
-    PayloadSlot::ALL.into_iter().any(|slot| {
-        state
-            .payload_in_slot(slot)
-            .is_some_and(payload_has_external_reference)
-    })
 }
 
 /// Original owning slot for a temporarily moved complete payload. Restoring

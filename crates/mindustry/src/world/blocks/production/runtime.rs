@@ -331,7 +331,7 @@ impl ProductionRuntime {
     ) -> Option<bool> {
         let definition = world.production.blocks.get(&block.id)?;
         if let Some(crafter) = definition.crafter() {
-            let conduit=destination.build.is_some_and(|id|matches!(
+            let conduit=destination.build_id().is_some_and(|id|matches!(
                 world.logistics.definitions.get(&world.buildings[&id].block),
                 Some(crate::world::blocks::distribution::runtime::LogisticsBlock::Conduit(_)|crate::world::blocks::distribution::runtime::LogisticsBlock::ArmoredConduit(_))));
             if !conduit {
@@ -727,8 +727,7 @@ impl ProductionRuntime {
         state: Option<ProductionPayloadState>, delta: f32, detached_unit: Option<&mut Unit>,
     ) -> (Building, ProductionPayloadState, io::Result<()>) {
         let id = building.id;
-        let empty = i16::MAX as i32 - 20;
-        building.tile = (empty << 16) | (empty & 0xffff);
+        building.bind_tile_ref(world.empty_tile_ref());
         building.proximity.clear();
         let state = state.unwrap_or_else(|| world.production.create_payload_state(building.block, building.tile).unwrap());
         let ProductionPayloadState { state, heat, dump_timer } = state;
@@ -1300,7 +1299,7 @@ impl ProductionRuntime {
         if world.buildings[&id].enabled && matches!(world.production.blocks[&world.buildings[&id].block], ProductionBlock::HeatConductor(_)) {
             crate::world::blocks::heat::runtime::update_conductor(world, id);
         }
-        let placed = world.tile_at(world.buildings[&id].tile).is_some_and(|tile| tile.build == Some(id));
+        let placed = world.tile_at(world.buildings[&id].tile).is_some_and(|tile| tile.build.as_ref() == Some(&world.buildings[&id].reference));
         let base = world.buildings.remove(&id).unwrap();
         let previous = world.production.states.remove(&id).unwrap();
         let (base, state, result) = Self::update_owned(world, combat, access, frame, base, previous, delta, placed, None);

@@ -200,15 +200,15 @@ impl CargoRuntime {
         detached: Option<&Building>,
     ) -> bool {
         use crate::world::blocks::defense::runtime::{DefenseBlock, DefenseState};
-        let Some(occupant) = tile.and_then(|tile| world.tile_at(tile)).and_then(|tile| tile.build) else {
+        let Some(occupant) = tile.and_then(|tile| world.tile_at(tile)).and_then(|tile| tile.build.as_ref()) else {
             return false;
         };
         // Resolve the current tile occupant; an updating detached receiver is
         // applicable only while that same object still occupies the tile.
-        let building = if let Some(building) = detached.filter(|building| building.id == occupant) {
+        let building = if let Some(building) = detached.filter(|building| building.reference == *occupant) {
             building
         } else {
-            &world.buildings[&occupant]
+            &world.buildings[&occupant.id()]
         };
         let (reference, block, x, y) =
             (building.object_ref(), building.block, building.x, building.y);

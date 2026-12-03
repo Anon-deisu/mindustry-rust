@@ -42,7 +42,7 @@ pub fn capture_map(writer: &EntityWriter<'_>) -> io::Result<StoredMap> {
         {
             data_tiles.insert(index);
         }
-        if let Some(id) = tile.build {
+        if let Some(id) = tile.build_id() {
             let building = &world.buildings[&id];
             if building.tile == tile.pos() {
                 buildings.insert(index, capture_building(writer, building)?);
@@ -51,8 +51,19 @@ pub fn capture_map(writer: &EntityWriter<'_>) -> io::Result<StoredMap> {
             }
         }
     }
+    // SaveVersion stores tile values, not live Tile/Building object identities.
+    let mut tiles = crate::world::Tiles::new(world.width(), world.height());
+    for (source, target) in world.tiles.iter().zip(tiles.iter_mut()) {
+        target.block = source.block;
+        target.floor = source.floor;
+        target.overlay = source.overlay;
+        target.data = source.data;
+        target.floor_data = source.floor_data;
+        target.overlay_data = source.overlay_data;
+        target.extra_data = source.extra_data;
+    }
     Ok(StoredMap {
-        tiles: world.tiles.clone(),
+        tiles,
         buildings,
         linked_building_tiles,
         data_tiles,
@@ -169,7 +180,7 @@ pub fn read_payload(
     } else {
         0
     };
-    let mut payload = BuildPayload::new(block, 0, (world.item_count, world.liquid_count), graph_id);
+    let mut payload = BuildPayload::new(block, 0, (world.item_count, world.liquid_count), graph_id, world.empty_tile_ref());
     payload.defense = world
         .defense
         .create_payload_state(&mut payload.build, reader.time, reader.random)

@@ -1,0 +1,271 @@
+//! Strong object edges owned by canonical logic building state.
+// Source: core/src/mindustry/logic/LExecutor.java
+// Source: core/src/mindustry/world/blocks/logic/LogicBlock.java
+// Source: core/src/mindustry/world/blocks/logic/MemoryBlock.java
+use super::retained_objects::{Graph, Node};
+use crate::{
+    logic::{LExecutor, LInstruction, LogicObject, VarRef},
+    world::blocks::logic::{memory_block::MemoryValue, runtime::LogicState},
+};
+use std::rc::Rc;
+
+// These tags distinguish allocation types even if their addresses are reused.
+const VARIABLE: u8 = 1;
+const SEQUENCE: u8 = 2;
+const RADAR: u8 = 4;
+const UNIT_LOCATE: u8 = 5;
+
+pub(crate) fn scan_logic(graph: &mut Graph, owner: Node, state: &LogicState) {
+    match state {
+        LogicState::Processor(processor) => {
+            scan_executor(graph, owner, &processor.executor);
+            if let Some(variable) = &processor.links_var {
+                scan_variable(graph, owner, variable);
+            }
+            for link in &processor.links {
+                if let Some(variable) = &link.logic_var {
+                    scan_variable(graph, owner, variable);
+                }
+            }
+            // pending_load stores TypeIO wire values, not resolved object handles.
+        }
+        LogicState::Memory(memory) => {
+            for value in &memory.memory {
+                match value {
+                    MemoryValue::Object(Some(object)) => scan_object(graph, owner, object),
+                    MemoryValue::Number(_) | MemoryValue::Object(None) => {}
+                }
+            }
+        }
+        LogicState::Canvas(_)
+        | LogicState::TileableDisplay(_)
+        | LogicState::Light(_)
+        | LogicState::Message(_)
+        | LogicState::Display(_) => {}
+    }
+}
+
+fn scan_executor(graph: &mut Graph, owner: Node, executor: &LExecutor) {
+    for variable in &executor.vars {
+        scan_variable(graph, owner, variable);
+    }
+    for variable in [
+        &executor.counter,
+        &executor.unit,
+        &executor.thisv,
+        &executor.ipt,
+    ] {
+        scan_variable(graph, owner, variable);
+    }
+    if let Some(variable) = &executor.query_result {
+        scan_variable(graph, owner, variable);
+    }
+    for instruction in &executor.instructions {
+        scan_instruction(graph, owner, instruction);
+    }
+}
+
+fn scan_variable(graph: &mut Graph, owner: Node, variable: &VarRef) {
+    let node = Node::Shared(VARIABLE, Rc::as_ptr(variable) as usize);
+    if graph.shared(owner, node, Rc::strong_count(variable)) {
+        // objval remains a Rust strong owner even while isobj is false.
+        if let Some(object) = &variable.borrow().objval {
+            scan_object(graph, node, object);
+        }
+    }
+}
+
+pub(crate) fn scan_object(graph: &mut Graph, owner: Node, object: &LogicObject) {
+    match object {
+        LogicObject::Unit(reference) => graph.unit(owner, reference),
+        LogicObject::Sequence(sequence) => {
+            let node = Node::Shared(SEQUENCE, Rc::as_ptr(sequence) as usize);
+            if graph.shared(owner, node, Rc::strong_count(sequence)) {
+                for object in sequence.items.iter().flatten() {
+                    scan_object(graph, node, object);
+                }
+            }
+        }
+        // Data contains TypeIO wire representations, including numeric entity IDs.
+        // Neither those IDs nor LogicObject::Building currently own an object.
+        LogicObject::String(_)
+        | LogicObject::Building(_)
+        | LogicObject::Team(_)
+        | LogicObject::Content { .. }
+        | LogicObject::Access(_)
+        | LogicObject::Boolean(_)
+        | LogicObject::Data(_)
+        | LogicObject::Object(_) => {}
+    }
+}
+
+fn scan_variables<const N: usize>(graph: &mut Graph, owner: Node, variables: &[VarRef; N]) {
+    for variable in variables {
+        scan_variable(graph, owner, variable);
+    }
+}
+
+fn scan_instruction(graph: &mut Graph, owner: Node, instruction: &LInstruction) {
+    match instruction {
+        LInstruction::Effect {
+            effect: _,
+            x,
+            y,
+            rotation,
+            color,
+            data,
+        } => {
+            // EffectEntry contains metadata and a definition ID, no entity handles.
+            for variable in [x, y, rotation, color, data] {
+                scan_variable(graph, owner, variable);
+            }
+        }
+        LInstruction::SetFlag { flag, value } => {
+            scan_variable(graph, owner, flag);
+            scan_variable(graph, owner, value);
+        }
+        LInstruction::UnitLocate(instruction) => {
+            let node = Node::Shared(UNIT_LOCATE, Rc::as_ptr(instruction) as usize);
+            if graph.shared(owner, node, Rc::strong_count(instruction)) {
+                scan_variable(graph, node, &instruction.enemy);
+                scan_variable(graph, node, &instruction.ore);
+                scan_variables(graph, node, &instruction.outputs);
+            }
+        }
+        LInstruction::GetFlag { result, flag } => {
+            scan_variable(graph, owner, result);
+            scan_variable(graph, owner, flag);
+        }
+        LInstruction::Radar(instruction) => {
+            let node = Node::Shared(RADAR, Rc::as_ptr(instruction) as usize);
+            if graph.shared(owner, node, Rc::strong_count(instruction)) {
+                let instruction = instruction.borrow();
+                scan_variable(graph, node, &instruction.radar);
+                scan_variable(graph, node, &instruction.order);
+                scan_variable(graph, node, &instruction.output);
+                let (source, target) = instruction.retained_cache();
+                if let Some(source) = source {
+                    scan_object(graph, node, source);
+                }
+                if let Some(target) = target {
+                    graph.unit(node, target);
+                }
+            }
+        }
+        LInstruction::SetRate { amount } => scan_variable(graph, owner, amount),
+        LInstruction::UnitBind { kind } => scan_variable(graph, owner, kind),
+        LInstruction::UnitControl { kind: _, params } => scan_variables(graph, owner, params),
+        LInstruction::Control {
+            access: _,
+            target,
+            params,
+        } => {
+            scan_variable(graph, owner, target);
+            scan_variables(graph, owner, params);
+        }
+        LInstruction::GetBlock {
+            layer: _,
+            dest,
+            x,
+            y,
+        } => {
+            for variable in [dest, x, y] {
+                scan_variable(graph, owner, variable);
+            }
+        }
+        LInstruction::SetBlock {
+            layer: _,
+            block,
+            x,
+            y,
+            team,
+            rotation,
+        } => {
+            for variable in [block, x, y, team, rotation] {
+                scan_variable(graph, owner, variable);
+            }
+        }
+        LInstruction::Draw { kind: _, values } => scan_variables(graph, owner, values),
+        LInstruction::DrawFlush { target } | LInstruction::PrintFlush { target } => {
+            scan_variable(graph, owner, target);
+        }
+        LInstruction::Noop | LInstruction::End | LInstruction::Stop => {}
+        LInstruction::Set { to, from } => {
+            scan_variable(graph, owner, to);
+            scan_variable(graph, owner, from);
+        }
+        LInstruction::Op { op: _, dest, a, b } => {
+            for variable in [dest, a, b] {
+                scan_variable(graph, owner, variable);
+            }
+        }
+        LInstruction::Select {
+            result,
+            op: _,
+            comp0,
+            comp1,
+            a,
+            b,
+        } => {
+            for variable in [result, comp0, comp1, a, b] {
+                scan_variable(graph, owner, variable);
+            }
+        }
+        LInstruction::Jump {
+            address: _,
+            op: _,
+            a,
+            b,
+        } => {
+            scan_variable(graph, owner, a);
+            scan_variable(graph, owner, b);
+        }
+        LInstruction::Wait { value, cur_time: _ }
+        | LInstruction::Print { value }
+        | LInstruction::PrintChar { value }
+        | LInstruction::Format { value } => scan_variable(graph, owner, value),
+        LInstruction::GetLink { output, index } => {
+            scan_variable(graph, owner, output);
+            scan_variable(graph, owner, index);
+        }
+        LInstruction::Read {
+            target,
+            position,
+            output,
+        } => {
+            for variable in [target, position, output] {
+                scan_variable(graph, owner, variable);
+            }
+        }
+        LInstruction::Write {
+            target,
+            position,
+            value,
+        } => {
+            for variable in [target, position, value] {
+                scan_variable(graph, owner, variable);
+            }
+        }
+        LInstruction::Sense { from, to, sense } => {
+            for variable in [from, to, sense] {
+                scan_variable(graph, owner, variable);
+            }
+        }
+        LInstruction::Lookup {
+            dest,
+            from,
+            kind: _,
+        } => {
+            scan_variable(graph, owner, dest);
+            scan_variable(graph, owner, from);
+        }
+        LInstruction::PackColor { result, rgba } => {
+            scan_variable(graph, owner, result);
+            scan_variables(graph, owner, rgba);
+        }
+        LInstruction::UnpackColor { rgba, value } => {
+            scan_variables(graph, owner, rgba);
+            scan_variable(graph, owner, value);
+        }
+    }
+}

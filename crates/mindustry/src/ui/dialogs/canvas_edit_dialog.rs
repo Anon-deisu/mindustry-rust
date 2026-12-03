@@ -179,11 +179,7 @@ impl CanvasEditDialog {
             .buildings
             .get(&reference.current_id())
             .is_some_and(|building| {
-                building.reference == *reference
-                    && !building.dead
-                    && world
-                        .tile_at(building.tile)
-                        .is_some_and(|tile| tile.build == Some(building.id))
+                building.reference == *reference && world.building_is_valid(building)
             })
     }
     /// Dialog.hide changes visibility before its hidden callback saves. The

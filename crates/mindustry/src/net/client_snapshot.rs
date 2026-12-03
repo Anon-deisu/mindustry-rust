@@ -186,7 +186,7 @@ pub fn read_client_snapshot(
                 if request.breaking && tile.block == 0 {
                     continue;
                 }
-                let tile_build = tile.build.map(|id| &world.buildings[&id]);
+                let tile_build = tile.build_id().map(|id| &world.buildings[&id]);
                 let tile_team = tile_build.map_or(DERELICT, |building| building.team);
                 if !request.breaking
                     && Some(tile.block) == request.block

@@ -6,7 +6,36 @@ use mindustry::{
     arc::scene::ui::text_field::{TextFieldCommand, TextFieldInput},
     ui::UiInput,
 };
-use std::error::Error;
+use std::{error::Error, sync::OnceLock, time::Instant};
+use mindustry::arc::scene::ui::text_field::{TextFieldKey, TextModifiers};
+use winit::keyboard::KeyCode;
+
+pub(super) fn text_clock_millis() -> u64 {
+    static START: OnceLock<Instant> = OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_millis() as u64
+}
+
+pub(super) fn text_key(code: KeyCode) -> Option<TextFieldKey> {
+    Some(match code {
+        KeyCode::ArrowLeft => TextFieldKey::Left,
+        KeyCode::ArrowRight => TextFieldKey::Right,
+        KeyCode::ArrowUp => TextFieldKey::Up,
+        KeyCode::ArrowDown => TextFieldKey::Down,
+        KeyCode::Home => TextFieldKey::Home,
+        KeyCode::End => TextFieldKey::End,
+        KeyCode::Backspace => TextFieldKey::Backspace,
+        KeyCode::Delete => TextFieldKey::Delete,
+        KeyCode::Enter | KeyCode::NumpadEnter => TextFieldKey::Enter,
+        KeyCode::Tab => TextFieldKey::Tab,
+        KeyCode::Insert => TextFieldKey::Insert,
+        KeyCode::KeyA => TextFieldKey::A,
+        KeyCode::KeyC => TextFieldKey::C,
+        KeyCode::KeyV => TextFieldKey::V,
+        KeyCode::KeyX => TextFieldKey::X,
+        KeyCode::KeyZ => TextFieldKey::Z,
+        _ => return None,
+    })
+}
 
 /// Scene-owned listeners remain scene-owned. A host must route these replies to
 /// the originating active scene, rather than treating them as operating-system actions.
@@ -19,6 +48,54 @@ pub enum NativeTextDispatch {
 }
 
 impl super::Application {
+    pub(super) fn sync_native_text_focus(&mut self) {
+        let focused = self.native_text_field_id();
+        if focused != self.native_text_focused_field {
+            if let Some(old) = self.native_text_focused_field {
+                self.ui.database.cancel_native_repeat(old);
+                self.ui.logic_dialog.cancel_native_repeat(old);
+                self.ui.message_config.cancel_native_repeat(old);
+                self.ui.settings.cancel_native_repeat(old);
+            }
+            self.native.as_ref().unwrap().window.set_ime_allowed(focused.is_some());
+            self.native_text_focused_field = focused;
+        }
+    }
+    /// Follow the same modal priority as input_context_ui; focus in an obscured
+    /// parent is not the native keyboard recipient.
+    pub(super) fn native_text_focus(&self) -> bool {
+        self.native_text_field_id().is_some()
+    }
+
+    fn native_text_field_id(&self) -> Option<u64> {
+        let ui = &self.ui;
+        if ui.loading.captures_input() || ui.error_message.text.is_some()
+            || ui.menus.shown() || ui.controls.shown || ui.difficulty_guide.shown
+        { return None; }
+        if ui.logic_dialog.shown { return ui.logic_dialog.focused_text_field_id(); }
+        if ui.message_config.shown { return ui.message_config.focused_text_field_id(); }
+        if ui.content_info.shown || ui.campaign_complete.shown || ui.full_text.shown
+            || ui.player_palette.shown || ui.building_color.shown || ui.canvas.shown
+            || ui.game_data.shown || ui.language.shown || ui.discord.shown
+            || ui.load_dialog.shown || ui.save_dialog.shown
+        { return None; }
+        if ui.settings.shown { return ui.settings.focused_text_field_id(); }
+        ui.database.focused_text_field_id()
+    }
+
+    pub(super) fn text_modifiers(&self) -> TextModifiers {
+        use mindustry::input::Key;
+        TextModifiers {
+            control: self.native_text_modifiers.control_key()
+                || self.input.pressed(Key::ControlLeft) || self.input.pressed(Key::ControlRight),
+            shift: self.native_text_modifiers.shift_key()
+                || self.input.pressed(Key::ShiftLeft) || self.input.pressed(Key::ShiftRight),
+            alt: self.native_text_modifiers.alt_key()
+                || self.input.pressed(Key::AltLeft) || self.input.pressed(Key::AltRight),
+            command: self.native_text_modifiers.super_key(),
+        }
+    }
+
     pub(super) fn handle_native_text_command(
         &mut self,
         command: TextFieldCommand,
@@ -42,6 +119,7 @@ impl super::Application {
                     .unwrap()
                     .window
                     .set_ime_allowed(visible);
+
                 NativeTextDispatch::Consumed
             }
             TextFieldCommand::TraverseFocus { backwards } => {

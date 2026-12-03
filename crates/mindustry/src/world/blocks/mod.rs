@@ -2,6 +2,7 @@ pub mod attributes;
 pub mod autotiler;
 pub mod campaign;
 pub mod construct_block;
+pub(crate) mod construct_overwrite;
 pub mod defense;
 pub mod distribution;
 pub mod environment;

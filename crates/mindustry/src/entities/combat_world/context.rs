@@ -908,13 +908,7 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
             BulletPositionData::Building(reference) => {
                 let building = self.building_reference(reference);
                 let mut target = Self::target_snapshot(building);
-                target.valid = !building.dead
-                    && self
-                        .world
-                        .tile_at(building.tile)
-                        .and_then(|tile| tile.build)
-                        .and_then(|id| self.world.buildings.get(&id))
-                        .is_some_and(|current| current.reference == *reference);
+                target.valid = self.world.building_is_valid(building);
                 target
             }
             BulletPositionData::Position(_) => {
@@ -944,7 +938,7 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
         })
     }
     fn aim_building(&self, tile: TilePosition) -> Option<EntityId> {
-        self.world.tile_at(tile).and_then(|tile| tile.build)
+        self.world.tile_at(tile).and_then(|tile| tile.build_id())
     }
     fn building_collides(&mut self, _bullet: &Bullet, building: EntityId) -> bool {
         let building = self.captured_building(building);
@@ -1920,12 +1914,17 @@ impl crate::entities::bullet::interceptor_bullet_type::InterceptorContext
                 position: Vec2::new(other.x, other.y),
                 delta: Vec2::new(other.delta_x, other.delta_y),
                 hit_size: other.hit_size,
-                damage: other.damage,
             }
         })
     }
     fn interceptor_clear_target(&mut self, bullet: &mut Bullet) {
         bullet.data_bullet = None;
+    }
+    fn interceptor_target_damage(
+        &self,
+        target: &crate::entities::entity_pool::EntityHandle,
+    ) -> f32 {
+        self.combat.captured_bullet_ref(target).damage
     }
     fn interceptor_damage_target(
         &mut self,
@@ -2058,7 +2057,7 @@ impl crate::entities::damage_laser::LineQueryContext for CombatDrawQuery<'_> {
             .unwrap_or(true) // BuildingComp.collide for classes without an override.
     }
     fn query_aim_building(&self, tile: TilePosition) -> Option<EntityId> {
-        self.world.tile_at(tile).and_then(|tile| tile.build)
+        self.world.tile_at(tile).and_then(|tile| tile.build_id())
     }
     fn query_units(
         &self,

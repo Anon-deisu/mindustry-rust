@@ -24,7 +24,7 @@ use crate::{
     entities::{CombatWorld, UnitCombatAccess, UnitWorld, unit_ref::UnitRef},
     world::{
         Building, BuildingRef,
-        building_ref::{BuildingRefTarget, with_building_ref},
+        building_ref::{BuildingRefTarget, with_building_ref_detached},
     },
 };
 use std::io;
@@ -313,12 +313,24 @@ pub fn configuration_for_reference(
     units: &UnitWorld,
     reference: &BuildingRef,
 ) -> io::Result<Object> {
-    if let Some(value) = LogicRuntime::configuration_for_reference(world, units, reference)? {
+    configuration_for_reference_detached(world, units, reference, &[], &[])
+}
+/// Reads the same receiver while its original body or carrier is borrowed by a callback.
+pub fn configuration_for_reference_detached(
+    world: &World,
+    units: &UnitWorld,
+    reference: &BuildingRef,
+    detached_buildings: &[&Building],
+    detached_units: &[&crate::entities::Unit],
+) -> io::Result<Object> {
+    if let Some(value) = LogicRuntime::configuration_for_reference_detached(world, units, reference, detached_buildings, detached_units)? {
         return Ok(value);
     }
     let parts = world.building_ref_parts(units);
-    let payload = parts.find_payload(reference);
-    let building = parts.resolve(reference, &[], &[], &[]);
+    let payload = detached_units.iter()
+        .find_map(|unit| crate::world::building_ref::find_in_unit(unit, reference))
+        .or_else(|| parts.find_payload(reference));
+    let building = parts.resolve(reference, detached_buildings, detached_units, &[]);
     if matches!(world.cargo.definitions.get(&building.block), Some(CargoDefinition::UnloadPoint(_))) {
         return Ok(cargo_configuration(world, reference));
     }
@@ -459,16 +471,29 @@ pub fn configured_parts(
     builder: Option<&UnitRef>,
     value: &Object,
 ) -> io::Result<()> {
+    configured_parts_detached(world, units, combat, frame, reference, builder, value, None)
+}
+
+pub fn configured_parts_detached(
+    world: &mut World,
+    units: &mut UnitWorld,
+    combat: &mut CombatWorld,
+    frame: &mut UnitFrameContext<'_, '_>,
+    reference: &BuildingRef,
+    builder: Option<&UnitRef>,
+    value: &Object,
+    mut detached: Option<&mut crate::entities::Unit>,
+) -> io::Result<()> {
     if let Some(builder) = builder {
         if let crate::entities::units::unit_controller::UnitControllerKind::Player(player) =
-            units.resolve_ref(world, builder, None).controller
+            units.resolve_ref(world, builder, detached.as_deref()).controller
         {
             world
-                .resolve_building_ref_mut(units, reference, None)
+                .resolve_building_ref_mut_with_detached(units, reference, None, detached.as_deref_mut(), None)
                 .update_last_access(frame.players.player(player));
         }
     }
-    let block = world.resolve_building_ref(units, reference, None).block;
+    let block = world.resolve_building_ref_with_detached(units, reference, &[], detached.as_deref().as_slice(), &[]).block;
     if matches!(world.cargo.definitions.get(&block), Some(CargoDefinition::UnloadPoint(_))) {
         let item = match value {
             Object::Null => Some(None),
@@ -487,16 +512,17 @@ pub fn configured_parts(
         ))
     ) {
         if let Object::Boolean(open) = value {
-            return crate::world::blocks::defense::runtime::DefenseRuntime::configured_door(
-                world, units, combat, frame, reference, *open,
+            return crate::world::blocks::defense::runtime::DefenseRuntime::configured_door_detached(
+                world, units, combat, frame, reference, *open, detached.as_deref_mut(),
             );
         }
     }
-    let handled = with_building_ref(
+    let handled = with_building_ref_detached(
         world,
         units,
         reference,
-        |target, world, _units| match target {
+        detached.as_deref_mut(),
+        |target, world, _units, _detached| match target {
             BuildingRefTarget::Live(id) => {
                 LogicRuntime::configure(id, value, world, &frame.state.rules)
             }
@@ -510,14 +536,14 @@ pub fn configured_parts(
         return Ok(());
     }
 
-    if configure_logistics_reference(world, units, frame, reference, value) {
+    if configure_logistics_reference(world, units, frame, reference, value, detached.as_deref_mut()) {
         return Ok(());
     }
-    if configure_payload_reference(world, units, frame, reference, value) {
+    if configure_payload_reference(world, units, frame, reference, value, detached.as_deref_mut()) {
         return Ok(());
     }
     if let Object::Ints(values) = value {
-        let handled = with_building_ref(world, units, reference, |target, world, _| {
+        let handled = with_building_ref_detached(world, units, reference, detached.as_deref_mut(), |target, world, _, _| {
             use crate::world::blocks::defense::runtime::DefenseState;
             let (building, state) = match target {
                 BuildingRefTarget::Live(id) => {
@@ -550,7 +576,7 @@ pub fn configured_parts(
             // The current PowerGraph implementation owns live tile members.
             // A retained, non-live receiver needs its strong-reference graph
             // adapter rather than configuring whichever occupies its old tile.
-            let building = world.resolve_building_ref(units, reference, None);
+            let building = world.resolve_building_ref_with_detached(units, reference, &[], detached.as_deref().as_slice(), &[]);
             let position = building.tile;
             if world
                 .build_at(position)
@@ -578,7 +604,7 @@ pub fn configured_parts(
         if let Some(source) = world.build_at(*position).map(Building::object_ref) {
             let config = configuration_for_reference(world, units, &source)?;
             if !matches!(config, Object::Null | Object::Building(_)) {
-                return configured_parts(world, units, combat, frame, reference, builder, &config);
+                return configured_parts_detached(world, units, combat, frame, reference, builder, &config, detached);
             }
         }
         return Ok(());
@@ -598,8 +624,9 @@ fn configure_logistics_reference(
     frame: &UnitFrameContext<'_, '_>,
     reference: &BuildingRef,
     value: &Object,
+    detached: Option<&mut crate::entities::Unit>,
 ) -> bool {
-    let building = world.resolve_building_ref(units, reference, None);
+    let building = world.resolve_building_ref_with_detached(units, reference, &[], detached.as_deref().as_slice(), &[]);
     let block = building.block;
     if !world.logistics.definitions.contains_key(&block) {
         return false;
@@ -641,7 +668,7 @@ fn configure_logistics_reference(
         world,
         &mut access,
         reference,
-        None,
+        detached,
         None,
     ) else {
         return false;
@@ -682,12 +709,13 @@ fn configure_payload_reference(
     frame: &UnitFrameContext<'_, '_>,
     reference: &BuildingRef,
     value: &Object,
+    detached: Option<&mut crate::entities::Unit>,
 ) -> bool {
     use crate::world::blocks::payloads::{
         extra_runtime::{PayloadExtraConfig, PayloadExtraDefinition},
         payload_source::PayloadSourceSelection,
     };
-    let block = world.resolve_building_ref(units, reference, None).block;
+    let block = world.resolve_building_ref_with_detached(units, reference, &[], detached.as_deref().as_slice(), &[]).block;
     let Some(definition) = world.payloads.definitions.get(&block) else {
         return false;
     };
@@ -727,7 +755,7 @@ fn configure_payload_reference(
                 planet,
                 sun,
             };
-            world.configure_payload_extra(reference, config, &selection, units, None);
+            world.configure_payload_extra(reference, config, &selection, units, detached);
             return true;
         }
         return false;
@@ -751,7 +779,7 @@ fn configure_payload_reference(
         }
         _ => false,
     };
-    with_building_ref(world, units, reference, |target, world, units| {
+    with_building_ref_detached(world, units, reference, detached, |target, world, units, _| {
         let (building, state) = match target {
             BuildingRefTarget::Live(id) => (
                 &world.buildings[&id],

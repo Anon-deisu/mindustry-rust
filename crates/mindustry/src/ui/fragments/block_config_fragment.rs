@@ -775,10 +775,7 @@ impl BlockConfigFragment {
         let block = &world.blocks[build.block as usize];
         if build.reference != *self.actor_ref.as_ref().unwrap()
             || block.is_air()
-            || build.dead
-            || world
-                .tile_at(build.tile)
-                .is_none_or(|tile| tile.build != Some(id))
+            || !world.building_is_valid(build)
             || (self.panel == Some(Panel::Core) && !context.game.rules.core_build_and_config)
         {
             self.hide_config();
@@ -837,6 +834,11 @@ impl BlockConfigFragment {
             let point = self.actor_point(point);
             self.bounds.contains(point[0], point[1])
         }
+    }
+    pub fn has_scroll_focus(&self, point: [f32; 2]) -> bool {
+        self.visible && self.scale_x != 0.0 && self.selector.as_ref().is_some_and(|selector| {
+            selector.has_scroll_focus(self.actor_point(point))
+        })
     }
     fn actor_point(&self, point: [f32; 2]) -> [f32; 2] {
         let origin = self.bounds.x + self.bounds.width / 2.0;

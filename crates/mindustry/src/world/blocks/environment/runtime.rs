@@ -203,7 +203,8 @@ impl EnvironmentRuntime {
             _ => None,
         }
     }
-    pub fn editor_picked(world: &mut World, tile: &Tile, block: ContentId) {
+    pub fn editor_picked(world: &mut World, position: crate::TilePosition, block: ContentId) {
+        let tile = world.tiles.getp(position).unwrap();
         let Some(definition) = world.environment.definitions.get_mut(&block) else {
             return;
         };

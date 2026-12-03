@@ -577,7 +577,7 @@ pub fn move_liquid_forward_ref(
     let Some(next) = world.tile(building.tile_x() + dx, building.tile_y() + dy) else {
         return Ok(0.0);
     };
-    if let Some(id) = next.build {
+    if let Some(id) = next.build_id() {
         let destination = world.buildings[&id].object_ref();
         return move_liquid_ref(
             world,

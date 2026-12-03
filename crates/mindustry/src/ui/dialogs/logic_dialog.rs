@@ -173,6 +173,23 @@ impl Default for LogicDialog {
     }
 }
 impl LogicDialog {
+    pub fn cancel_native_repeat(&mut self, field_id: u64) {
+        self.canvas.cancel_native_repeat(field_id);
+        for field in [&mut self.search_editor, &mut self.name_editor].into_iter().flatten() { field.cancel_native_repeat(field_id); }
+    }
+
+    pub fn focused_text_field_id(&self) -> Option<u64> {
+        if !self.shown { return None; }
+        match &self.page {
+            Page::Canvas => self.canvas.focused_text_field_id(),
+            Page::Add { .. } => self.search_editor.as_ref()
+                .filter(|field| field.focused()).map(TextField::instance_id),
+            Page::Rename => self.name_editor.as_ref()
+                .filter(|field| field.focused()).map(TextField::instance_id),
+            _ => None,
+        }
+    }
+
     pub fn set_text_styles(&mut self, styles: &Styles, assets: &impl MenuAssetSource) {
         self.canvas.set_text_style(TextFieldStyle::from_style(
             styles.get("nodeField"),

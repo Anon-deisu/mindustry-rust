@@ -28,16 +28,20 @@ impl WorldPathAdapter<'_> {
         detached: Option<&Building>,
     ) -> Option<PathTileProperties> {
         let tile = self.world.tiles.get(x, y)?;
+        Some(self.tile_properties_for(tile, detached))
+    }
+    fn tile_properties_for(&self, tile: &Tile, detached: Option<&Building>) -> PathTileProperties {
         let block = self.world.block(tile.block);
         let floor = &self.world.floors[&tile.floor];
-        let building = tile.build.map(|id| {
-            if let Some(building) = detached.filter(|building| building.id == id) {
+        let building = tile.build.as_ref().map(|reference| {
+            if let Some(building) = detached.filter(|building| building.reference == *reference) {
                 building
             } else {
-                &self.world.buildings[&id]
+                self.world.buildings.get(&reference.id()).filter(|building| building.reference == *reference)
+                    .unwrap_or_else(|| &self.world.retired_buildings[&reference.object_id()].build)
             }
         });
-        Some(PathTileProperties {
+        PathTileProperties {
             solid: tile.solid(
                 block,
                 &floor.block,
@@ -52,7 +56,7 @@ impl WorldPathAdapter<'_> {
             core: block.flags.contains(&BlockFlag::Core),
             building_health: building.map(|build| build.health),
             team: building.map_or(0, |build| build.team),
-        })
+        }
     }
     pub fn dangerous(&self, x: i32, y: i32) -> bool {
         let tile = self.world.tiles.getn(x, y);
@@ -147,42 +151,24 @@ struct DetachedPathWorld<'a, 'world> {
     detached: &'a Building,
 }
 
-struct EmptyTilePathWorld<'a, 'world> {
+struct SourceTilePathWorld<'a, 'world> {
     adapter: &'a WorldPathAdapter<'world>,
-    x: i32,
-    y: i32,
+    tile: &'a Tile,
+    detached: &'a Building,
 }
-impl PathWorld for EmptyTilePathWorld<'_, '_> {
-    fn width(&self) -> i32 {
-        self.adapter.width()
-    }
-    fn height(&self) -> i32 {
-        self.adapter.height()
-    }
-    fn core_capture(&self) -> bool {
-        self.adapter.core_capture()
-    }
+impl PathWorld for SourceTilePathWorld<'_, '_> {
+    fn width(&self) -> i32 { self.adapter.width() }
+    fn height(&self) -> i32 { self.adapter.height() }
+    fn core_capture(&self) -> bool { self.adapter.core_capture() }
     fn tile_properties(&self, x: i32, y: i32) -> Option<PathTileProperties> {
-        if x != self.x || y != self.y {
-            return self.adapter.tile_properties(x, y);
+        if x == self.tile.x as i32 && y == self.tile.y as i32 {
+            Some(self.adapter.tile_properties_for(self.tile, Some(self.detached)))
+        } else {
+            self.adapter.tile_properties_with_detached(x, y, Some(self.detached))
         }
-        // Vars.emptyTile is a real unplaced Tile with the canonical air block/floor.
-        let block = self.adapter.world.block(crate::content::Blocks::AIR);
-        let floor = &self.adapter.world.floors[&crate::content::Blocks::AIR];
-        Some(PathTileProperties {
-            solid: block.solid || floor.block.solid,
-            block_solid: block.solid,
-            floor_liquid: floor.is_liquid,
-            leg_solid: floor.block.solid,
-            deep: floor.is_deep(),
-            damages: floor.damages(self.adapter.status_damage),
-            team_passable: block.team_passable,
-            core: block.flags.contains(&BlockFlag::Core),
-            building_health: None,
-            team: 0,
-        })
     }
 }
+
 impl PathWorld for DetachedPathWorld<'_, '_> {
     fn width(&self) -> i32 {
         self.adapter.width()
@@ -299,27 +285,13 @@ impl WorldPathfinder {
         if network_client {
             return;
         }
-        match tile {
-            SourceTileRef::World(position) => self.update_tile_with_detached(
-                adapter,
-                adapter.world.tile_at(position).unwrap(),
-                detached,
-                control,
-                false,
-            ),
-            SourceTileRef::Empty => {
-                let position = tile.position();
-                let x = crate::arc::math::Point2::x(position) as i32;
-                let y = crate::arc::math::Point2::y(position) as i32;
-                let index = (x + y * self.pathfinder.width) as usize;
-                if index < self.pathfinder.tiles.len() {
-                    let source = EmptyTilePathWorld { adapter, x, y };
-                    let packed = self.pathfinder.pack_tile(&source, x, y);
-                    self.pathfinder.tiles[index] = packed;
-                }
-                control.update_single_tile(x, y);
-                self.pathfinder.needs_refresh = true;
-            }
+        let tile = adapter.world.resolve_tile(tile.reference());
+        if adapter.world.block(tile.block).is_multiblock() {
+            let packed = DetachedPathWorld { adapter, detached };
+            self.update_tile_packed(adapter, tile, &packed, control, false);
+        } else {
+            let packed = SourceTilePathWorld { adapter, tile, detached };
+            self.update_tile_packed(adapter, tile, &packed, control, false);
         }
     }
 

@@ -16,6 +16,7 @@ pub struct Building {
     pub object_id: u64,
     pub reference: super::building_ref::BuildingRef,
     pub tile: TilePosition,
+    tile_reference: Option<super::TileRef>,
     pub block: ContentId,
     pub team: TeamId,
     pub x: f32,
@@ -64,6 +65,7 @@ impl Building {
             object_id,
             reference: super::building_ref::BuildingRef::new(object_id, 0),
             tile: 0,
+            tile_reference: None,
             block: block.id,
             team,
             x: 0.0,
@@ -113,12 +115,15 @@ impl Building {
         self.reference.set_id(id);
     }
     pub fn set_tile(&mut self, tile: &Tile, block: &Block, rotation: i32) {
-        self.tile = tile.pos();
+        self.bind_tile_ref(tile.object_ref());
         self.x = tile.drawx(block);
         self.y = tile.drawy(block);
         self.rotation = rotation;
         self.proximity.clear();
     }
+    pub fn tile_ref(&self) -> &super::TileRef { self.tile_reference.as_ref().unwrap() }
+    pub fn tile_ref_opt(&self) -> Option<&super::TileRef> { self.tile_reference.as_ref() }
+    pub fn bind_tile_ref(&mut self, tile: super::TileRef) { self.tile = tile.pos(); self.tile_reference = Some(tile); }
     pub fn pos(&self) -> TilePosition {
         self.tile
     }

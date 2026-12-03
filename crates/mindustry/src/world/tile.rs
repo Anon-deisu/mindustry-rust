@@ -1,5 +1,27 @@
 // Source: core/src/mindustry/world/Tile.java
-use super::{Block, TILE_SIZE};
+use super::{Block, BuildingRef, TILE_SIZE};
+use std::{rc::Rc, sync::atomic::{AtomicU64, Ordering}, hash::{Hash, Hasher}};
+
+static NEXT_TILE_OBJECT: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Debug)]
+struct TileIdentity { object_id: u64, x: i16, y: i16 }
+
+/// Strong reference to the same original Tile, independent of the current grid.
+#[derive(Clone, Debug)]
+pub struct TileRef(Rc<TileIdentity>);
+impl TileRef {
+    fn new(x: i16, y: i16) -> Self { Self(Rc::new(TileIdentity { object_id: NEXT_TILE_OBJECT.fetch_add(1, Ordering::Relaxed), x, y })) }
+    pub fn object_id(&self) -> u64 { self.0.object_id }
+    pub fn pos(&self) -> TilePosition { ((self.0.x as i32) << 16) | self.0.y as u16 as i32 }
+    pub fn x(&self) -> i32 { self.0.x as i32 }
+    pub fn y(&self) -> i32 { self.0.y as i32 }
+    pub fn ptr_eq(&self, other: &Self) -> bool { Rc::ptr_eq(&self.0, &other.0) }
+    pub fn reference_count(&self) -> usize { Rc::strong_count(&self.0) }
+}
+impl PartialEq for TileRef { fn eq(&self, other: &Self) -> bool { self.ptr_eq(other) } }
+impl Eq for TileRef {}
+impl Hash for TileRef { fn hash<H: Hasher>(&self, state: &mut H) { self.object_id().hash(state); } }
 use crate::{ContentId, EntityId, TilePosition};
 
 /// The actual Tile/EditorTile runtime class, independent of current game rules.
@@ -10,8 +32,9 @@ pub enum TileKind {
     Editor,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct Tile {
+    reference: TileRef,
     pub kind: TileKind,
     pub changing: bool,
     pub x: i16,
@@ -19,7 +42,7 @@ pub struct Tile {
     pub block: ContentId,
     pub floor: ContentId,
     pub overlay: ContentId,
-    pub build: Option<EntityId>,
+    pub build: Option<BuildingRef>,
     pub data: i8,
     pub floor_data: i8,
     pub overlay_data: i8,
@@ -36,7 +59,7 @@ impl crate::core::World {
                 .liquid_drop
                 .map_or(0.0, |liquid| self.liquids[liquid as usize].flammability);
         }
-        let Some(building) = tile.build.and_then(|id| self.buildings.get(&id)) else {
+        let Some(building) = tile.build_id().and_then(|id| self.buildings.get(&id)) else {
             return 0.0;
         };
         let mut result = 0.0;
@@ -60,6 +83,11 @@ impl crate::core::World {
     }
 }
 impl Tile {
+    pub fn object_ref(&self) -> TileRef { self.reference.clone() }
+    pub fn object_id(&self) -> u64 { self.reference.object_id() }
+    pub fn reference_count(&self) -> usize { self.reference.reference_count() }
+    pub fn build_id(&self) -> Option<EntityId> { self.build.as_ref().map(BuildingRef::current_id) }
+
     pub fn new(x: i32, y: i32) -> Self {
         Self::with_blocks(x, y, 0, 0, 0)
     }
@@ -71,6 +99,7 @@ impl Tile {
         block: ContentId,
     ) -> Self {
         Self {
+            reference: TileRef::new(x as i16, y as i16),
             kind: TileKind::Normal,
             changing: false,
             x: x as i16,

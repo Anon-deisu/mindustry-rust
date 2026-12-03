@@ -149,7 +149,7 @@ impl TileableLogicDisplayBuild {
             if world
                 .tile(x, y)
                 .filter(|tile| tile.block == building.block)
-                .and_then(|tile| tile.build)
+                .and_then(|tile| tile.build_id())
                 .map(|id| &world.buildings[&id])
                 .is_some_and(|other| other.team == building.team)
             {

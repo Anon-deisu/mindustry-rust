@@ -1,0 +1,10 @@
+{
+  "source_manifest": "diagnostic52-src.json",
+  "manifest_sha256": "a7e2ab9908404628bc0e3a1d964efec8bd3af120c599ebeb35e268ffb4c8b94b",
+  "workspace_check_exit": 0,
+  "desktop_build_exit": 0,
+  "exe_sha256": "87dcba725cee9313dd7cbe90eb0bc2a95bcaf3db0434446235940f1d9116374f",
+  "executable": "D:\\MDT\\mindustryrust\\target\\verification\\snapshot52-bin\\Mindustry.exe",
+  "source_hash_mismatches": [],
+  "runtime_verified": false
+}

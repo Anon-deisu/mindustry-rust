@@ -120,7 +120,15 @@ impl MapGenerateDialog {
         Ok(())
     }
     pub fn update_preview(&mut self, world: &World) {
-        let mut tiles = world.tiles.clone();
+        // Preview filter buffers contain values only; live Tile identities,
+        // occupants and entity lookup arrays must not be copied into them.
+        let mut tiles = Tiles::new(world.width(), world.height());
+        for (source, target) in world.tiles.iter().zip(tiles.iter_mut()) {
+            target.block = source.block;
+            target.floor = source.floor;
+            target.overlay = source.overlay;
+            target.set_packed_data(source.get_packed_data());
+        }
         let content = FilterContentView {
             blocks: &world.blocks,
             floors: &world.floors,

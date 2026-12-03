@@ -94,9 +94,15 @@ impl CrawlComp {
                             deeps += 1;
                             unit.crawl.as_mut().unwrap().last_deep_floor = Some(tile.floor);
                         }
-                        let target = tile.build.and_then(|id| {
-                            let building = &world.buildings[&id];
-                            (building.team != unit.team).then(|| building.object_ref())
+                        let target = tile.build.as_ref().and_then(|reference| {
+                            let building = world.resolve_building_ref_with_detached(
+                                units,
+                                reference,
+                                &[],
+                                &[&*unit],
+                                &[],
+                            );
+                            (building.team != unit.team).then(|| reference.clone())
                         });
                         if let Some(target) = target {
                             let damage =

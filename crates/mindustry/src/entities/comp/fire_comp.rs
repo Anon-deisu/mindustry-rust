@@ -162,7 +162,7 @@ impl Fire {
                 let x = tile.worldx();
                 let y = tile.worldy();
                 let (tile_x, tile_y) = (tile.x as i32, tile.y as i32);
-                let building = tile.build.map(|id| world.buildings[&id].object_ref());
+                let building = tile.build.clone();
                 let flammability = world.tile_flammability(position) + puddle_flammability;
                 let fire = world.fires.resolve_mut(&identity);
                 if building.is_none() && flammability <= 0.0 {

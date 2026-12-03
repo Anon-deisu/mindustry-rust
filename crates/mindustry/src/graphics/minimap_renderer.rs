@@ -197,10 +197,10 @@ impl MinimapRenderer {
 }
 
 fn is_center(world: &World, tile: &Tile) -> bool {
-    tile.build.is_none_or(|id| world.buildings[&id].tile == tile.pos())
+    tile.build_id().is_none_or(|id| world.buildings[&id].tile == tile.pos())
 }
 fn linked_tiles(world: &World, tile: &Tile, mut each: impl FnMut(&Tile)) {
-    let center = tile.build.map_or(tile, |id| world.tile_at(world.buildings[&id].tile).unwrap());
+    let center = tile.build_id().map_or(tile, |id| world.tile_at(world.buildings[&id].tile).unwrap());
     let block = world.block(center.block);
     for dx in 0..block.size {
         for dy in 0..block.size {
@@ -214,7 +214,7 @@ fn linked_tiles(world: &World, tile: &Tile, mut each: impl FnMut(&Tile)) {
 fn clamp(value: f32, min: f32, max: f32) -> f32 { Mathf::clamp_range(value, min, max) }
 
 fn real_block<'a>(context: &'a MinimapWorld<'_>, tile: &Tile) -> &'a Block {
-    if context.rules.fog && tile.build.is_some_and(|id| !context.world.buildings[&id].was_visible) {
+    if context.rules.fog && tile.build_id().is_some_and(|id| !context.world.buildings[&id].was_visible) {
         context.world.block(0)
     } else { context.world.block(tile.block) }
 }
@@ -227,7 +227,7 @@ pub fn block_minimap_color(world: &World, tile: &Tile, block: ContentId) -> u32 
         return cliff.minimap_color(world.block(tile.floor).map_color);
     }
     if block != tile.block { return 0; }
-    let Some(id) = tile.build else { return 0; };
+    let Some(id) = tile.build_id() else { return 0; };
     let building = &world.buildings[&id];
     if let Some(LogicState::Light(light)) = world.processors.states.get(&id) { return light.color as u32 | 255; }
     let item = match world.logistics.states.get(&building.tile) {
@@ -269,7 +269,7 @@ pub fn color_for(context: &MinimapWorld<'_>, tile: &Tile) -> u32 {
         bc = block_minimap_color(world, tile, tile.floor);
     }
     if bc == 0 {
-        let team = tile.build.map_or(0, |id| world.buildings[&id].team);
+        let team = tile.build_id().map_or(0, |id| world.buildings[&id].team);
         bc = map_color_for(world, real.id, tile.floor, tile.overlay, team);
     }
     let mut color = Color::rgba8888(bc);

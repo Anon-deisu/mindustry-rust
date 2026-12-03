@@ -1383,7 +1383,7 @@ impl World {
                             )
                         } else {
                             self.tile(unit.tile_x(), unit.tile_y())
-                                .is_some_and(|tile| tile.build == Some(id))
+                                .is_some_and(|tile| tile.build.as_ref() == Some(&building.reference))
                         },
                 )
             }
@@ -1407,7 +1407,7 @@ impl World {
                     )
                 } else {
                     self.tile(unit.tile_x(), unit.tile_y())
-                        .is_some_and(|tile| tile.build == Some(id))
+                        .is_some_and(|tile| tile.build.as_ref() == Some(&building.reference))
                 })
             }
             PayloadDefinition::Block(_) => Ok(false),
@@ -1420,19 +1420,19 @@ impl World {
                     )
                 } else {
                     self.tile(unit.tile_x(), unit.tile_y())
-                        .is_some_and(|tile| tile.build == Some(id))
+                        .is_some_and(|tile| tile.build.as_ref() == Some(&building.reference))
                 },
             ),
             PayloadDefinition::Conveyor(block) => Ok(unit.hit_size / TILE_SIZE
                 <= block.payload_limit
                 && self
                     .tile(unit.tile_x(), unit.tile_y())
-                    .is_some_and(|tile| tile.build == Some(id))),
+                    .is_some_and(|tile| tile.build.as_ref() == Some(&building.reference))),
             PayloadDefinition::Router(block) => Ok(unit.hit_size / TILE_SIZE
                 <= block.conveyor.payload_limit
                 && self
                     .tile(unit.tile_x(), unit.tile_y())
-                    .is_some_and(|tile| tile.build == Some(id))),
+                    .is_some_and(|tile| tile.build.as_ref() == Some(&building.reference))),
             PayloadDefinition::Constructor(_)
             | PayloadDefinition::SingleBlockProducer(_)
             | PayloadDefinition::Loader(_)

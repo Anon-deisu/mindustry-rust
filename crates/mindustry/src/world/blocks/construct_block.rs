@@ -4,7 +4,7 @@ use crate::{
     entities::{CombatWorld, UnitCombatAccess},
     game::Rules,
     io::type_io::Object,
-    world::{modules::ItemModule, Block, Building},
+    world::{modules::ItemModule, Block, Building, BuildingRef},
     ContentId, EntityId, TeamId, TilePosition,
 };
 use std::{
@@ -91,7 +91,7 @@ impl ConstructSounds {
 pub struct ConstructState {
     pub current: ContentId,
     pub previous: ContentId,
-    pub prev_build: Vec<Building>,
+    pub prev_build: Vec<BuildingRef>,
     pub progress: f32,
     pub build_cost: f32,
     pub last_config: Option<Rc<Object>>,
@@ -469,15 +469,6 @@ pub enum ConstructEvent {
         breaking: bool,
         config: Option<Rc<Object>>,
     },
-    Configured {
-        building: EntityId,
-        builder: Option<EntityId>,
-        config: Rc<Object>,
-    },
-    Overwrote {
-        building: EntityId,
-        previous: Vec<Building>,
-    },
     HealthChanged(EntityId),
     PlayerPlaced {
         building: EntityId,
@@ -586,7 +577,7 @@ impl ConstructRuntime {
         let Some(existing) = world.tile_at(tile) else {
             return Ok(());
         };
-        let (x, y, entity) = (existing.x as i32, existing.y as i32, existing.build);
+        let (x, y, entity) = (existing.x as i32, existing.y as i32, existing.build_id());
         let team = entity.map_or(0, |id| world.buildings[&id].team);
         world
             .construction
@@ -605,7 +596,6 @@ impl ConstructRuntime {
             config: None,
         });
         if let Some(id) = entity {
-            world.construction.states.remove(&id);
             world.remove_building_with_context(id, combat, access, frame, None)?;
         } else {
             world.set_block(x, y, 0, 0, 0, combat, access, frame)?;
@@ -621,7 +611,7 @@ impl ConstructRuntime {
         team: TeamId,
         rotation: i32,
         previous: ContentId,
-        prev_build: Vec<Building>,
+        prev_build: Vec<BuildingRef>,
         combat: &mut CombatWorld,
         access: &mut UnitCombatAccess<'_>,
         frame: &mut UnitFrameContext<'_, '_>,
@@ -654,7 +644,7 @@ impl ConstructRuntime {
         previous: ContentId,
         team: TeamId,
         rotation: i32,
-        prev_build: Vec<Building>,
+        prev_build: Vec<BuildingRef>,
         health_fraction: f32,
         combat: &mut CombatWorld,
         access: &mut UnitCombatAccess<'_>,
@@ -687,7 +677,6 @@ impl ConstructRuntime {
     ) -> std::io::Result<()> {
         if world.construction.states[&id].current == 0 {
             world.remove_building_with_context(id, combat, access, frame, None)?;
-            world.construction.states.remove(&id);
             return Ok(());
         }
         world
@@ -799,7 +788,7 @@ impl ConstructRuntime {
         frame: &mut UnitFrameContext<'_, '_>,
         detached: Option<&mut crate::entities::Unit>,
     ) -> std::io::Result<()> {
-        let state = world.construction.states.remove(&id).unwrap();
+        let state = &world.construction.states[&id];
         let building = &world.buildings[&id];
         let tile = building.tile;
         let team = building.team;
@@ -834,7 +823,7 @@ impl ConstructRuntime {
         frame: &mut UnitFrameContext<'_, '_>,
         detached: Option<&mut crate::entities::Unit>,
     ) -> std::io::Result<Option<EntityId>> {
-        let mut state = world.construction.states.remove(&id).unwrap();
+        let state = &world.construction.states[&id];
         let building = &world.buildings[&id];
         let tile = building.tile;
         let (x, y, rotation, health_fraction) = (
@@ -848,6 +837,10 @@ impl ConstructRuntime {
         let player_placed = !world.construction.headless
             && world.construction.local_player == last_builder
             && last_builder.is_some();
+        // Keep the original ConstructState in its owner until tile replacement
+        // retires the complete object. These are references to the old objects,
+        // not copies of their Building bodies or subclass state.
+        let previous = state.prev_build.clone();
         let new_id = Self::finish_at(
             world,
             x,
@@ -858,7 +851,7 @@ impl ConstructRuntime {
             health_fraction,
             last_builder,
             config.clone(),
-            Some(&mut state.prev_build),
+            Some(&previous),
             player_placed,
             combat,
             access,
@@ -887,13 +880,20 @@ impl ConstructRuntime {
         health_fraction: f32,
         builder: Option<EntityId>,
         config: Option<Rc<Object>>,
-        previous: Option<&mut Vec<Building>>,
+        previous: Option<&[BuildingRef]>,
         player_placed: bool,
         combat: &mut CombatWorld,
         access: &mut UnitCombatAccess<'_>,
         frame: &mut UnitFrameContext<'_, '_>,
-        detached: Option<&mut crate::entities::Unit>,
+        mut detached: Option<&mut crate::entities::Unit>,
     ) -> std::io::Result<Option<EntityId>> {
+        // Retain the actual builder across tile lifecycle callbacks. The
+        // current update owner may be temporarily outside UnitWorld.units.
+        let builder_ref = builder.and_then(|id| {
+            detached.as_deref().filter(|unit| unit.id == id)
+                .map(crate::entities::Unit::unit_ref)
+                .or_else(|| access.unit_ref(id))
+        });
         let kind = world.block(block).kind;
         let new_id = match kind {
             crate::world::BlockKind::OverlayFloor | crate::world::BlockKind::OreBlock => {
@@ -909,24 +909,26 @@ impl ConstructRuntime {
                 None
             }
             crate::world::BlockKind::Block => {
-                world.set_block_with_detached(x, y, block, team, rotation, combat, access, frame, detached)?
+                world.set_block_with_detached(x, y, block, team, rotation, combat, access, frame, detached.as_deref_mut())?
             }
         };
-        if let Some(id) = new_id {
+        if let Some(id) = world.tile(x, y).unwrap().build_id()
+            .filter(|id| world.buildings[id].block == block)
+        {
             let health = world.block(block).health as f32 * health_fraction;
             world.buildings.get_mut(&id).unwrap().health = health;
             if let Some(config) = &config {
-                world.construction.events.push(ConstructEvent::Configured {
-                    building: id,
-                    builder,
-                    config: config.clone(),
-                });
+                let receiver = world.buildings[&id].object_ref();
+                crate::world::building_configuration::configured_parts_detached(
+                    world, access.world, combat, frame, &receiver,
+                    builder_ref.as_ref(), config, detached.as_deref_mut(),
+                )?;
             }
             if let Some(previous) = previous.filter(|previous| !previous.is_empty()) {
-                world.construction.events.push(ConstructEvent::Overwrote {
-                    building: id,
-                    previous: std::mem::take(previous),
-                });
+                let receiver = world.buildings[&world.tile(x, y).unwrap().build_id().unwrap()].object_ref();
+                super::construct_overwrite::overwrote(
+                    world, &receiver, previous, combat, access, frame, detached.as_deref_mut(),
+                )?;
             }
             world
                 .construction

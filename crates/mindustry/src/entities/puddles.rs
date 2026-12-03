@@ -319,16 +319,17 @@ impl Puddles {
         mut owner: Option<&mut Unit>,
         mut owner_building: Option<&mut Building>,
     ) -> io::Result<()> {
-        let Some(tile) = world.tile_at(target).cloned() else {
+        let Some(tile) = world.tile_at(target) else {
             return Ok(());
         };
+        let (tile_x, tile_y, tile_floor) = (tile.worldx(), tile.worldy(), tile.floor);
         let source_tile = world
             .tile_at(source)
             .expect("A liquid deposit source is an existing tile");
         let (source_x, source_y) = (source_tile.worldx(), source_tile.worldy());
         let (x, y) = (
-            (tile.worldx() + source_x) / 2.0,
-            (tile.worldy() + source_y) / 2.0,
+            (tile_x + source_x) / 2.0,
+            (tile_y + source_y) / 2.0,
         );
         let liquid = &world.liquids[liquid_id as usize];
         if liquid.will_boil(context.environment_heat) {
@@ -347,7 +348,7 @@ impl Puddles {
             // The source evaluates chanceDelta before comparing the two tiles.
             if chance_delta(&mut world.rng, 0.11_f32 as f64, context.delta) && target != source {
                 let team = world.build_at(source).map_or(0, |building| building.team);
-                let rotation = Mathf::angle(tile.worldx() - source_x, tile.worldy() - source_y)
+                let rotation = Mathf::angle(tile_x - source_x, tile_y - source_y)
                     + world.rng.range(50.0);
                 let velocity_scale = world.rng.random(0.0, 0.2);
                 let lifetime_scale = world.rng.random(0.6, 1.0);
@@ -369,7 +370,7 @@ impl Puddles {
             }
             return Ok(());
         }
-        let floor = &world.floors[&tile.floor];
+        let floor = &world.floors[&tile_floor];
         if floor.is_liquid {
             if let Some(floor_liquid) = floor.liquid_drop {
                 if !liquid.can_stay_on.contains(&floor_liquid) {

@@ -159,10 +159,7 @@ impl BlockInventoryFragment {
                 .build
                 .and_then(|id| world.buildings.get(&id))
                 .is_some_and(|build| {
-                    !build.dead
-                        && world
-                            .tile_at(build.tile)
-                            .is_some_and(|tile| tile.build == Some(build.id))
+                    world.building_is_valid(build)
                         && build.items.as_ref().is_some_and(|items| items.has(item))
                 })
     }
@@ -268,10 +265,7 @@ impl BlockInventoryFragment {
             .build
             .and_then(|id| world.buildings.get(&id))
             .is_none_or(|build| {
-                build.dead
-                    || world
-                        .tile_at(build.tile)
-                        .is_none_or(|tile| tile.build != Some(build.id))
+                !world.building_is_valid(build)
             });
         if frame.state.is_menu() || invalid || !accessible || self.empty_time >= Self::HOLD_SHRINK {
             self.hide();
@@ -443,10 +437,7 @@ impl BlockInventoryFragment {
                 .build
                 .and_then(|id| world.buildings.get(&id))
                 .filter(|build| {
-                    !build.dead
-                        && world
-                            .tile_at(build.tile)
-                            .is_some_and(|tile| tile.build == Some(build.id))
+                    world.building_is_valid(build)
                 }) {
                 Some(build) => Self::round(build.items.as_ref().unwrap().get(*id) as f32, bundle),
                 None => String::new(),
