@@ -14,6 +14,7 @@ use std::{
 
 #[derive(Clone, Debug)]
 pub enum LInstruction {
+    Effect { effect: Option<super::EffectEntryRef>, x: VarRef, y: VarRef, rotation: VarRef, color: VarRef, data: VarRef },
     SetFlag {
         flag: VarRef,
         value: VarRef,
@@ -147,6 +148,7 @@ pub struct LogicAccess {
 /// Implemented by the live world. Permission checks here correspond to
 /// LReadable/LWritable/LPrintable/Senseable, not a second simulation model.
 pub trait LogicHost {
+    fn effect(&mut self, effect: i32, x: f32, y: f32, rotation: f32, color: Color, data: Option<LogicObject>);
     fn set_objective_flag(&mut self, name: &[u16], value: bool) -> Result<(), LogicExecutionError>;
     fn unit_locate(
         &mut self,
@@ -360,6 +362,15 @@ impl LExecutor {
         delta: f32,
     ) -> Result<(), LogicExecutionError> {
         match instruction {
+            LInstruction::Effect { effect, x, y, rotation, color, data } => {
+                if let Some(effect) = effect {
+                    let effect = effect.borrow();
+                    let color = Color::from_double(color.borrow().num());
+                    let rotation = rotation.borrow().numf();
+                    let rotation = if effect.rotate || rotation.is_nan() { rotation } else { rotation.min(1000.0) };
+                    host.effect(effect.effect, x.borrow().numf_world(), y.borrow().numf_world(), rotation, color, data.borrow().obj().cloned());
+                }
+            },
             LInstruction::SetFlag { flag, value } => {
                 let flag = flag.borrow().obj().cloned();
                 let value = value.borrow().bool();

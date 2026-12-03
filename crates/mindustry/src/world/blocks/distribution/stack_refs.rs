@@ -132,6 +132,9 @@ pub fn accept_stack_ref(
     if let Some(accepted) = world.defense.accept_stack(building, item, amount) {
         return accepted;
     }
+    if let Some(accepted) = world.cargo.accept_stack(building, amount) {
+        return accepted;
+    }
     match state_refs::state(world, access, reference, detached_unit, detached_building) {
         Some(LogisticsState::StackConveyor(state)) if !state.accepts_stack_item(building, item) => {
             0

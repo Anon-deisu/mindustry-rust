@@ -219,6 +219,10 @@ impl<'w, 'r, B: PayloadGraphics> PayloadRenderer<'w, 'r, B> {
                 .as_ref()
                 .expect("Block icons loaded before payload rendering");
             crate::world::draw::sprite(draw, icon, payload.build.x, payload.build.y, 0.0);
+        } else if let Some(state) = payload.cargo.as_ref() {
+            crate::world::blocks::units::cargo_render::draw(
+                world, &payload.build, state, self.units, &regions, draw,
+            );
         } else if let Some(state) = payload.logistics.as_mut() {
             let handled = LogisticsRuntime::draw_payload(
                 world,

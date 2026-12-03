@@ -1,0 +1,34 @@
+// Source: core/src/mindustry/world/blocks/units/UnitCargoLoader.java
+// Source: core/src/mindustry/world/blocks/units/UnitCargoUnloadPoint.java
+use super::{CargoDefinition, CargoStateRef, cargo_runtime::CargoState};
+use crate::{
+    core::World,
+    entities::UnitWorld,
+    graphics::{BlockRenderer, DrawList, draw::RegionSource},
+    world::Building,
+};
+
+pub fn draw(
+    world: &World,
+    building: &Building,
+    state: &CargoStateRef,
+    units: &UnitWorld,
+    regions: &impl RegionSource,
+    draw: &mut DrawList,
+) {
+    match (&world.cargo.definitions[&building.block], &*state.borrow()) {
+        (CargoDefinition::Loader(config), CargoState::Loader(state)) => {
+            state.draw(config, building, units, regions, world.time, draw);
+        }
+        (CargoDefinition::UnloadPoint(config), CargoState::UnloadPoint(state)) => {
+            BlockRenderer::draw_building_default(
+                building,
+                world.block(building.block),
+                regions,
+                draw,
+            );
+            state.draw_top(config, building, &world.items, regions, draw);
+        }
+        _ => unreachable!(),
+    }
+}

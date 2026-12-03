@@ -1,4 +1,5 @@
 pub mod assembler_ai;
+pub mod cargo_ai;
 pub mod command_ai;
 pub mod command_runtime;
 pub mod defender_ai;
@@ -15,6 +16,7 @@ pub mod repair_ai;
 mod runtime;
 pub mod suicide_ai;
 pub use assembler_ai::AssemblerAI;
+pub use cargo_ai::CargoAI;
 pub use defender_ai::DefenderAI;
 pub use flying_ai::FlyingAI;
 pub use flying_follow_ai::FlyingFollowAI;
@@ -71,6 +73,7 @@ pub enum ControllerState {
     FlyingFollow(FlyingFollowAI),
     Miner(MinerAI),
     Assembler(AssemblerAI),
+    Cargo(CargoAI),
 }
 pub enum AiUpdate {
     Active,
@@ -121,6 +124,10 @@ impl ControllerState {
                     UnitControllerKind::Factory(ControllerFactory::Miner)
                 )
                 | (
+                    Self::Cargo(_),
+                    UnitControllerKind::Factory(ControllerFactory::Cargo)
+                )
+                | (
                     Self::Assembler(_),
                     UnitControllerKind::Factory(ControllerFactory::Assembler)
                 )
@@ -153,6 +160,7 @@ impl ControllerState {
             Self::FlyingFollow(ai) => &mut ai.flying.base,
             Self::Miner(ai) => &mut ai.base,
             Self::Assembler(ai) => &mut ai.base,
+            Self::Cargo(ai) => &mut ai.base,
             Self::NoAI(ai) => {
                 ai.unit_id = Some(unit.id);
                 ai.bound_object = Some(unit.object_id);
@@ -187,6 +195,7 @@ impl ControllerState {
             Self::Defender(c) => c.base.unit_id = Some(id),
             Self::Miner(c) => c.base.unit_id = Some(id),
             Self::Assembler(c) => c.base.unit_id = Some(id),
+            Self::Cargo(c) => c.base.unit_id = Some(id),
             Self::FlyingFollow(c) => {
                 c.flying.base.unit_id = Some(id);
                 if let Some(fallback) = &mut c.fallback {

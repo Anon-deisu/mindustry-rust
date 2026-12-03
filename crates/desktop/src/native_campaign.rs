@@ -38,7 +38,6 @@ use mindustry::{
         blocks::{
             campaign::{accelerator::AcceleratorTransition, accelerator_runtime},
             distribution::runtime::{LogisticsBlock, LogisticsState},
-            payloads::BuildPayload,
         },
     },
 };
@@ -93,8 +92,8 @@ pub(super) struct NativeCampaignState {
 }
 
 struct RetainedSector {
-    buildings: Vec<BuildPayload>,
-    derelicts: Vec<BuildPayload>,
+    buildings: Vec<BuildingRef>,
+    derelicts: Vec<BuildingRef>,
     plans: Vec<mindustry::game::teams::BlockPlanRef>,
 }
 
@@ -506,6 +505,7 @@ impl super::Application {
     }
 
     fn fire_campaign_trigger(&mut self, trigger: Trigger) -> io::Result<()> {
+        if trigger == Trigger::NewGame { return self.fire_native_control(false); }
         self.with_simulation(|logic, services| {
             let mut frame = UnitFrameContext {
                 state: &mut logic.state,
@@ -1002,23 +1002,10 @@ impl super::Application {
                 .unwrap()
                 .buildings()
                 .to_vec();
-            let mut take_retained = |ids: Vec<mindustry::EntityId>| -> io::Result<Vec<BuildPayload>> {
-                ids.into_iter()
-                    .map(|id| {
-                        logic.world.take_building_bundle(
-                            id,
-                            &mut logic.combat,
-                            &mut access,
-                            &mut frame,
-                            None,
-                        ).map(|payload| payload.expect(
-                            "retained sector building must preserve its original bundle",
-                        ))
-                    })
-                    .collect()
-            };
-            let buildings = take_retained(buildings)?;
-            let derelicts = take_retained(derelicts)?;
+            let buildings = buildings.iter()
+                .map(|id| logic.world.buildings[id].object_ref()).collect();
+            let derelicts = derelicts.iter()
+                .map(|id| logic.world.buildings[id].object_ref()).collect();
             Ok(RetainedSector {
                 buildings,
                 derelicts,
@@ -1027,7 +1014,7 @@ impl super::Application {
         })
     }
 
-    fn restore_lost_campaign_sector(&mut self, mut retained: RetainedSector) -> io::Result<()> {
+    fn restore_lost_campaign_sector(&mut self, retained: RetainedSector) -> io::Result<()> {
         self.with_simulation(|logic, services| {
             use mindustry::{
                 game::team::DERELICT,
@@ -1043,16 +1030,18 @@ impl super::Application {
                 unit_physics: &mut logic.physics,
                 services,
             };
-            let generated = frame
+            let generated: Vec<_> = frame
                 .state
                 .teams
                 .get(DERELICT)
                 .unwrap()
                 .buildings()
-                .to_vec();
+                .iter()
+                .map(|id| logic.world.buildings[id].object_ref())
+                .collect();
             let mut access = UnitCombatAccess::new(&mut logic.units);
-            for id in generated {
-                let building = &logic.world.buildings[&id];
+            for reference in generated {
+                let building = logic.world.resolve_building_ref(access.world, &reference, None);
                 let (x, y) = (building.tile_x(), building.tile_y());
                 logic.world.set_block(
                     x,
@@ -1065,12 +1054,10 @@ impl super::Application {
                     &mut frame,
                 )?;
             }
-            for payload in retained.derelicts {
+            for reference in retained.derelicts {
+                let building = logic.world.resolve_building_ref(access.world, &reference, None);
                 let (x, y, block, rotation) = (
-                    payload.build.tile_x(),
-                    payload.build.tile_y(),
-                    payload.build.block,
-                    payload.build.rotation,
+                    building.tile_x(), building.tile_y(), building.block, building.rotation,
                 );
                 let valid = {
                     let visibility =
@@ -1096,21 +1083,22 @@ impl super::Application {
                         )
                 };
                 if valid {
-                    logic.world.set_block_with(
+                    logic.world.set_block_from_ref(
                         x,
                         y,
                         block,
                         DERELICT,
                         rotation,
-                        Some(payload),
+                        &reference,
                         &mut logic.combat,
                         &mut access,
                         &mut frame,
                     )?;
                 }
             }
-            for payload in &mut retained.buildings {
-                if let Some(power) = &mut payload.build.power {
+            for reference in &retained.buildings {
+                let building = logic.world.resolve_building_ref_mut(access.world, reference, None);
+                if let Some(power) = &mut building.power {
                     let graph = PowerGraph::new();
                     power.graph = graph.id();
                     power.links.clear();
@@ -1119,15 +1107,10 @@ impl super::Application {
             }
             // Control retains the original building array and updates only
             // those objects still valid after the restoration callbacks.
-            let previous_buildings: Vec<_> = retained.buildings.iter()
-                .map(|payload| payload.build.object_ref())
-                .collect();
-            for payload in retained.buildings {
+            for reference in &retained.buildings {
+                let building = logic.world.resolve_building_ref(access.world, reference, None);
                 let (x, y, block, rotation) = (
-                    payload.build.tile_x(),
-                    payload.build.tile_y(),
-                    payload.build.block,
-                    payload.build.rotation,
+                    building.tile_x(), building.tile_y(), building.block, building.rotation,
                 );
                 let valid = {
                     let visibility =
@@ -1153,21 +1136,6 @@ impl super::Application {
                         )
                 };
                 if valid {
-                    let reference = payload.build.object_ref();
-                    let id = logic
-                        .world
-                        .set_block_with(
-                            x,
-                            y,
-                            block,
-                            frame.state.rules.default_team,
-                            rotation,
-                            Some(payload),
-                            &mut logic.combat,
-                            &mut access,
-                            &mut frame,
-                        )?
-                        .unwrap();
                     let visibility =
                         mindustry::core::logic::frame_build_visibility(&logic.world, &frame);
                     let environment = mindustry::core::logic::frame_build_environment(
@@ -1175,20 +1143,35 @@ impl super::Application {
                         &frame,
                         &visibility,
                     );
-                    mindustry::game::building_events::add_plan(
+                    mindustry::game::building_events::add_plan_ref(
                         &logic.world,
                         &environment,
-                        id,
+                        access.world,
+                        reference,
                         false,
                         true,
                     )
                     .map_err(io::Error::other)?;
+                    let id = logic
+                        .world
+                        .set_block_from_ref(
+                            x,
+                            y,
+                            block,
+                            frame.state.rules.default_team,
+                            rotation,
+                            reference,
+                            &mut logic.combat,
+                            &mut access,
+                            &mut frame,
+                        )?
+                        .unwrap();
                     mindustry::world::blocks::defense::block_unit_world::change_team(
                         &mut logic.world,
                         &mut logic.combat,
                         access.world,
                         &mut frame,
-                        &reference,
+                        reference,
                         DERELICT,
                         true,
                         None,
@@ -1197,7 +1180,7 @@ impl super::Application {
                     logic.world.dropped_payload(id).map_err(io::Error::other)?;
                 }
             }
-            for reference in previous_buildings {
+            for reference in retained.buildings {
                 let valid_id = logic.world.buildings.get(&reference.current_id())
                     .filter(|building| {
                         building.reference == reference && !building.dead

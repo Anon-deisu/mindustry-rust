@@ -119,6 +119,7 @@ impl Fx {
         unit::load(system);
         weapon::load(system);
         system.reserve_ids(Self::BUILTIN_COUNT);
+        *system.logic_fx.borrow_mut() = crate::logic::LogicFx::from_effects(system);
     }
 }
 

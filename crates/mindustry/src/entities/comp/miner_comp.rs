@@ -11,7 +11,6 @@ use crate::{
 };
 
 pub const MINE_TRANSFER_RANGE: f32 = 220.0;
-pub const ITEM_TRANSFER_LIFETIME: f32 = 12.0;
 
 /// Read-only CoreBuild.acceptStack used by mining AI. This path needs Rules and
 /// canonical owners, not a mutable combat frame merely to inspect capacity.
@@ -51,21 +50,8 @@ pub(crate) fn core_accept_stack(
         0
     }
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MiningTransferTarget {
-    Unit(EntityId),
-    Building(EntityId),
-}
 #[derive(Clone, Debug)]
 pub enum MiningEvent {
-    Transfer {
-        item: ContentId,
-        amount: i32,
-        x: f32,
-        y: f32,
-        target: MiningTransferTarget,
-        execute_at: f32,
-    },
     Produced {
         team: TeamId,
         item: ContentId,
@@ -81,17 +67,23 @@ pub enum MiningEvent {
 }
 #[derive(Clone, Debug)]
 pub enum MiningTask {
-    AddItem {
+    TakeEffect {
+        building: BuildingRef,
         unit: UnitRef,
         item: ContentId,
     },
-    TransferEffect {
+    DepositEffect {
+        building: BuildingRef,
         item: ContentId,
         amount: i32,
         x: f32,
         y: f32,
-        target: MiningTransferTarget,
     },
+    AddItem {
+        unit: UnitRef,
+        item: ContentId,
+    },
+    TransferDone,
 }
 #[derive(Default)]
 pub struct MiningRuntime {
@@ -161,20 +153,6 @@ impl Unit {
     }
 }
 impl MiningRuntime {
-    /// Payload unloading changes the network ID, not the object captured by Time.run.
-    pub fn remap_unit(&mut self, old: EntityId, new: EntityId) {
-        for event in &mut self.events {
-            if let MiningEvent::Transfer {
-                target: MiningTransferTarget::Unit(id),
-                ..
-            } = event
-            {
-                if *id == old {
-                    *id = new;
-                }
-            }
-        }
-    }
     pub fn transfer_to_building(
         unit: &mut Unit,
         world: &mut World,
@@ -200,13 +178,7 @@ impl MiningRuntime {
             world.timers.run(
                 index as f32 * 3.0,
                 crate::entities::simulation_timers::SimulationTask::Mining(
-                    MiningTask::TransferEffect {
-                        item,
-                        amount,
-                        x,
-                        y,
-                        target: MiningTransferTarget::Building(building.current_id()),
-                    },
+                    MiningTask::DepositEffect { building: building.clone(), item, amount, x, y },
                 ),
             );
         }
@@ -230,25 +202,16 @@ impl MiningRuntime {
         &mut self,
         unit: &Unit,
         world: &World,
+        units: &UnitWorld,
+        frame: &mut UnitFrameContext<'_, '_>,
         item: ContentId,
         x: f32,
         y: f32,
     ) {
-        self.events.push(MiningEvent::Transfer {
-            item,
-            amount: 1,
-            x,
-            y,
-            target: MiningTransferTarget::Unit(unit.id),
-            execute_at: world.time,
-        });
-        world.timers.run(
-            ITEM_TRANSFER_LIFETIME,
-            crate::entities::simulation_timers::SimulationTask::Mining(MiningTask::AddItem {
-                unit: unit.unit_ref(),
-                item,
-            }),
-        );
+        create_item_transfer(world, units, frame, item, 1, x, y,
+            std::rc::Rc::new(unit.unit_ref()), Some(MiningTask::AddItem {
+                unit: unit.unit_ref(), item,
+            }), Some(unit));
     }
     pub fn update_unit(
         &mut self,
@@ -381,7 +344,7 @@ impl MiningRuntime {
                         )?;
                     } else if unit.accepts_item(item, definition) {
                         let (x, y) = (x + world.rng.range(4.0), y + world.rng.range(4.0));
-                        self.transfer_to_unit(unit, world, item, x, y);
+                        self.transfer_to_unit(unit, world, access.world, frame, item, x, y);
                     } else {
                         unit.mine_tile = None;
                         unit.mine_timer = 0.0;
@@ -401,29 +364,61 @@ impl MiningRuntime {
         Ok(())
     }
 }
+/// InputHandler.createItemTransfer: create the effect before scheduling done.
+/// A non-null empty Runnable still occupies the original shared Time queue.
+pub fn create_item_transfer(
+    world: &World,
+    units: &UnitWorld,
+    frame: &mut UnitFrameContext<'_, '_>,
+    item: ContentId,
+    amount: i32,
+    x: f32,
+    y: f32,
+    target: crate::entities::effect::EffectData,
+    done: Option<MiningTask>,
+    detached: Option<&Unit>,
+) {
+    let effect_id = frame.effects.find("itemTransfer").unwrap().id;
+    if !frame.services.headless {
+        let parent_data = target.clone();
+        let parent_id = if let Some(unit) = target.downcast_ref::<UnitRef>() {
+            unit.id()
+        } else {
+            target.downcast_ref::<BuildingRef>().unwrap().current_id()
+        };
+        frame.effects.create(crate::entities::effect::EffectSpawn {
+            effect: effect_id, x, y, rotation: amount as f32,
+            color: world.items[item as usize].color,
+            data: Some(target), parent: Some(parent_id),
+        }, frame.services.effect_viewport.unwrap(), false,
+            frame.services.settings.get_bool_or("effects", true), &world.timers,
+            |_| crate::entities::effect::strong_position_parent(&parent_data, world, units, detached));
+    }
+    if let Some(done) = done {
+        let lifetime = frame.effects.get(effect_id).unwrap().lifetime;
+        world.timers.run(lifetime, crate::entities::simulation_timers::SimulationTask::Mining(done));
+    }
+}
+
 /// Invoked by the single simulation-wide Time.update queue in insertion order.
-pub fn run_task(world: &mut World, units: &mut UnitWorld, task: MiningTask) {
+pub fn run_task(world: &mut World, units: &mut UnitWorld, frame: &mut UnitFrameContext<'_, '_>, task: MiningTask) {
     match task {
+        MiningTask::TakeEffect { building, unit, item } => {
+            let building = world.resolve_building_ref(units, &building, None);
+            let (x, y) = (building.x, building.y);
+            create_item_transfer(world, units, frame, item, 1, x, y,
+                std::rc::Rc::new(unit), None, None);
+        }
+        MiningTask::DepositEffect { building, item, amount, x, y } => {
+            create_item_transfer(world, units, frame, item, amount, x, y,
+                std::rc::Rc::new(building), Some(MiningTask::TransferDone), None);
+        }
         MiningTask::AddItem { unit, item } => {
             let type_id = units.resolve_ref(world, &unit, None).type_id;
             let definition = units.unit_type_ref(type_id);
-            units
-                .resolve_ref_mut(world, &unit, None)
-                .add_item(item, 1, &definition);
+            units.resolve_ref_mut(world, &unit, None).add_item(item, 1, &definition);
         }
-        MiningTask::TransferEffect {
-            item,
-            amount,
-            x,
-            y,
-            target,
-        } => units.mining.events.push(MiningEvent::Transfer {
-            item,
-            amount,
-            x,
-            y,
-            target,
-            execute_at: world.time,
-        }),
+        // Original transferItemTo supplies () -> {}, not a null callback.
+        MiningTask::TransferDone => {}
     }
 }

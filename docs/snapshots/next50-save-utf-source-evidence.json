@@ -1,0 +1,8 @@
+{
+  "basis": "Actual initial native49 save parsed read-only; expansion calculated from exact default objects and source sync_runtime_rules loop, not runtime dump",
+  "initial_rules_bytes": 5640,
+  "initial_team_count": 1,
+  "expanded_256_default_team_rules_bytes": 152414,
+  "prototype_omitted_256_team_rules_bytes": 7303,
+  "utf_limit": 65535
+}

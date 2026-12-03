@@ -16,6 +16,7 @@ mod native_building_config;
 mod native_campaign;
 mod native_file_dialog;
 mod native_network;
+mod native_control;
 mod native_text;
 mod native_ui_scene;
 mod performance_overlay;
@@ -352,6 +353,7 @@ impl Application {
         mindustry::core::simulation_events::register_logic_world_loaded(&simulation_events);
         mindustry::core::simulation_events::register_logic_unit_destroyed(&simulation_events);
         mindustry::core::simulation_events::register_logic_unit_created(&simulation_events);
+        mindustry::core::simulation_events::register_native_control(&simulation_events);
         simulation_events.on(&ui.menus.texture_listener());
         let os_username = std::env::var(if cfg!(windows) { "USERNAME" } else { "USER" })?;
         let mut campaign_events = campaign_context::CampaignEvents::default();
@@ -425,6 +427,9 @@ impl Application {
             native_launch: launch_render::NativeLaunchState::default(),
         };
         application.initialize_native_campaign()?;
+        // This standalone launcher uses Platform.getWorkshopContent's original
+        // empty result; it does not initialize a Steam Workshop provider.
+        application.initialize_native_ui(&[])?;
         Ok(application)
     }
     fn create_window(&mut self, event_loop: &ActiveEventLoop) -> Result<(), Box<dyn Error>> {
@@ -513,6 +518,20 @@ impl Application {
         for block in &mut self.logic.world.blocks {
             block.load_services(&self.ui.bundle, Some(&self.ui.settings.settings));
             block.load_icon(&renderer);
+        }
+        for weather in &mut self.logic.weather.definitions {
+            weather.load_services(&self.ui.bundle, Some(&self.ui.settings.settings));
+            weather.load_icon(&renderer);
+        }
+        for planet in &mut self.planets.all {
+            planet.load_services(&self.ui.bundle, Some(&self.ui.settings.settings));
+            planet.load_icon(&renderer);
+        }
+        renderer.prepare_icons(&["terrain"])?;
+        let terrain_icon = renderer.icon_region("terrain");
+        for preset in &mut self.sector_presets.all {
+            preset.load_services(&self.ui.bundle, Some(&self.ui.settings.settings));
+            preset.load_icon(&renderer, Some(&terrain_icon));
         }
         for unit in self.logic.units.unit_types.values_mut() {
             std::sync::Arc::get_mut(unit)
@@ -1063,6 +1082,7 @@ impl Application {
             .runtime_region_parts();
         let mut services = mindustry::core::runtime_context::RuntimeServices {
             announcements: Some(self.ui.announcements.clone()),
+            announcement_text: Some(mindustry::ui::announcements::AnnouncementText { bundle: &self.ui.bundle, icons: regions.content_icons }),
             events: self.simulation_events.clone(),
             net: &mut self.net,
             net_server: &mut self.net_server,
@@ -1112,6 +1132,7 @@ impl Application {
             .runtime_region_parts();
         let mut services = mindustry::core::runtime_context::RuntimeServices {
             announcements: Some(self.ui.announcements.clone()),
+            announcement_text: Some(mindustry::ui::announcements::AnnouncementText { bundle: &self.ui.bundle, icons: regions.content_icons }),
             events: self.simulation_events.clone(),
             net: &mut self.net,
             net_server: &mut self.net_server,
@@ -1198,6 +1219,12 @@ impl Application {
         self.fog_renderer.world_loaded();
         self.refresh_minimap()?;
         self.with_simulation(|logic, services| logic.play(services))?;
+        if self.ui.settings.settings.get_bool("savecreate") && !self.logic.world.is_invalid_map() && self.logic.state.playtesting_map.is_none() {
+            let date=mindustry::service::date_format::format_new_save_date(mindustry::arc::util::Time::millis())?;
+            let name=format!("{} {}",self.logic.state.map.name(),date);
+            self.add_game_save(name)?;
+        }
+        self.fire_native_control(false)?;
         self.map_render_dirty = true;
         self.ui
             .placement
@@ -1528,6 +1555,9 @@ impl Application {
                 inspection::InspectionEvent::Key(code, state) => {
                     self.physical_key(code, state, false, None, event_loop)
                 }
+                inspection::InspectionEvent::Text(text) => {
+                    self.ui_input(UiInput::Text(text), event_loop)
+                }
                 inspection::InspectionEvent::Capture(path) => captures.push(path),
                 inspection::InspectionEvent::Trace(label) => traces.push(label),
             }
@@ -1711,6 +1741,7 @@ impl Application {
             let effects_enabled = self.ui.settings.settings.get_bool("effects");
             self.blocks.draw_world_fog(
                 &mut self.logic.world,
+                &self.logic.units,
                 &native.renderer,
                 view,
                 &mut self.draw_list,
@@ -2028,6 +2059,23 @@ impl Application {
             self.logic.state.wave,
             self.logic.state.enemies,
             self.logic.combat.bullets.len()
+        );
+        eprintln!(
+            "[UiTrace] label={label:?} frame={} state={:?} menu_visible={} menu_group={:?} database_shown={} content_info_shown={} content={:?} save_shown={} save_busy={} load_shown={} load_busy={} settings_shown={} pause_dialog_shown={} ui_paused={}",
+            self.frames,
+            self.logic.state.get_state(),
+            self.ui.menu.visible,
+            self.ui.menu.current_menu,
+            self.ui.database.shown,
+            self.ui.content_info.shown,
+            self.ui.content_info.content.as_ref().map(|content| content.name.as_str()),
+            self.ui.save_dialog.shown,
+            self.ui.save_dialog.is_busy(),
+            self.ui.load_dialog.shown,
+            self.ui.load_dialog.is_busy(),
+            self.ui.settings.shown,
+            self.ui.paused_dialog.shown,
+            self.ui.paused,
         );
     }
 }

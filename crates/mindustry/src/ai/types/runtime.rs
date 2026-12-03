@@ -20,6 +20,7 @@ fn implemented(kind: UnitControllerKind) -> bool {
                     | ControllerFactory::FlyingFollow
                     | ControllerFactory::Miner
                     | ControllerFactory::Assembler
+                    | ControllerFactory::Cargo
             )
     )
 }
@@ -215,6 +216,9 @@ impl AiRuntime {
             }
             UnitControllerKind::Factory(ControllerFactory::Assembler) => {
                 ControllerState::Assembler(AssemblerAI::new(AIController::new(id, time, random)))
+            }
+            UnitControllerKind::Factory(ControllerFactory::Cargo) => {
+                ControllerState::Cargo(CargoAI::new(AIController::new(id, time, random)))
             }
             UnitControllerKind::Ai => ControllerState::Base(AIController::new(id, time, random)),
             _ => unreachable!("controller list contains only implemented kinds"),
@@ -462,6 +466,16 @@ impl AiRuntime {
                         units.ai.controllers.insert(id, owned_controller);
                         return Err(error);
                     }
+                }
+                None
+            }
+            ControllerState::Cargo(cargo) => {
+                cargo.base.update_visuals(unit, definition, &view!());
+                cargo.base.update_targeting(unit, definition, &view!());
+                let mut context = cargo_ai::CargoWorld { world, units, combat, frame, delta };
+                if let Err(error) = cargo.update_movement(unit, definition, &mut context) {
+                    units.ai.controllers.insert(id, owned_controller);
+                    return Err(error);
                 }
                 None
             }

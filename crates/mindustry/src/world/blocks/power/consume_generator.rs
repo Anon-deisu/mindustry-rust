@@ -58,6 +58,9 @@ impl ConsumeGenerator {
                 crate::world::consumers::Consumer::ItemExplosive(c) => {
                     c.item_duration_multipliers = Some(self.item_duration_multipliers.clone())
                 }
+                crate::world::consumers::Consumer::ItemCharged(c) => {
+                    c.item_duration_multipliers = Some(self.item_duration_multipliers.clone())
+                }
                 crate::world::consumers::Consumer::ItemRadioactive(c) => {
                     c.item_duration_multipliers = Some(self.item_duration_multipliers.clone())
                 }

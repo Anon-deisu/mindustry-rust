@@ -4,7 +4,7 @@
 // Source: core/src/mindustry/maps/planet/SerpuloPlanetGenerator.java
 use mindustry::{
     EntityId,
-    arc::{graphics::Color, math::Mathf, settings::Settings},
+    arc::{math::Mathf, settings::Settings},
     content::{
         Blocks, ContentRegistry, Planets, SectorPresets, TechTree,
         runtime_context::{self, RuntimeTechContext},
@@ -17,20 +17,17 @@ use mindustry::{
         sector_loader::{CampaignResources, CampaignRuntimeHooks},
         simulation_events::{ActiveGameService, SimulationEventBus},
     },
-    entities::{UnitCombatAccess, combat_world::CombatEvent},
     game::{
         Rules, Saves, StateChangeEvent, Universe,
         event_type::{DataPatchLoadEvent, RulesLoadEvent},
     },
     graphics::{
-        BlockRenderer, draw::RegionSource, fog_renderer::FogRenderer, g3d::PlanetRenderer,
-        minimap_renderer::MinimapRenderer,
+        BlockRenderer, fog_renderer::FogRenderer, g3d::PlanetRenderer,
     },
     input::input_handler::InputHandler,
     io::{
         save_runtime::{MapRuntimeResources, SaveClient, SaveClientState, SaveRuntimeHooks},
         save_runtime_meta::MetaWriteHooks,
-        type_io::Object,
     },
     maps::generators::PlanetGeneratorRuntime,
     modding::data::Asset,
@@ -38,19 +35,19 @@ use mindustry::{
     service::AchievementContext,
     type_::SectorId,
     ui::WorldUiReset,
-    world::{blocks::payloads::BuildPayload, building_configuration::BuildingConfigurationContext},
 };
 use std::io;
 
 // Expanding the field borrows here lets event handlers retain disjoint Control fields.
 macro_rules! borrow_services {
     ($hooks:ident, $registry:expr, $resources:expr) => {{
-        let (regions, minimap) = match $resources {
-            Some((regions, minimap)) => (Some(regions), Some(minimap)),
-            None => (None, None),
+        let (regions, minimap, announcement_text) = match $resources {
+            Some((regions, minimap, text)) => (Some(regions), Some(minimap), Some(text)),
+            None => (None, None, None),
         };
         RuntimeServices {
             announcements: Some($hooks.world_ui.announcements.clone()),
+            announcement_text,
             events: $hooks.runtime_events.clone(),
             net: &mut *$hooks.net,
             net_server: &mut *$hooks.net_server,
@@ -77,168 +74,8 @@ macro_rules! borrow_services {
     }};
 }
 
-/// Control's detached landing buildings. Each entry owns the original Building and its subclass state.
-#[derive(Default)]
-pub struct LandingBuildings {
-    to_be_placed: Vec<BuildPayload>,
-    to_be_placed_configs: Vec<(EntityId, Object)>,
-}
-impl LandingBuildings {
-    pub fn reset(&mut self) {
-        self.to_be_placed.clear();
-        self.to_be_placed_configs.clear();
-    }
+pub use mindustry::core::control_landing::LandingBuildings;
 
-    pub fn stage(
-        &mut self,
-        logic: &mut Logic,
-        services: &mut RuntimeServices<'_>,
-        buildings: &[EntityId],
-    ) -> io::Result<()> {
-        // Control records all delayed configurations before removing the first landing building.
-        for &id in logic
-            .state
-            .teams
-            .get(logic.state.rules.default_team)
-            .unwrap()
-            .buildings()
-            .iter()
-        {
-            let building = &logic.world.buildings[&id];
-            if logic.world.block(building.block).delay_landing_config {
-                self.to_be_placed_configs.push((
-                    id,
-                    logic
-                        .world
-                        .building_configuration(id)
-                        .map_err(io::Error::other)?,
-                ));
-            }
-        }
-        let mut access = UnitCombatAccess::new(&mut logic.units);
-        let mut frame = UnitFrameContext {
-            state: &mut logic.state,
-            paths: &mut logic.pathfinder,
-            fog: &mut logic.fog,
-            players: &mut logic.players,
-            effects: &mut logic.effects,
-            spawner: &mut logic.spawner,
-            unit_physics: &mut logic.physics,
-            services,
-        };
-        for &id in buildings {
-            let payload = BuildPayload::capture(
-                &mut logic.world,
-                id,
-                &mut logic.combat,
-                &mut access,
-                &mut frame,
-                None,
-            )?;
-            self.to_be_placed.push(payload);
-        }
-        Ok(())
-    }
-    fn place_land_build(
-        payload: BuildPayload,
-        logic: &mut Logic,
-        services: &mut RuntimeServices<'_>,
-    ) -> io::Result<()> {
-        let (position, rotation, block, x, y) = (
-            payload.build.tile,
-            payload.build.rotation,
-            payload.build.block,
-            payload.build.x,
-            payload.build.y,
-        );
-        let mut access = UnitCombatAccess::new(&mut logic.units);
-        let mut frame = UnitFrameContext {
-            state: &mut logic.state,
-            paths: &mut logic.pathfinder,
-            fog: &mut logic.fog,
-            players: &mut logic.players,
-            effects: &mut logic.effects,
-            spawner: &mut logic.spawner,
-            unit_physics: &mut logic.physics,
-            services,
-        };
-        payload.place(
-            &mut logic.world,
-            position >> 16,
-            position as i16 as i32,
-            rotation,
-            &mut logic.combat,
-            &mut access,
-            &mut frame,
-        )?;
-        logic.combat.events.push(CombatEvent::EffectBlock {
-            name: "coreBuildBlock".into(),
-            x,
-            y,
-            rotation: 0.0,
-            color: Color::WHITE,
-            block,
-        });
-        let block = logic.world.block(block);
-        logic.combat.events.push(CombatEvent::Effect {
-            name: block.place_effect.clone(),
-            x,
-            y,
-            rotation: block.size as f32,
-            color: Color::WHITE,
-        });
-        Ok(())
-    }
-    pub fn place_pending(
-        &mut self,
-        id: EntityId,
-        logic: &mut Logic,
-        services: &mut RuntimeServices<'_>,
-    ) -> io::Result<()> {
-        if let Some(index) = self
-            .to_be_placed
-            .iter()
-            .position(|payload| payload.build.id == id)
-        {
-            Self::place_land_build(self.to_be_placed.swap_remove(index), logic, services)?;
-        }
-        Ok(())
-    }
-    pub fn configure_placed(&mut self, logic: &mut Logic) -> io::Result<()> {
-        let visibility = crate::visibility(logic);
-        let advanced_launch_pad_unlocked = logic.world.blocks[Blocks::ADVANCED_LAUNCH_PAD as usize]
-            .unlocked_rules(logic.network_client, &logic.state.rules.researched);
-        for (id, config) in &self.to_be_placed_configs {
-            logic
-                .world
-                .configure_any(
-                    *id,
-                    config,
-                    &BuildingConfigurationContext {
-                        rules: &logic.state.rules,
-                        visibility: &visibility,
-                        advanced_launch_pad_unlocked,
-                        planet: logic.state.rules.sector.map(|sector| sector.planet),
-                        sun_id: Planets::SUN,
-                        unit_types: &logic.units.unit_types,
-                    },
-                )
-                .map_err(io::Error::other)?;
-        }
-        self.to_be_placed_configs.clear();
-        Ok(())
-    }
-    pub fn force_place_all(
-        &mut self,
-        logic: &mut Logic,
-        services: &mut RuntimeServices<'_>,
-    ) -> io::Result<()> {
-        for payload in std::mem::take(&mut self.to_be_placed) {
-            Self::place_land_build(payload, logic, services)?;
-        }
-        self.configure_placed(logic)
-    }
-}
 
 /// Synchronous listeners receive the same live arguments that the source Arc Events.fire exposes.
 #[derive(Default)]
@@ -392,7 +229,7 @@ impl SaveRuntimeHooks for DesktopCampaignHooks<'_> {
         &mut self,
         logic: &mut Logic,
         registry: &ContentRegistry,
-        resources: Option<(&dyn RegionSource, &mut MinimapRenderer)>,
+        resources: MapRuntimeResources<'_>,
         action: &mut dyn FnMut(&mut Logic, &mut RuntimeServices<'_>) -> io::Result<()>,
     ) -> io::Result<()> {
         let mut services = borrow_services!(self, registry, resources);

@@ -18,6 +18,8 @@ pub mod l_statement;
 pub mod l_statements;
 pub mod l_unit_control;
 pub mod l_var;
+pub mod logic_fx;
+pub use logic_fx::{EffectEntry, EffectEntryRef, LogicFx};
 pub mod logic_op;
 pub mod logic_rule;
 pub mod logic_script;

@@ -252,7 +252,7 @@ impl Rules {
     }
 }
 
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, serde::Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct TeamRule {
     pub ai_core_spawn: bool,
@@ -320,6 +320,55 @@ impl TeamRule {
             rule.check_placement = false;
         }
         rule
+    }
+}
+
+impl serde::Serialize for TeamRule {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        // JsonIO uses Arc Json's default prototypes. TeamRule's prototype is
+        // its no-argument constructor, not the team-specific constructor.
+        let prototype = Self::default();
+        let mut map = serializer.serialize_map(None)?;
+        macro_rules! field {
+            ($member:ident, $name:literal) => {
+                if self.$member != prototype.$member {
+                    map.serialize_entry($name, &self.$member)?;
+                }
+            };
+            ($member:ident, $name:literal, float) => {
+                // Java Float.equals distinguishes signed zero. All prototype
+                // values are finite, so an actual NaN always differs as well.
+                if self.$member.to_bits() != prototype.$member.to_bits() {
+                    map.serialize_entry($name, &self.$member)?;
+                }
+            };
+        }
+        field!(ai_core_spawn, "aiCoreSpawn");
+        field!(protect_cores, "protectCores");
+        field!(check_placement, "checkPlacement");
+        field!(cheat, "cheat");
+        field!(fill_items, "fillItems");
+        field!(infinite_resources, "infiniteResources");
+        field!(prebuild_ai, "prebuildAi");
+        field!(build_ai, "buildAi");
+        field!(build_ai_tier, "buildAiTier", float);
+        field!(rts_ai, "rtsAi");
+        field!(rts_min_squad, "rtsMinSquad");
+        field!(rts_max_squad, "rtsMaxSquad");
+        field!(rts_min_weight, "rtsMinWeight", float);
+        field!(unit_factory_activation_delay, "unitFactoryActivationDelay", float);
+        field!(unit_build_speed_multiplier, "unitBuildSpeedMultiplier", float);
+        field!(unit_damage_multiplier, "unitDamageMultiplier", float);
+        field!(unit_crash_damage_multiplier, "unitCrashDamageMultiplier", float);
+        field!(unit_mine_speed_multiplier, "unitMineSpeedMultiplier", float);
+        field!(unit_cost_multiplier, "unitCostMultiplier", float);
+        field!(unit_health_multiplier, "unitHealthMultiplier", float);
+        field!(block_health_multiplier, "blockHealthMultiplier", float);
+        field!(block_damage_multiplier, "blockDamageMultiplier", float);
+        field!(build_speed_multiplier, "buildSpeedMultiplier", float);
+        field!(extra_core_build_radius, "extraCoreBuildRadius", float);
+        map.end()
     }
 }
 

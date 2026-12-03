@@ -109,6 +109,7 @@ impl BlockRenderer {
     pub fn draw_world(
         &mut self,
         world: &mut World,
+        units: &crate::entities::UnitWorld,
         regions: &impl RegionSource,
         view: Viewport,
         draw: &mut DrawList,
@@ -120,11 +121,12 @@ impl BlockRenderer {
         self.floor
             .draw_floor(world, regions, view, draw, true, false);
         self.floor.draw_walls(view, draw);
-        self.draw_blocks(world, regions, view, draw, delta);
+        self.draw_blocks(world, units, regions, view, draw, delta);
     }
     pub fn draw_world_fog(
         &mut self,
         world: &mut World,
+        units: &crate::entities::UnitWorld,
         regions: &impl RegionSource,
         view: Viewport,
         draw: &mut DrawList,
@@ -140,7 +142,7 @@ impl BlockRenderer {
         self.floor
             .draw_floor(world, regions, view, draw, true, false);
         self.floor.draw_walls(view, draw);
-        self.draw_blocks_visible(world, regions, view, draw, delta, |world, build| {
+        self.draw_blocks_visible(world, units, regions, view, draw, delta, |world, build| {
             !world
                 .defense
                 .in_fog_to(build, player_team)
@@ -151,16 +153,18 @@ impl BlockRenderer {
     pub fn draw_blocks(
         &mut self,
         world: &mut World,
+        units: &crate::entities::UnitWorld,
         regions: &impl RegionSource,
         view: Viewport,
         draw: &mut DrawList,
         delta: f32,
     ) {
-        self.draw_blocks_visible(world, regions, view, draw, delta, |_, _| true);
+        self.draw_blocks_visible(world, units, regions, view, draw, delta, |_, _| true);
     }
     fn draw_blocks_visible(
         &mut self,
         world: &mut World,
+        units: &crate::entities::UnitWorld,
         regions: &impl RegionSource,
         view: Viewport,
         draw: &mut DrawList,
@@ -215,6 +219,14 @@ impl BlockRenderer {
                             &icons,
                             draw,
                         );
+                    }
+                    if world.cargo.definitions.contains_key(&block_id) {
+                        let building = &world.buildings[&id];
+                        let state = world.cargo.state_ref(&building.object_ref());
+                        crate::world::blocks::units::cargo_render::draw(
+                            world, building, &state, units, regions, draw,
+                        );
+                        return true;
                     }
                     let gpu_base = world.processors.handles_building_draw(block_id);
                     let display = matches!(

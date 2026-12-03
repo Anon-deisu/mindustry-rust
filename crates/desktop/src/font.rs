@@ -17,7 +17,7 @@ use mindustry::{
         draw::{FontKind, TextureRegion},
         unit_icons::RgbaImage,
     },
-    ui::fonts::{ContentGlyph, ContentIcons, icon_code},
+    ui::fonts::{ContentGlyph, ContentIcons, icon_code, icon_font},
 };
 use std::{
     cell::RefCell,
@@ -366,7 +366,7 @@ impl Fonts {
 
     pub fn icon_glyph(&self, name: &str) -> Result<RasterGlyph, Box<dyn Error>> {
         let character = icon_code(name).expect("Icon.load uses the generated official glyph names");
-        self.icon.glyph(character)
+        self.font(icon_font(name)).glyph(character)
     }
 
     /// Fonts.getGlyph's minimum layout size is the natural bitmap's larger side.

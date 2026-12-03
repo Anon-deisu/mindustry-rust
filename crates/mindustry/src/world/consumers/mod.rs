@@ -26,3 +26,8 @@ pub use consume_liquid_filter::ConsumeLiquidFilter;
 pub use consume_liquid_flammable::ConsumeLiquidFlammable;
 pub use consume_liquids::ConsumeLiquids;
 pub use consume_power::ConsumePower;
+
+pub mod consume_item_charged;
+pub mod consume_item_list;
+pub use consume_item_charged::ConsumeItemCharged;
+pub use consume_item_list::ConsumeItemList;

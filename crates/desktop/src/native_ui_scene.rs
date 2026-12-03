@@ -59,6 +59,25 @@ struct PreviewSubmission {
 }
 
 impl Application {
+    fn refresh_native_database_cursor(&self) {
+        let visibility = super::visibility(&self.logic);
+        let context = mindustry::ui::dialogs::database_context::DatabaseContext {
+            logic: &self.logic,
+            planets: &self.planets,
+            presets: &self.sector_presets,
+            registry: &self.content,
+            visibility: &visibility,
+            advanced_launch_pad_unlocked: super::advanced_launch_unlocked(&self.logic),
+        };
+        self.native.as_ref().unwrap().window.set_cursor(
+            if self.ui.database.hand_cursor_at(&context, self.input.pointer) {
+                winit::window::CursorIcon::Pointer
+            } else {
+                winit::window::CursorIcon::Default
+            },
+        );
+    }
+
     pub(super) fn input_context_ui(&mut self, event: UiInput) -> io::Result<Option<ContextInput>> {
         if self.ui.loading.captures_input()
             || self.ui.error_message.text.is_some()
@@ -113,11 +132,18 @@ impl Application {
             || self.ui.load_dialog.shown
             || self.ui.save_dialog.shown
         {
-            return Ok(Some(self.ui.input_game_with_saves(
+            let content_was_shown = self.ui.content_info.shown;
+            let result = self.ui.input_game_with_saves(
                 event,
                 &mut self.logic,
                 &self.saves,
-            )));
+            );
+            if content_was_shown && !self.ui.content_info.shown && self.ui.database.shown {
+                // The covering dialog was removed: Arc's scene hit test re-enters
+                // the underlying image at the current pointer, not its old hover.
+                self.refresh_native_database_cursor();
+            }
+            return Ok(Some(result));
         }
         if self.ui.settings.shown {
             return Ok(Some((
@@ -127,6 +153,24 @@ impl Application {
                 ),
                 Vec::new(),
             )));
+        }
+        if self.ui.database.shown {
+            let visibility = super::visibility(&self.logic);
+            let renderer = &self.native.as_ref().unwrap().renderer;
+            let context = mindustry::ui::dialogs::database_context::DatabaseContext {
+                logic: &self.logic,
+                planets: &self.planets,
+                presets: &self.sector_presets,
+                registry: &self.content,
+                visibility: &visibility,
+                advanced_launch_pad_unlocked: super::advanced_launch_unlocked(&self.logic),
+            };
+            let actions = self.ui.database.input(
+                event, &context, renderer.font_metrics(), renderer.content_icons(),
+                self.input.pressed(mindustry::input::Key::ShiftLeft),
+            )?;
+            self.refresh_native_database_cursor();
+            return Ok(Some((actions, Vec::new())));
         }
         if self.ui.restart.shown {
             let high_score = self.campaign_high_score();
@@ -418,6 +462,22 @@ impl Application {
         );
         self.ui.draw_controls(&mut self.draw_list, &self.bindings);
         self.ui.draw_rules_content(&mut self.draw_list, &self.logic);
+        if self.ui.database.shown {
+            let visibility = super::visibility(&self.logic);
+            self.ui.database.draw(
+                &mut self.draw_list,
+                &mindustry::ui::dialogs::database_context::DatabaseContext {
+                    logic: &self.logic,
+                    planets: &self.planets,
+                    presets: &self.sector_presets,
+                    registry: &self.content,
+                    visibility: &visibility,
+                    advanced_launch_pad_unlocked: super::advanced_launch_unlocked(&self.logic),
+                },
+                &self.ui.bundle, &self.ui.styles, native.renderer.font_metrics(),
+                &native.renderer, self.ui.settings.settings.get_bool("console"), delta_ticks,
+            );
+        }
         self.ui.draw_content_dialog(
             &mut self.draw_list,
             &self.logic,
@@ -459,7 +519,7 @@ impl Application {
             native.renderer.font_metrics(),
         );
         self.ui.draw_announcements(
-            &mut self.draw_list, native.renderer.content_icons(),
+            &mut self.draw_list,
             native.renderer.font_metrics(), self.logic.state.is_menu(),
         );
         self.ui.draw_overlays(
@@ -571,6 +631,7 @@ impl Application {
                 || self.ui.planet_dialog.loadouts.shown
                 || self.ui.planet_dialog.campaign_rules.shown
                 || self.ui.content_info.shown
+                || self.ui.database.shown
                 || self.ui.settings.shown
                 || self.ui.controls.shown
                 || self.ui.difficulty_guide.shown

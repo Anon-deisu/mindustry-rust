@@ -10,6 +10,7 @@ pub enum InspectionEvent {
     Move(f64, f64),
     Button(MouseButton, ElementState),
     Key(KeyCode, ElementState),
+    Text(String),
     Capture(String),
     Trace(String),
 }
@@ -21,7 +22,7 @@ impl Inspection {
     pub fn read(path: &Path) -> Result<Self, Box<dyn Error>> {
         let mut events = Vec::new();
         for (index, line) in fs::read_to_string(path)?.lines().enumerate() {
-            let line = line.trim();
+            let line = line.trim_start();
             if line.is_empty() || line.starts_with('#') {
                 continue;
             }
@@ -50,10 +51,15 @@ impl Inspection {
                         "shift" => KeyCode::ShiftLeft,
                         "ctrl" => KeyCode::ControlLeft,
                         "escape" => KeyCode::Escape,
+                        "enter" => KeyCode::Enter,
                         _ => return Err(format!("Unknown inspection key {}", words[2]).into()),
                     },
                     state(words[3])?,
                 ),
+                "text" => {
+                    let action = line[words[0].len()..].trim_start();
+                    InspectionEvent::Text(action[words[1].len()..].trim_start().to_owned())
+                }
                 "capture" => InspectionEvent::Capture(words[2].into()),
                 "trace" => InspectionEvent::Trace(words[2..].join(" ")),
                 _ => return Err(format!("Unknown inspection action on line {}", index + 1).into()),

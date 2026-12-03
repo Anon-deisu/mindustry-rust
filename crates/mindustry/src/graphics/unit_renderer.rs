@@ -416,7 +416,7 @@ impl UnitRenderer {
             let weapon = &def.weapons[mount.weapon_index];
             Self::draw_weapon(unit, def, weapon, mount, regions, draw, time);
             match &weapon.behavior {
-                WeaponBehavior::Base | WeaponBehavior::PointDefense(_) => {}
+                WeaponBehavior::Base | WeaponBehavior::PointDefense(_) | WeaponBehavior::PointDefenseBullet(_) => {}
                 WeaponBehavior::RepairBeam(repair) => {
                     let target = mount.target.and_then(|target| match target {
                         WeaponTargetId::Unit(id) => unit_targets.get(&id).copied(),

@@ -230,9 +230,9 @@ pub struct NativeAssetRuntime<'a> {
 }
 
 impl DataAssetRuntime for NativeAssetRuntime<'_> {
-    fn with_map_resources(&mut self, callback:&mut dyn FnMut(&dyn mindustry::graphics::draw::RegionSource,&mut mindustry::graphics::minimap_renderer::MinimapRenderer)->std::io::Result<()>) -> std::io::Result<()> {
+    fn with_map_resources(&mut self, callback:&mut dyn FnMut(&dyn mindustry::graphics::draw::RegionSource,&mut mindustry::graphics::minimap_renderer::MinimapRenderer,mindustry::ui::announcements::AnnouncementText<'_>)->std::io::Result<()>) -> std::io::Result<()> {
         let (regions,minimap)=self.renderer.runtime_region_parts();
-        callback(&regions,minimap)
+        callback(&regions,minimap,mindustry::ui::announcements::AnnouncementText { bundle: self.bundle, icons: regions.content_icons })
     }
     fn bind_owner(&mut self, owner: DataManagerHandle) {
         self.owner = owner;

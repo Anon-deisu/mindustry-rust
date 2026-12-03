@@ -24,7 +24,7 @@ use std::{
     collections::BTreeMap,
     fmt,
     io::{self, Read, Write},
-    rc::Rc,
+    rc::{Rc, Weak},
 };
 
 #[derive(Clone, Debug)]
@@ -84,11 +84,6 @@ impl CargoState {
 /// Shared original subclass body, never a cloned state snapshot.
 pub type CargoStateRef = Rc<RefCell<CargoState>>;
 
-#[derive(Clone, Debug)]
-pub struct CargoSpawnEffect {
-    pub x: f32,
-    pub y: f32,
-}
 #[derive(Debug)]
 pub enum CargoRuntimeError {
     Controller(CommandError),
@@ -108,9 +103,54 @@ impl std::error::Error for CargoRuntimeError {}
 pub struct CargoRuntime {
     pub definitions: BTreeMap<ContentId, CargoDefinition>,
     pub states: BTreeMap<EntityId, CargoStateRef>,
-    pub spawn_effects: Vec<CargoSpawnEffect>,
+    pub state_refs: RefCell<BTreeMap<u64, Weak<RefCell<CargoState>>>>,
 }
 impl CargoRuntime {
+    /// Lookup follows the same subclass allocation when its Building is a payload
+    /// or retired. The live map or owning BuildPayload holds the strong reference.
+    pub fn state_ref(&self, reference: &BuildingRef) -> CargoStateRef {
+        self.state_refs.borrow()[&reference.object_id()]
+            .upgrade()
+            .unwrap()
+    }
+    pub fn register_state_ref(&self, reference: &BuildingRef, state: &CargoStateRef) {
+        self.state_refs
+            .borrow_mut()
+            .insert(reference.object_id(), Rc::downgrade(state));
+    }
+    pub fn insert_state(&mut self, reference: &BuildingRef, state: CargoStateRef) {
+        self.register_state_ref(reference, &state);
+        self.states.insert(reference.id(), state);
+    }
+    pub fn remove_state(&mut self, reference: &BuildingRef) -> Option<CargoStateRef> {
+        self.states.remove(&reference.id())
+    }
+    pub fn state_revision(&self, block: ContentId) -> Option<i8> {
+        self.definitions.contains_key(&block).then_some(0)
+    }
+    pub fn write_state(&self, building: &Building, output: &mut dyn Write) -> io::Result<bool> {
+        if !self.definitions.contains_key(&building.block) {
+            return Ok(false);
+        }
+        self.state_ref(&building.object_ref())
+            .borrow()
+            .write(output)?;
+        Ok(true)
+    }
+    pub fn read_state(
+        &self,
+        building: &Building,
+        input: &mut dyn Read,
+        map_item: &mut dyn FnMut(ContentId) -> Option<ContentId>,
+    ) -> io::Result<bool> {
+        if !self.definitions.contains_key(&building.block) {
+            return Ok(false);
+        }
+        self.state_ref(&building.object_ref())
+            .borrow_mut()
+            .read(input, map_item)?;
+        Ok(true)
+    }
     pub fn create_state(&self, block: ContentId) -> Option<CargoStateRef> {
         self.definitions
             .get(&block)
@@ -134,35 +174,95 @@ impl CargoRuntime {
             CargoDefinition::UnloadPoint(config) => Some(config.block.has_items),
         }
     }
-    pub fn configure(&mut self, id: EntityId, item: Option<ContentId>) {
-        let mut body = self.states[&id].borrow_mut();
+    pub fn configure_ref(&self, reference: &BuildingRef, item: Option<ContentId>) {
+        let body = self.state_ref(reference);
+        let mut body = body.borrow_mut();
         let CargoState::UnloadPoint(state) = &mut *body else {
             unreachable!("item configuration belongs to UnitCargoUnloadPoint");
         };
         state.configure(item);
     }
-    /// Original remote body: only UnitTransportSourceBuild implements UnitTetherBlock.
+    /// UnitCargoLoader.unitTetherBlockSpawned dispatches the current tile's
+    /// UnitTetherBlock. Both original implementors share this generated RPC.
     pub fn unit_tether_block_spawned(
         world: &mut World,
-        network_client: bool,
+        frame: &mut UnitFrameContext<'_, '_>,
         tile: Option<TilePosition>,
         id: EntityId,
     ) -> bool {
-        let Some(building) = tile.and_then(|tile| world.build_at(tile)) else {
+        Self::unit_tether_block_spawned_with_detached(world, frame, tile, id, None)
+    }
+    fn unit_tether_block_spawned_with_detached(
+        world: &mut World,
+        frame: &mut UnitFrameContext<'_, '_>,
+        tile: Option<TilePosition>,
+        id: EntityId,
+        detached: Option<&Building>,
+    ) -> bool {
+        use crate::world::blocks::defense::runtime::{DefenseBlock, DefenseState};
+        let Some(occupant) = tile.and_then(|tile| world.tile_at(tile)).and_then(|tile| tile.build) else {
             return false;
         };
-        let (building_id, x, y) = (building.id, building.x, building.y);
-        let Some(body) = world.cargo.states.get(&building_id) else {
-            return false;
+        // Resolve the current tile occupant; an updating detached receiver is
+        // applicable only while that same object still occupies the tile.
+        let building = if let Some(building) = detached.filter(|building| building.id == occupant) {
+            building
+        } else {
+            &world.buildings[&occupant]
         };
-        let mut body = body.borrow_mut();
-        let CargoState::Loader(state) = &mut *body else {
+        let (reference, block, x, y) =
+            (building.object_ref(), building.block, building.x, building.y);
+        let cargo = matches!(world.cargo.definitions.get(&block), Some(CargoDefinition::Loader(_)));
+        let dummy = matches!(world.defense.blocks.get(&block), Some(DefenseBlock::TargetDummy(_)));
+        if !cargo && !dummy {
             return false;
-        };
-        state.spawned(id, network_client);
-        drop(body);
-        world.cargo.spawn_effects.push(CargoSpawnEffect { x, y });
+        }
+        // spawned() creates Fx.spawn before changing buildProgress/readUnitId.
+        frame.emit_position_effect(world, "spawn", x, y, 0.0, crate::arc::graphics::Color::WHITE);
+        let client = frame.services.net.client();
+        if cargo {
+            let body = world.cargo.state_ref(&reference);
+            let mut body = body.borrow_mut();
+            let CargoState::Loader(state) = &mut *body else {
+                unreachable!("UnitCargoLoader owns UnitTransportSourceBuild");
+            };
+            state.spawned(id, client);
+        } else if client {
+            let DefenseState::TargetDummy(state) = world.defense.states.get_mut(&reference.id()).unwrap() else {
+                unreachable!("TargetDummy owns TargetDummyBuild");
+            };
+            state.read_unit_id = id;
+        }
         true
+    }
+    /// Generated Call order: local body, then packet construction and send.
+    pub fn call_unit_tether_block_spawned(
+        world: &mut World,
+        frame: &mut UnitFrameContext<'_, '_>,
+        tile: Option<TilePosition>,
+        id: EntityId,
+    ) -> io::Result<()> {
+        Self::call_unit_tether_block_spawned_with_detached(world, frame, tile, id, None)
+    }
+    pub fn call_unit_tether_block_spawned_with_detached(
+        world: &mut World,
+        frame: &mut UnitFrameContext<'_, '_>,
+        tile: Option<TilePosition>,
+        id: EntityId,
+        detached: Option<&Building>,
+    ) -> io::Result<()> {
+        use crate::net::{rpc::RpcPacket, rpc_schema::RpcId};
+        if frame.services.net.invokes_locally(RpcId::UnitTetherBlockSpawned) {
+            Self::unit_tether_block_spawned_with_detached(world, frame, tile, id, detached);
+        }
+        if frame.services.net.transmits(RpcId::UnitTetherBlockSpawned) {
+            let packet = RpcPacket::new(RpcId::UnitTetherBlockSpawned, |out| {
+                out.write_i32(tile.unwrap_or(-1))?;
+                out.write_i32(id)
+            })?;
+            frame.services.net.send_rpc(&packet)?;
+        }
+        Ok(())
     }
     /// Building.updateConsumption and timeScale have already run in Groups.build order.
     pub fn update_tile(
@@ -174,10 +274,10 @@ impl CargoRuntime {
         delta: f32,
     ) -> Result<(), CargoRuntimeError> {
         let receiver = world.buildings[&id].object_ref();
-        let body = Rc::clone(&world.cargo.states[&id]);
+        let body = world.cargo.state_ref(&receiver);
         match world.cargo.definitions[&world.buildings[&id].block] {
             CargoDefinition::Loader(_) => {
-                Self::update_loader(world, units, frame, &receiver, &body, delta)
+                Self::update_loader(world, units, frame, &receiver, &body, delta, None, None)
             }
             CargoDefinition::UnloadPoint(_) => {
                 let mut access = UnitCombatAccess::new(units);
@@ -196,6 +296,45 @@ impl CargoRuntime {
             }
         }
     }
+    /// BuildPayload.updatePayload invokes the same Building update and subclass
+    /// methods on the carried object, whose tile is the original empty tile.
+    pub fn update_payload(
+        world: &mut World,
+        units: &mut UnitWorld,
+        combat: &mut CombatWorld,
+        frame: &mut UnitFrameContext<'_, '_>,
+        building: &mut Building,
+        body: &CargoStateRef,
+        delta: f32,
+        detached_unit: Option<&mut Unit>,
+    ) -> Result<(), CargoRuntimeError> {
+        use crate::world::consumers::{ConsumerContext, ConsumptionState};
+        building.update_time_scale(delta);
+        let mut consumption = ConsumptionState::base(building);
+        consumption.cheating = frame.state.rules.teams.get(building.team).cheat;
+        consumption.should_consume = body.borrow().should_consume(building);
+        building.update_consumption(
+            world.block(building.block),
+            delta,
+            consumption,
+            ConsumerContext { items: &world.items, liquids: &world.liquids },
+        );
+        if building.enabled || !world.block(building.block).no_update_disabled {
+            let receiver = building.object_ref();
+            match world.cargo.definitions[&building.block] {
+                CargoDefinition::Loader(_) => Self::update_loader(
+                    world, units, frame, &receiver, body, delta,
+                    detached_unit.as_deref(), Some(building),
+                ),
+                CargoDefinition::UnloadPoint(_) => Self::update_unload_point_ref(
+                    world, combat, &mut UnitCombatAccess::new(units), frame,
+                    &receiver, body, delta, detached_unit, Some(building),
+                ).map_err(CargoRuntimeError::Network),
+            }
+        } else {
+            Ok(())
+        }
+    }
     fn update_loader(
         world: &mut World,
         units: &mut UnitWorld,
@@ -203,8 +342,11 @@ impl CargoRuntime {
         receiver: &BuildingRef,
         body: &CargoStateRef,
         delta: f32,
+        detached_unit: Option<&Unit>,
+        detached_building: Option<&Building>,
     ) -> Result<(), CargoRuntimeError> {
-        let building = world.resolve_building_ref(units, receiver, None);
+        let access = UnitCombatAccess::new(units);
+        let building = resolve_building(world, &access, receiver, detached_unit, detached_building);
         let CargoDefinition::Loader(config) = &world.cargo.definitions[&building.block] else {
             unreachable!("loader dispatch uses UnitCargoLoader");
         };
@@ -214,11 +356,12 @@ impl CargoRuntime {
             let CargoState::Loader(state) = &mut *body else {
                 unreachable!("loader owns UnitTransportSourceBuild");
             };
-            state.update_reference(world, units, frame.services.net.client());
-            let can_create = units.can_create_payload_unit(frame.state, building.team, unit_type);
+            state.update_reference(world, access.world, frame.services.net.client(), detached_unit);
+            let can_create = access.world.can_create_payload_unit(frame.state, building.team, unit_type);
             state.advance(config, building, can_create, delta)
         };
         let (team, x, y) = (building.team, building.x, building.y);
+        drop(access);
         if ready && !frame.services.net.client() {
             let mut created = units
                 .create_detached(unit_type, team, &frame.state.rules, world)
@@ -247,16 +390,9 @@ impl CargoRuntime {
                 };
                 state.unit.as_ref().unwrap().current_id()
             };
-            let tile = world.resolve_building_ref(units, receiver, None).tile;
-            crate::net::call::unit_tether_block_spawned(
-                frame.services.net,
-                Some(tile),
-                unit_id,
-                || {
-                    Self::unit_tether_block_spawned(world, false, Some(tile), unit_id);
-                    Ok(())
-                },
-            )
+            let access = UnitCombatAccess::new(units);
+            let tile = resolve_building(world, &access, receiver, detached_unit, detached_building).tile;
+            Self::call_unit_tether_block_spawned_with_detached(world, frame, Some(tile), unit_id, detached_building)
             .map_err(CargoRuntimeError::Network)?;
         }
         Ok(())

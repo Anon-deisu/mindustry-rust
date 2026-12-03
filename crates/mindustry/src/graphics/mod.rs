@@ -23,6 +23,7 @@ pub mod schematic_renderer;
 pub mod trail;
 pub mod unit_icons;
 pub mod unit_renderer;
+pub mod voronoi;
 
 pub use block_renderer::BlockRenderer;
 pub use draw::{BlendMode, DrawCommand, DrawList, FontKind, Primitive, TextureRegion};

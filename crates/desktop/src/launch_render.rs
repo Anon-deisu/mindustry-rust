@@ -117,6 +117,20 @@ pub(super) struct NativeLaunchState {
     overlays: Vec<LaunchOverlay>,
 }
 impl NativeLaunchState {
+    pub(super) fn show_core_landing(&mut self,world:&mut mindustry::core::World,units:&mut mindustry::entities::UnitWorld,combat:&mut mindustry::entities::CombatWorld,source:&BuildingRef,camera:&mut crate::camera::Camera,audio:&mut Option<crate::audio_backend::NativeAudio>,ui_scale:f32) {
+        let duration=launch_renderer::core_definition(world,units,source).land_duration;
+        self.renderer.show(source.clone(),duration,false);
+        launch_renderer::core_begin_launch(world,units,combat,source,false);
+        let config=launch_renderer::core_definition(world,units,source);
+        if let Some(audio)=audio { audio.play_at(audio.sound_id(&config.land_sound),camera.x,camera.y,1.0,config.land_sound_volume); }
+        self.overlays.push(LaunchOverlay::landing());
+        world.timers.run(duration,mindustry::entities::simulation_timers::SimulationTask::CoreLanding(mindustry::world::blocks::storage::core_lifecycle::CoreLandingTask{source:source.clone()}));
+        let config=launch_renderer::core_definition(world,units,source);
+        let building=world.resolve_building_ref(units,source,None);
+        let (position,scale)=launch_renderer::core_zoom(config,building,self.renderer.land_time_in(),ui_scale);
+        camera.x=position.x;camera.y=position.y;camera.scale=scale;
+    }
+
     pub(super) fn act_overlay(&mut self, delta_seconds: f32, menu: bool) {
         for overlay in &mut self.overlays {
             overlay.act(delta_seconds, menu);

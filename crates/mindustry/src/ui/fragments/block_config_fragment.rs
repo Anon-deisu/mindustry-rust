@@ -41,7 +41,7 @@ use crate::{
             defense::{runtime::DefenseState, target_dummy::TargetDummy},
             logic::{LogicBlock, MessageBlock, SwitchBlock},
             payloads::{PayloadDefinition, PayloadState},
-            units::{UnitDefinition, UnitState},
+            units::{CargoDefinition, CargoState, UnitDefinition, UnitState},
         },
         meta::VisibilityContext,
     },
@@ -320,7 +320,14 @@ impl BlockConfigFragment {
         }
         if block.clear_on_double_tap && same {
             self.hide_config();
-            self.configure(id, BuildingConfigValue::Clear);
+            if matches!(world.cargo.definitions.get(&building.block), Some(CargoDefinition::UnloadPoint(_))) {
+                self.actions.push(BuildingConfigCommand::ConfigureRef {
+                    building: self.actor_ref.as_ref().unwrap().clone(),
+                    value: BuildingConfigValue::Clear,
+                });
+            } else {
+                self.configure(id, BuildingConfigValue::Clear);
+            }
             return false;
         }
         !same
@@ -626,6 +633,14 @@ impl BlockConfigFragment {
     }
     fn holder(&self, world: &World) -> Option<ContentKey> {
         let id = self.actor_building.unwrap();
+        if matches!(world.cargo.definitions.get(&world.buildings[&id].block), Some(CargoDefinition::UnloadPoint(_))) {
+            let body = world.cargo.state_ref(self.actor_ref.as_ref().unwrap());
+            let body = body.borrow();
+            let CargoState::UnloadPoint(state) = &*body else {
+                unreachable!("cargo unload configuration owns its original item state");
+            };
+            return state.item.map(|id| ContentKey { content_type: ContentType::Item, id });
+        }
         if self.panel == Some(Panel::Factory) {
             let PayloadDefinition::Units(UnitDefinition::Factory(factory)) =
                 &world.payloads.definitions[&world.buildings[&id].block]
@@ -1005,7 +1020,14 @@ impl BlockConfigFragment {
                 } else {
                     content.map_or(BuildingConfigValue::Clear, BuildingConfigValue::Content)
                 };
-                self.configure(id, value);
+                if matches!(world.cargo.definitions.get(&block), Some(CargoDefinition::UnloadPoint(_))) {
+                    self.actions.push(BuildingConfigCommand::ConfigureRef {
+                        building: self.actor_ref.as_ref().unwrap().clone(),
+                        value,
+                    });
+                } else {
+                    self.configure(id, value);
+                }
                 if close {
                     self.hide_config();
                 }

@@ -18,6 +18,7 @@ pub trait DataAssetRuntime {
         callback: &mut dyn FnMut(
             &dyn crate::graphics::draw::RegionSource,
             &mut crate::graphics::minimap_renderer::MinimapRenderer,
+            crate::ui::announcements::AnnouncementText<'_>,
         ) -> std::io::Result<()>,
     ) -> std::io::Result<()>;
     fn bind_owner(&mut self, owner: DataManagerHandle);

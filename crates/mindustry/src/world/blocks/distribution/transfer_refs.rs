@@ -203,6 +203,9 @@ impl ItemWorldView<RefKey> for TransferView<'_, '_> {
         context: ItemContext<'_>,
     ) -> bool {
         let building = self.building(destination);
+        if let Some(accepted) = self.world.cargo.accept_item(building) {
+            return accepted;
+        }
         match self.world.defense.turrets.blocks.get(&building.block) {
             Some(TurretDefinition::Item(config)) => {
                 let state = if let Some(payload) = self.payload(destination) {

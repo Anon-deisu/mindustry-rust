@@ -147,6 +147,18 @@ impl super::Application {
         action: UiAction,
     ) -> Result<Option<UiAction>, Box<dyn Error>> {
         match action {
+            UiAction::Database => {
+                let visibility = super::visibility(&self.logic);
+                self.ui.database.show(&mindustry::ui::dialogs::database_context::DatabaseContext {
+                    logic: &self.logic,
+                    planets: &self.planets,
+                    presets: &self.sector_presets,
+                    registry: &self.content,
+                    visibility: &visibility,
+                    advanced_launch_pad_unlocked: super::advanced_launch_unlocked(&self.logic),
+                });
+                self.sync_native_modal_pause()?;
+            }
             UiAction::JoinGame => {
                 self.ui
                     .join

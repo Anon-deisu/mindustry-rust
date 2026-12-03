@@ -144,17 +144,19 @@ impl NetworkReadHooks for DesktopReadHooks<'_> {
         resources: Option<(
             &dyn mindustry::graphics::draw::RegionSource,
             &mut mindustry::graphics::minimap_renderer::MinimapRenderer,
+            mindustry::ui::announcements::AnnouncementText<'_>,
         )>,
         player_units: &mut dyn PlayerUnitResolver,
         local_player: EntityId,
         action: &mut dyn FnMut(&mut Logic, &mut RuntimeServices<'_>) -> io::Result<()>,
     ) -> io::Result<()> {
-        let (regions, minimap) = match resources {
-            Some((regions, minimap)) => (Some(regions), Some(minimap)),
-            None => (None, None),
+        let (regions, minimap, announcement_text) = match resources {
+            Some((regions, minimap, text)) => (Some(regions), Some(minimap), Some(text)),
+            None => (None, None, None),
         };
         let mut services = RuntimeServices {
             announcements: Some(self.announcements.clone()),
+            announcement_text,
             events: self.simulation_events.clone(),
             net: self.net,
             net_server: self.server,
@@ -188,6 +190,7 @@ impl NetworkReadHooks for DesktopReadHooks<'_> {
         _resources: Option<(
             &dyn mindustry::graphics::draw::RegionSource,
             &mut mindustry::graphics::minimap_renderer::MinimapRenderer,
+            mindustry::ui::announcements::AnnouncementText<'_>,
         )>,
         _player_units: &mut dyn PlayerUnitResolver,
     ) -> io::Result<()> {
@@ -274,6 +277,7 @@ impl DesktopServerChatContext<'_> {
         };
         self.events.fire(
             &mut mindustry::core::simulation_events::SimulationEventContext {
+                control: None,
                 world: &mut logic.world,
                 units: mindustry::entities::UnitCombatAccess::new(&mut logic.units),
                 combat: Some(mindustry::core::simulation_events::CombatEventScope {
@@ -602,6 +606,7 @@ impl DesktopClientContext<'_> {
             .runtime_region_parts();
         let mut services = RuntimeServices {
             announcements: Some(self.ui.announcements.clone()),
+            announcement_text: Some(mindustry::ui::announcements::AnnouncementText { bundle: &self.ui.bundle, icons: regions.content_icons }),
             events: self.simulation_events.clone(),
             net,
             net_server: self.server,
@@ -713,7 +718,7 @@ impl super::Application {
                 host,
             )?;
             self.logic.players.player_mut(self.local_player_id).admin = true;
-            self.fire_network_event(&mut mindustry::game::event_type::HostEvent)?;
+            self.fire_native_control(true)?;
             Ok(())
         })();
         if let Err(error) = result {
@@ -895,6 +900,7 @@ impl super::Application {
                                 .runtime_region_parts();
                             let mut services = RuntimeServices {
             announcements: Some(self.ui.announcements.clone()),
+            announcement_text: Some(mindustry::ui::announcements::AnnouncementText { bundle: &self.ui.bundle, icons: regions.content_icons }),
                                 events: self.simulation_events.clone(),
                                 net,
                                 net_server: &mut self.net_server,
@@ -1697,6 +1703,7 @@ fn admin_request(
 ) -> io::Result<AdminRequestResult> {
     let RuntimeServices {
         announcements,
+        announcement_text,
         events,
         net,
         net_server,
@@ -1727,6 +1734,7 @@ fn admin_request(
         |server, net, logic| {
             let mut services = RuntimeServices {
             announcements: announcements.clone(),
+                announcement_text: *announcement_text,
                 events: events.clone(),
                 net,
                 net_server: server,
@@ -2085,6 +2093,22 @@ fn receive_client_rpc(
                     frame,
                     (position != -1).then_some(position),
                     player.as_ref(),
+                )
+            })?;
+        }
+        RpcId::UnitTetherBlockSpawned => {
+            let (position, id) = packet.read(|input| Ok((input.read_i32()?, input.read_i32()?)))?;
+            context.with_frame(client, logic, net, |world, _, _, frame| {
+                mindustry::world::blocks::units::CargoRuntime::unit_tether_block_spawned(
+                    world, frame, (position != -1).then_some(position), id,
+                );
+                Ok(())
+            })?;
+        }
+        id if mindustry::net::item_transfer_calls::handles(id) => {
+            context.with_frame(client, logic, net, |world, units, combat, frame| {
+                mindustry::net::item_transfer_calls::read_call(
+                    world, units, combat, frame, &packet,
                 )
             })?;
         }

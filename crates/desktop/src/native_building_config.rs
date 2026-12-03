@@ -136,6 +136,15 @@ impl super::Application {
             key,
             self.native.as_ref().unwrap().renderer.content_icons(),
         )?;
+        if self.ui.database.shown && self.ui.content_info.shown {
+            // The new modal covers the database image, firing its original
+            // HandCursorListener exit even when the pointer has not moved.
+            self.native
+                .as_ref()
+                .unwrap()
+                .window
+                .set_cursor(winit::window::CursorIcon::Default);
+        }
         Ok(())
     }
 

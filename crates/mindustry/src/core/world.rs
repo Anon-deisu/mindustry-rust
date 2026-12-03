@@ -68,6 +68,7 @@ pub struct World {
     pub defense: DefenseRuntime,
     pub processors: LogicRuntime,
     pub construction: crate::world::blocks::construct_block::ConstructRuntime,
+    pub cargo: crate::world::blocks::units::CargoRuntime,
     pub payloads:crate::world::blocks::payloads::PayloadRuntime,
     pub puddles: crate::entities::puddles::Puddles,
     pub fires: crate::entities::fires::Fires,
@@ -76,6 +77,12 @@ pub struct World {
     generating: bool,
     invalid_map: bool,
     pub events: Vec<WorldEvent>,
+}
+
+/// Tile.setBlock evaluates its supplier after the previous tile callbacks.
+enum BuildingSupplier {
+    Owned(crate::world::blocks::payloads::BuildPayload),
+    Retained(crate::world::BuildingRef),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -141,6 +148,7 @@ impl World {
             defense: DefenseRuntime::default(),
             processors: LogicRuntime::default(),
             construction: crate::world::blocks::construct_block::ConstructRuntime::default(),
+            cargo: crate::world::blocks::units::CargoRuntime::default(),
             payloads:crate::world::blocks::payloads::PayloadRuntime::default(),
             puddles: crate::entities::puddles::Puddles::default(),
             fires: crate::entities::fires::Fires::default(),
@@ -385,9 +393,29 @@ impl World {
     pub fn resize(&mut self, width: i32, height: i32) -> &mut Tiles {
         self.clear_buildings();
         if self.width() != width || self.height() != height {
+            // Replacing the grid releases tile ownership, not references held
+            // by Control or other objects. Membership removal has run above;
+            // do not invoke Tile.remove or pickup callbacks here.
+            let buildings = std::mem::take(&mut self.buildings);
+            for (_, building) in buildings {
+                self.finish_removed_building(building);
+            }
             self.tiles = Tiles::new(width, height);
         }
         &mut self.tiles
+    }
+    /// World.Context.create replaces the grid entry without removing the old
+    /// Tile or invoking its Building lifecycle. Map loading has already removed
+    /// group membership through resize; retain the original complete body once
+    /// when its first center/proxy grid entry is replaced.
+    pub(crate) fn create_map_tile(&mut self, index: usize, floor: ContentId, overlay: ContentId) {
+        let previous = self.tiles.geti(index).build;
+        if let Some(building) = previous.and_then(|id| self.buildings.remove(&id)) {
+            self.finish_removed_building(building);
+        }
+        let x = index as i32 % self.width();
+        let y = index as i32 / self.width();
+        self.tiles.seti(index, Tile::with_blocks(x, y, floor, overlay, 0));
     }
     pub fn begin_map_load(&mut self) {
         self.generating = true;
@@ -517,7 +545,26 @@ impl World {
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
     ) -> std::io::Result<Option<EntityId>> {
         self.change_block(
-            x, y, block, team, rotation, existing, true, combat, access, frame, None,
+            x, y, block, team, rotation, existing.map(BuildingSupplier::Owned), true, combat, access, frame, None,
+        )
+    }
+    /// Reuses the original body at Tile.setBlock's supplier call. Until then
+    /// lifecycle callbacks resolve the body in the canonical retired store.
+    pub fn set_block_from_ref(
+        &mut self,
+        x: i32,
+        y: i32,
+        block: ContentId,
+        team: TeamId,
+        rotation: i32,
+        reference: &crate::world::BuildingRef,
+        combat: &mut crate::entities::CombatWorld,
+        access: &mut crate::entities::UnitCombatAccess<'_>,
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+    ) -> std::io::Result<Option<EntityId>> {
+        self.change_block(
+            x, y, block, team, rotation, Some(BuildingSupplier::Retained(reference.clone())),
+            true, combat, access, frame, None,
         )
     }
     fn change_block(
@@ -527,7 +574,7 @@ impl World {
         block_id: ContentId,
         team: TeamId,
         rotation: i32,
-        existing: Option<crate::world::blocks::payloads::BuildPayload>,
+        existing: Option<BuildingSupplier>,
         should_add: bool,
         combat: &mut crate::entities::CombatWorld,
         access: &mut crate::entities::UnitCombatAccess<'_>,
@@ -567,6 +614,12 @@ impl World {
         let editor_init = !should_add;
         let should_add = should_add && !frame.state.is_editor();
         let id = if self.blocks[block_id as usize].has_building() {
+            let existing = existing.map(|supplier| match supplier {
+                BuildingSupplier::Owned(payload) => payload,
+                BuildingSupplier::Retained(reference) => {
+                    self.retired_buildings.remove(&reference.object_id()).unwrap()
+                }
+            });
             let mut restored_states = None;
             let block = &self.blocks[block_id as usize];
             let mut building = match existing {
@@ -578,8 +631,10 @@ impl World {
                         logistics,
                         logic,
                         payloads,
+                        construction,
+                        cargo,
                     } = payload;
-                    restored_states = Some((production, defense, logistics, logic, payloads));
+                    restored_states = Some((production, defense, logistics, logic, payloads, construction, cargo));
                     if let Some(power) = &mut building.power {
                         power.init = false;
                     }
@@ -601,7 +656,7 @@ impl World {
                 self.building_group.add(id);
             }
             self.buildings.insert(id, building);
-            if let Some((production, defense, logistics, logic, payloads)) = restored_states {
+            if let Some((production, defense, logistics, logic, payloads, construction, cargo)) = restored_states {
                 if let Some(state) = production {
                     self.production.restore_payload_state(id, *state);
                 }
@@ -609,7 +664,7 @@ impl World {
                     self.defense.restore_payload_state(id, *state);
                 }
                 if let Some(state) = logistics {
-                    self.logistics.states.insert(position, *state);
+                    self.logistics.states.insert_for(&reference, position, *state);
                 }
                 if let Some(state) = logic {
                     self.processors.restore_payload_state(id, position, *state);
@@ -617,7 +672,16 @@ impl World {
                 if let Some(state) = payloads {
                     self.payloads.restore_payload_state(id, *state);
                 }
+                if let Some(state) = construction {
+                    self.construction.states.insert(id, *state);
+                }
+                if let Some(state) = cargo {
+                    self.cargo.insert_state(&reference, state);
+                }
             } else {
+                if let Some(state) = self.cargo.create_state(block_id) {
+                    self.cargo.insert_state(&reference, state);
+                }
                 self.initialize_new_logistics_state_for(id);
                 self.production.install_new_state(id, block_id);
                 self.defense.initialize_new_state(
@@ -857,8 +921,10 @@ impl World {
         for other in self.buildings.values_mut() {
             if let Some(power) = &mut other.power { power.links.retain(|&link| link != position); }
         }
+        let construction = self.construction.states.remove(&id).map(Box::new);
+        let cargo = self.cargo.remove_state(&reference);
         let object_id = building.object_id;
-        self.retain_removed_building(crate::world::blocks::payloads::BuildPayload { build: building, production, defense, logistics, logic, payloads });
+        self.retain_removed_building(crate::world::blocks::payloads::BuildPayload { build: building, production, defense, logistics, logic, payloads, construction, cargo });
         for reference in nearby { observe(self, Step::ProximityRebuild(reference.id()))?; }
         self.events.push(WorldEvent::BuildingRemoved(id));
         Ok(self.retired_buildings.remove(&object_id))
@@ -1096,6 +1162,8 @@ impl World {
             logistics: self.logistics.states.remove_ref(&reference).map(Box::new),
             logic: self.processors.states.remove(&id).map(Box::new),
             payloads: self.payloads.states.remove(&id).map(Box::new),
+            construction: self.construction.states.remove(&id).map(Box::new),
+            cargo: self.cargo.remove_state(&reference),
         };
         self.retain_removed_building(payload);
     }

@@ -113,6 +113,9 @@ pub fn rotated_output_to(
     rotated_output(world, block, x, y)
 }
 pub fn outputs_items(world: &World, block: &Block) -> bool {
+    if let Some(outputs) = world.cargo.outputs_items(block.id) {
+        return outputs;
+    }
     if let Some(outputs) = world.production.outputs_items(block.id) {
         return outputs;
     }

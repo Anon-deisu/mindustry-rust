@@ -92,6 +92,17 @@ impl Payload {
                         Ok(()) => Ok(Self::Build(payload)),
                         Err(error) => Err((super::runtime::PayloadRuntimeError::Event { block: payload.build.block, error: error.to_string() }, Self::Build(payload))),
                     }
+                } else if world.cargo.definitions.contains_key(&payload.build.block) {
+                    let result = crate::world::blocks::units::CargoRuntime::update_payload(
+                        world, units, combat, frame, &mut payload.build,
+                        payload.cargo.as_ref().unwrap(), delta, detached_unit,
+                    );
+                    match result {
+                        Ok(()) => Ok(Self::Build(payload)),
+                        Err(error) => Err((super::runtime::PayloadRuntimeError::Event {
+                            block: payload.build.block, error: error.to_string(),
+                        }, Self::Build(payload))),
+                    }
                 } else if world
                     .logistics
                     .definitions

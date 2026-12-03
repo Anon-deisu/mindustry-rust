@@ -645,6 +645,24 @@ pub struct WorldLogicHost<'a, 'frame, 'services> {
     pub current: Option<ProcessorView>,
 }
 impl LogicHost for WorldLogicHost<'_, '_, '_> {
+    fn effect(&mut self, effect: i32, x: f32, y: f32, rotation: f32, color: crate::arc::graphics::Color, data: Option<LogicObject>) {
+        if self.frame.services.headless { return; }
+        let parent = match &data {
+            Some(LogicObject::Building(id)) => Some(*id),
+            Some(LogicObject::Unit(unit)) => Some(unit.id()),
+            _ => None,
+        };
+        let data: Option<crate::entities::effect::EffectData> = data.map(|data| match data {
+            LogicObject::Content { kind, id } if kind == ContentType::Block as u8 => std::rc::Rc::new(crate::entities::effect::BlockEffectData { block: id }) as crate::entities::effect::EffectData,
+            data => std::rc::Rc::new(data) as crate::entities::effect::EffectData,
+        });
+        self.frame.effects.create(
+            crate::entities::effect::EffectSpawn { effect, x, y, rotation, color, data, parent },
+            self.frame.services.effect_viewport.unwrap(), false,
+            self.frame.services.settings.get_bool_or("effects", true), &self.world.timers,
+            |id| crate::core::logic::effect_parent(self.world, self.units, self.combat, id),
+        );
+    }
     fn set_objective_flag(&mut self, name: &[u16], value: bool) -> Result<(), LogicExecutionError> {
         let name = String::from_utf16(name)
             .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;

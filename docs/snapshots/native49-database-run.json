@@ -1,0 +1,40 @@
+{
+  "command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\snapshot49-bin\\Mindustry.exe",
+    "--assets",
+    "D:\\MDT\\mindustryrust\\target\\assets",
+    "--locale",
+    "zh_CN",
+    "-width",
+    "900",
+    "-height",
+    "700",
+    "-maximized",
+    "false",
+    "--data-dir",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native49-database-data",
+    "--hidden",
+    "--frames",
+    "140",
+    "--capture",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native49-database-final.png",
+    "--input-script",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native49-database.events"
+  ],
+  "start_utc": "2026-12-03T08:44:52.832141+00:00",
+  "source_snapshot": "diagnostic49-src",
+  "exe_sha256": "e2daf7ee643041838753dc613b504e199c12064326cdd16d6d77c8b50dc36abf",
+  "map_sha256": null,
+  "input_sha256": "9e93ed1e9afcacf68d673feca2eaffa72a0689db6c8578a62f583476d69e3ae0",
+  "seed": "Runtime system-time seed; chosen seed not logged",
+  "requested_logical_size": "900x700",
+  "audio": true,
+  "pid": 59352,
+  "exit_code": 0,
+  "end_utc": "2026-12-03T08:45:01.154378+00:00",
+  "captures": {
+    "target\\verification\\native49-database-copper.png": "3d4f501e14378fa85ac7c0d2fa00978bf8740972cd115147063ea2cba855dd9b",
+    "target\\verification\\native49-database-final.png": "65339231c54173c2076fc34839484d4acf683644c5b20656e7920801dc19a2de",
+    "target\\verification\\native49-database-open.png": "35c2a88211e1aad7e4d805a1d4eb196d21b5fde489ceef10d437b3b438854ffa"
+  }
+}

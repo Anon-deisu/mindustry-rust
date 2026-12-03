@@ -1,0 +1,23 @@
+20 move 307.5 367.5
+21 left down
+22 left up
+35 move 652.5 472.5
+36 left down
+37 left up
+50 trace database-open
+50 capture target/verification/native49-database-open.png
+55 move 154.5 336
+56 left down
+57 left up
+70 trace database-copper
+70 capture target/verification/native49-database-copper.png
+75 key escape down
+76 key escape up
+85 trace database-return
+90 move 675 205.5
+91 left down
+92 left up
+105 trace database-tab
+110 key escape down
+111 key escape up
+125 trace database-menu

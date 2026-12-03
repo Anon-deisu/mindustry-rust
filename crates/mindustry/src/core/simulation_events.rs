@@ -46,9 +46,45 @@ impl CombatEventScope<'_> {
     }
 }
 
+/// Borrowed native Control implementation; invoked at its actual Events listener slot.
+pub trait ControlEventHandler {
+    fn handle(&mut self, scope: ControlEventScope<'_>, hosting: bool) -> io::Result<()>;
+}
+pub struct ControlEventScope<'a> {
+    pub events: &'a SimulationEventBus,
+    pub world: &'a mut World,
+    pub units: &'a mut UnitWorld,
+    pub combat: &'a mut CombatWorld,
+    pub state: &'a mut GameState,
+    pub paths: &'a mut WorldPathfinder,
+    pub fog: &'a mut FogControl,
+    pub players: &'a mut PlayerWorld,
+    pub local_player_id: EntityId,
+    pub planets: &'a mut [Planet],
+    pub net: &'a mut Net,
+    pub settings: &'a mut Settings,
+    pub service: Option<&'a mut ActiveGameService>,
+    pub achievement: AchievementContext<'a>,
+}
+pub fn register_native_control(events: &SimulationEventBus) {
+    events.run(Trigger::NewGame, |events, context| dispatch_control(events, context, false));
+    events.on(&EventListener::<SimulationEvents, crate::game::event_type::HostEvent>::new(|events,context,_| dispatch_control(events,context,true)));
+    events.on(&EventListener::<SimulationEvents, crate::game::event_type::HostEvent>::new(|events,context,_|context.set_state(events,crate::game::State::Playing)));
+}
+fn dispatch_control(events:&SimulationEventBus,context:&mut SimulationEventContext<'_>,hosting:bool)->io::Result<()> {
+    context.control.as_deref_mut().unwrap().handle(ControlEventScope {
+        events, world:context.world, units:context.units.world,
+        combat:context.combat.as_mut().unwrap().combat,state:context.state,paths:context.paths,
+        fog:context.fog,players:context.players,local_player_id:context.local_player_id.unwrap(),
+        planets:context.planets,net:context.net,settings:context.settings,service:context.service.as_deref_mut(),
+        achievement:AchievementContext {console_shown:context.achievement.console_shown,username:context.achievement.username},
+    },hosting)
+}
+
 /// All objects here remain in their canonical owning slots or are the actual
 /// detached objects being updated/created. The vectors contain only borrowed owners.
 pub struct SimulationEventContext<'a> {
+    pub control: Option<&'a mut dyn ControlEventHandler>,
     pub world: &'a mut World,
     pub units: UnitCombatAccess<'a>,
     pub combat: Option<CombatEventScope<'a>>,
@@ -254,6 +290,7 @@ impl UnitFrameContext<'_, '_> {
     ) -> io::Result<()> {
         let events = self.services.events.clone();
         let mut context = SimulationEventContext {
+            control: None,
             world,
             units: units.event_access(),
             combat,

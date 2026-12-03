@@ -14,14 +14,15 @@ use crate::{
     },
 };
 use std::{
+    cell::RefCell,
     ops::{Deref, DerefMut},
     rc::Rc,
 };
 
 /// A configured shockwave, captured by its canonical Effect definition.
 #[derive(Clone)]
-pub struct WaveEffect {
-    pub base: Effect,
+pub struct WaveEffect<B = Effect> {
+    pub base: B,
     pub color_from: Color,
     pub color_to: Color,
     pub light_color: Option<Color>,
@@ -74,6 +75,56 @@ impl WaveEffect {
         );
     }
 
+    /// Moves the one base definition; subtype parameters contain no second Effect.
+    pub fn into_effect(self, name: impl Into<String>) -> Effect {
+        let Self {
+            base: mut effect,
+            color_from,
+            color_to,
+            light_color,
+            size_from,
+            size_to,
+            light_scl,
+            light_opacity,
+            sides,
+            rotation,
+            stroke_from,
+            stroke_to,
+            interp,
+            light_interp,
+            offset_x,
+            offset_y,
+        } = self;
+        effect.name = name.into();
+        effect.renderer = render_wave;
+        effect.initializer = Some(init_wave);
+        effect.definition_data = Some(Rc::new(RefCell::new(WaveEffect {
+            base: (),
+            color_from,
+            color_to,
+            light_color,
+            size_from,
+            size_to,
+            light_scl,
+            light_opacity,
+            sides,
+            rotation,
+            stroke_from,
+            stroke_to,
+            interp,
+            light_interp,
+            offset_x,
+            offset_y,
+        })));
+        effect
+    }
+
+    pub fn register(self, effects: &mut EffectSystem, name: impl Into<String>) -> i32 {
+        effects.register(self.into_effect(name))
+    }
+}
+
+impl<B> WaveEffect<B> {
     pub fn render(
         &self,
         e: &EffectContainer<'_>,
@@ -108,25 +159,6 @@ impl WaveEffect {
             self.light_opacity * self.light_interp.apply(fin),
         );
     }
-
-    /// Owns the configured WaveEffect independently of the per-spawn Effect.data payload.
-    pub fn into_effect(mut self, name: impl Into<String>) -> Effect {
-        self.init();
-        let mut effect = Effect::new(name, self.base.lifetime, self.base.clip, render_wave);
-        effect.start_delay = self.base.start_delay;
-        effect.base_rotation = self.base.base_rotation;
-        effect.follow_parent = self.base.follow_parent;
-        effect.rot_with_parent = self.base.rot_with_parent;
-        effect.layer = self.base.layer;
-        effect.layer_duration = self.base.layer_duration;
-        effect.is_none = self.base.is_none;
-        effect.definition_data = Some(Rc::new(self));
-        effect
-    }
-
-    pub fn register(self, effects: &mut EffectSystem, name: impl Into<String>) -> i32 {
-        effects.register(self.into_effect(name))
-    }
 }
 
 impl Deref for WaveEffect {
@@ -148,7 +180,22 @@ fn render_wave(
     lights: &mut LightRenderer,
     lighting: &Lighting,
 ) {
-    e.definition_data::<WaveEffect>()
+    e.definition_data::<RefCell<WaveEffect<()>>>()
         .unwrap()
+        .borrow()
         .render(e, draw, lights, lighting);
+}
+
+fn init_wave(effect: &mut Effect) {
+    let state = effect
+        .definition_data
+        .as_ref()
+        .unwrap()
+        .downcast_ref::<RefCell<WaveEffect<()>>>()
+        .unwrap()
+        .borrow();
+    effect.clip = Mathf::max(
+        effect.clip,
+        Mathf::max(state.size_from, state.size_to) + Mathf::max(state.stroke_from, state.stroke_to),
+    );
 }

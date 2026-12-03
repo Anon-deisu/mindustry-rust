@@ -430,15 +430,11 @@ pub fn install_stored_map(
             .expect("official content registers stone");
         for (index, tile) in stored.tiles.iter().enumerate() {
             let floor = resolve_block(&header, registry, tile.floor);
-            let live = world.tiles.geti_mut(index);
-            live.floor = if floor == 0 { stone } else { floor };
-            live.overlay = resolve_block(&header, registry, tile.overlay);
-            live.block = 0;
-            live.build = None;
-            live.data = 0;
-            live.floor_data = 0;
-            live.overlay_data = 0;
-            live.extra_data = 0;
+            world.create_map_tile(
+                index,
+                if floor == 0 { stone } else { floor },
+                resolve_block(&header, registry, tile.overlay),
+            );
         }
         for (index, tile) in stored.tiles.iter().enumerate() {
             if stored.linked_building_tiles.contains(&index) {

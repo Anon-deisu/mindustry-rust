@@ -264,7 +264,7 @@ impl FileMapGenerator {
         };
         match runtime.asset_runtime.as_mut() {
             Some(assets) => assets
-                .with_map_resources(&mut |regions, minimap| generate(Some((regions, minimap)))),
+                .with_map_resources(&mut |regions, minimap, announcement_text| generate(Some((regions, minimap, announcement_text)))),
             None => generate(None),
         }
     }

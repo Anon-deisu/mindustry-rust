@@ -125,13 +125,13 @@ struct DialogPause {
 /// Canonical pause bookkeeping, separately borrowed from UI Settings.
 #[derive(Default)]
 pub struct ModalPauseState {
-    dialogs: [DialogPause; 7],
+    dialogs: [DialogPause; 8],
     logic_variables_shown: bool,
 }
 
 /// Presentation inputs at the actual show/hide synchronization point.
 pub struct ModalPauseInput {
-    shown: [bool; 7],
+    shown: [bool; 8],
     variables: bool,
 }
 
@@ -219,6 +219,7 @@ pub struct Ui {
     pub hud: fragments::hud_fragment::HudFragment,
     pub placement: fragments::placement_fragment::PlacementFragment,
     pub content_info: dialogs::content_info_dialog::ContentInfoDialog,
+    pub database: dialogs::database_dialog::DatabaseDialog,
     pub config: fragments::block_config_fragment::BlockConfigFragment,
     pub inventory: fragments::block_inventory_fragment::BlockInventoryFragment,
     pub about: dialogs::about_dialog::AboutDialog,
@@ -496,6 +497,7 @@ impl Ui {
                 self.schematics.shown && self.schematics.should_pause,
                 self.campaign_complete.shown,
                 self.full_text.shown,
+                self.database.shown,
             ],
             variables: self.logic_dialog.shown && self.logic_dialog.showing_variables(),
         }
@@ -798,6 +800,7 @@ impl Ui {
             hud: fragments::hud_fragment::HudFragment::default(),
             placement: fragments::placement_fragment::PlacementFragment::default(),
             content_info: dialogs::content_info_dialog::ContentInfoDialog::default(),
+            database: dialogs::database_dialog::DatabaseDialog::default(),
             config: fragments::block_config_fragment::BlockConfigFragment::default(),
             inventory: fragments::block_inventory_fragment::BlockInventoryFragment::default(),
             about,
@@ -849,6 +852,7 @@ impl Ui {
         self.hud.resize(width, height, scale);
         self.placement.resize(width, height, scale);
         self.content_info.resize(width, height, scale);
+        self.database.resize(width, height, scale);
         self.about.resize(width, height, scale);
         self.custom.resize(width, height, scale);
         self.editor.resize(width, height, scale);
@@ -994,6 +998,7 @@ impl Ui {
     }
     pub fn has_dialog(&self) -> bool {
         self.content_info.shown
+            || self.database.shown
             || self.loading.captures_input()
             || self.menus.shown()
             || self.load_dialog.shown
@@ -1899,11 +1904,11 @@ impl Ui {
     /// Draw exactly once, after all context-backed dialogs, so global modal overlays are not
     /// composited repeatedly or covered by an editor/campaign child.
     pub fn draw_announcements(
-        &self, list: &mut DrawList, icons: &fonts::ContentIcons,
+        &self, list: &mut DrawList,
         metrics: &impl element::TextMetrics, in_menu: bool,
     ) {
         self.announcements.update(0.0, !in_menu && self.hud.shown);
-        self.announcements.draw(list, &self.bundle, icons, metrics, self.viewport, self.scale);
+        self.announcements.draw(list, metrics, self.viewport, self.scale);
     }
     pub fn draw_overlays(
         &mut self,

@@ -48,7 +48,7 @@ pub struct SaveClientState {
     pub player_id: EntityId,
     pub controlled_type: Option<ContentId>,
 }
-pub type MapRuntimeResources<'a> = Option<(&'a dyn RegionSource, &'a mut MinimapRenderer)>;
+pub type MapRuntimeResources<'a> = Option<(&'a dyn RegionSource, &'a mut MinimapRenderer, crate::ui::announcements::AnnouncementText<'a>)>;
 pub type SaveMapFilter<'a, H> = dyn for<'resources> FnMut(
         &Map,
         &mut Logic,
@@ -225,9 +225,9 @@ pub fn content_header(registry: &ContentRegistry) -> ContentHeader {
 impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
     pub fn write_current_document(&mut self, options: &SaveOptions) -> io::Result<SaveDocument> {
         match self.asset_runtime.as_mut() {
-            Some(runtime) => runtime.with_map_resources(&mut |regions, minimap| {
+            Some(runtime) => runtime.with_map_resources(&mut |regions, minimap, announcement_text| {
                 self.hooks
-                    .save_write_event(self.logic, self.registry, Some((regions, minimap)))
+                    .save_write_event(self.logic, self.registry, Some((regions, minimap, announcement_text)))
             }),
             None => self.hooks.save_write_event(self.logic, self.registry, None),
         }?;
@@ -365,7 +365,7 @@ impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
                 self.registry,
                 resources
                     .as_mut()
-                    .map(|(regions, minimap)| (*regions, &mut **minimap)),
+                    .map(|(regions, minimap, text)| (*regions, &mut **minimap, *text)),
                 &mut |logic, services| {
                     let mut access = UnitCombatAccess::new(&mut logic.units);
                     let mut frame = UnitFrameContext {
@@ -387,7 +387,7 @@ impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
         };
         match self.asset_runtime.as_mut() {
             Some(runtime) => {
-                runtime.with_map_resources(&mut |regions, minimap| finish(Some((regions, minimap))))
+                runtime.with_map_resources(&mut |regions, minimap, announcement_text| finish(Some((regions, minimap, announcement_text))))
             }
             None => finish(None),
         }
@@ -558,7 +558,7 @@ impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
                 registry,
                 resources
                     .as_mut()
-                    .map(|(regions, minimap)| (*regions, &mut **minimap)),
+                    .map(|(regions, minimap, text)| (*regions, &mut **minimap, *text)),
                 &mut |logic, services| {
                     let time = logic.time.time;
                     let mut access = UnitCombatAccess::new(&mut logic.units);
@@ -599,7 +599,7 @@ impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
         };
         let map_result = match self.asset_runtime.as_mut() {
             Some(runtime) => runtime
-                .with_map_resources(&mut |regions, minimap| run_map(Some((regions, minimap)))),
+                .with_map_resources(&mut |regions, minimap, announcement_text| run_map(Some((regions, minimap, announcement_text)))),
             None => run_map(None),
         };
         if self.finish_map_load && !was_generating {
@@ -636,13 +636,13 @@ impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
             controlled_type: client.input.controlled_type,
         });
         match self.asset_runtime.as_mut() {
-            Some(runtime) => runtime.with_map_resources(&mut |regions, minimap| {
+            Some(runtime) => runtime.with_map_resources(&mut |regions, minimap, announcement_text| {
                 self.hooks.save_load_event(
                     self.logic,
                     self.registry,
                     self.is_map,
                     client,
-                    Some((regions, minimap)),
+                    Some((regions, minimap, announcement_text)),
                 )
             }),
             None => {
@@ -688,11 +688,11 @@ impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
             )
         };
         match self.asset_runtime.as_mut() {
-            Some(runtime) => runtime.with_map_resources(&mut |regions, minimap| {
+            Some(runtime) => runtime.with_map_resources(&mut |regions, minimap, announcement_text| {
                 self.hooks.with_runtime_services(
                     self.logic,
                     registry,
-                    Some((regions, minimap)),
+                    Some((regions, minimap, announcement_text)),
                     &mut install,
                 )
             }),
@@ -743,8 +743,12 @@ impl<H: SaveRuntimeHooks> SaveBackend for SaveRuntime<'_, H> {
         )
     }
     fn write(&mut self, file: &Path, options: &SaveOptions) -> io::Result<()> {
+        // SaveIO opens the destination before firing SaveWriteEvent.
+        let mut output = save_io::open_output(file)?;
         let document = self.write_current_document(options)?;
-        save_io::write_file(file, &document)
+        save_io::write_document(&mut output, &document)?;
+        output.into_inner().finish()?;
+        Ok(())
     }
 }
 
@@ -768,11 +772,11 @@ pub fn reset_game_with_hooks<H: SaveRuntimeHooks>(
                 logic.clear_groups(services)
             };
             match runtime {
-                Some(runtime) => runtime.with_map_resources(&mut |regions, minimap| {
+                Some(runtime) => runtime.with_map_resources(&mut |regions, minimap, announcement_text| {
                     hooks.borrow_mut().with_runtime_services(
                         logic,
                         registry,
-                        Some((regions, minimap)),
+                        Some((regions, minimap, announcement_text)),
                         &mut clear,
                     )
                 }),

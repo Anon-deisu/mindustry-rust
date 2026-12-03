@@ -81,6 +81,7 @@ impl EffectState {
             color: self.color,
             data: self.data.clone(),
             definition_data: effect.definition_data.clone(),
+            definition: effect,
             delta,
             paused,
             animate_shields,

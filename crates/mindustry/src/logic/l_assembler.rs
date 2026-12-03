@@ -31,6 +31,7 @@ impl From<ParseError> for AssembleError {
 }
 
 pub struct LAssembler {
+    logic_fx: super::logic_fx::LogicFxRef,
     pub privileged: bool,
     pub vars: Vec<VarRef>,
     pub instructions: Vec<LInstruction>,
@@ -41,6 +42,7 @@ pub struct LAssembler {
 impl LAssembler {
     pub fn new(privileged: bool, globals: &GlobalVars) -> Self {
         let mut out = Self {
+            logic_fx: globals.logic_fx.clone(),
             privileged,
             vars: Vec::new(),
             instructions: Vec::new(),
@@ -252,6 +254,10 @@ impl LAssembler {
                     ],
                 }
             }
+            "effect" => {
+                let effect = self.logic_fx.borrow().get(&f[0]);
+                LInstruction::Effect { effect, x: self.var(&f[1]), y: self.var(&f[2]), rotation: self.var(&f[3]), color: self.var(&f[4]), data: self.var(&f[5]) }
+            },
             "getblock" => LInstruction::GetBlock {
                 layer: super::TileLayer::from_name(&f[0]).unwrap(),
                 dest: self.var(&f[1]),

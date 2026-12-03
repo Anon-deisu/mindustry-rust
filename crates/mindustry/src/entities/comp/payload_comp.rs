@@ -354,17 +354,14 @@ impl UnitWorld {
                 controller.set_unit(next);
                 self.ai.controllers.insert(next, controller);
             }
-            self.mining.remap_unit(previous, next);
             return;
         }
-        let previous = self.resolve_ref(world, &task.unit, None).id;
         let controller = self.take_controller_ref(world, &task.unit);
         self.resolve_ref_mut(world, &task.unit, None).set_id(next);
         if let Some(mut controller) = controller {
             controller.set_unit(next);
             self.put_controller_ref(world, &task.unit, controller);
         }
-        self.mining.remap_unit(previous, next);
     }
     /// The AI control-select branch of BuildingComp.handleUnitPayload. Player
     /// callers clear their canonical Player controller before entering here.
@@ -430,10 +427,8 @@ impl UnitWorld {
         self.remove_carried_payloads(world, &mut unit);
         controller.removed();
         let posted = if self.network_client {
-            let previous = unit.id;
             unit.set_id(entity_group::next_id());
             controller.set_unit(unit.id);
-            self.mining.remap_unit(previous, unit.id);
             None
         } else {
             Some(PayloadUnitIdTask {
@@ -850,9 +845,7 @@ impl UnitWorld {
         payload.unit.x = carrier.x + offset.x;
         payload.unit.y = carrier.y + offset.y;
         payload.unit.rotation = carrier.rotation;
-        let old_id = payload.unit.id;
         payload.unit.set_id(entity_group::next_id());
-        self.mining.remap_unit(old_id, payload.unit.id);
         if !payload.unit.added {
             self.update_count(payload.unit.team, payload.unit.type_id, -1);
         }

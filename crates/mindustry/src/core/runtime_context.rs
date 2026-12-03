@@ -28,6 +28,7 @@ use crate::{
 pub struct RuntimeServices<'a> {
     /// Same UI announcement state, absent only in the headless application.
     pub announcements: Option<crate::ui::announcements::Announcements>,
+    pub announcement_text: Option<crate::ui::announcements::AnnouncementText<'a>>,
     pub events: SimulationEventBus,
     pub net: &'a mut Net,
     pub net_server: &'a mut NetServer,

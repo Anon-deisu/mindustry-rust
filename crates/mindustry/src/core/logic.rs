@@ -651,6 +651,8 @@ impl Logic {
             }
             self.effects.update(
                 delta,
+                &self.world,
+                &self.units,
                 |id| effect_parent(&self.world, &self.units, &self.combat, id),
                 &self.world.entity_free_queue,
             );
@@ -719,6 +721,7 @@ impl Logic {
                 services,
             };
             match task {
+                SimulationTask::ControlLanding(task) => task.run(&mut self.world, &mut self.units, &mut self.combat, &mut frame)?,
                 SimulationTask::Combat(task) => {
                     self.combat
                         .run_task(&mut self.world, &mut self.units, &mut frame, task)?;
@@ -776,9 +779,14 @@ impl Logic {
                     );
                     task.run(&mut self.world, context);
                 }
-                SimulationTask::Effect(spawn) => frame.effects.add_delayed(spawn, |id| {
-                    effect_parent(&self.world, &self.units, &self.combat, id)
-                }),
+                SimulationTask::Effect(spawn) => {
+                    let data = spawn.data.clone();
+                    frame.effects.add_delayed(spawn, |id| {
+                        data.as_ref().and_then(|data| crate::entities::effect::strong_position_parent(
+                            data, &self.world, &self.units, None,
+                        )).or_else(|| effect_parent(&self.world, &self.units, &self.combat, id))
+                    });
+                }
                 SimulationTask::BuildingSplash(task) => {
                     let context = PuddleContext::from_state(
                         frame.state,
@@ -815,6 +823,7 @@ impl Logic {
                 SimulationTask::Mining(task) => crate::entities::comp::miner_comp::run_task(
                     &mut self.world,
                     &mut self.units,
+                    &mut frame,
                     task,
                 ),
             }
@@ -1256,6 +1265,28 @@ impl Logic {
                     id,
                     delta,
                 )?;
+            } else if self.world.cargo.definitions.contains_key(&block_id) {
+                let body = self.world.cargo.state_ref(&building.object_ref());
+                let building = self.world.buildings.get_mut(&id).unwrap();
+                let block = &self.world.blocks[block_id as usize];
+                building.update_time_scale(delta);
+                let mut consumption = ConsumptionState::base(building);
+                consumption.cheating = self.state.rules.teams.get(building.team).cheat;
+                consumption.should_consume = body.borrow().should_consume(building);
+                building.update_consumption(
+                    block, delta, consumption,
+                    ConsumerContext { items: &self.world.items, liquids: &self.world.liquids },
+                );
+                if building.enabled || !block.no_update_disabled {
+                    let mut frame = UnitFrameContext {
+                        state: &mut self.state, paths: &mut self.pathfinder, fog: &mut self.fog,
+                        players: &mut self.players, effects: &mut self.effects, spawner: &mut self.spawner,
+                        unit_physics: &mut self.physics, services,
+                    };
+                    crate::world::blocks::units::CargoRuntime::update_tile(
+                        &mut self.world, &mut self.units, &mut self.combat, &mut frame, id, delta,
+                    ).map_err(io::Error::other)?;
+                }
             } else if self.world.payloads.definitions.contains_key(&block_id) {
                 crate::world::blocks::payloads::PayloadRuntime::update_consumption(
                     &mut self.world,

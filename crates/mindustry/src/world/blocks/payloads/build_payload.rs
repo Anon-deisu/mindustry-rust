@@ -179,6 +179,8 @@ pub struct BuildPayload {
     pub logistics: Option<Box<LogisticsState>>,
     pub logic: Option<Box<LogicState>>,
     pub payloads: Option<Box<super::runtime::PayloadState>>,
+    pub construction: Option<Box<crate::world::blocks::construct_block::ConstructState>>,
+    pub cargo: Option<crate::world::blocks::units::CargoStateRef>,
 }
 impl BuildPayload {
     pub fn payload(
@@ -236,6 +238,12 @@ impl BuildPayload {
     /// shared random stream, before readAll or a constructor exports the payload.
     pub fn initialize_state(&mut self, world: &mut World) {
         self.initialize_transfer_state(world);
+        if self.cargo.is_none() {
+            self.cargo = world.cargo.create_state(self.build.block);
+        }
+        if let Some(state) = &self.cargo {
+            world.cargo.register_state_ref(&self.build.object_ref(), state);
+        }
         if self.logistics.is_none() {
             self.logistics = world
                 .logistics
@@ -290,6 +298,9 @@ impl BuildPayload {
         units: &UnitWorld,
         game: &crate::game::GameState,
     ) -> Result<bool, super::runtime::PayloadRuntimeError> {
+        if let Some(state) = &self.cargo {
+            return Ok(state.borrow().should_consume(&self.build));
+        }
         if let Some(state) = &self.production {
             return Ok(world.production.payload_should_consume(&self.build, state));
         }
@@ -624,6 +635,8 @@ impl BuildPayload {
             logistics: None,
             logic: None,
             payloads: None,
+            construction: None,
+            cargo: None,
         }
     }
     pub fn set(&mut self, x: f32, y: f32) {

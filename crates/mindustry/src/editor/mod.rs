@@ -12,3 +12,6 @@ pub use editor_tile::EditorTile;
 
 pub mod editor_tool;
 pub use editor_tool::EditorTool;
+
+pub mod wave_graph;
+pub use wave_graph::{WaveGraph, WaveGraphLayout, WaveGraphMode};

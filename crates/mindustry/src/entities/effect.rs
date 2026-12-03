@@ -26,7 +26,11 @@ use std::{
 pub mod effect_state;
 pub mod explosion_effect;
 pub use explosion_effect::ExplosionEffect;
+pub mod particle_effect;
+pub use particle_effect::ParticleEffect;
 pub mod shockwave_dust;
+pub mod triangle_effect;
+pub use triangle_effect::TriangleEffect;
 pub mod wave_effect;
 pub use effect_state::EffectState;
 pub use wave_effect::WaveEffect;
@@ -42,6 +46,30 @@ pub trait EffectRenderAssets: crate::graphics::draw::RegionSource {
 }
 
 pub type EffectData = Rc<dyn Any>;
+
+/// Resolve the same Position object held in effect data, including retained or
+/// carried owners. ChildComp's legacy numeric parent must not retarget these.
+pub(crate) fn strong_position_parent(
+    data: &EffectData,
+    world: &crate::core::World,
+    units: &crate::entities::UnitWorld,
+    detached: Option<&crate::entities::Unit>,
+) -> Option<ParentTransform> {
+    if let Some(reference) = data.downcast_ref::<crate::entities::UnitRef>() {
+        let unit = units.resolve_ref(world, reference, detached);
+        return Some(ParentTransform {
+            position: Vec2::new(unit.x, unit.y), rotation: Some(unit.rotation),
+        });
+    }
+    if let Some(reference) = data.downcast_ref::<crate::world::BuildingRef>() {
+        let building = world.resolve_building_ref_with_detached(units, reference, &[], detached.as_slice(), &[]);
+        return Some(ParentTransform {
+            position: Vec2::new(building.x, building.y), rotation: None,
+        });
+    }
+    None
+}
+
 pub type EffectRenderer =
     for<'world> fn(&mut EffectContainer<'world>, &mut DrawList, &mut LightRenderer, &Lighting);
 
@@ -88,6 +116,8 @@ pub struct Effect {
     pub layer: f32,
     pub layer_duration: f32,
     pub renderer: EffectRenderer,
+    initialized: bool,
+    pub initializer: Option<fn(&mut Effect)>,
     /// The concrete effect definition, separate from per-spawn Effect.data.
     pub definition_data: Option<EffectData>,
     pub is_none: bool,
@@ -111,8 +141,16 @@ impl Effect {
             layer: Layer::EFFECT,
             layer_duration: 0.0,
             renderer,
+            initialized: false,
+            initializer: None,
             definition_data: None,
             is_none: false,
+        }
+    }
+    /// Explicit init does not change the first-create initialization marker.
+    pub fn init(&mut self) {
+        if let Some(initialize) = self.initializer {
+            initialize(self);
         }
     }
     pub fn render(
@@ -202,6 +240,7 @@ pub struct EffectContainer<'world> {
     pub color: Color,
     pub data: Option<EffectData>,
     pub definition_data: Option<EffectData>,
+    pub definition: &'world Effect,
     pub delta: f32,
     pub paused: bool,
     pub animate_shields: bool,
@@ -279,6 +318,7 @@ enum EffectCreation {
 
 #[derive(Default)]
 pub struct EffectSystem {
+    pub logic_fx: crate::logic::logic_fx::LogicFxRef,
     pub definitions: BTreeMap<i32, Effect>,
     names: HashMap<String, i32>,
     pub states: Vec<EffectState>,
@@ -497,6 +537,11 @@ impl EffectSystem {
         {
             return false;
         }
+        let effect = self.definitions.get_mut(&spawn.effect).unwrap();
+        if !effect.initialized {
+            effect.initialized = true;
+            effect.init();
+        }
         if effect.start_delay <= 0.0 {
             self.add(spawn, parent);
         } else {
@@ -544,17 +589,20 @@ impl EffectSystem {
     pub fn update(
         &mut self,
         delta: f32,
+        world: &crate::core::World,
+        units: &crate::entities::UnitWorld,
         parent: impl Fn(EntityId) -> Option<ParentTransform>,
         queue: &EntityFreeQueue<EntityPoolTask>,
     ) {
         let mut index = 0;
         while index < self.states.len() {
             let state = &mut self.states[index];
-            state.child.update(
-                &mut state.position,
-                &mut state.rotation,
-                state.child.parent.and_then(&parent),
-            );
+            let transform = state.child.parent.and_then(|id| {
+                state.data.as_ref()
+                    .and_then(|data| strong_position_parent(data, world, units, None))
+                    .or_else(|| parent(id))
+            });
+            state.child.update(&mut state.position, &mut state.rotation, transform);
             if state.timed.update(delta) {
                 // EntityGroup.removeIndex swaps the last entry into this
                 // position and adjusts the update cursor to visit it next.

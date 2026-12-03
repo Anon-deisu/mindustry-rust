@@ -1,0 +1,22 @@
+{
+  "snapshot": "snapshot49a-src",
+  "manifest_sha256": "d200fc5c0c82cf5a15aefb96d6ce5fef958a42df343e219c9bf027f7dc72fa8e",
+  "base_snapshot": "diagnostic49-src",
+  "overlays": [
+    "crates/mindustry/src/game/rules.rs"
+  ],
+  "desktop_build_exit": 0,
+  "workspace_check_scope": "diagnostic49 base only; snapshot49a desktop build includes rules.rs correction",
+  "exe_sha256": "2107a4603ec7af79bdf53766c8b59887a9c566c52ddd1369e72733c5502a382e",
+  "command": [
+    "cargo",
+    "build",
+    "-p",
+    "mindustry-desktop",
+    "--offline",
+    "--locked",
+    "--manifest-path",
+    "snapshot49a-src/Cargo.toml"
+  ],
+  "stderr_sha256": "2135d1ea58daec222642470420f7297c192fb2ea0caff123ace7ff81d56a8bd4"
+}

@@ -9,6 +9,7 @@ use std::{
 
 #[derive(Clone)]
 pub struct GlobalVars {
+    pub logic_fx: super::logic_fx::LogicFxRef,
     pub vars: HashMap<String, VarRef>,
     pub privileged_names: HashSet<String>,
     pub random: Rc<RefCell<Rand>>,
@@ -104,6 +105,7 @@ impl GlobalVars {
     pub const CTRL_COMMAND: i32 = 3;
     pub fn new(seed: i64) -> Self {
         let mut vars = Self {
+            logic_fx: Rc::new(RefCell::new(super::LogicFx::default())),
             vars: HashMap::new(),
             privileged_names: HashSet::new(),
             random: Rc::new(RefCell::new(Rand::new(seed))),

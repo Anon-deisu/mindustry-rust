@@ -14,6 +14,7 @@ use crate::{
             logic::runtime::LogicRuntime,
             payloads::runtime::{PayloadDefinition, PayloadState},
             power::PowerNode,
+            units::{CargoDefinition, CargoState},
         },
         meta::VisibilityContext,
     },
@@ -62,6 +63,17 @@ impl World {
 
         let building = &self.buildings[&id];
         let (block, position) = (building.block, building.tile);
+        if matches!(self.cargo.definitions.get(&block), Some(CargoDefinition::UnloadPoint(_))) {
+            let item = match value {
+                Object::Null => Some(None),
+                Object::Content(ContentType::Item, item) => Some(Some(*item)),
+                _ => None,
+            };
+            if let Some(item) = item {
+                self.cargo.configure_ref(&building.object_ref(), item);
+                return Ok(());
+            }
+        }
         if let Some(PayloadDefinition::Units(definition)) = self.payloads.definitions.get(&block) {
             let PayloadState::Units(state) = self.payloads.states.get_mut(&id).unwrap() else {
                 unreachable!("unit block owns its unit production state");
@@ -197,6 +209,9 @@ impl World {
     pub fn building_configuration(&self, id: EntityId) -> Result<Object, String> {
         let building = &self.buildings[&id];
         let (block, position) = (building.block, building.tile);
+        if matches!(self.cargo.definitions.get(&block), Some(CargoDefinition::UnloadPoint(_))) {
+            return Ok(cargo_configuration(self, &building.object_ref()));
+        }
         if let Some(PayloadDefinition::Units(definition)) = self.payloads.definitions.get(&block) {
             let PayloadState::Units(state) = &self.payloads.states[&id] else {
                 unreachable!("unit block owns its unit production state");
@@ -282,6 +297,15 @@ fn unavailable(world: &World, block: ContentId, operation: &str) -> String {
     )
 }
 
+fn cargo_configuration(world: &World, reference: &BuildingRef) -> Object {
+    let body = world.cargo.state_ref(reference);
+    let body = body.borrow();
+    let CargoState::UnloadPoint(state) = &*body else {
+        unreachable!("item configuration belongs to UnitCargoUnloadPoint");
+    };
+    state.item.map_or(Object::Null, |item| Object::Content(ContentType::Item, item))
+}
+
 /// Reads Building.config() from its actual allocation, including carried and
 /// retired buildings. ConfigEvent and RPC authorization belong to the caller.
 pub fn configuration_for_reference(
@@ -295,6 +319,9 @@ pub fn configuration_for_reference(
     let parts = world.building_ref_parts(units);
     let payload = parts.find_payload(reference);
     let building = parts.resolve(reference, &[], &[], &[]);
+    if matches!(world.cargo.definitions.get(&building.block), Some(CargoDefinition::UnloadPoint(_))) {
+        return Ok(cargo_configuration(world, reference));
+    }
     let logistics = world
         .logistics
         .states
@@ -442,6 +469,17 @@ pub fn configured_parts(
         }
     }
     let block = world.resolve_building_ref(units, reference, None).block;
+    if matches!(world.cargo.definitions.get(&block), Some(CargoDefinition::UnloadPoint(_))) {
+        let item = match value {
+            Object::Null => Some(None),
+            Object::Content(ContentType::Item, item) => Some(Some(*item)),
+            _ => None,
+        };
+        if let Some(item) = item {
+            world.cargo.configure_ref(reference, item);
+            return Ok(());
+        }
+    }
     if matches!(
         world.defense.blocks.get(&block),
         Some(crate::world::blocks::defense::runtime::DefenseBlock::Door(

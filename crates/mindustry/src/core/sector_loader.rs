@@ -523,7 +523,7 @@ fn with_frame<H: SaveRuntimeHooks>(
     };
     match runtime.asset_runtime.as_mut() {
         Some(assets) => {
-            assets.with_map_resources(&mut |regions, minimap| run(Some((regions, minimap))))
+            assets.with_map_resources(&mut |regions, minimap, announcement_text| run(Some((regions, minimap, announcement_text))))
         }
         None => run(None),
     }

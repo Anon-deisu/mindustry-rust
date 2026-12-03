@@ -93,15 +93,19 @@ impl UnitTransportSourceBuild {
     pub fn should_consume(&self) -> bool {
         self.unit.is_none()
     }
-    pub fn update_reference(&mut self, world: &World, units: &UnitWorld, network_client: bool) {
+    pub fn update_reference(&mut self, world: &World, units: &UnitWorld, network_client: bool, detached_unit: Option<&crate::entities::Unit>) {
         if self.unit.as_ref().is_some_and(|reference| {
-            let unit = units.resolve_ref(world, reference, None);
+            let unit = units.resolve_ref(world, reference, detached_unit);
             unit.dead || !unit.added
         }) {
             self.unit = None;
         }
         if self.read_unit_id != -1 {
-            self.unit = units.unit_ref(self.read_unit_id);
+            self.unit = if let Some(unit) = detached_unit.filter(|unit| unit.added && unit.id == self.read_unit_id) {
+                Some(unit.unit_ref())
+            } else {
+                units.unit_ref(self.read_unit_id)
+            };
             if self.unit.is_some() || !network_client {
                 self.read_unit_id = -1;
             }

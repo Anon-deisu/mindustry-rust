@@ -42,6 +42,7 @@ impl ChatContext<'_> {
     ) -> io::Result<()> {
         self.events.fire(
             &mut SimulationEventContext {
+                control: None,
                 world: &mut logic.world,
                 units: mindustry::entities::UnitCombatAccess::new(&mut logic.units),
                 combat: Some(CombatEventScope {

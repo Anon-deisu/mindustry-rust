@@ -184,7 +184,17 @@ pub(crate) fn read(
                 fields(&mut out, value, registry)?;
                 out
             }
-            "itemCharged" | "itemExplode" | "itemList" => {
+            "itemCharged" => {
+                let mut out = Consumer::ItemCharged(ConsumeItemCharged::default());
+                fields(&mut out, value, registry)?;
+                out
+            }
+            "itemList" => {
+                let mut out = Consumer::ItemList(ConsumeItemList::default());
+                fields(&mut out, value, registry)?;
+                out
+            }
+            "itemExplode" => {
                 return Err(format!("Consume '{name}' constructor is not implemented"));
             }
             name => return Err(format!("Unknown consumption type '{name}'")),
@@ -209,7 +219,9 @@ fn remove_family(name: &str) -> Result<fn(&Consumer) -> bool, String> {
             matches!(
                 value,
                 Consumer::ItemFilter(_)
+                    | Consumer::ItemList(_)
                     | Consumer::ItemEfficiency(_)
+                    | Consumer::ItemCharged(_)
                     | Consumer::ItemFlammable(_)
                     | Consumer::ItemExplosive(_)
                     | Consumer::ItemRadioactive(_)
@@ -219,6 +231,7 @@ fn remove_family(name: &str) -> Result<fn(&Consumer) -> bool, String> {
             matches!(
                 value,
                 Consumer::ItemEfficiency(_)
+                    | Consumer::ItemCharged(_)
                     | Consumer::ItemFlammable(_)
                     | Consumer::ItemExplosive(_)
                     | Consumer::ItemRadioactive(_)
@@ -227,6 +240,8 @@ fn remove_family(name: &str) -> Result<fn(&Consumer) -> bool, String> {
         "itemFlammable" => |value| matches!(value, Consumer::ItemFlammable(_)),
         "itemExplosive" => |value| matches!(value, Consumer::ItemExplosive(_)),
         "itemRadioactive" => |value| matches!(value, Consumer::ItemRadioactive(_)),
+        "itemCharged" => |value| matches!(value, Consumer::ItemCharged(_)),
+        "itemList" => |value| matches!(value, Consumer::ItemList(_)),
         "liquidBase" => |value| {
             matches!(
                 value,
@@ -258,6 +273,19 @@ fn fields(consumer: &mut Consumer, value: &Jval, registry: &ContentRegistry) -> 
         return Err("Consumer constructor requires an object".into());
     };
     for (name, value) in fields {
+        if let Consumer::ItemCharged(charged) = &mut *consumer {
+            if name == "itemDurationMultipliers" {
+                charged.item_duration_multipliers = if matches!(value, Jval::Null) {
+                    None
+                } else {
+                    let mut multipliers = std::collections::BTreeMap::new();
+                    Field::ContentFloatMap(&mut multipliers, ContentType::Item)
+                        .assign(value, registry)?;
+                    Some(multipliers)
+                };
+                continue;
+            }
+        }
         let mut target = Field::Object(consumer);
         for part in name.split('.') {
             target = target.child(part, registry)?;
@@ -310,6 +338,16 @@ impl PatchObject for Consumer {
             }
             (Self::ItemRadioactive(value), "minRadioactivity") => {
                 Field::F32(&mut value.min_radioactivity)
+            }
+            (Self::ItemCharged(value), "minCharge") => Field::F32(&mut value.min_charge),
+            (Self::ItemCharged(value), "itemDurationMultipliers") => Field::ContentFloatMap(
+                value.item_duration_multipliers.as_mut().ok_or(
+                    "ConsumeItemCharged.itemDurationMultipliers is null",
+                )?,
+                ContentType::Item,
+            ),
+            (Self::ItemList(value), "itemMultipliers") => {
+                Field::ContentFloatMap(&mut value.item_multipliers, ContentType::Item)
             }
             (_, name) => {
                 return Err(format!(

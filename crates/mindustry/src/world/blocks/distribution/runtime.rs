@@ -1556,6 +1556,11 @@ fn power_production_of(world: &World, building: &Building) -> f32 {
 }
 
 fn requested_power_of(world: &World, building: &Building) -> f32 {
+    if world.cargo.definitions.contains_key(&building.block) {
+        let body = world.cargo.state_ref(&building.object_ref());
+        return world.block(building.block).cons_power.as_ref().unwrap()
+            .requested_power(building, body.borrow().should_consume(building));
+    }
     if world.payloads.definitions.contains_key(&building.block) {
         if let Some(requested) = world.payloads.payload_requested_power(
             building,

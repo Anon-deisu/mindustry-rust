@@ -19,10 +19,10 @@ pub const MOVE_SMOOTHING: f32 = 20.0;
 pub trait CargoContext {
     fn ai(&self) -> AiContext<'_>;
     fn tethered_building(&self, unit: &Unit) -> Option<BuildingRef>;
-    fn building(&self, reference: &BuildingRef) -> &Building;
+    fn building<'a>(&'a self, reference: &BuildingRef, unit: &'a Unit) -> &'a Building;
     fn unload_item(&self, building: &BuildingRef) -> Option<ContentId>;
     fn unload_stale(&self, building: &BuildingRef) -> bool;
-    fn is_payload(&self, building: &BuildingRef) -> bool;
+    fn is_payload(&self, building: &BuildingRef, unit: &Unit) -> bool;
     fn accept_stack(&self, building: &BuildingRef, unit: &Unit) -> i32;
     fn take_items(
         &mut self,
@@ -67,25 +67,31 @@ impl CargoAI {
         let Some(building_id) = context.tethered_building(unit) else {
             return Ok(());
         };
-        if context.building(&building_id).items.is_none() {
+        if context.building(&building_id, unit).items.is_none() {
             return Ok(());
         }
         if !unit.has_item() {
             let ai = context.ai();
-            let build = context.building(&building_id);
+            let build = context.building(&building_id, unit);
+            let (x, y) = (build.x, build.y);
             self.base.move_to(
                 unit,
                 definition,
                 &ai,
-                Vec2::new(build.x, build.y),
+                Vec2::new(x, y),
                 MOVE_RANGE,
                 MOVE_SMOOTHING,
                 unit.is_flying(),
                 None,
                 false,
             );
-            if build.items.as_ref().unwrap().any()
-                && unit.within(build.x, build.y, TRANSFER_RANGE)
+            if context
+                .building(&building_id, unit)
+                .items
+                .as_ref()
+                .unwrap()
+                .any()
+                && unit.within(x, y, TRANSFER_RANGE)
                 && self.base.retarget(ai.time)
             {
                 self.find_any_target(unit, &building_id, context);
@@ -93,7 +99,7 @@ impl CargoAI {
                     let item = self.item_target.unwrap();
                     let amount = definition.item_capacity.min(
                         context
-                            .building(&building_id)
+                            .building(&building_id, unit)
                             .items
                             .as_ref()
                             .unwrap()
@@ -111,27 +117,27 @@ impl CargoAI {
             }
         } else {
             let target_id = self.unload_target.as_ref().unwrap().clone();
-            if context.unload_item(&target_id) != self.item_target || context.is_payload(&target_id)
+            if context.unload_item(&target_id) != self.item_target
+                || context.is_payload(&target_id, unit)
             {
                 self.unload_target = None;
                 return Ok(());
             }
             let ai = context.ai();
-            let target = context.building(&target_id);
+            let target = context.building(&target_id, unit);
+            let (x, y) = (target.x, target.y);
             self.base.move_to(
                 unit,
                 definition,
                 &ai,
-                Vec2::new(target.x, target.y),
+                Vec2::new(x, y),
                 MOVE_RANGE,
                 MOVE_SMOOTHING,
                 unit.is_flying(),
                 None,
                 false,
             );
-            if unit.within(target.x, target.y, TRANSFER_RANGE)
-                && self.base.timer_get(1, ai.time, DROP_SPACING)
-            {
+            if unit.within(x, y, TRANSFER_RANGE) && self.base.timer_get(1, ai.time, DROP_SPACING) {
                 let amount = context.accept_stack(&target_id, unit);
                 if amount > 0 {
                     let item = unit.stack.item;
@@ -212,7 +218,7 @@ impl CargoAI {
         if targets.is_empty() {
             return;
         }
-        let items = context.building(building).items.as_ref().unwrap();
+        let items = context.building(building, unit).items.as_ref().unwrap();
         let mut ordered_items: Vec<_> = ai
             .world
             .items
@@ -246,8 +252,8 @@ impl CargoAI {
     }
     pub fn sort_targets(targets: &mut [BuildingRef], unit: &Unit, context: &impl CargoContext) {
         targets.sort_by(|a, b| {
-            let a = context.building(a);
-            let b = context.building(b);
+            let a = context.building(a, unit);
+            let b = context.building(b, unit);
             a.items
                 .as_ref()
                 .unwrap()
@@ -258,5 +264,110 @@ impl CargoAI {
                         .total_cmp(&crate::arc::math::Mathf::dst2(b.x, b.y, unit.x, unit.y))
                 })
         });
+    }
+}
+
+/// Canonical mutable host used while UnitWorld temporarily owns the same Unit
+/// outside its live map during UnitComp.update.
+pub struct CargoWorld<'a, 'frame, 'services> {
+    pub world: &'a mut crate::core::World,
+    pub units: &'a mut crate::entities::UnitWorld,
+    pub combat: &'a mut crate::entities::CombatWorld,
+    pub frame: &'a mut crate::core::runtime_context::UnitFrameContext<'frame, 'services>,
+    pub delta: f32,
+}
+impl CargoContext for CargoWorld<'_, '_, '_> {
+    fn ai(&self) -> AiContext<'_> {
+        AiContext {
+            world: self.world,
+            units: self.units,
+            state: self.frame.state,
+            paths: self.frame.paths,
+            combat: self.combat,
+            fog: self.frame.fog,
+            spawns: &self.units.ai.frame_spawns,
+            avoidance: None,
+            time: self.world.time,
+            delta: self.delta,
+        }
+    }
+    fn tethered_building(&self, unit: &Unit) -> Option<BuildingRef> {
+        (unit.entity_kind == crate::type_::UnitEntityKind::BuildingTetherPayload)
+            .then(|| unit.tether_building.clone())
+            .flatten()
+    }
+    fn building<'a>(&'a self, reference: &BuildingRef, unit: &'a Unit) -> &'a Building {
+        self.world
+            .resolve_building_ref_with_detached(self.units, reference, &[], &[unit], &[])
+    }
+    fn unload_item(&self, building: &BuildingRef) -> Option<ContentId> {
+        let body = self.world.cargo.state_ref(building);
+        let state = body.borrow();
+        let crate::world::blocks::units::cargo_runtime::CargoState::UnloadPoint(state) = &*state
+        else {
+            unreachable!("CargoAI target is UnitCargoUnloadPointBuild");
+        };
+        state.item
+    }
+    fn unload_stale(&self, building: &BuildingRef) -> bool {
+        let body = self.world.cargo.state_ref(building);
+        let state = body.borrow();
+        let crate::world::blocks::units::cargo_runtime::CargoState::UnloadPoint(state) = &*state
+        else {
+            unreachable!("CargoAI target is UnitCargoUnloadPointBuild");
+        };
+        state.stale
+    }
+    fn is_payload(&self, building: &BuildingRef, unit: &Unit) -> bool {
+        let empty = i16::MAX as i32 - 20;
+        self.building(building, unit).tile == ((empty << 16) | (empty & 0xffff))
+    }
+    fn accept_stack(&self, building: &BuildingRef, unit: &Unit) -> i32 {
+        let building = self.building(building, unit);
+        let crate::world::blocks::units::cargo_runtime::CargoDefinition::UnloadPoint(config) =
+            &self.world.cargo.definitions[&building.block]
+        else {
+            unreachable!("CargoAI target is UnitCargoUnloadPointBuild");
+        };
+        config.accept_stack(building, unit.stack.amount)
+    }
+    fn take_items(
+        &mut self,
+        building: &BuildingRef,
+        item: ContentId,
+        amount: i32,
+        unit: &mut Unit,
+    ) -> io::Result<()> {
+        crate::net::item_transfer_calls::take_items(
+            self.world,
+            self.units,
+            self.combat,
+            self.frame,
+            building,
+            item,
+            amount,
+            unit,
+        )
+    }
+    fn transfer_items(
+        &mut self,
+        unit: &mut Unit,
+        item: ContentId,
+        amount: i32,
+        building: &BuildingRef,
+    ) -> io::Result<()> {
+        let (x, y) = (unit.x, unit.y);
+        crate::net::item_transfer_calls::transfer_item_to(
+            self.world,
+            self.units,
+            self.combat,
+            self.frame,
+            unit,
+            item,
+            amount,
+            x,
+            y,
+            building,
+        )
     }
 }

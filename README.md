@@ -1,5 +1,7 @@
 # Mindustry Rust port
 
-**Unfinished full-port project: snapshot45 Windows source checkpoint.** Workspace check, desktop build, and native map/player/build/demolish interaction pass. This is not full gameplay or original-UI fidelity acceptance.
+**Unfinished full-port project: snapshot49a Windows source checkpoint.**
 
-See [current scope and reproduction](docs/SNAPSHOT45.md), [inventory](docs/PORT_STATUS.md), [asset staging](docs/ASSETS.md), and [licenses](NOTICE).
+Desktop build and a real Maze save/reset/load roundtrip pass. Base diagnostic49 also passes workspace check and Database open/details/return. Full gameplay, arbitrary-save compatibility and original-UI visual fidelity are not accepted.
+
+See [current scope, evidence and reproduction](docs/SNAPSHOT49A.md), [source inventory](docs/PORT_STATUS.md), [asset staging](docs/ASSETS.md), and [licenses](NOTICE). File associations are not completion percentages. The local runnable artifact is maintained separately from this source repository.

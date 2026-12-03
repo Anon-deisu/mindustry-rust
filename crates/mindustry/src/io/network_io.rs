@@ -69,6 +69,7 @@ pub trait NetworkReadHooks {
         resources: Option<(
             &dyn crate::graphics::draw::RegionSource,
             &mut crate::graphics::minimap_renderer::MinimapRenderer,
+            crate::ui::announcements::AnnouncementText<'_>,
         )>,
         player_units: &mut dyn PlayerUnitResolver,
         local_player: EntityId,
@@ -85,6 +86,7 @@ pub trait NetworkReadHooks {
         resources: Option<(
             &dyn crate::graphics::draw::RegionSource,
             &mut crate::graphics::minimap_renderer::MinimapRenderer,
+            crate::ui::announcements::AnnouncementText<'_>,
         )>,
         player_units: &mut dyn PlayerUnitResolver,
     ) -> io::Result<()>;
@@ -221,11 +223,11 @@ pub fn read_world(
     let mut clear_groups =
         |logic: &mut Logic, services: &mut RuntimeServices<'_>| logic.clear_groups(services);
     match context.asset_runtime.as_mut() {
-        Some(runtime) => runtime.with_map_resources(&mut |regions, minimap| {
+        Some(runtime) => runtime.with_map_resources(&mut |regions, minimap, announcement_text| {
             context.hooks.with_runtime_services(
                 logic,
                 context.registry,
-                Some((regions, minimap)),
+                Some((regions, minimap, announcement_text)),
                 context.player_units,
                 *context.local_player,
                 &mut clear_groups,
@@ -301,11 +303,11 @@ pub fn read_world(
         )
     };
     let map_result = match context.asset_runtime.as_mut() {
-        Some(runtime) => runtime.with_map_resources(&mut |regions, minimap| {
+        Some(runtime) => runtime.with_map_resources(&mut |regions, minimap, announcement_text| {
             context.hooks.with_runtime_services(
                 logic,
                 registry,
-                Some((regions, minimap)),
+                Some((regions, minimap, announcement_text)),
                 context.player_units,
                 *context.local_player,
                 &mut install,
@@ -323,12 +325,12 @@ pub fn read_world(
     if !was_generating {
         logic.on_world_load();
         match context.asset_runtime.as_mut() {
-            Some(runtime) => runtime.with_map_resources(&mut |regions, minimap| {
+            Some(runtime) => runtime.with_map_resources(&mut |regions, minimap, announcement_text| {
                 context.hooks.world_load_event(
                     logic,
                     registry,
                     *context.local_player,
-                    Some((regions, minimap)),
+                    Some((regions, minimap, announcement_text)),
                     context.player_units,
                 )
             })?,
@@ -358,11 +360,11 @@ pub fn read_world(
         )
     };
     match context.asset_runtime.as_mut() {
-        Some(runtime) => runtime.with_map_resources(&mut |regions, minimap| {
+        Some(runtime) => runtime.with_map_resources(&mut |regions, minimap, announcement_text| {
             context.hooks.with_runtime_services(
                 logic,
                 registry,
-                Some((regions, minimap)),
+                Some((regions, minimap, announcement_text)),
                 context.player_units,
                 *context.local_player,
                 &mut install_entities,

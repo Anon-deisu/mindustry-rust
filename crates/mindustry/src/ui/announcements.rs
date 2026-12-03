@@ -17,10 +17,15 @@ struct AnnouncementState {
     entries: Vec<Announcement>,
 }
 struct Announcement {
-    sector_name: String,
-    resource_names: Vec<String>,
+    text: String,
     elapsed: f32,
     duration: f32,
+}
+/// The application's live text resources, borrowed when the callback runs.
+#[derive(Clone, Copy)]
+pub struct AnnouncementText<'a> {
+    pub bundle: &'a Bundle,
+    pub icons: &'a ContentIcons,
 }
 impl Default for Announcements {
     fn default() -> Self {
@@ -37,11 +42,29 @@ impl Announcements {
     pub fn set_show_sector_land_info(&self, value: bool) {
         self.0.borrow_mut().show_sector_land_info = value;
     }
-    pub fn sector_landed(&self, sector_name: String, resource_names: Vec<String>) {
+    pub fn sector_landed(
+        &self,
+        sector_name: String,
+        resource_names: Vec<String>,
+        source: AnnouncementText<'_>,
+    ) {
+        let resources = if resource_names.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "[lightgray]{}[white] {}",
+                source.bundle.resolve("@sectors.resources"),
+                resource_names
+                    .iter()
+                    .map(|name| source.icons.unicode_str(name))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            )
+        };
+        let text = format!("[accent]{sector_name}\n{resources}");
         // Table.act(0.1f) occurs before adding the original announcement to the scene.
         self.0.borrow_mut().entries.push(Announcement {
-            sector_name,
-            resource_names,
+            text,
             elapsed: 0.1,
             duration: 5.0,
         });
@@ -60,8 +83,6 @@ impl Announcements {
     pub fn draw(
         &self,
         list: &mut DrawList,
-        bundle: &Bundle,
-        icons: &ContentIcons,
         metrics: &impl TextMetrics,
         viewport: [f32; 2],
         scale: f32,
@@ -70,21 +91,7 @@ impl Announcements {
         let mut overlay = DrawList::default();
         overlay.z = Layer::MAX;
         for entry in &state.entries {
-            let resources = if entry.resource_names.is_empty() {
-                String::new()
-            } else {
-                format!(
-                    "[lightgray]{}[white] {}",
-                    bundle.resolve("@sectors.resources"),
-                    entry
-                        .resource_names
-                        .iter()
-                        .map(|name| icons.unicode_str(name))
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                )
-            };
-            let text = format!("[accent]{}\n{}", entry.sector_name, resources);
+            let text = &entry.text;
             let width = text
                 .lines()
                 .map(|line| metrics.width(line, FontKind::Outline, scale))
@@ -101,7 +108,7 @@ impl Announcements {
             );
             overlay.color = Color::new(1.0, 1.0, 1.0, alpha);
             overlay.text(
-                text,
+                text.clone(),
                 [viewport[0] / 2.0, viewport[1] / 2.0],
                 scale,
                 0.0,

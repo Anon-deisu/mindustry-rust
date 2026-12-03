@@ -197,9 +197,15 @@ pub fn write_document<W: Write>(output: &mut Writes<W>, document: &SaveDocument)
     Ok(())
 }
 pub fn write_file(file: &Path, document: &SaveDocument) -> io::Result<()> {
-    let encoder = ZlibEncoder::new(File::create(file)?, Compression::default());
-    let mut output = Writes::new(encoder);
+    let mut output = open_output(file)?;
     write_document(&mut output, document)?;
     output.into_inner().finish()?;
     Ok(())
+}
+
+pub(crate) fn open_output(file: &Path) -> io::Result<Writes<ZlibEncoder<File>>> {
+    Ok(Writes::new(ZlibEncoder::new(
+        File::create(file)?,
+        Compression::default(),
+    )))
 }

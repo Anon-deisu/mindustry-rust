@@ -298,8 +298,7 @@ impl InputHandler {
         {
             return 0;
         }
-        let (reference, x, y) = (build.object_ref(), build.x, build.y);
-        let unit_id = player.unit_id().unwrap();
+        let reference = build.object_ref();
         let target_unit = player.unit(world, units).unwrap().unit_ref();
         let definition = units.unit_type_ref(player.unit(world, units).unwrap().type_id);
         let accepted = player
@@ -322,18 +321,14 @@ impl InputHandler {
                 .resolve_ref_mut(world, &target_unit, None)
                 .add_item(item, removed, &definition);
             use crate::entities::{
-                comp::miner_comp::{MiningTask, MiningTransferTarget},
+                comp::miner_comp::MiningTask,
                 simulation_timers::SimulationTask,
             };
             for index in 0..(removed / 3).clamp(1, 8) {
                 world.timers.run(
                     index as f32 * 3.0,
-                    SimulationTask::Mining(MiningTask::TransferEffect {
-                        item,
-                        amount: 1,
-                        x,
-                        y,
-                        target: MiningTransferTarget::Unit(unit_id),
+                    SimulationTask::Mining(MiningTask::TakeEffect {
+                        building: reference.clone(), unit: target_unit.clone(), item,
                     }),
                 );
             }
@@ -394,18 +389,14 @@ impl InputHandler {
         let unit = player.unit_mut(world, units).unwrap();
         unit.stack.amount = (unit.stack.amount - accepted).max(0);
         use crate::entities::{
-            comp::miner_comp::{MiningTask, MiningTransferTarget},
+            comp::miner_comp::MiningTask,
             simulation_timers::SimulationTask,
         };
         for index in 0..(accepted / 3).clamp(1, 8) {
             world.timers.run(
                 index as f32 * 3.0,
-                SimulationTask::Mining(MiningTask::TransferEffect {
-                    item,
-                    amount: accepted,
-                    x,
-                    y,
-                    target: MiningTransferTarget::Building(building),
+                SimulationTask::Mining(MiningTask::DepositEffect {
+                    building: reference.clone(), item, amount: accepted, x, y,
                 }),
             );
         }

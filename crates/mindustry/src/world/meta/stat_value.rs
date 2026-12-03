@@ -36,6 +36,14 @@ pub enum StatValue {
             Vec<crate::type_::LiquidStack>,
         )>,
     },
+    ItemFilter {
+        items: Vec<ContentId>,
+        time_period: f32,
+    },
+    ItemEfficiency {
+        entries: Vec<(ContentId, f32, f32)>,
+        time_period: f32,
+    },
     ItemPercent {
         item: ContentId,
         percent: i32,

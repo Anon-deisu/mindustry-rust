@@ -16,7 +16,7 @@ use crate::{
     },
     type_::{
         UnitType,
-        weapons::{BuildWeapon, MineWeapon, PointDefenseWeapon, RepairBeamWeapon},
+        weapons::{BuildWeapon, MineWeapon, PointDefenseBulletWeapon, PointDefenseWeapon, RepairBeamWeapon},
     },
 };
 
@@ -26,6 +26,7 @@ pub enum WeaponBehavior {
     Base,
     RepairBeam(RepairBeamWeapon),
     PointDefense(PointDefenseWeapon),
+    PointDefenseBullet(PointDefenseBulletWeapon),
     Mine(MineWeapon),
     Build(BuildWeapon),
 }
@@ -253,6 +254,12 @@ impl Weapon {
         weapon.behavior = WeaponBehavior::Mine(config);
         weapon
     }
+    pub fn point_defense_bullet(name: impl Into<String>, config: PointDefenseBulletWeapon) -> Self {
+        let mut weapon = Self::new(name);
+        config.configure_base(&mut weapon);
+        weapon.behavior = WeaponBehavior::PointDefenseBullet(config);
+        weapon
+    }
     pub fn build(name: impl Into<String>, config: BuildWeapon) -> Self {
         let mut weapon = Self::new(name);
         config.configure_base(&mut weapon);
@@ -414,6 +421,7 @@ impl Weapon {
     fn resolve_target(
         &self,
         id: WeaponTargetId,
+        bullet_target: Option<&crate::entities::entity_pool::EntityHandle>,
         targets: &[WeaponTarget],
         world: &World,
         combat: &CombatWorld,
@@ -422,6 +430,9 @@ impl Weapon {
         match &self.behavior {
             WeaponBehavior::RepairBeam(config) => config.resolve_target(id, world, units),
             WeaponBehavior::PointDefense(config) => config.resolve_target(id, combat),
+            WeaponBehavior::PointDefenseBullet(config) => {
+                bullet_target.map(|target| config.resolve_target(target, combat))
+            }
             _ => match id {
                 WeaponTargetId::Position {
                     team,
@@ -587,6 +598,10 @@ impl Weapon {
                     WeaponBehavior::PointDefense(config) => config
                         .find_target(unit, mount_x, mount_y, bullet.range, combat)
                         .map(|target| target.id),
+                    WeaponBehavior::PointDefenseBullet(config) => {
+                        mount.target_bullet = config.find_target(unit, mount_x, mount_y, bullet.range, combat);
+                        mount.target_bullet.as_ref().map(|target| WeaponTargetId::Bullet(target.id()))
+                    }
                     _ => self
                         .find_target(
                             unit.team,
@@ -607,7 +622,7 @@ impl Weapon {
             }
             let target = mount
                 .target
-                .and_then(|id| self.resolve_target(id, targets, world, combat, units));
+                .and_then(|id| self.resolve_target(id, mount.target_bullet.as_ref(), targets, world, combat, units));
             if target.as_ref().is_some_and(|target| match &self.behavior {
                 WeaponBehavior::RepairBeam(config) => {
                     config.check_target(unit, target, bullet.range, world, units)
@@ -615,15 +630,19 @@ impl Weapon {
                 WeaponBehavior::PointDefense(config) => {
                     config.check_target(unit, target, bullet.range, combat)
                 }
+                WeaponBehavior::PointDefenseBullet(config) => {
+                    config.check_target(unit, mount.target_bullet.as_ref().unwrap(), bullet.range, combat)
+                }
                 _ => self.check_target(unit.team, target, mount_x, mount_y, bullet.range),
             }) || target.is_none()
             {
                 mount.target = None;
+                mount.target_bullet = None;
             }
             let mut shoot = false;
             if let Some(target) = mount
                 .target
-                .and_then(|id| self.resolve_target(id, targets, world, combat, units))
+                .and_then(|id| self.resolve_target(id, mount.target_bullet.as_ref(), targets, world, combat, units))
             {
                 shoot = Mathf::within(
                     mount_x,
@@ -983,6 +1002,11 @@ impl Weapon {
                 let angle = self.bullet_rotation(unit.x, unit.y, unit.rotation, mount, x, y);
                 active.aim_x = x + Angles::trnsx(angle, self.shoot_y + mount.last_length);
                 active.aim_y = y + Angles::trnsy(angle, self.shoot_y + mount.last_length);
+            }
+        }
+        if let WeaponBehavior::PointDefenseBullet(_) = &self.behavior {
+            if let Some(target) = &mount.target_bullet {
+                combat.captured_bullet_mut(mount.bullet.as_ref().unwrap()).data_bullet = Some(target.clone());
             }
         }
         mount.events.push(WeaponEvent::Sound {

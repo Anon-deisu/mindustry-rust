@@ -157,6 +157,7 @@ pub struct Renderer {
 
 /// Borrowed view of the one atlas; no texture or region registry is copied.
 pub struct RuntimeRegionView<'a> {
+    pub content_icons: &'a mindustry::ui::fonts::ContentIcons,
     regions: &'a HashMap<String, Region>,
     error_region: &'a Option<(String, Region)>,
 }
@@ -176,7 +177,7 @@ impl RegionSource for RuntimeRegionView<'_> {
 
 impl Renderer {
     pub fn runtime_region_parts(&mut self) -> (RuntimeRegionView<'_>, &mut mindustry::graphics::minimap_renderer::MinimapRenderer) {
-        (RuntimeRegionView { regions: &self.regions, error_region: &self.error_region }, &mut self.minimap)
+        (RuntimeRegionView { content_icons: self.fonts.content_icons(), regions: &self.regions, error_region: &self.error_region }, &mut self.minimap)
     }
     pub fn font_metrics(&self) -> &Fonts {
         &self.fonts

@@ -140,6 +140,7 @@ impl ServerRuntime {
             &mut loader.registry,
         )?;
         mindustry::content::Fx::load(&mut logic.effects);
+        logic.world.processors.globals.logic_fx = logic.effects.logic_fx.clone();
         mindustry::content::UnitTypes::load_effects(&mut logic.effects);
         mindustry::content::Blocks::load_effects(&mut logic.effects, &logic.world.liquids);
         let mut scripts = mindustry::modding::scripts::Scripts::new()?;
@@ -474,6 +475,7 @@ impl ServerRuntime {
                     |server, net, logic| {
                         let mut services = mindustry::core::runtime_context::RuntimeServices {
             announcements: None,
+            announcement_text: None,
                             events: self.simulation_events.clone(),
                             net,
                             net_server: server,
@@ -591,6 +593,7 @@ impl ServerRuntime {
     ) -> io::Result<T> {
         let mut services = mindustry::core::runtime_context::RuntimeServices {
             announcements: None,
+            announcement_text: None,
             events: self.simulation_events.clone(),
             net: &mut self.network,
             net_server: &mut self.net_server,

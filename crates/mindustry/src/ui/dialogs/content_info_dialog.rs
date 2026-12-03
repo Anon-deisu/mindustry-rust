@@ -2432,6 +2432,64 @@ impl ContentInfoDialog {
                     }));
                 }
             }
+            StatValue::ItemFilter { items, time_period } => {
+                let visible = items.iter().filter(|id| {
+                    let item = &world.items[**id as usize];
+                    item.unlocked_now_rules(logic.state.is_campaign(), network_client,
+                        &logic.state.rules.researched) && !item.is_hidden()
+                }).copied().collect::<Vec<_>>();
+                for (index, id) in visible.iter().enumerate() {
+                    self.stat_cells(&StatValue::Items {
+                        stacks: vec![crate::type_::ItemStack { item: *id, amount: if *time_period > 0.0 { 1 } else { 0 } }],
+                        display_name: true,
+                        time_period: (*time_period > 0.0).then_some(*time_period),
+                    }, logic, network_client, bundle, icons, atlas, path, cells);
+                    if index + 1 != visible.len() {
+                        cells.push(Cell::Text("/".into()));
+                    }
+                }
+            }
+            StatValue::ItemEfficiency { entries, time_period } => {
+                let mut table = InfoTable {
+                    margin: 5.0,
+                    gap: 5.0,
+                    ..InfoTable::default()
+                };
+                for (id, efficiency, duration_multiplier) in entries {
+                    let item = &world.items[*id as usize];
+                    if !item.unlocked_now_rules(
+                        logic.state.is_campaign(), network_client, &logic.state.rules.researched,
+                    ) || item.is_hidden() {
+                        continue;
+                    }
+                    let time = 1.0 / (time_period * duration_multiplier / 60.0);
+                    let label = if *time_period > 0.0 {
+                        format!("{}\n[lightgray]{}{}", item.localized_name,
+                            auto_fixed(time, if time < 0.01 { 4 } else { 2 }),
+                            bundle.get("unit.persecond").unwrap())
+                    } else {
+                        item.localized_name.clone()
+                    };
+                    let mut panel = InfoTable::panel(false);
+                    panel.rows.push(vec![
+                        InfoCell::Image {
+                            region: item.ui_icon.clone().expect("Content icon is loaded"),
+                            size: 40.0,
+                            bounded: true,
+                            link: None,
+                            amount: None,
+                            amount_padding: false,
+                        },
+                        InfoCell::text(label),
+                        InfoCell::text(format!("[stat]{}",
+                            bundle.format("stat.efficiency", &[&auto_fixed(efficiency * 100.0, 3)]))),
+                    ]);
+                    table.table(panel);
+                }
+                cells.push(Cell::RowBreak);
+                cells.push(Cell::Table(table));
+                cells.push(Cell::RowBreak);
+            }
             StatValue::ItemPercent {
                 item,
                 percent,

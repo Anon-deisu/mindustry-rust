@@ -25,6 +25,11 @@ use crate::world::blocks::power::{
     SolarGenerator, ThermalGenerator,
 };
 use crate::world::blocks::storage::{CoreBlock, StorageBlock, Unloader};
+use crate::world::blocks::units::{
+    cargo_runtime::{CargoDefinition, CargoRuntime},
+    unit_cargo_loader::UnitCargoLoader,
+    unit_cargo_unload_point::UnitCargoUnloadPoint,
+};
 use crate::world::blocks::{
     heat::{HeatConductor, HeatProducer},
     production::{
@@ -86,6 +91,7 @@ pub struct Blocks {
     pub logistics: LogisticsRuntime,
     pub production: ProductionRuntime,
     pub defense: DefenseRuntime,
+    pub cargo: CargoRuntime,
 }
 impl Blocks {
     pub const COUNT: usize = 447;
@@ -550,6 +556,7 @@ impl Blocks {
         let mut logistics = LogisticsRuntime::default();
         let mut production = ProductionRuntime::default();
         let mut defense = DefenseRuntime::default();
+        let mut cargo = CargoRuntime::default();
 
         // Blocks.java:191 — AirBlock
         {
@@ -7823,7 +7830,8 @@ impl Blocks {
         // Blocks.java:2271 — UnitCargoLoader
         {
             let id = registry.register(ContentType::Block, "unit-cargo-loader")?;
-            let mut b = Block::new(id, "unit-cargo-loader");
+            let mut config = UnitCargoLoader::new(id, "unit-cargo-loader");
+            let b = &mut config.block;
             b.solid = true;
             b.update = true;
             b.has_items = true;
@@ -7849,14 +7857,17 @@ impl Blocks {
                 Liquids::NITROGEN,
                 10.0 / 60.0,
             )));
-            initialize(&mut b, items, liquids);
+            initialize(b, items, liquids);
             all.push(b.clone());
+            config.unit_build_time = 60.0 * 8.0;
+            cargo.definitions.insert(id, CargoDefinition::Loader(config));
         }
 
         // Blocks.java:2286 — UnitCargoUnloadPoint
         {
             let id = registry.register(ContentType::Block, "unit-cargo-unload-point")?;
-            let mut b = Block::new(id, "unit-cargo-unload-point");
+            let mut config = UnitCargoUnloadPoint::new(id, "unit-cargo-unload-point");
+            let b = &mut config.block;
             b.update = true;
             b.solid = true;
             b.has_items = true;
@@ -7877,8 +7888,9 @@ impl Blocks {
                 ItemStack::new(Items::SILICON, 60),
                 ItemStack::new(Items::TUNGSTEN, 60),
             ];
-            initialize(&mut b, items, liquids);
+            initialize(b, items, liquids);
             all.push(b.clone());
+            cargo.definitions.insert(id, CargoDefinition::UnloadPoint(config));
         }
 
         // Blocks.java:2299 — Pump
@@ -14324,6 +14336,7 @@ impl Blocks {
             logistics,
             production,
             defense,
+            cargo,
         })
     }
     pub fn get(&self, id: ContentId) -> &Block {
@@ -14345,6 +14358,7 @@ impl Blocks {
         world.logistics = self.logistics;
         world.production = self.production;
         world.defense = self.defense;
+        world.cargo = self.cargo;
         world
     }
 }

@@ -167,6 +167,11 @@ impl Build {
                 return result;
             }
         }
+        if let Some(crate::world::blocks::units::CargoDefinition::Loader(config)) =
+            context.world.cargo.definitions.get(&block)
+        {
+            return config.can_place_on(context.units, context.state, team);
+        }
         // Block.canPlaceOn itself has no restriction; subclass overrides above
         // use their live runtime definition, rather than copied configuration.
         true

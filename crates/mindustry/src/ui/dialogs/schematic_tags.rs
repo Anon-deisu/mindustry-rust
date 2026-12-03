@@ -40,7 +40,7 @@ pub struct SchematicIconTag {
     pub group: crate::ctype::ContentType,
 }
 
-const ACCESSIBLE_ICONS: &[&str] = &[
+pub(super) const ACCESSIBLE_ICONS: &[&str] = &[
     "effect",
     "power",
     "logic",

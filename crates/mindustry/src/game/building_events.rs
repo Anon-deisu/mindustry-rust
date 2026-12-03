@@ -76,7 +76,44 @@ pub fn add_plan(
     check_previous: bool,
     ignore_conditions: bool,
 ) -> Result<(), String> {
-    let building = &world.buildings[&id];
+    add_plan_from_building(
+        world, environment, &world.buildings[&id], world.construction.states.get(&id),
+        check_previous, ignore_conditions, || world.building_configuration(id),
+    )
+}
+
+/// Control retains the actual Building across Reset and calls addPlan before
+/// Tile.setBlock invokes its supplier. Read configuration from that same owner.
+pub fn add_plan_ref(
+    world: &World,
+    environment: &BuildEnvironment<'_>,
+    units: &crate::entities::UnitWorld,
+    reference: &crate::world::BuildingRef,
+    check_previous: bool,
+    ignore_conditions: bool,
+) -> Result<(), String> {
+    let parts = world.building_ref_parts(units);
+    let building = parts.resolve(reference, &[], &[], &[]);
+    let construction = match parts.find_payload(reference) {
+        Some(payload) => payload.construction.as_deref(),
+        None => world.construction.states.get(&building.id),
+    };
+    add_plan_from_building(
+        world, environment, building, construction, check_previous, ignore_conditions,
+        || crate::world::building_configuration::configuration_for_reference(world, units, reference)
+            .map_err(|error| error.to_string()),
+    )
+}
+
+fn add_plan_from_building(
+    world: &World,
+    environment: &BuildEnvironment<'_>,
+    building: &crate::world::Building,
+    construction: Option<&crate::world::blocks::construct_block::ConstructState>,
+    check_previous: bool,
+    ignore_conditions: bool,
+    configuration: impl FnOnce() -> Result<Object, String>,
+) -> Result<(), String> {
     let block = world.block(building.block);
     let state = environment.state;
     if !ignore_conditions
@@ -94,7 +131,7 @@ pub fn add_plan(
 
     let mut to_add = building.block;
     let mut override_config = None;
-    if let Some(construct) = world.construction.states.get(&id) {
+    if let Some(construct) = construction {
         if world.block(construct.current).synthetic() && construct.was_constructing {
             to_add = construct.current;
             override_config = construct.last_config.clone();
@@ -115,7 +152,7 @@ pub fn add_plan(
     }
     let config = match override_config {
         Some(config) => Some(config),
-        None => match world.building_configuration(id)? {
+        None => match configuration()? {
             Object::Null => None,
             value => Some(Rc::new(value)),
         },

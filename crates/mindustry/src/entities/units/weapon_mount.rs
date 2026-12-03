@@ -113,6 +113,8 @@ pub struct WeaponMount {
     pub bullet: Option<crate::entities::entity_pool::EntityHandle>,
     pub sound: Option<SoundLoop>,
     pub target: Option<WeaponTargetId>,
+    /// PointDefenseBulletWeapon retains the selected Bullet allocation, including after removal/reset.
+    pub target_bullet: Option<crate::entities::entity_pool::EntityHandle>,
     pub retarget: f32,
     pub events: Vec<WeaponEvent>,
     pub sound_started: bool,
@@ -144,6 +146,7 @@ impl WeaponMount {
             bullet: None,
             sound: None,
             target: None,
+            target_bullet: None,
             retarget: 0.0,
             events: Vec::new(),
             sound_started: false,

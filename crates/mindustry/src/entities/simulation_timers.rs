@@ -5,6 +5,7 @@ use crate::{ContentId, TeamId};
 
 #[derive(Clone)]
 pub enum SimulationTask {
+    ControlLanding(crate::core::control_landing::LandingTask),
     CoreLanding(crate::world::blocks::storage::core_lifecycle::CoreLandingTask),
     Effect(super::effect::EffectSpawn),
     ShockwaveDust(super::effect::shockwave_dust::ShockwaveDustTask),

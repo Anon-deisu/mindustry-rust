@@ -75,6 +75,8 @@ pub fn capture_building(
         world.production.state_revision(building.block).unwrap()
     } else if world.defense.write_state(building.id, &mut data)? {
         world.defense.state_revision(building.block).unwrap()
+    } else if world.cargo.write_state(building, &mut data)? {
+        world.cargo.state_revision(building.block).unwrap()
     } else if let Some(revision) =
         world
             .processors
@@ -125,6 +127,9 @@ pub fn write_payload(
             &mut data,
         )?;
         world.defense.state_revision(block.id).unwrap()
+    } else if let Some(state) = &payload.cargo {
+        state.borrow().write(&mut data)?;
+        0
     } else if let Some(state) = &payload.logic {
         state.write_saved(
             &world.processors.definitions[&block.id],
@@ -208,6 +213,10 @@ pub fn read_payload(
                         })
                 },
             )?;
+        } else if let Some(state) = world.cargo.create_state(block_id) {
+            state.borrow_mut().read(&mut input, &mut |id| reader.map(ContentType::Item, id))?;
+            world.cargo.register_state_ref(&payload.build.object_ref(), &state);
+            payload.cargo = Some(state);
         } else if let Some(definition) = world.processors.definitions.get(&block_id) {
             let mut state = definition.new_saved_state(
                 payload.build.id,
@@ -283,6 +292,9 @@ pub fn read_building_all(
                     })
             },
         )?
+        && !world.cargo.read_state(building, &mut input, &mut |id| {
+            header.map_id(registry, ContentType::Item, id)
+        })?
     {
         let handled = world.processors.read_state(
             building,
@@ -343,6 +355,9 @@ pub fn building_revision(world: &crate::core::World, building: &Building) -> io:
         return Ok(revision);
     }
     if let Some(revision) = world.defense.state_revision(block.id) {
+        return Ok(revision);
+    }
+    if let Some(revision) = world.cargo.state_revision(block.id) {
         return Ok(revision);
     }
     if block.subclass.as_deref() == Some("SwitchBlock") {

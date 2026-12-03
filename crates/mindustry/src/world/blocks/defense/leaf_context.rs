@@ -159,24 +159,8 @@ impl TargetDummyContext for LeafRuntimeContext<'_, '_, '_, '_> {
         Ok(reference)
     }
     fn unit_tether_spawned(&mut self, building: &Building, unit: EntityId) -> std::io::Result<()> {
-        let (x, y) = (building.x, building.y);
-        let combat = &mut self.core.combat;
-        // This generated call is made only by updateTile's !net.client branch;
-        // TargetDummyBuild.spawned therefore runs the effect, not the client read-ID branch.
-        crate::net::call::unit_tether_block_spawned(
-            self.core.frame.services.net,
-            Some(building.tile),
-            unit,
-            || {
-                combat.events.push(CombatEvent::Effect {
-                    name: "spawn".into(),
-                    x,
-                    y,
-                    rotation: 0.0,
-                    color: Color::WHITE,
-                });
-                Ok(())
-            },
+        crate::world::blocks::units::CargoRuntime::call_unit_tether_block_spawned_with_detached(
+            self.core.world, self.core.frame, Some(building.tile), unit, Some(building),
         )
     }
     fn update_boosting(&mut self, reference: &UnitRef, boosting: bool) {
@@ -214,7 +198,7 @@ impl TargetDummyContext for LeafRuntimeContext<'_, '_, '_, '_> {
             .look_at(angle, &definition, self.delta);
     }
     fn spawn_effect(&mut self, building: &Building) {
-        self.visual_effect("spawn", building.x, building.y, 0.0, Color::WHITE);
+        self.core.frame.emit_position_effect(self.core.world, "spawn", building.x, building.y, 0.0, Color::WHITE);
     }
 }
 

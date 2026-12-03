@@ -38,7 +38,10 @@ pub fn run_core_landing(
                 let names = sector.info.resources.iter().map(|key| {
                     frame.services.registry.name(key.content_type, key.id).unwrap().to_owned()
                 }).collect();
-                announcements.sector_landed(sector.name(planet, preset), names);
+                announcements.sector_landed(
+                    sector.name(planet, preset), names,
+                    frame.services.announcement_text.unwrap(),
+                );
             }
         }
     }

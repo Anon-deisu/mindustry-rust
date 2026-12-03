@@ -1,5 +1,10 @@
 // Source: core/src/mindustry/world/blocks/units/
 pub mod unit_block;
+pub mod unit_cargo_loader;
+pub mod unit_cargo_unload_point;
+pub mod cargo_runtime;
+pub mod cargo_render;
+pub use cargo_runtime::{CargoDefinition, CargoRuntime, CargoState, CargoStateRef};
 pub mod unit_factory;
 pub mod reconstructor;
 mod update_ref;
