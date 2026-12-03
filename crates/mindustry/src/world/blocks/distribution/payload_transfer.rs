@@ -106,6 +106,7 @@ impl LogisticsState {
             | Self::LiquidRouter
             | Self::LiquidJunction
             | Self::PowerNode
+            | Self::PowerVoid
             | Self::BeamNode(_)
             | Self::PowerDiode
             | Self::Battery
@@ -227,6 +228,7 @@ impl LogisticsState {
             | Self::LiquidRouter
             | Self::LiquidJunction
             | Self::PowerNode
+            | Self::PowerVoid
             | Self::BeamNode(_)
             | Self::PowerDiode
             | Self::Battery
@@ -291,6 +293,7 @@ impl LogisticsState {
             | Self::Core(_)
             | Self::LiquidJunction
             | Self::PowerNode
+            | Self::PowerVoid
             | Self::BeamNode(_)
             | Self::PowerDiode
             | Self::Battery
@@ -370,6 +373,7 @@ impl LogisticsState {
             | Self::LiquidRouter
             | Self::LiquidJunction
             | Self::PowerNode
+            | Self::PowerVoid
             | Self::BeamNode(_)
             | Self::PowerDiode
             | Self::Battery

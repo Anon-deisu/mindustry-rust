@@ -1209,6 +1209,21 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
         world: &mut mindustry::core::World,
         assets: &Path,
     ) -> Result<Vec<mindustry::graphics::block_icons::MissingIconRegion>, Box<dyn Error>> {
+        self.prepare_blocks_phase(world, assets, false)
+    }
+    fn prepare_base_blocks(
+        &mut self,
+        world: &mut mindustry::core::World,
+        assets: &Path,
+    ) -> Result<Vec<mindustry::graphics::block_icons::MissingIconRegion>, Box<dyn Error>> {
+        self.prepare_blocks_phase(world, assets, true)
+    }
+    fn prepare_blocks_phase(
+        &mut self,
+        world: &mut mindustry::core::World,
+        assets: &Path,
+        base_only: bool,
+    ) -> Result<Vec<mindustry::graphics::block_icons::MissingIconRegion>, Box<dyn Error>> {
         let mut missing = Vec::new();
         if !self.packed_atlas && !self.base_generated {
         for (name, image) in mindustry::graphics::crack_generator::generate_cracks() {
@@ -1224,7 +1239,7 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
         let mut generated = Vec::new();
           let mut colors = Vec::new();
         for block in &world.blocks {
-            if !block.generate_icons {
+            if !block.generate_icons || matches!(block.minfo.origin, Some(mindustry::ctype::ModOrigin::Mod { .. })) {
                 continue;
             }
             let icons = mindustry::graphics::BlockRenderer::generated_icons(world, block.id, self);
@@ -1261,6 +1276,9 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
         }
         world.color_mapper.load(&world.blocks);
         for block in &mut world.blocks {
+            if base_only && matches!(block.minfo.origin, Some(mindustry::ctype::ModOrigin::Mod { .. })) {
+                continue;
+            }
             block.load_icon(self);
         }
         // Original drawer load resolves newly packed outline/name regions.

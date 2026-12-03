@@ -663,6 +663,8 @@ impl LogisticsState {
     ) -> Option<f32> {
         use crate::world::blocks::distribution::runtime::LogisticsBlock;
         match (config, self) {
+            (LogisticsBlock::PowerSource(config), Self::PowerNode) => Some(config.power_production(building)),
+
             (LogisticsBlock::SolarGenerator(config), Self::SolarGenerator(state)) => {
                 Some(state.power_production(&config.generator, building.enabled))
             }

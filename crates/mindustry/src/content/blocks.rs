@@ -13320,46 +13320,25 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "power-source")?;
             let mut b = Block::new(id, "power-source");
-            b.update = true;
-            b.solid = true;
-            b.has_power = true;
-            b.group = BlockGroup::Power;
-            b.configurable = true;
-            b.ignore_resize_config = true;
-            b.consumes_power = false;
-            b.outputs_power = false;
-            b.can_overdrive = false;
-            b.swap_diagonal_placement = true;
-            b.schematic_priority = -10;
-            b.draw_disabled = false;
-            b.env_enabled |= env::SPACE;
-            b.destructible = true;
-            b.delay_landing_config = true;
-            b.draw_cached = true;
-            b.update = false;
-            b.outputs_power = true;
-            b.consumes_power = false;
-            b.draw_disabled = true;
-            b.env_enabled = env::ANY;
+            let config = crate::world::blocks::sandbox::PowerSource { power_production: 1000000.0 / 60.0, ..Default::default() };
+            config.apply(&mut b);
             b.always_unlocked = true;
             b.subclass = Some("PowerSource".into());
             b.category = Category::Power;
             b.build_visibility = BuildVisibility::SandboxOnly;
             b.requirements = vec![];
+            config.node.init(&mut b);
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logistics.definitions.insert(id, LogisticsBlock::PowerSource(config));
         }
 
         // Blocks.java:6753 — PowerVoid
         {
             let id = registry.register(ContentType::Block, "power-void")?;
             let mut b = Block::new(id, "power-void");
-            b.update = true;
-            b.solid = true;
-            b.has_power = true;
-            b.group = BlockGroup::Power;
-            b.env_enabled = env::ANY;
-            b.enable_draw_status = false;
+            let config = crate::world::blocks::sandbox::PowerVoid;
+            config.apply(&mut b);
             b.always_unlocked = true;
             b.subclass = Some("PowerVoid".into());
             b.category = Category::Power;
@@ -13367,6 +13346,7 @@ impl Blocks {
             b.requirements = vec![];
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logistics.definitions.insert(id, LogisticsBlock::PowerVoid(config));
         }
 
         // Blocks.java:6758 — ItemSource
@@ -14403,19 +14383,10 @@ impl Blocks {
 }
 fn initialize(block: &mut Block, items: &[Item], liquids: &[Liquid]) {
     block.requirements.sort_by_key(|stack| stack.item);
-    block.init_consumers(items, liquids);
-    block.init_geometry(|item| items[item as usize].health_scaling);
-    if !block.requirements.is_empty() && block.build_time < 0.0 {
-        block.build_time = block
-            .requirements
-            .iter()
-            .map(|stack| stack.amount as f32 * items[stack.item as usize].cost)
-            .sum();
-    }
-    if block.build_time < 0.0 {
-        block.build_time = 20.0;
-    }
-    block.build_time *= block.build_cost_multiplier;
+    // Sorter's installed Item configuration is an UnlockableContent handler.
+    // Other definitions that already declare logic_configurable retain it.
+    let item_configuration = block.subclass.as_deref() == Some("Sorter");
+    block.initialize_content(items, liquids, item_configuration);
 }
 impl Blocks {
     /// Registers concrete turret ammunition in the same combat definition store used by units.

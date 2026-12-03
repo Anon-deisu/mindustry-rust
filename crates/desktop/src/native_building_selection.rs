@@ -1,0 +1,69 @@
+// Source: core/src/mindustry/graphics/OverlayRenderer.java (selected block)
+use super::Application;
+use mindustry::{
+    ctype::RuntimeUnlockContext,
+    graphics::{Layer, building_selection},
+    ui::fragments::placement_fragment::PlacementContext,
+};
+
+impl Application {
+    /// Mouse ownership of the actual native scene actors. This is shared with
+    /// the building hover display; a configuration panel is not a world target.
+    pub(super) fn native_world_mouse_captured(&mut self) -> bool {
+        if self.ui.has_dialog()
+            || self.ui.config.has_config_mouse(self.input.pointer)
+            || self.ui.inventory.has_mouse(self.input.pointer)
+        {
+            return true;
+        }
+        let visibility = super::visibility(&self.logic);
+        let advanced = super::advanced_launch_unlocked(&self.logic);
+        let unlock = RuntimeUnlockContext {
+            state: &self.logic.state,
+            network_client: self.logic.network_client,
+            settings: &mut self.ui.settings.settings,
+            unlocked_event: |key| self.unlock_events.push(key),
+        };
+        let player = self.logic.players.player(self.local_player_id);
+        let core = player.core(&self.logic.state, &self.logic.world, &self.logic.units)
+            .and_then(|building| building.items.as_ref());
+        let context = PlacementContext {
+            logic: &self.logic,
+            unlock: &unlock,
+            visibility: &visibility,
+            core,
+            player_is_builder: player.is_builder(&self.logic.world, &self.logic.units),
+            advanced_launch_pad_unlocked: advanced,
+            sun_id: mindustry::content::Planets::SUN,
+        };
+        self.ui.placement.has_mouse(self.input.pointer, self.desktop_input.handler.block, &context)
+    }
+
+    pub(super) fn append_native_item_selection(&mut self) {
+        if self.desktop_input.handler.block.is_some()
+            || self.native_world_mouse_captured()
+        {
+            return;
+        }
+        let player = self.logic.players.player(self.local_player_id);
+        if player.dead(&self.logic.world, &self.logic.units) {
+            return;
+        }
+        let size = self.native.as_ref().unwrap().window.inner_size();
+        let point = self.camera.world_point(self.input.pointer, size.width, size.height);
+        let Some(reference) = self.logic.world.tile_world(point[0], point[1])
+            .and_then(|tile| tile.build.as_ref()).cloned()
+        else {
+            return;
+        };
+        let building = self.logic.world.resolve_building_ref(&self.logic.units, &reference, None);
+        if building.team != player.team {
+            return;
+        }
+        self.draw_list.reset();
+        self.draw_list.z = Layer::OVERLAY_UI;
+        building_selection::draw_item_select(
+            &self.logic.world, &self.logic.units, &reference, &mut self.draw_list,
+        );
+    }
+}

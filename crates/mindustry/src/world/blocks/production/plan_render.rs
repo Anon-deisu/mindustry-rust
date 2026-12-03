@@ -78,7 +78,7 @@ impl ProductionRuntime {
         let Some(definition) = self.blocks.get(&id) else {
             return false;
         };
-        let block = definition.block();
+        let block = world.block(id);
         let mut context = PlanContext {
             world,
             block,

@@ -45,7 +45,7 @@ impl Default for ItemBridge {
     }
 }
 impl ItemBridge {
-    pub const TIMER_CHECK_MOVED: usize = 0;
+    pub const TIMER_CHECK_MOVED: usize = 1;
     pub fn apply(&self, block: &mut Block) {
         block.timers += 1;
         block.update = true;

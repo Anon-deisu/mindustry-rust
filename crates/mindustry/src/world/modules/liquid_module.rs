@@ -2,7 +2,7 @@
 use super::{
     BlockModule,
     block_module::{read_count, read_f32},
-    flow::Flow,
+    flow::{Flow, FlowClass},
 };
 use crate::ContentId;
 use std::io::{self, Read, Write};
@@ -22,10 +22,10 @@ impl LiquidModule {
         }
     }
     pub fn update_flow(&mut self, time: f32) {
-        let count = self.liquids.len();
-        self.flow
-            .get_or_insert_with(|| Flow::new(count, 6))
-            .update(time);
+        self.update_flow_with_count(time, self.liquids.len());
+    }
+    pub fn update_flow_with_count(&mut self, time: f32, count: usize) {
+        Flow::update(&mut self.flow, &mut self.liquids, FlowClass::Liquids, time, count);
     }
     pub fn stop_flow(&mut self) {
         self.flow = None;
@@ -70,14 +70,15 @@ impl LiquidModule {
     }
     pub fn handle_flow(&mut self, liquid: ContentId, amount: f32) {
         if let Some(flow) = &mut self.flow {
-            flow.add(liquid as usize, amount.max(0.0));
+            flow.add(liquid as usize, crate::arc::math::Mathf::max_zero(amount));
         }
     }
     pub fn remove(&mut self, liquid: ContentId, amount: f32) {
-        self.add(liquid, (-amount).max(-self.get(liquid)));
+        self.add(liquid, crate::arc::math::Mathf::max(-amount, -self.get(liquid)));
     }
     pub fn check_array_capacity(&mut self, size: usize) {
         self.liquids.resize(size, 0.0);
+        FlowClass::Liquids.invalidate_arrays();
         self.flow = None;
     }
     pub fn each(&self, mut consumer: impl FnMut(ContentId, f32)) {

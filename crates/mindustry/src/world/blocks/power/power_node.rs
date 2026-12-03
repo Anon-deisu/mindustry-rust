@@ -59,11 +59,7 @@ impl PowerNode {
     }
     pub fn definition(world: &World, position: TilePosition) -> Option<&Self> {
         let block = world.build_at(position)?.block;
-        if let Some(LogisticsBlock::PowerNode(config)) = world.logistics.definitions.get(&block) {
-            Some(config)
-        } else {
-            None
-        }
+        world.logistics.definitions.get(&block).and_then(LogisticsBlock::power_node)
     }
     pub fn overlaps(source: &Building, other: &Building, other_block: &Block, range: f32) -> bool {
         let half = other_block.size as f32 * TILE_SIZE / 2.0;

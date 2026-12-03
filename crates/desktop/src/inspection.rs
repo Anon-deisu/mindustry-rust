@@ -8,6 +8,7 @@ use winit::{
 
 pub enum InspectionEvent {
     Move(f64, f64),
+    Scroll(f32),
     Button(MouseButton, ElementState),
     Key(KeyCode, ElementState),
     Text(String),
@@ -38,6 +39,8 @@ impl Inspection {
             };
             let event = match words[1] {
                 "move" => InspectionEvent::Move(words[2].parse()?, words[3].parse()?),
+                "scroll" | "wheel" => InspectionEvent::Scroll(words[2].parse()?),
+                "middle" => InspectionEvent::Button(MouseButton::Middle, state(words[2])?),
                 "left" => InspectionEvent::Button(MouseButton::Left, state(words[2])?),
                 "right" => InspectionEvent::Button(MouseButton::Right, state(words[2])?),
                 "key" => InspectionEvent::Key(
@@ -46,6 +49,18 @@ impl Inspection {
                         "2" => KeyCode::Digit2,
                         "3" => KeyCode::Digit3,
                         "4" => KeyCode::Digit4,
+                        "5" => KeyCode::Digit5,
+                        "6" => KeyCode::Digit6,
+                        "7" => KeyCode::Digit7,
+                        "8" => KeyCode::Digit8,
+                        "9" => KeyCode::Digit9,
+                        "0" => KeyCode::Digit0,
+                        "left" => KeyCode::ArrowLeft,
+                        "right" => KeyCode::ArrowRight,
+                        "up" => KeyCode::ArrowUp,
+                        "down" => KeyCode::ArrowDown,
+                        "comma" => KeyCode::Comma,
+                        "period" => KeyCode::Period,
                         "q" => KeyCode::KeyQ,
                         "e" => KeyCode::KeyE,
                         "r" => KeyCode::KeyR,

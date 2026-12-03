@@ -20,6 +20,7 @@ pub struct PendingContent {
     pub key: ContentKey,
     pub asset_index: usize,
     pub fields: Vec<(String, Jval)>,
+    pub warnings: Vec<String>,
 }
 
 pub struct ContentParser;
@@ -67,7 +68,17 @@ impl ContentParser {
             .find(|(key, _)| key == "type")
             .map(|(_, value)| string(value))
             .transpose()?;
+        let mut warnings = Vec::new();
         match asset.content_type {
+            ContentType::Block => {
+                let allow_patching = matches!(&origin, ModOrigin::Mod { .. });
+                let class = super::block_content::resolve_class(class.as_deref(), allow_patching, &mut warnings)?;
+                let id = registry.register(ContentType::Block, name).map_err(|error| error.to_string())?;
+                super::block_content::install(world, class, id, name);
+                asset.content = Some(id);
+                metadata(&mut world.blocks[id as usize].content, asset, origin, &mut fields)?;
+                fields.retain(|(name, _)| name != "type");
+            }
             ContentType::Item => {
                 let id = registry
                     .register(ContentType::Item, name)
@@ -127,6 +138,7 @@ impl ContentParser {
             key,
             asset_index,
             fields,
+            warnings,
         })
     }
 
@@ -144,10 +156,12 @@ impl ContentParser {
         let name = file.file_stem().unwrap().to_string_lossy();
         let full_name = format!("{}-{name}", loaded.name);
         let mut asset = ContentAsset::new(&file.to_string_lossy(), content_type, json);
-        if let Some(id) = registry
-            .id(content_type, &name)
-            .or_else(|| registry.id(content_type, &full_name))
-        {
+        let Jval::Object(declaration_fields) = parse_hjson_document(&asset.data).map_err(|error| error.to_string())? else {
+            return Err("Content must be a JSON object".into());
+        };
+        let explicit_block_type = content_type == ContentType::Block && declaration_fields.iter().any(|(name, _)| name == "type");
+        let existing = registry.id(content_type, &name).or_else(|| registry.id(content_type, &full_name));
+        if let Some(id) = existing.filter(|_| !explicit_block_type) {
             let Jval::Object(mut fields) =
                 parse_hjson_document(&asset.data).map_err(|error| error.to_string())?
             else {
@@ -162,9 +176,10 @@ impl ContentParser {
                 key,
                 asset_index: 0,
                 fields,
+                warnings: Vec::new(),
             });
         }
-        Self::declare_named(
+        let mut pending = Self::declare_named(
             &mut asset,
             0,
             &full_name,
@@ -175,7 +190,11 @@ impl ContentParser {
             world,
             units,
             registry,
-        )
+        )?;
+        if explicit_block_type && existing.is_some() {
+            pending.warnings.insert(0, format!("{full_name} re-declares a type and is interpreted as a new block; omit type to override an existing block"));
+        }
+        Ok(pending)
     }
 
     pub fn declare_mod_with_bundle(
@@ -201,20 +220,34 @@ impl ContentParser {
             None => &full_name,
         };
         let prefix = format!("{content_type}.{entry_name}.");
-        let Jval::Object(fields) =
+        let Jval::Object(mut fields) =
             parse_hjson_document(&json).map_err(|error| error.to_string())?
         else {
             return Err("Content must be a JSON object".into());
         };
+        let block = content_type == ContentType::Block;
         for field in ["name", "description"] {
             if let Some((_, value)) = fields.iter().find(|(key, _)| key == field) {
                 let key = format!("{prefix}{field}");
                 let text = string(value)?;
                 if bundle.get(&key).is_none() {
-                    put_base_bundle(bundle, key, text);
+                    put_base_bundle(bundle, key, text.clone());
+                    // readBundle mutates the existing content before an explicit
+                    // type can select a distinct new mod-prefixed Block.
+                    if block {
+                        if let Some(id) = existing {
+                            let content = &mut world.blocks[id as usize].content;
+                            if field == "name" { content.localized_name = text; }
+                            else { content.description = Some(text); }
+                        }
+                    }
                 }
             }
         }
+        let json = if block {
+            fields.retain(|(key, _)| key != "name" && key != "description");
+            Jval::Object(fields).to_plain()
+        } else { json };
         let pending = Self::declare_mod(
             loaded,
             file,
@@ -225,10 +258,15 @@ impl ContentParser {
             registry,
         )?;
         let value = unlockable_mut(world, units, pending.key)?;
-        if let Some(name) = bundle.get(&format!("{prefix}name")) {
+        // Newly constructed objects resolve their own name, not the vanilla
+        // readBundle target chosen before a type-redeclaration.
+        let localized_prefix = if block {
+            format!("{content_type}.{}.", value.name)
+        } else { prefix };
+        if let Some(name) = bundle.get(&format!("{localized_prefix}name")) {
             value.localized_name = name.into();
         }
-        if let Some(description) = bundle.get(&format!("{prefix}description")) {
+        if let Some(description) = bundle.get(&format!("{localized_prefix}description")) {
             value.description = Some(description.into());
         }
         Ok(pending)
@@ -240,12 +278,26 @@ impl ContentParser {
         world: &mut World,
         units: Option<&mut UnitWorld>,
         registry: &mut ContentRegistry,
-    ) -> Result<(), String> {
+    ) -> Result<Vec<String>, String> {
         registry.set_current_mod(Some(mod_name.into()));
-        let result = definition_mut(world, units, pending.key)
-            .and_then(|object| Self::read_fields(object, &pending.fields, registry));
+        let result = Self::read_definition_fields(world, units, pending.key, &pending.fields, registry);
         registry.set_current_mod(None);
         result
+    }
+
+    pub(crate) fn read_definition_fields(
+        world: &mut World,
+        units: Option<&mut UnitWorld>,
+        key: ContentKey,
+        fields: &[(String, Jval)],
+        registry: &ContentRegistry,
+    ) -> Result<Vec<String>, String> {
+        if key.content_type == ContentType::Block {
+            super::block_content_fields::read_fields(world, key.id, fields, registry)
+        } else {
+            Self::read_fields(definition_mut(world, units, key)?, fields, registry)?;
+            Ok(Vec::new())
+        }
     }
 
     pub(crate) fn read_fields(
@@ -304,6 +356,7 @@ pub(crate) fn unlockable_mut<'a>(
     key: ContentKey,
 ) -> Result<&'a mut UnlockableContent, String> {
     Ok(match key.content_type {
+        ContentType::Block => &mut world.blocks[key.id as usize].content,
         ContentType::Item => &mut world.items[key.id as usize].unlockable,
         ContentType::Liquid => &mut world.liquids[key.id as usize].unlockable,
         ContentType::Status => {
@@ -318,7 +371,7 @@ pub(crate) fn unlockable_mut<'a>(
     })
 }
 
-fn read_field(field: Field<'_>, value: &Jval, registry: &ContentRegistry) -> Result<(), String> {
+pub(crate) fn read_field(field: Field<'_>, value: &Jval, registry: &ContentRegistry) -> Result<(), String> {
     if field.nested() && !matches!(field, Field::Attributes(_)) {
         if let Jval::Object(children) = value {
             // New content properties are ordinary ContentParser object reads,
@@ -368,6 +421,7 @@ pub(crate) fn initialize_init(
     key: ContentKey,
 ) -> Result<(), String> {
     match key.content_type {
+        ContentType::Block => super::block_content_init::initialize(world, key.id)?,
         ContentType::Item => {},
         ContentType::Liquid => {
             let liquid = &mut world.liquids[key.id as usize];

@@ -850,6 +850,12 @@ impl Application {
         if !self.logic.state.is_game() {
             return;
         }
+        let native_size = self.native.as_ref().unwrap().window.inner_size();
+        let cursor = self.camera.world_point(self.input.pointer,native_size.width,native_size.height);
+        let scene_has_mouse = self.native_world_mouse_captured();
+        self.ui.placement.update_building_hover(
+            &self.logic,self.local_player_id,cursor,scene_has_mouse,self.desktop_input.handler.block,
+        );
         let objectives = mindustry::game::objective_text::hud_objective_texts(
             &mut self.logic,
             &self.content,
@@ -903,6 +909,11 @@ impl Application {
             &context,
             &self.ui.bundle,
             &self.ui.styles,
+        );
+        self.ui.placement.draw_building_hover(
+            &mut self.draw_list,self.desktop_input.handler.block,&self.logic,
+            self.logic.players.player(self.local_player_id).team,self.net.active(),
+            &self.ui.bundle,&self.ui.styles,self.native.as_ref().unwrap().renderer.font_metrics(),
         );
         self.ui
             .config

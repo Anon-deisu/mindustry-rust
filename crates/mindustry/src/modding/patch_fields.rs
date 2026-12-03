@@ -963,7 +963,7 @@ fn builtin_bullet(
         _ => return Err(format!("Unknown Bullets field '{name}'")),
     })
 }
-fn unlockable(name: &str, registry: &ContentRegistry) -> Result<ContentKey, String> {
+pub(super) fn unlockable(name: &str, registry: &ContentRegistry) -> Result<ContentKey, String> {
     // ContentParser's UnlockableContent class search is distinct from generic
     // Content fields: typesToSearch order, each using vanilla-first locate.
     for kind in [

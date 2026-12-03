@@ -1,0 +1,158 @@
+{
+  "scope": "ordinary mod inputs only; expected semantic assertions are not runtime observations",
+  "profiles": {
+    "primary": {
+      "profile": "target\\verification\\native82-router-data",
+      "mod": "port82-router",
+      "files": {
+        "mods/port82-router/bundles/bundle.properties": {
+          "bytes": 200,
+          "sha256": "919b109e5a221d521725a2dee782a2a6b3a1a1c82f1436d2d26184c2abbae0f6"
+        },
+        "mods/port82-router/bundles/bundle_zh_CN.properties": {
+          "bytes": 189,
+          "sha256": "e3dc285edd623adc80e24c759b19e0d950189b2b89d74f95d2b253413e7bd4ce"
+        },
+        "mods/port82-router/content/blocks/prism-router.json": {
+          "bytes": 272,
+          "sha256": "493261ad620d725313d24e37a7b07086921905ea707e596e77d336d3c530a30c"
+        },
+        "mods/port82-router/content/items/prism-ore.json": {
+          "bytes": 127,
+          "sha256": "14e62d801c91a88f09fc974175005c0c1e252e8ad85cb967b1ccc8c67c6a3ee3"
+        },
+        "mods/port82-router/mod.json": {
+          "bytes": 356,
+          "sha256": "9e192dcde06c1427547186e57ebf5768fca4c6863375f24c395f575b1a5c702c"
+        },
+        "mods/port82-router/sprites/prism-ore.png": {
+          "bytes": 230,
+          "sha256": "778842aac4395892e12d15a6db3bf6b5f00d6a532826642ca283e34f4d7ae7f5"
+        },
+        "mods/port82-router/sprites/prism-router.png": {
+          "bytes": 178,
+          "sha256": "b784708acb1697931fcaec1f363b9d273aa9411e804586ebfc30f59655500715"
+        }
+      },
+      "sprites": {
+        "prism-router": {
+          "size": [
+            32,
+            32
+          ],
+          "rgba_sha256": "86208d45aa5cc49f14509e848c9d1e634eb3faa6a1ddb6e7d6a0e0822a23378f",
+          "png_sha256": "b784708acb1697931fcaec1f363b9d273aa9411e804586ebfc30f59655500715"
+        },
+        "prism-ore": {
+          "size": [
+            32,
+            32
+          ],
+          "rgba_sha256": "f0793e9a8f28da9773a6c8b864a7aed0a0aeca034e3cb38598686326f035abe8",
+          "png_sha256": "778842aac4395892e12d15a6db3bf6b5f00d6a532826642ca283e34f4d7ae7f5"
+        }
+      },
+      "expected_not_observed": {
+        "canonical_new_block": "port82-router-prism-router",
+        "runtime_variant": "LogisticsBlock::Router",
+        "speed": 9.0,
+        "health": 123,
+        "size": 1,
+        "requirements": [
+          {
+            "item_name": "port82-router-prism-ore",
+            "amount": 1
+          }
+        ],
+        "declaration_order": [
+          "block:prism-router",
+          "item:prism-ore"
+        ],
+        "forward_reference": "short mod-local prism-ore in deferred requirements",
+        "vanilla_router": "unchanged speed8 and original identity/count preserved",
+        "query": "棱晶路由验证"
+      },
+      "input_script": "native82-router.events",
+      "input_sha256": "d68c89f66455924ce51f630f33d4b80f718be68e922590df19ea97cca19a35fa"
+    },
+    "replacement": {
+      "profile": "target\\verification\\native82-replace-data",
+      "mod": "port82-replace",
+      "files": {
+        "mods/port82-replace/content/blocks/router.json": {
+          "bytes": 21,
+          "sha256": "0ff189fdc44c4f142b0548ef3fa53cc4a53e43cd0c221fd6327f46788f18fda7"
+        },
+        "mods/port82-replace/mod.json": {
+          "bytes": 296,
+          "sha256": "ae18ff3faea1908d470a2956199b5070899bc9faebe3c572ff5e11956b05137f"
+        }
+      },
+      "sprites": {},
+      "expected_not_observed": {
+        "canonical_mutated_block": "router",
+        "runtime_variant": "LogisticsBlock::Router",
+        "speed": 11.0,
+        "must_not_exist": "port82-replace-router",
+        "block_count_delta": 0,
+        "original_id": "same actual original router ID, do not hardcode",
+        "query": "路由器",
+        "warn_redeclare_expected": false
+      },
+      "input_script": "native82-replace.events",
+      "input_sha256": "b3bf41fd15149b18e0c5fa2fac78e60fa868780a4a0402a171dfbd5d15528263"
+    },
+    "redeclare": {
+      "profile": "target\\verification\\native82-redeclare-data",
+      "mod": "port82-redeclare",
+      "files": {
+        "mods/port82-redeclare/bundles/bundle.properties": {
+          "bytes": 64,
+          "sha256": "127b084c6ee75ae4bb4e8d3a5ca0d090dffd5e4b70530cf9c196c6b2c4722fe4"
+        },
+        "mods/port82-redeclare/bundles/bundle_zh_CN.properties": {
+          "bytes": 61,
+          "sha256": "7b94ad83a392ab91473e0022f74e29c9f2a283747db79f6bae1143706d4b8f44"
+        },
+        "mods/port82-redeclare/content/blocks/router.json": {
+          "bytes": 157,
+          "sha256": "8fc3c96ec582b4b958a5105c6e7b14f3c461c5d833963df7d98a3b5cb2da3726"
+        },
+        "mods/port82-redeclare/mod.json": {
+          "bytes": 296,
+          "sha256": "5d637ff4f891055a9d9201701e524a00962296d7ecf165176476783afc687cc9"
+        },
+        "mods/port82-redeclare/sprites/router.png": {
+          "bytes": 178,
+          "sha256": "b784708acb1697931fcaec1f363b9d273aa9411e804586ebfc30f59655500715"
+        }
+      },
+      "sprites": {
+        "router": {
+          "size": [
+            32,
+            32
+          ],
+          "rgba_sha256": "86208d45aa5cc49f14509e848c9d1e634eb3faa6a1ddb6e7d6a0e0822a23378f",
+          "png_sha256": "b784708acb1697931fcaec1f363b9d273aa9411e804586ebfc30f59655500715"
+        }
+      },
+      "expected_not_observed": {
+        "canonical_new_block": "port82-redeclare-router",
+        "runtime_variant": "LogisticsBlock::Router",
+        "speed": 13.0,
+        "vanilla_router_speed": 8.0,
+        "block_count_delta": 1,
+        "warn_redeclare_expected": true,
+        "query": "显式重声路由验证"
+      },
+      "input_script": "native82-redeclare.events",
+      "input_sha256": "4b5536c9e7536ca739655df81bf2bb0018342b76c565564a3edc5fa236ed20f9"
+    }
+  },
+  "primary_build_script": {
+    "path": "target\\verification\\native82-router-build.events",
+    "sha256": "623c43566a2f50e34a01032152a52640721bfed48c49edfaaebf915c3970efba",
+    "precondition": "one primary mod only; actual trace must establish last selectable Distribution entry is canonical prefixed Router before claiming build"
+  }
+}

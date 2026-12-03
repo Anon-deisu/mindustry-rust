@@ -314,7 +314,8 @@ impl LogisticsRuntime {
                 );
             }
             LogisticsBlock::LiquidJunction => stats.remove(&Stat::LIQUID_CAPACITY),
-            LogisticsBlock::PowerNode(config) => {
+            LogisticsBlock::PowerNode(config)
+            | LogisticsBlock::PowerSource(crate::world::blocks::sandbox::power_source::PowerSource { node: config, .. }) => {
                 stats.add_number(Stat::POWER_RANGE, config.laser_range, StatUnit::BLOCKS);
                 stats.add_number(
                     Stat::POWER_CONNECTIONS,
@@ -322,6 +323,7 @@ impl LogisticsRuntime {
                     StatUnit::NONE,
                 );
             }
+            LogisticsBlock::PowerVoid(_) => stats.remove(&Stat::POWER_USE),
             LogisticsBlock::BeamNode(config) => {
                 stats.add_number(Stat::POWER_RANGE, config.range as f32, StatUnit::BLOCKS);
             }
@@ -585,7 +587,7 @@ impl LogisticsRuntime {
         building: &crate::world::Building,
         bundle: &Bundle,
     ) -> Option<[(&'static str, Bar); 2]> {
-        if !matches!(world.logistics.definitions.get(&building.block), Some(LogisticsBlock::PowerNode(_) | LogisticsBlock::BeamNode(_))) {
+        if !matches!(world.logistics.definitions.get(&building.block), Some(LogisticsBlock::PowerNode(_) | LogisticsBlock::PowerSource(_) | LogisticsBlock::BeamNode(_))) {
             return None;
         }
         let graph = world.power_graph(building.power.as_ref().unwrap().graph);

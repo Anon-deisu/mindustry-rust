@@ -106,6 +106,7 @@ impl LogisticsState {
             | Self::LiquidJunction
             | Self::Storage { .. }
             | Self::PowerNode
+            | Self::PowerVoid
             // BeamNodeBuild has no write override: its four links/dests and
             // lastChange are recomputed after load, not additional wire fields.
             | Self::BeamNode(_)
@@ -167,6 +168,7 @@ impl LogisticsState {
             | Self::LiquidJunction
             | Self::Storage { .. }
             | Self::PowerNode
+            | Self::PowerVoid
             | Self::BeamNode(_)
             | Self::PowerDiode
             | Self::Battery

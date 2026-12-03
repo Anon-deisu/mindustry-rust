@@ -207,6 +207,7 @@ pub struct DataPatcher {
     original_registry: Option<ContentRegistry>,
     original_item_count: usize,
     original_liquid_count: usize,
+    original_block_count: usize,
     original_status_count: Option<usize>,
     added_content: Vec<ContentKey>,
     added_vars: Vec<String>,
@@ -242,6 +243,7 @@ impl DataPatcher {
         self.original_registry = Some(context.registry.clone());
         self.original_item_count = context.world.items.len();
         self.original_liquid_count = context.world.liquids.len();
+        self.original_block_count = context.world.blocks.len();
         self.original_status_count = context
             .units
             .as_deref()
@@ -273,17 +275,22 @@ impl DataPatcher {
         let mut registry = context.registry.clone();
         registry.set_current_mod(Some("dp".into()));
         for value in &pending {
-            let object = super::content_parser::definition_mut(
+            match super::content_parser::ContentParser::read_definition_fields(
                 context.world,
                 context.units.as_deref_mut(),
                 value.key,
-            )?;
-            if let Err(error) =
-                super::content_parser::ContentParser::read_fields(object, &value.fields, &registry)
-            {
-                content[value.asset_index].errored = true;
-                content[value.asset_index].warnings.push(error.clone());
-                report.unimplemented.push(error);
+                &value.fields,
+                &registry,
+            ) {
+                Ok(warnings) => {
+                    content[value.asset_index].warnings.extend(warnings.iter().cloned());
+                    report.warnings.extend(warnings);
+                }
+                Err(error) => {
+                    content[value.asset_index].errored = true;
+                    content[value.asset_index].warnings.push(error.clone());
+                    report.unimplemented.push(error);
+                }
             }
         }
         for value in &pending {
@@ -618,6 +625,9 @@ impl DataPatcher {
             match key.content_type {
                 ContentType::Item => context.world.items[key.id as usize].removed = true,
                 ContentType::Liquid => context.world.liquids[key.id as usize].removed = true,
+                // These declared Block classes inherit Content.removeContent's
+                // empty body; remove their registry-owned definition below.
+                ContentType::Block => context.world.blocks[key.id as usize].content.removed = true,
                 ContentType::Status => {
                     context
                         .units
@@ -631,6 +641,10 @@ impl DataPatcher {
         }
         context.world.items.truncate(self.original_item_count);
         context.world.liquids.truncate(self.original_liquid_count);
+        context.world.blocks.truncate(self.original_block_count);
+        context.world.logistics.definitions.retain(|id, _| {
+            (*id as usize) < self.original_block_count
+        });
         if let (Some(units), Some(original_status_count)) =
             (context.units.as_deref_mut(), self.original_status_count)
         {

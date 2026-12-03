@@ -31,6 +31,8 @@ impl LogisticsRuntime {
                 | LogisticsBlock::ThermalGenerator(_)
                 | LogisticsBlock::ConsumeGenerator(_)
                 | LogisticsBlock::PowerNode(_)
+                | LogisticsBlock::PowerSource(_)
+                | LogisticsBlock::PowerVoid(_)
                 | LogisticsBlock::Battery(_)
         ) {
             return false;
@@ -165,6 +167,8 @@ impl LogisticsRuntime {
                     build.delta(delta) / (config.item_duration * state.item_duration_multiplier);
             }
             (LogisticsBlock::PowerNode(_), LogisticsState::PowerNode)
+            | (LogisticsBlock::PowerSource(_), LogisticsState::PowerNode)
+            | (LogisticsBlock::PowerVoid(_), LogisticsState::PowerVoid)
             | (LogisticsBlock::Battery(_), LogisticsState::Battery) => {}
             _ => unreachable!("carried power block configuration matches its typed state"),
         }

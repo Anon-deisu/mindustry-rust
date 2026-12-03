@@ -152,6 +152,104 @@ impl RegionSource for Shadow<'_> {
     }
 }
 
+// The runtime shadow atlas overrides getPixmap to return the packed pixels,
+// using its packed error region when the original region has no packed entry.
+fn packed_pixels(packers: &[PatchPacker; 4], region: &TextureRegion) -> RgbaImage {
+    let (page, rect) = packers.iter().find_map(|p| p.get_region(&region.name))
+        .or_else(|| packers.iter().find_map(|p| p.get_region("error")))
+        .unwrap();
+    page.crop(rect.x as i32, rect.y as i32, rect.width, rect.height)
+}
+
+/// Block.createIcons is a runtime operation, distinct from the vanilla tools'
+/// block_icons::generate (which also scales UI icons and computes block_colors).
+fn create_block_icons(
+    world: &mut mindustry::core::World,
+    id: mindustry::ContentId,
+    packers: &mut [PatchPacker; 4],
+    renderer: &Renderer,
+    linear: bool,
+) -> Result<(), Box<dyn Error>> {
+    if !world.block(id).synthetic() {
+        let pixels = packed_pixels(packers, world.block(id).full_icon.as_ref().unwrap());
+        world.blocks[id as usize].map_color = Color::rgba8888(u32::from_be_bytes(
+            pixels.get_raw(pixels.width / 2, pixels.height / 2),
+        ));
+    }
+    let block = world.block(id);
+    let team_region = Shadow { packers, atlas: renderer }.region(&format!("{}-team", block.name));
+    if renderer.is_found(&team_region) {
+        for team in mindustry::game::Team::all() {
+            let name = format!("{}-team-{}", block.name, team.name);
+            if team.has_palette && !(Shadow { packers, atlas: renderer }).has_region(&name) {
+                let source = packed_pixels(packers, &team_region);
+                let mut image = RgbaImage::new(source.width, source.height);
+                for x in 0..source.width {
+                    for y in 0..source.height {
+                        let color = source.get_raw(x, y);
+                        let index = match u32::from_be_bytes(color) {
+                            0xffffffff => Some(0),
+                            0xdcc6c6ff | 0xdbc5c5ff => Some(1),
+                            0x9d7f7fff | 0x9e8080ff => Some(2),
+                            _ => None,
+                        };
+                        image.set_raw(x, y, match index {
+                            Some(index) => (team.palettei[index] as u32).to_be_bytes(),
+                            None => color,
+                        });
+                    }
+                }
+                if linear { image.bleed(); }
+                packers[Page::Main.index()].pack(name, image).map_err(io::Error::other)?;
+            }
+        }
+    }
+    let icons = mindustry::graphics::BlockRenderer::generated_icons(
+        world, id, &Shadow { packers, atlas: renderer },
+    );
+    let mut last = None;
+    if block.outline_icon {
+        let index = if block.outlined_icon >= 0 {
+            (block.outlined_icon as usize).min(icons.len() - 1)
+        } else {
+            icons.len() - 1
+        };
+        let region = &icons[index];
+        if renderer.is_found(region) {
+            let mut image = packed_pixels(packers, region)
+                .outline_region(block.outline_color, block.outline_radius, 0);
+            if linear { image.bleed(); }
+            last = Some(image.clone());
+            packers[Page::Main.index()].pack(region.name.clone(), image).map_err(io::Error::other)?;
+        }
+    }
+    let outlines = mindustry::graphics::BlockRenderer::outline_regions(
+        world, id, &Shadow { packers, atlas: renderer },
+    );
+    for region in outlines {
+        if renderer.is_found(&region) {
+            let mut image = packed_pixels(packers, &region)
+                .outline_region(block.outline_color, block.outline_radius, 0);
+            if linear { image.bleed(); }
+            packers[Page::Main.index()].pack(format!("{}-outline", region.name), image)
+                .map_err(io::Error::other)?;
+        }
+    }
+    if !icons.is_empty() && renderer.is_found(&icons[0]) {
+        let mut image = packed_pixels(packers, &icons[0]);
+        for (index, region) in icons.iter().enumerate().skip(1) {
+            if index == icons.len() - 1 && last.is_some() {
+                image.draw(last.as_ref().unwrap(), 0, 0, true);
+            } else {
+                image.draw(&packed_pixels(packers, region), 0, 0, true);
+            }
+        }
+        packers[Page::Main.index()].pack(format!("block-{}-full", block.name), image)
+            .map_err(io::Error::other)?;
+    }
+    Ok(())
+}
+
 impl Renderer {
     /// Runs on the GL owner after base atlas creation and mod content declaration,
     /// before Schematics/content.init/content.load and Fonts.mergeFontAtlas.
@@ -232,7 +330,7 @@ impl Renderer {
             self.prepare_content_icons(world, &units.status_effects)?;
             // This call is the standalone equivalent of the original build-time
             // base atlas generator; no mod sprite has been overlaid yet.
-            for missing in self.prepare_blocks(world, assets)? {
+            for missing in self.prepare_base_blocks(world, assets)? {
                 eprintln!("[Icons] {missing}");
             }
             let mut generated: Vec<_> = self
@@ -379,6 +477,20 @@ impl Renderer {
                             .map_err(io::Error::other)?;
                     }
                 }
+            }
+        }
+        // ContentLoader's ordinal order is Item, Block, Liquid, Status. The
+        // first Block family has name-based loaded regions; load_icon mutates
+        // the actual canonical content, while BlockRenderer resolves those
+        // same source layer requests against this temporary shadow atlas.
+        for index in 0..world.blocks.len() {
+            let Some(ModOrigin::Mod { name, .. }) = &world.blocks[index].minfo.origin else {
+                continue;
+            };
+            let pregenerated = enabled.iter().find(|m| m.name == *name).unwrap().meta.pregenerated;
+            world.blocks[index].load_icon(&Shadow { packers: &packers, atlas: self });
+            if world.blocks[index].generate_icons && !pregenerated {
+                create_block_icons(world, index as mindustry::ContentId, &mut packers, self, linear)?;
             }
         }
         for liquid in &mut world.liquids {

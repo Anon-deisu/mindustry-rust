@@ -76,6 +76,8 @@ pub enum LogisticsBlock {
     Storage(StorageBlock),
     Core(CoreBlock),
     PowerNode(PowerNode),
+    PowerSource(crate::world::blocks::sandbox::PowerSource),
+    PowerVoid(crate::world::blocks::sandbox::PowerVoid),
     PowerDiode(PowerDiode),
     Battery(Battery),
     SolarGenerator(SolarGenerator),
@@ -123,6 +125,7 @@ pub enum LogisticsState {
     },
     Core(CoreBuild),
     PowerNode,
+    PowerVoid,
     PowerDiode,
     Battery,
     SolarGenerator(GeneratorBuild),
@@ -236,6 +239,11 @@ impl LogisticsRuntime {
 }
 
 impl LogisticsBlock {
+    /// Java PowerSource inherits every PowerNode behavior except its explicit overrides.
+    pub fn power_node(&self) -> Option<&PowerNode> {
+        match self { Self::PowerNode(node) => Some(node), Self::PowerSource(source) => Some(&source.node), _ => None }
+    }
+
     /// Constructor defaults, applied before content-specific overrides.
     pub fn apply(&self, block: &mut Block) {
         match self {
@@ -362,6 +370,8 @@ impl LogisticsBlock {
             }
             Self::Core(config) => config.apply(block),
             Self::PowerNode(config) => config.apply(block),
+            Self::PowerSource(config) => config.apply(block),
+            Self::PowerVoid(config) => config.apply(block),
             Self::PowerDiode(config) => config.apply(block),
             Self::Battery(config) => config.apply(block),
             Self::SolarGenerator(config) => config.apply(block),
@@ -421,7 +431,8 @@ impl LogisticsBlock {
             Self::LiquidJunction => LogisticsState::LiquidJunction,
             Self::Storage(_) => LogisticsState::Storage { linked_core: None },
             Self::Core(_) => LogisticsState::Core(CoreBuild::new(0)),
-            Self::PowerNode(_) => LogisticsState::PowerNode,
+            Self::PowerNode(_) | Self::PowerSource(_) => LogisticsState::PowerNode,
+            Self::PowerVoid(_) => LogisticsState::PowerVoid,
             Self::BeamNode(_) => LogisticsState::BeamNode(crate::world::blocks::power::BeamNodeBuild::default()),
             Self::PowerDiode(_) => LogisticsState::PowerDiode,
             Self::Battery(_) => LogisticsState::Battery,
@@ -449,6 +460,7 @@ impl LogisticsBlock {
             Self::BufferedItemBridge(config) => config.bridge.init(block),
             Self::LiquidBridge(config) => config.bridge.init(block),
             Self::PowerNode(config) => config.init(block),
+            Self::PowerSource(config) => config.node.init(block),
             Self::Battery(config) => config.init(),
             Self::ThermalGenerator(config) => config.init(block),
             Self::ConsumeGenerator(config) => config.init(block),
@@ -644,6 +656,10 @@ impl World {
         ProductionRuntime::proximity_updated_ref(self, reference, access, frame);
         crate::world::blocks::payloads::PayloadRuntime::proximity_updated_ref(self, reference, access, frame);
         let block = resolve_building(self, access, reference, None, None).block;
+        if matches!(self.logistics.definitions.get(&block), Some(LogisticsBlock::PowerSource(_))) {
+            crate::world::blocks::defense::block_unit_world::check_allow_update(self, access, frame, reference, None, None);
+        }
+
         if matches!(self.logistics.definitions.get(&block), Some(LogisticsBlock::StackConveyor(_))) {
             StackConveyor::on_proximity_update_ref(self, reference, access, frame);
             return;
@@ -742,6 +758,7 @@ impl World {
                 return crate::world::blocks::sandbox::LiquidSource::update(self,combat,access,frame,&receiver,source,None,None);
             }
             LogisticsBlock::LiquidVoid(_) => return Ok(()),
+            LogisticsBlock::PowerSource(_) | LogisticsBlock::PowerVoid(_) => return Ok(()),
             LogisticsBlock::BeamNode(_) => {
                 crate::world::blocks::power::beam_node::update(self, access, &receiver);
                 return Ok(());

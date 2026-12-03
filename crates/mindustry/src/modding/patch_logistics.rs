@@ -67,6 +67,8 @@ root_fields!(ItemSource, "itemsPerSecond" => I32(items_per_second));
 root_fields!(ItemVoid,);
 root_fields!(LiquidSource,);
 root_fields!(LiquidVoid,);
+root_fields!(crate::world::blocks::sandbox::PowerVoid,);
+inherited_fields!(crate::world::blocks::sandbox::PowerSource, node, "powerProduction" => F32(power_production));
 root_fields!(LandingPad,
     "arrivalDuration" => F32(arrival_duration),
     "cooldownTime" => F32(cooldown_time),
@@ -341,6 +343,8 @@ impl BlockPatch for LogisticsBlock {
             Self::Storage(v) => v.block_field(canonical, name),
             Self::Core(v) => v.block_field(canonical, name),
             Self::PowerNode(v) => v.block_field(canonical, name),
+            Self::PowerSource(v) => v.block_field(canonical, name),
+            Self::PowerVoid(v) => v.block_field(canonical, name),
             Self::BeamNode(v) => v.block_field(canonical, name),
             Self::PowerDiode(_) => canonical.field(name),
             Self::Battery(v) => v.block_field(canonical, name),

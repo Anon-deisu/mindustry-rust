@@ -39,7 +39,7 @@ pub(crate) fn visit_retained_graphs(mut visit: impl FnMut(i32)) {
 
 /// PowerNodeBuild.created: called before Building.created, including loaded nodes.
 pub fn created(world: &World, block: ContentId) {
-    if let Some(LogisticsBlock::PowerNode(node)) = world.logistics.definitions.get(&block) {
+    if let Some(node) = world.logistics.definitions.get(&block).and_then(LogisticsBlock::power_node) {
         SCRATCH.with(|value| {
             let mut value = value.borrow_mut();
             if node.autolink && node.laser_range > value.max_range {
@@ -50,10 +50,7 @@ pub fn created(world: &World, block: ContentId) {
 }
 
 fn is_node(world: &World, block: ContentId) -> bool {
-    matches!(
-        world.logistics.definitions.get(&block),
-        Some(LogisticsBlock::PowerNode(_))
-    )
+    world.logistics.definitions.get(&block).and_then(LogisticsBlock::power_node).is_some()
 }
 fn overlaps(world: &World, x: f32, y: f32, tile: &TileRef, block: ContentId, range: f32) -> bool {
     let tile = world.resolve_tile(tile);
@@ -114,9 +111,7 @@ fn valid(
     let other_block = world.block(other.block);
     let source = world.resolve_tile(tile);
     if potential {
-        let LogisticsBlock::PowerNode(node) = &world.logistics.definitions[&block] else {
-            unreachable!()
-        };
+        let node = world.logistics.definitions[&block].power_node().unwrap();
         if !other_block.connected_power
             || other.power.is_none()
             || !(other_block.outputs_power
@@ -135,7 +130,7 @@ fn valid(
             return false;
         }
     } else {
-        let Some(LogisticsBlock::PowerNode(node)) = world.logistics.definitions.get(&other.block)
+        let Some(node) = world.logistics.definitions.get(&other.block).and_then(LogisticsBlock::power_node)
         else {
             return false;
         };
@@ -163,7 +158,7 @@ fn valid(
         return false;
     }
     if potential {
-        if let Some(LogisticsBlock::PowerNode(node)) = world.logistics.definitions.get(&other.block)
+        if let Some(node) = world.logistics.definitions.get(&other.block).and_then(LogisticsBlock::power_node)
         {
             if other.power.as_ref().unwrap().links.len() as i32 >= node.max_nodes {
                 return false;
@@ -186,9 +181,7 @@ fn links(
     mut detached: Option<&mut Unit>,
 ) -> io::Result<()> {
     if potential {
-        let LogisticsBlock::PowerNode(node) = &world.logistics.definitions[&block] else {
-            unreachable!()
-        };
+        let node = world.logistics.definitions[&block].power_node().unwrap();
         if !node.autolink {
             return Ok(());
         }
@@ -234,9 +227,7 @@ fn links(
         }
     }
     let range = if potential {
-        let LogisticsBlock::PowerNode(node) = &world.logistics.definitions[&block] else {
-            unreachable!()
-        };
+        let node = world.logistics.definitions[&block].power_node().unwrap();
         node.laser_range
     } else {
         SCRATCH.with(|s| s.borrow().max_range)
@@ -308,9 +299,7 @@ fn links(
             continue;
         }
         if potential {
-            let LogisticsBlock::PowerNode(node) = &world.logistics.definitions[&block] else {
-                unreachable!()
-            };
+            let node = world.logistics.definitions[&block].power_node().unwrap();
             let accept = SCRATCH.with(|s| {
                 let mut s = s.borrow_mut();
                 let before = s.returned;

@@ -1,0 +1,41 @@
+{
+  "command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\snapshot81a-bin\\Mindustry.exe",
+    "--assets",
+    "D:\\MDT\\mindustryrust\\target\\assets",
+    "--locale",
+    "zh_CN",
+    "-width",
+    "900",
+    "-height",
+    "700",
+    "-maximized",
+    "false",
+    "--data-dir",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native81a-liquid-outlet-data",
+    "--hidden",
+    "--frames",
+    "1220",
+    "--capture",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native81a-liquid-outlet-final.png",
+    "--input-script",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native81a-liquid-outlet.events"
+  ],
+  "start_utc": "2026-12-03T11:18:07.148392+00:00",
+  "source_snapshot": "snapshot81a-src",
+  "exe_sha256": "497704157c7735225538b737ba7428a16e995e489bfee6dcdd43dd099d40788f",
+  "map_sha256": null,
+  "input_sha256": "f3c68974d818895015b45e7613d7ee2b95bd8d2675c7333b51a9141fbd9fdc45",
+  "seed": "Runtime system-time seed; chosen seed not logged",
+  "requested_logical_size": "900x700",
+  "audio": true,
+  "pid": 62528,
+  "exit_code": 0,
+  "end_utc": "2026-12-03T11:18:51.653965+00:00",
+  "captures": {
+    "target\\verification\\native81a-liquid-outlet-after.png": "04e8bf91ea18e9c60bd2827d746bbe6c96b81e586f88c17422a39daf1d2981dc",
+    "target\\verification\\native81a-liquid-outlet-before.png": "4708c4f85e1a4365d506128b7a3f5ef1528f9112c1aa91aa45d1da681347031d",
+    "target\\verification\\native81a-liquid-outlet-final.png": "6f054215f2644743392dd4ec83abc6b18d600d1788c9e96a965ad975c8aec9e4",
+    "target\\verification\\native81a-liquid-outlet-ready.png": "481c01b5553666713b2e1b765c5ddd55cd0a85fc8c187e00be31a53db0e5c353"
+  }
+}

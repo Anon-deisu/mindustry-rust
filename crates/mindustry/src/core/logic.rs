@@ -529,6 +529,12 @@ impl Logic {
         if let Some(player) = services.local_player_id {
             self.player_team = self.players.player(player).team;
         }
+        // Original Trigger.update listeners execute before the game-state gate.
+        UnitFrameContext {
+            state: &mut self.state, paths: &mut self.pathfinder, fog: &mut self.fog,
+            players: &mut self.players, effects: &mut self.effects, spawner: &mut self.spawner,
+            unit_physics: &mut self.physics, services,
+        }.fire_trigger(&mut self.world, &mut self.units, Trigger::Update)?;
         let raw_delta = delta_seconds * 60.0;
         let delta = if raw_delta.is_nan() || raw_delta.is_infinite() {
             1.0
@@ -549,7 +555,6 @@ impl Logic {
             runtime.begin_avoidance(&self.world, &self.units, &self.state);
             self.units.ai = runtime;
         }
-        self.events.push(LogicEvent::Trigger(Trigger::Update));
         let run_state_check = !self.network_client
             && !self.world.is_invalid_map()
             && !self.state.is_editor()

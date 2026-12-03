@@ -1,20 +1,20 @@
 {
   "executable": "Mindustry.exe",
   "launcher": "Play-Mindustry.cmd",
-  "snapshot": "diagnostic71",
-  "base_source_commit": "a89f271d89070a08a9919e21ba2291a80249fe2e",
-  "source_manifest": "docs/snapshots/diagnostic71-src.json",
-  "sha256": "e7091c9a3f6e94f47ac981a15852c1ed8ab31f2a1bc25b5976532386274af26f",
+  "snapshot": "snapshot81c",
+  "base_source_commit": "271e0e6dc9b0b0add309bfd7bf8202b513282d1c",
+  "source_manifest": "docs/snapshots/snapshot81c-src.json",
+  "sha256": "dcdc6f0e971f7bff1eee9aeb8b33b1e776954984d54cb62f19178d0e8634438b",
   "assets": "target/assets",
   "verification": [
-    "docs/snapshots/build71-evidence.json",
-    "docs/snapshots/native71-save-run.json",
-    "docs/snapshots/native71-result.md"
+    "docs/snapshots/build81c-exit.txt",
+    "docs/snapshots/native81c-save-run.json",
+    "docs/snapshots/native81c-liquid-run.json"
   ],
-  "verified_scope": "Workspace check/build; real no-mod Maze landing/build/save165/demolish183/reset empty/load165+Duo/postload183. Newly compiled RepairTower/BeamNode/VariableReactor/sandbox runtime not yet individually accepted; full gameplay/UI not accepted.",
+  "verified_scope": "81c actual Maze save165/demolish183/reset/load165+Duo/post183, Liquid category no panic and Source->Conduit->Void water flow positive620 sampled units/sec. Base81 Router mod discovery/buildHP123;77a Item chain5.5/s separately dated. Not full gameplay/UI acceptance.",
   "performance_feature": "OS sampler and menu setting were verified in base44a; same source retained",
   "visual_fidelity": "Pending visual inspection",
-  "previous_sha256": "5af519aca30dc594332b9e2c31143dcc7d6f1362b8c1d915ea9c49efc7f7f219",
-  "updated_utc": "2026-12-03T10:36:43.300202+00:00",
+  "previous_sha256": "e7091c9a3f6e94f47ac981a15852c1ed8ab31f2a1bc25b5976532386274af26f",
+  "updated_utc": "2026-12-03T11:23:13.324037+00:00",
   "replacement_policy": "Replace only after successful build, native startup and previously working basic build interaction; otherwise retain verified artifact."
 }

@@ -23,7 +23,7 @@ impl Default for DirectionLiquidBridge {
     }
 }
 impl DirectionLiquidBridge {
-    pub const TIMER_FLOW: usize = 0;
+    pub const TIMER_FLOW: usize = 1;
     pub fn apply(&self, block: &mut Block) {
         self.bridge.apply(block);
         block.timers += 1;

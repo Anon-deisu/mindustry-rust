@@ -345,6 +345,7 @@ fn scan_logistics(
         | LogisticsState::Storage { linked_core: None }
         | LogisticsState::Core(_)
         | LogisticsState::PowerNode
+        | LogisticsState::PowerVoid
         | LogisticsState::PowerDiode
         | LogisticsState::Battery
         | LogisticsState::SolarGenerator(_)

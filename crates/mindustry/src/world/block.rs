@@ -209,12 +209,10 @@ pub struct Block {
 }
 impl Block {
     pub fn new(id: ContentId, name: impl Into<String>) -> Self {
+        let mut content = crate::ctype::UnlockableContent::new(id, crate::ctype::ContentType::Block, name);
+        content.selection_size = 28.0;
         Self {
-            content: crate::ctype::UnlockableContent::new(
-                id,
-                crate::ctype::ContentType::Block,
-                name,
-            ),
+            content,
             kind: BlockKind::Block,
             map_color: crate::arc::graphics::Color::BLACK,
             light_color: crate::arc::graphics::Color::WHITE,
@@ -334,7 +332,8 @@ impl Block {
             place_overlap_range: 50.0,
             crush_damage_multiplier: 1.0,
             crush_fragile: false,
-            timers: 0,
+            // Block.timerDump is allocated before subclass instance timers.
+            timers: 1,
             draw_dynamic: true,
             draw_cached: false,
             fills_tile: true,
@@ -444,13 +443,19 @@ impl Block {
         items: &[crate::type_::Item],
         liquids: &[crate::type_::Liquid],
     ) {
+        self.initialize_liquid_capacity();
         self.reinitialize_consumers(items, liquids);
+    }
+    fn initialize_liquid_capacity(&mut self) {
         if self.liquid_capacity < 0.0 {
             let mut amount: f32 = 1.0;
             for consumer in &self.consumers {
                 match consumer {
                     super::consumers::Consumer::Liquid(c) => amount = amount.max(c.amount * 60.0),
                     super::consumers::Consumer::LandingPadLiquid(c) => amount = amount.max(c.liquid.amount * 60.0),
+                    super::consumers::Consumer::LiquidFilter(c) => amount = amount.max(c.amount * 60.0),
+                    super::consumers::Consumer::LiquidFlammable(c) => amount = amount.max(c.amount * 60.0),
+                    super::consumers::Consumer::Coolant(c) => amount = amount.max(c.amount * 60.0),
                     super::consumers::Consumer::Liquids(c) => {
                         for stack in &c.liquids {
                             amount = amount.max(stack.amount * 60.0);
@@ -462,6 +467,42 @@ impl Block {
             self.liquid_capacity = (10.0 * amount + 0.5).floor();
         }
     }
+    /// Original Block.init, invoked after all declarations and deferred fields.
+    /// The caller supplies whether the real configuration dispatch accepts an
+    /// UnlockableContent subtype; the five-class declaration family uses Item
+    /// configuration only for Sorter.
+    pub fn initialize_content(
+        &mut self,
+        items: &[crate::type_::Item],
+        liquids: &[crate::type_::Liquid],
+        unlockable_configuration: bool,
+    ) {
+        self.init_geometry(|item| items[item as usize].health_scaling);
+        self.init_build_time(|item| items[item as usize].cost);
+        self.apply_consumers(items, liquids);
+        // Bars in the current runtime are computed from the canonical block
+        // and its consumer fields by building_flow_view, not stored callbacks.
+        if !self.logic_configurable && unlockable_configuration {
+            self.logic_configurable = true;
+        }
+        if !self.outputs_power && self.cons_power.as_ref().is_some_and(|power| power.buffered) {
+            eprintln!("Consumer using buffered power: {}. Disabling buffered power.", self.name);
+            self.cons_power.as_mut().unwrap().buffered = false;
+            if let Some(super::consumers::Consumer::Power(power)) =
+                self.consumers.iter_mut().rev().find(|consumer| consumer.is_power())
+            {
+                power.buffered = false;
+            }
+        }
+        if matches!(self.build_visibility, super::meta::BuildVisibility::SandboxOnly) {
+            self.hide_details = false;
+        }
+    }
+    /// Original checkContentArrayCapacity is only an array resize, not init.
+    pub fn check_content_array_capacity(&mut self, items: usize, liquids: usize) {
+        self.item_filter.resize(items, false);
+        self.liquid_filter.resize(liquids, false);
+    }
     /// Block.reinitializeConsumers: consumer views are filtered from the one
     /// authoritative collection by Building, without rerunning Block.init.
     pub fn reinitialize_consumers(
@@ -469,19 +510,20 @@ impl Block {
         items: &[crate::type_::Item],
         liquids: &[crate::type_::Liquid],
     ) {
-        let item_count = items.len();
-        let liquid_count = liquids.len();
-        let content = super::consumers::ConsumerContext { items, liquids };
         self.cons_power = self.consumers.iter().find_map(|consumer| match consumer {
             super::consumers::Consumer::Power(power) => Some(power.clone()),
             _ => None,
         });
-        self.has_consumers = !self.consumers.is_empty();
-        self.item_filter = vec![false; item_count];
-        self.liquid_filter = vec![false; liquid_count];
         if self.outputs_power {
             self.has_power = true;
         }
+        self.apply_consumers(items, liquids);
+    }
+    fn apply_consumers(&mut self, items: &[crate::type_::Item], liquids: &[crate::type_::Liquid]) {
+        let content = super::consumers::ConsumerContext { items, liquids };
+        self.has_consumers = !self.consumers.is_empty();
+        self.item_filter = vec![false; items.len()];
+        self.liquid_filter = vec![false; liquids.len()];
         for consumer in self.consumers.clone() {
             consumer.apply(self, content);
         }
@@ -697,12 +739,10 @@ impl Block {
         if self.health == -1 {
             let round = self.scaled_health < 0.0;
             if round {
-                let scaling = 1.0
-                    + self
-                        .requirements
-                        .iter()
-                        .map(|stack| item_health_scaling(stack.item))
-                        .sum::<f32>();
+                let mut scaling = 1.0;
+                for stack in &self.requirements {
+                    scaling += item_health_scaling(stack.item);
+                }
                 self.scaled_health = 40.0 * scaling;
             }
             let health = (self.size * self.size) as f32 * self.scaled_health;
@@ -718,6 +758,7 @@ impl Block {
             self.emit_light = true;
             self.light_clip_size = self.light_clip_size.max(self.size as f32 * 60.0);
         }
+        self.initialize_liquid_capacity();
         if self.emit_light {
             self.light_clip_size = self.light_clip_size.max(self.light_radius * 2.0);
         }

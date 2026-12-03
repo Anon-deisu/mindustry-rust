@@ -319,10 +319,7 @@ fn update_directions(
                 if block.has_power
                     && block.connected_power
                     && other_build.team == team
-                    && !matches!(
-                        world.logistics.definitions.get(&other_build.block),
-                        Some(LogisticsBlock::PowerNode(_))
-                    )
+                    && world.logistics.definitions.get(&other_build.block).and_then(LogisticsBlock::power_node).is_none()
                 {
                     let other = other.clone();
                     let tile = tile.unwrap().object_ref();

@@ -1,7 +1,7 @@
 # Mindustry Rust port
 
-**Unfinished full-port project: snapshot71 Windows source checkpoint.**
+**Unfinished full-port project: snapshot81c Windows source checkpoint.**
 
-Frozen workspace check and desktop build pass. The real no-mod Maze save/reset/load/post-load flow passes. New RepairTower, BeamNode, VariableReactor and sandbox source/void implementations compile; individual gameplay acceptance remains pending.
+Desktop build and real Maze save/reset/load and Liquid source/conduit/void flow pass. Base81 workspace check passed; separately dated Item-chain and Router-mod observations are preserved. Full gameplay, general mod compatibility and original-UI visual fidelity remain unfinished.
 
-See [current scope and evidence](docs/SNAPSHOT71.md), [source inventory](docs/PORT_STATUS.md), [asset staging](docs/ASSETS.md), and [licenses](NOTICE). File associations are not feature-completion percentages. The runnable executable is maintained separately as a local deliverable.
+See [scope and actual evidence](docs/SNAPSHOT81C.md), [source inventory](docs/PORT_STATUS.md), [asset staging](docs/ASSETS.md), and [licenses](NOTICE). File associations are not completion percentages. Executables are separately maintained local deliverables.

@@ -34,7 +34,7 @@ pub struct BufferedItemBridgeBuild {
     pub buffer: ItemBuffer,
 }
 impl BufferedItemBridgeBuild {
-    pub const TIMER_ACCEPT: usize = 1;
+    pub const TIMER_ACCEPT: usize = 2;
     pub fn new(config: &BufferedItemBridge) -> Self {
         Self {
             bridge: ItemBridgeBuild::default(),

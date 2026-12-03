@@ -989,7 +989,10 @@ impl Mods {
                     )
                 });
             match result {
-                Ok(content) => pending.push((run, content)),
+                Ok(content) => {
+                    report.warnings.extend(content.warnings.iter().map(|warning| format!("{}: {warning}", run.file.display())));
+                    pending.push((run, content));
+                },
                 Err(message) => {
                     self.content_error(&run, None, message.clone());
                     report.failures.push(ModLoadFailure {
@@ -1013,7 +1016,8 @@ impl Mods {
                 units.as_deref_mut(),
                 registry,
             ) {
-                Ok(()) => {
+                Ok(warnings) => {
+                    report.warnings.extend(warnings.into_iter().map(|warning| format!("{}: {warning}", run.file.display())));
                     if let Some(value) = research {
                         self.research
                             .push(super::content_research::PendingResearch {
@@ -1049,7 +1053,9 @@ impl Mods {
         world.item_count = world.items.len();
         world.liquid_count = world.liquids.len();
         for block in &mut world.blocks {
-            block.init_consumers(&world.items, &world.liquids);
+            if !self.pending_initialization.iter().any(|(_, key)| key.content_type == ContentType::Block && key.id == block.id) {
+                block.check_content_array_capacity(world.item_count, world.liquid_count);
+            }
         }
         for index in 0..world.blocks.len() {
             super::data_patcher::refresh_block_views(world, index as crate::ContentId);

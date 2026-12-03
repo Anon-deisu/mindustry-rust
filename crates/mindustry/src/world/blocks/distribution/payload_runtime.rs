@@ -21,7 +21,7 @@ impl World {
         }
         if matches!(
             self.logistics.definitions.get(&block),
-            Some(super::runtime::LogisticsBlock::PowerNode(_))
+            Some(super::runtime::LogisticsBlock::PowerNode(_) | super::runtime::LogisticsBlock::PowerSource(_))
         ) {
             self.build_at_mut(position)
                 .unwrap()
@@ -62,14 +62,14 @@ impl World {
     }
     /// Run after the old tile has been removed and before storing the payload.
     pub fn finish_logistics_pickup(
-        &self,
+        &mut self,
         building: &mut Building,
         state: &mut Option<LogisticsState>,
     ) {
         if let Some(power) = &mut building.power {
             let graph = crate::world::blocks::power::PowerGraph::new();
             power.graph = graph.id();
-            power.init = false;
+            self.logistics.graphs.insert(graph.id(), graph);
             power.links.clear();
             if self
                 .block(building.block)

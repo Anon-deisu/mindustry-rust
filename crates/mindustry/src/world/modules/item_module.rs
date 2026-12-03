@@ -2,7 +2,7 @@
 use super::{
     BlockModule,
     block_module::{read_count, read_i32},
-    flow::Flow,
+    flow::{Flow, FlowClass},
 };
 use crate::{ContentId, type_::ItemStack};
 use std::{
@@ -63,11 +63,12 @@ impl ItemModule {
         data.items.copy_from_slice(&items);
     }
     pub fn update_flow(&mut self, time: f32) {
+        self.update_flow_with_count(time, self.length());
+    }
+    pub fn update_flow_with_count(&mut self, time: f32, count: usize) {
         let mut data = self.data.borrow_mut();
-        let count = data.items.len();
-        data.flow
-            .get_or_insert_with(|| Flow::new(count, 12))
-            .update(time);
+        let ItemData { items, flow, .. } = &mut *data;
+        Flow::update(flow, items, FlowClass::Items, time, count);
     }
     pub fn stop_flow(&mut self) {
         self.data.borrow_mut().flow = None;
@@ -190,6 +191,7 @@ impl ItemModule {
     pub fn check_array_capacity(&mut self, size: usize) {
         let mut data = self.data.borrow_mut();
         data.items.resize(size, 0);
+        FlowClass::Items.invalidate_arrays();
         data.flow = None;
     }
     pub fn each(&self, mut consumer: impl FnMut(ContentId, i32)) {

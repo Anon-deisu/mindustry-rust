@@ -1,6 +1,6 @@
 // Source: core/src/mindustry/ui/fragments/PlacementFragment.java
 //! The original category/grid selector. The selected block is borrowed from InputHandler.block.
-//! Unit command tables, building configuration actors, and entity hover display remain pending.
+//! Unit and tile detail panels remain separate from the original building flow panel.
 use crate::ui::{
     Bundle, Styles, UiAction, UiInput,
     element::{Bounds, WHITE, rgba},
@@ -80,6 +80,9 @@ enum Hit {
 pub struct PlacementFragment {
     pub current_category: Category,
     pub menu_hover_block: Option<ContentId>,
+    pub flow: super::placement_flow::PlacementFlow,
+    hovered_building: Option<crate::world::BuildingRef>,
+    hovered_bounds: Option<Bounds>,
     selected_blocks: [Option<ContentId>; 10],
     scroll_positions: [f32; 10],
     category_empty: [bool; 10],
@@ -97,6 +100,9 @@ impl Default for PlacementFragment {
         Self {
             current_category: Category::Distribution,
             menu_hover_block: None,
+            flow: super::placement_flow::PlacementFlow::default(),
+            hovered_building: None,
+            hovered_bounds: None,
             selected_blocks: [None; 10],
             scroll_positions: [0.0; 10],
             category_empty: [false; 10],
@@ -121,6 +127,8 @@ impl PlacementFragment {
         self.current_category = Category::Distribution;
         *selected = None;
         self.menu_hover_block = None;
+        self.hovered_building = None;
+        self.hovered_bounds = None;
     }
     pub fn reset(&mut self) {
         self.selected_blocks = [None; 10];
@@ -372,6 +380,65 @@ impl PlacementFragment {
             (50.0 + block.requirements.len() as f32 * 22.0 + extra) * self.scale,
         ))
     }
+    /// PlacementFragment.hovered: current-world unit overlap takes precedence
+    /// over the building under the pointer. The flow observer retains its next
+    /// building just as the original hovered() assignment does.
+    pub fn update_building_hover(
+        &mut self, logic: &Logic, player_id: crate::EntityId, cursor: [f32; 2],
+        scene_has_mouse: bool, selected: Option<ContentId>,
+    ) {
+        self.hovered_building = None;
+        let blocked = scene_has_mouse || self.frame().contains(self.pointer[0],self.pointer[1]) || self.hovered_bounds.is_some_and(|b| b.contains(self.pointer[0], self.pointer[1]));
+        if !blocked {
+            let player = logic.players.player(player_id);
+            let unit_hover = logic.units.units_in_rect(
+                &logic.world, Some(player.team), crate::arc::math::Rect::new(cursor[0]-5.0,cursor[1]-5.0,10.0,10.0),
+            ).iter().any(|reference| {
+                let unit = logic.units.resolve_ref(&logic.world, reference, None);
+                unit.is_valid() && player.unit.as_ref() != Some(reference) && logic.units.unit_type(unit.type_id).hoverable
+            });
+            if !unit_hover {
+                if let Some(tile) = logic.world.tile_world(cursor[0], cursor[1]) {
+                    let rules = &logic.state.rules;
+                    let in_tile_area = !rules.limit_map_area || crate::arc::math::Rect::new(
+                        rules.limit_x as f32, rules.limit_y as f32, rules.limit_width as f32, rules.limit_height as f32,
+                    ).contains(tile.x as f32,tile.y as f32);
+                    if in_tile_area {
+                        if let Some(reference) = &tile.build {
+                            let build = logic.world.resolve_building_ref(&logic.units, reference, None);
+                            let in_area = !rules.limit_map_area || crate::arc::math::Rect::new(
+                                rules.limit_x as f32*8.0,rules.limit_y as f32*8.0,rules.limit_width as f32*8.0,rules.limit_height as f32*8.0,
+                            ).contains(build.x,build.y);
+                            let block = logic.world.block(build.block);
+                            let displayable = match logic.world.processors.definitions.get(&build.block) {
+                                Some(crate::world::blocks::logic::runtime::LogicDefinition::Processor(_)) => crate::world::blocks::logic::LogicBlock::accessible(block,rules),
+                                Some(crate::world::blocks::logic::runtime::LogicDefinition::Memory(_)) => crate::world::blocks::logic::MemoryBlock::accessible(block,rules),
+                                _ => true,
+                            };
+                            if displayable && in_area && !logic.fog.building_in_fog(build,player.team,&logic.world,rules,logic.state.is_campaign()) {
+                                self.hovered_building = Some(reference.clone());
+                                self.flow.observe(reference.clone());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if self.menu_hover_block.or(selected).is_some() || self.hovered_building.is_none() { self.hovered_bounds = None; }
+    }
+
+    pub fn draw_building_hover(
+        &mut self, list: &mut DrawList, selected: Option<ContentId>, logic: &Logic,
+        player_team: crate::TeamId, network_active: bool, bundle: &Bundle, styles: &Styles, metrics: &dyn crate::ui::element::TextMetrics,
+    ) {
+        if self.menu_hover_block.or(selected).is_some() { self.hovered_bounds = None; return; }
+        let Some(reference) = self.hovered_building.as_ref() else { self.hovered_bounds = None; return; };
+        let height = super::building_flow_view::height(&logic.world,&logic.units,reference,player_team,network_active,self.scale,bundle,metrics);
+        let bounds = Bounds::new(self.frame().x,254.0*self.scale,302.0*self.scale,height);
+        self.hovered_bounds = Some(bounds);
+        super::building_flow_view::draw(list,&logic.world,&logic.units,reference,player_team,network_active,bounds,self.scale,bundle,styles,metrics);
+    }
+
     pub fn has_mouse<U: UnlockContext>(
         &self,
         point: [f32; 2],
@@ -379,6 +446,7 @@ impl PlacementFragment {
         context: &PlacementContext<'_, U>,
     ) -> bool {
         self.frame().contains(point[0], point[1])
+            || self.hovered_bounds.is_some_and(|bounds| bounds.contains(point[0], point[1]))
             || self
                 .info_bounds(selected, context)
                 .is_some_and(|bounds| bounds.contains(point[0], point[1]))

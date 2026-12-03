@@ -343,7 +343,8 @@ impl LogisticsRuntime {
                 draw.reset();
                 true
             }
-            (LogisticsBlock::PowerNode(config), LogisticsState::PowerNode) => {
+            (definition, LogisticsState::PowerNode) if definition.power_node().is_some() => {
+                let config = definition.power_node().unwrap();
                 if phase.cached() {
                     draw.z = Layer::BLOCK;
                     let region = regions.region(&block.name);

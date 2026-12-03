@@ -1,0 +1,10 @@
+{
+  "source_manifest": "diagnostic81-src.json",
+  "manifest_sha256": "71c8e8bd8e06660f961d56f382da92a538c159163c362b832ab9937612603423",
+  "workspace_check_exit": 0,
+  "desktop_build_exit": 0,
+  "exe_sha256": "376b0e9f77afd7b13d44586a2e7e23adb3a22ad7e3027d8185051fb4f6cb3cd0",
+  "executable": "D:\\MDT\\mindustryrust\\target\\verification\\snapshot81-bin\\Mindustry.exe",
+  "source_hash_mismatches": [],
+  "runtime_verified": false
+}

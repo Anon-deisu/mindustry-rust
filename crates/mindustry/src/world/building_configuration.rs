@@ -580,10 +580,7 @@ pub fn configured_parts_detached(
             return Ok(());
         }
     }
-    if matches!(
-        world.logistics.definitions.get(&block),
-        Some(LogisticsBlock::PowerNode(_))
-    ) {
+    if world.logistics.definitions.get(&block).and_then(LogisticsBlock::power_node).is_some() {
         if matches!(value, Object::Integer(_) | Object::Point2Array(_)) {
             // The current PowerGraph implementation owns live tile members.
             // A retained, non-live receiver needs its strong-reference graph

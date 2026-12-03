@@ -77,32 +77,22 @@ impl ProductionRuntime {
         )
     }
 
-    /// Runs DrawBlock.load only after the atlas exists, and preserves its
-    /// mutations in both the concrete definition and the canonical block table.
+    /// Drawer.load mutates the canonical Block whose icons were already loaded.
+    /// A production subtype's embedded base is not a replacement content owner.
     pub fn load(world: &mut World, regions: &impl RegionSource) {
-        for definition in world.production.blocks.values_mut() {
-            let pair = match definition {
-                ProductionBlock::Crafter(block) => Some((&mut block.drawer, &mut block.block)),
-                ProductionBlock::AttributeCrafter(block) => {
-                    Some((&mut block.crafter.drawer, &mut block.crafter.block))
-                }
-                ProductionBlock::HeatCrafter(block) => {
-                    Some((&mut block.crafter.drawer, &mut block.crafter.block))
-                }
-                ProductionBlock::HeatProducer(block) => {
-                    Some((&mut block.crafter.drawer, &mut block.crafter.block))
-                }
-                ProductionBlock::Pump(block) => Some((&mut block.drawer, &mut block.block)),
-                ProductionBlock::Separator(block) => Some((&mut block.drawer, &mut block.block)),
-                ProductionBlock::HeatConductor(block) => {
-                    Some((&mut block.drawer, &mut block.block))
-                }
+        for (&id, definition) in &mut world.production.blocks {
+            let drawer = match definition {
+                ProductionBlock::Crafter(block) => Some(&mut block.drawer),
+                ProductionBlock::AttributeCrafter(block) => Some(&mut block.crafter.drawer),
+                ProductionBlock::HeatCrafter(block) => Some(&mut block.crafter.drawer),
+                ProductionBlock::HeatProducer(block) => Some(&mut block.crafter.drawer),
+                ProductionBlock::Pump(block) => Some(&mut block.drawer),
+                ProductionBlock::Separator(block) => Some(&mut block.drawer),
+                ProductionBlock::HeatConductor(block) => Some(&mut block.drawer),
                 _ => None,
             };
-            if let Some((drawer, block)) = pair {
-                drawer.load(block, regions);
-                let id = block.id as usize;
-                world.blocks[id] = block.clone();
+            if let Some(drawer) = drawer {
+                drawer.load(&mut world.blocks[id as usize], regions);
             }
         }
     }
@@ -116,7 +106,7 @@ impl ProductionRuntime {
         lod: &Lod,
     ) -> Option<(&'a Drawer, DrawContext<'a>)> {
         let definition = self.blocks.get(&building.block)?;
-        let block = definition.block();
+        let block = world.block(building.block);
         let mut context = DrawContext {
             world,
             building,
@@ -291,7 +281,7 @@ impl ProductionRuntime {
             drawer.draw(&context, regions, draw, random);
             return true;
         }
-        let block = definition.block();
+        let block = world.block(building.block);
         let (x, y) = (building.x, building.y);
         let region = regions.region(&block.name);
         match definition {

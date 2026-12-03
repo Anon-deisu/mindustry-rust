@@ -15,6 +15,7 @@ mod light_gpu;
 mod map_preview_gpu;
 mod launch_render;
 mod native_building_config;
+mod native_building_selection;
 mod native_campaign;
 mod native_file_dialog;
 mod native_network;
@@ -403,6 +404,7 @@ impl Application {
         mindustry::core::simulation_events::register_logic_unit_created(&simulation_events);
         mindustry::core::simulation_events::register_native_control(&simulation_events);
         simulation_events.on(&ui.menus.texture_listener());
+        ui.placement.flow.register(&simulation_events);
         let os_username = std::env::var(if cfg!(windows) { "USERNAME" } else { "USER" })?;
         let mut campaign_events = campaign_context::CampaignEvents::default();
         let network_state = native_network::NativeNetworkState::new(&mut campaign_events);
@@ -763,6 +765,14 @@ impl Application {
         } else if button == MouseButton::Middle && state == ElementState::Pressed {
             self.ui_input(UiInput::PointerMiddleDown, event_loop);
         }
+    }
+    fn pointer_scroll(&mut self, delta: MouseScrollDelta, event_loop: &ActiveEventLoop) {
+        let amount = match delta {
+            MouseScrollDelta::LineDelta(_, y) => y,
+            MouseScrollDelta::PixelDelta(p) => p.y as f32 / 40.0,
+        };
+        self.input.scroll += amount;
+        self.ui_input(UiInput::Scroll { amount }, event_loop);
     }
     fn physical_key(
         &mut self,
@@ -1739,6 +1749,9 @@ impl Application {
                 inspection::InspectionEvent::Move(x, y) => {
                     self.pointer_motion(winit::dpi::PhysicalPosition::new(x, y), event_loop)
                 }
+                inspection::InspectionEvent::Scroll(amount) => {
+                    self.pointer_scroll(MouseScrollDelta::LineDelta(0.0, amount), event_loop);
+                }
                 inspection::InspectionEvent::Button(button, state) => {
                     self.pointer_button(state, button, event_loop)
                 }
@@ -2093,6 +2106,7 @@ impl Application {
                     }
                 }
             }
+            self.append_native_item_selection();
             self.append_native_launch();
             self.camera
                 .project(&mut self.draw_list, size.width, size.height);
@@ -2288,6 +2302,72 @@ impl Application {
             self.logic.state.enemies,
             self.logic.combat.bullets.len()
         );
+        // Observe existing module/state values without starting flow sampling or
+        // changing configuration. The original BuildingRef selects subclass state.
+        for building in self.logic.world.buildings.values() {
+            use mindustry::world::blocks::distribution::runtime::LogisticsState;
+            let reference = building.object_ref();
+            let state = self.logic.world.logistics.states.get_ref(&reference);
+            let source_item = match state {
+                Some(LogisticsState::ItemSource(state)) => Some((state.output_item, state.counter)),
+                _ => None,
+            };
+            let source_liquid = match state {
+                Some(LogisticsState::LiquidSource(state)) => Some(state.source),
+                _ => None,
+            };
+            let conveyor = match state {
+                Some(LogisticsState::Conveyor(state)) => {
+                    Some((&state.ids[..state.len], &state.xs[..state.len], &state.ys[..state.len]))
+                }
+                _ => None,
+            };
+            let void_flow = match state {
+                Some(LogisticsState::ItemVoid(state)) => Some((
+                    state.flow_items.total(),
+                    self.logic.world.items.iter().map(|item| (
+                        item.id,
+                        state.flow_items.has_flow_item(item.id),
+                        state.flow_items.get_flow_rate(item.id),
+                    )).collect::<Vec<_>>(),
+                )),
+                _ => None,
+            };
+            if building.items.is_some() || building.liquids.is_some()
+                || source_item.is_some() || source_liquid.is_some()
+                || conveyor.is_some() || void_flow.is_some()
+            {
+                let items = building.items.as_ref().map(|module| (
+                    module.total(),
+                    self.logic.world.items.iter().filter_map(|item| {
+                        let amount = module.get(item.id);
+                        (amount != 0).then_some((item.id, item.name.as_str(), amount))
+                    }).collect::<Vec<_>>(),
+                ));
+                let liquids = building.liquids.as_ref().map(|module| (
+                    module.current(),
+                    module.sum(|_, amount| amount),
+                    self.logic.world.liquids.iter().filter_map(|liquid| {
+                        let amount = module.get(liquid.id);
+                        (amount != 0.0).then_some((liquid.id, liquid.name.as_str(), amount))
+                    }).collect::<Vec<_>>(),
+                ));
+                let liquid_flow = building.liquids.as_ref().map(|module| {
+                    self.logic.world.liquids.iter().map(|liquid| (
+                        liquid.id,
+                        liquid.name.as_str(),
+                        module.has_flow_liquid(liquid.id),
+                        module.get_flow_rate(liquid.id),
+                    )).collect::<Vec<_>>()
+                });
+                eprintln!(
+                    "[BuildingTrace] label={label:?} frame={} object={} id={} tile=({}, {}) block={:?} enabled={} items={items:?} liquids={liquids:?} item_source={source_item:?} liquid_source={source_liquid:?} conveyor={conveyor:?} item_void_flow={void_flow:?} liquid_flow={liquid_flow:?}",
+                    self.frames, reference.object_id(), building.id,
+                    building.tile_x(), building.tile_y(),
+                    self.logic.world.block(building.block).name, building.enabled,
+                );
+            }
+        }
         eprintln!(
             "[UiTrace] label={label:?} frame={} state={:?} menu_visible={} menu_group={:?} database_shown={} content_info_shown={} content={:?} save_shown={} save_busy={} load_shown={} load_busy={} settings_shown={} pause_dialog_shown={} ui_paused={}",
             self.frames,
@@ -2357,14 +2437,7 @@ impl ApplicationHandler for Application {
             WindowEvent::MouseInput { state, button, .. } => {
                 self.pointer_button(state, button, event_loop)
             }
-            WindowEvent::MouseWheel { delta, .. } => {
-                let amount = match delta {
-                    MouseScrollDelta::LineDelta(_, y) => y,
-                    MouseScrollDelta::PixelDelta(p) => p.y as f32 / 40.0,
-                };
-                self.input.scroll += amount;
-                self.ui_input(UiInput::Scroll { amount }, event_loop);
-            }
+            WindowEvent::MouseWheel { delta, .. } => self.pointer_scroll(delta, event_loop),
             WindowEvent::KeyboardInput { event, .. } => {
                 if let PhysicalKey::Code(code) = event.physical_key {
                     self.physical_key(

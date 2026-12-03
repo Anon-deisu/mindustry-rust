@@ -263,6 +263,8 @@ impl LogisticsRuntime {
             | LogisticsBlock::Storage(_)
             | LogisticsBlock::Core(_)
             | LogisticsBlock::PowerNode(_)
+            | LogisticsBlock::PowerSource(_)
+            | LogisticsBlock::PowerVoid(_)
             | LogisticsBlock::BeamNode(_)
             | LogisticsBlock::DuctJunction(_)
             | LogisticsBlock::Unloader(_) => return false,
@@ -310,6 +312,8 @@ impl LogisticsRuntime {
                 | LogisticsBlock::Storage(_)
                 | LogisticsBlock::Core(_)
                 | LogisticsBlock::PowerNode(_)
+                | LogisticsBlock::PowerSource(_)
+                | LogisticsBlock::PowerVoid(_)
                 | LogisticsBlock::BeamNode(_)
                 | LogisticsBlock::PowerDiode(_)
                 | LogisticsBlock::Battery(_)
@@ -402,7 +406,8 @@ impl LogisticsRuntime {
                     bridge_opacity,
                 );
             }
-            Some(LogisticsBlock::PowerNode(config)) => {
+            Some(LogisticsBlock::PowerNode(config)
+                | LogisticsBlock::PowerSource(crate::world::blocks::sandbox::power_source::PowerSource { node: config, .. })) => {
                 power_node_top(
                     world,
                     block,
@@ -440,6 +445,7 @@ impl LogisticsRuntime {
                 | LogisticsBlock::LiquidJunction
                 | LogisticsBlock::Storage(_)
                 | LogisticsBlock::Core(_)
+                | LogisticsBlock::PowerVoid(_)
                 | LogisticsBlock::BeamNode(_)
                 | LogisticsBlock::PowerDiode(_)
                 | LogisticsBlock::Battery(_)

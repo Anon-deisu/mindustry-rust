@@ -55,10 +55,7 @@ pub fn draw_place(
             if let Some(other) = other {
                 if world.block(other.block).has_power
                     && other.team == team
-                    && !matches!(
-                        world.logistics.definitions.get(&other.block),
-                        Some(LogisticsBlock::PowerNode(_))
-                    )
+                    && world.logistics.definitions.get(&other.block).and_then(LogisticsBlock::power_node).is_none()
                 {
                     max_len = j;
                     destination = Some(other);

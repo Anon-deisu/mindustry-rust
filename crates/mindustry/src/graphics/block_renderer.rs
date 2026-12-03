@@ -362,7 +362,9 @@ impl BlockRenderer {
         };
         let mut result = vec![regions.region(&name)];
         let team = format!("{}-team", block.name);
-        if regions.has_region(&team) {
+        if !matches!(block.minfo.origin, Some(crate::ctype::ModOrigin::Mod { .. }))
+            && regions.has_region(&team)
+        {
             let sharded = format!("{}-team-sharded", block.name);
             result.push(regions.region(if regions.has_region(&sharded) {
                 &sharded

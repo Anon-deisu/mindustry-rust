@@ -1,0 +1,40 @@
+{
+  "command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\snapshot81a-bin\\Mindustry.exe",
+    "--assets",
+    "D:\\MDT\\mindustryrust\\target\\assets",
+    "--locale",
+    "zh_CN",
+    "-width",
+    "900",
+    "-height",
+    "700",
+    "-maximized",
+    "false",
+    "--data-dir",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native81a-liquid-data",
+    "--hidden",
+    "--frames",
+    "1020",
+    "--capture",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native81a-liquid-final.png",
+    "--input-script",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native81a-liquid.events"
+  ],
+  "start_utc": "2026-12-03T11:15:55.741535+00:00",
+  "source_snapshot": "snapshot81a-src",
+  "exe_sha256": "497704157c7735225538b737ba7428a16e995e489bfee6dcdd43dd099d40788f",
+  "map_sha256": null,
+  "input_sha256": "cce7fde17f95f147698703c24c9dfa887034ba160862d55660fa3a69bbb326cc",
+  "seed": "Runtime system-time seed; chosen seed not logged",
+  "requested_logical_size": "900x700",
+  "audio": true,
+  "pid": 65032,
+  "exit_code": 0,
+  "end_utc": "2026-12-03T11:16:33.629144+00:00",
+  "captures": {
+    "target\\verification\\native81a-liquid-final.png": "a3e957616c3028095cff102d0698097e9aada6f69d704001fbe03167ee34f8f2",
+    "target\\verification\\native81a-liquid-flow.png": "bc04415125444d9a561c0ec593a29f11e97802ce6462e5976adb44588caff33e",
+    "target\\verification\\native81a-liquid-ready.png": "b09610434fa6c1aa689949d11d6cee1bc86ff6aa9fb153480fd47bae1b09b5b0"
+  }
+}
