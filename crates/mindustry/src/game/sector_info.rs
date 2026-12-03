@@ -355,6 +355,7 @@ impl SectorInfo {
         &mut self,
         state: &mut super::GameState,
         world: &mut crate::core::World,
+        units: &mut crate::entities::UnitWorld,
         allow_waves: bool,
         capture_wave: Option<i32>,
     ) {
@@ -377,11 +378,10 @@ impl SectorInfo {
         state.rules.wave_spacing = self.wave_spacing;
         state.rules.win_wave = self.win_wave;
         state.rules.attack_mode = self.attack;
-        if let Some(&position) = state.teams.cores(state.rules.default_team).first() {
-            let capacity = core_storage_capacity(world, position);
+        if let Some(reference) = state.teams.cores(state.rules.default_team).first() {
+            let capacity = core_storage_capacity(world, units, reference);
             let storage = world
-                .build_at_mut(position)
-                .unwrap()
+                .resolve_building_ref_mut(units, reference, None)
                 .items
                 .as_mut()
                 .unwrap();
@@ -408,7 +408,7 @@ impl SectorInfo {
         let cores = state.teams.cores(state.rules.default_team);
         let core = cores
             .first()
-            .map(|&position| world.build_at(position).unwrap());
+            .map(|reference| world.resolve_building_ref(units, reference, None));
         if let Some(core) = core {
             let storage = core.items.as_ref().unwrap();
             for index in 0..storage.length() {
@@ -429,16 +429,18 @@ impl SectorInfo {
             Blocks::AIR
         } else {
             // Seq.max(Floatf) selects the last entry when values compare equal.
-            let mut best = world.build_at(cores[0]).unwrap().block;
-            for &position in &cores[1..] {
-                let candidate = world.build_at(position).unwrap().block;
+            let mut best = world.resolve_building_ref(units, &cores[0], None).block;
+            for reference in &cores[1..] {
+                let candidate = world.resolve_building_ref(units, reference, None).block;
                 if world.block(candidate).size >= world.block(best).size {
                     best = candidate;
                 }
             }
             best
         };
-        self.storage_capacity = core.map_or(0, |core| core_storage_capacity(world, core.pos()));
+        self.storage_capacity = cores.first().map_or(0, |reference| {
+            core_storage_capacity(world, units, reference)
+        });
         self.has_spawns = spawn_count > 0;
         self.last_preset_name = preset_name.map(str::to_owned);
         self.last_width = world.width();
@@ -453,8 +455,8 @@ impl SectorInfo {
                 }
             }
             let mut unit_light = 0.0;
-            for &id in &team.units {
-                let unit = &units.units[&id];
+            for reference in &team.units {
+                let unit = units.resolve_ref(world, reference, None);
                 unit_light += units.unit_type(unit.type_id).light_radius / 2.0;
             }
             self.light_coverage += unit_light;
@@ -658,13 +660,13 @@ fn content_name(
         .ok_or_else(|| format!("Unknown {kind} content ID {id}"))
 }
 
-pub(crate) fn core_storage_capacity(world: &crate::core::World, position: TilePosition) -> i32 {
-    match &world.logistics.states[&position] {
-        crate::world::blocks::distribution::runtime::LogisticsState::Core(core) => {
-            core.storage_capacity
-        }
-        _ => panic!("Sector core position does not refer to CoreBuild"),
-    }
+pub(crate) fn core_storage_capacity(
+    world: &crate::core::World,
+    units: &crate::entities::UnitWorld,
+    reference: &crate::world::BuildingRef,
+) -> i32 {
+    crate::world::blocks::storage::core_lifecycle::core_state_in_world(world, units, reference)
+        .storage_capacity
 }
 fn java_min(a: f32, b: f32) -> f32 {
     if a.is_nan() || b.is_nan() {

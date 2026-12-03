@@ -6,7 +6,7 @@ use crate::{
     ContentId,
     arc::graphics::Color,
     content::ContentRegistry,
-    ctype::{ContentType, UnlockableContent},
+    ctype::{ContentKey, ContentType, UnlockableContent},
     io::json_reader::Jval,
     type_::{
         ControllerFactory, ControllerSelection, ItemStack, LiquidStack, UnitEngine, UnitEntityKind,
@@ -22,6 +22,8 @@ pub(crate) trait PatchObject {
 
 pub(crate) enum Field<'a> {
     F32(&'a mut f32),
+    Interp(&'a mut fn(f32) -> f32),
+    InterpValue(&'a mut crate::arc::math::Interp),
     F32Cell(&'a std::cell::Cell<f32>),
     F64(&'a mut f64),
     I32(&'a mut i32),
@@ -38,11 +40,22 @@ pub(crate) enum Field<'a> {
     OptionalEffectName(&'a mut Option<String>),
     OptionalText(&'a mut Option<String>),
     Color(&'a mut Color),
+    Colors(&'a mut Vec<Color>),
     OptionalColor(&'a mut Option<Color>),
     Content(&'a mut ContentId, ContentType),
+    MassDriverBoltRef(&'a mut ContentId),
     OptionalContent(&'a mut Option<ContentId>, ContentType),
     ContentSet(&'a mut HashSet<ContentId>, ContentType),
     ContentVec(&'a mut Vec<ContentId>, ContentType),
+    OptionalContentVec(&'a mut Option<Vec<ContentId>>, ContentType),
+    ContentMap(
+        &'a mut Vec<(ContentId, ContentId)>,
+        ContentType,
+        ContentType,
+    ),
+    ContentMapEntry(&'a mut Vec<(ContentId, ContentId)>, ContentId, ContentType),
+    UnlockableBulletMap(&'a mut Vec<(ContentKey, ContentId)>),
+    UnlockableBulletEntry(&'a mut Vec<(ContentKey, ContentId)>, ContentKey),
     ContentFloatMap(&'a mut BTreeMap<ContentId, f32>, ContentType),
     ContentFloatEntry(&'a mut BTreeMap<ContentId, f32>, ContentId),
     F32Vec(&'a mut Vec<f32>),
@@ -52,18 +65,23 @@ pub(crate) enum Field<'a> {
     OptionalItemStacks(&'a mut Option<Vec<ItemStack>>),
     OptionalLiquidStack(&'a mut Option<LiquidStack>),
     OptionalLiquidStacks(&'a mut Option<Vec<LiquidStack>>),
+    LiquidStacks(&'a mut Vec<LiquidStack>),
     Patterns(&'a mut Vec<crate::entities::pattern::Pattern>),
+    Pattern(&'a mut crate::entities::pattern::Pattern),
     Weapons(&'a mut Vec<Weapon>),
     Engines(&'a mut Vec<UnitEngine>),
     Attributes(&'a mut Attributes),
     Attribute(&'a mut Attributes, usize),
     Object(&'a mut dyn PatchObject),
     BlockObject(&'a mut crate::core::World, ContentId),
+    Consumers(&'a mut crate::core::World, ContentId),
 }
 
 #[derive(Clone)]
 pub(crate) enum Stored {
     F32(f32),
+    Interp(fn(f32) -> f32),
+    InterpValue(crate::arc::math::Interp),
     F64(f64),
     I32(i32),
     Usize(usize),
@@ -75,11 +93,15 @@ pub(crate) enum Stored {
     Text(String),
     OptionalText(Option<String>),
     Color(Color),
+    Colors(Vec<Color>),
     OptionalColor(Option<Color>),
     Content(ContentId),
     OptionalContent(Option<ContentId>),
     ContentSet(HashSet<ContentId>),
     ContentVec(Vec<ContentId>),
+    OptionalContentVec(Option<Vec<ContentId>>),
+    ContentMap(Vec<(ContentId, ContentId)>),
+    UnlockableBulletMap(Vec<(ContentKey, ContentId)>),
     ContentFloatMap(BTreeMap<ContentId, f32>),
     ContentFloatEntry(Option<f32>),
     F32Vec(Vec<f32>),
@@ -89,10 +111,13 @@ pub(crate) enum Stored {
     OptionalItemStacks(Option<Vec<ItemStack>>),
     OptionalLiquidStack(Option<LiquidStack>),
     OptionalLiquidStacks(Option<Vec<LiquidStack>>),
+    LiquidStacks(Vec<LiquidStack>),
     Patterns(Vec<crate::entities::pattern::Pattern>),
+    Pattern(crate::entities::pattern::Pattern),
     Weapons(Vec<Weapon>),
     Engines(Vec<UnitEngine>),
     Attributes(Attributes),
+    Consumers(super::patch_consumers::Snapshot),
 }
 
 pub(crate) const ATTRIBUTE_NAMES: [&str; 7] =
@@ -101,13 +126,31 @@ pub(crate) const ATTRIBUTE_NAMES: [&str; 7] =
 impl<'a> Field<'a> {
     /// BulletType strings refer to fields of Bullets, not ContentLoader's
     /// MappableContent name table. The IDs come from the live CombatWorld.
-    pub fn assign_with_bullets(
+    pub fn assign_with_assets(
         self,
         value: &Jval,
         registry: &ContentRegistry,
         bullets: Option<crate::content::bullets::Bullets>,
-    ) -> Result<(), String> {
+        sound_assets: &HashSet<String>,
+        headless: bool,
+    ) -> Result<Option<String>, String> {
         match self {
+            Self::SoundName(target) => {
+                if headless {
+                    *target = "none".into();
+                } else {
+                    let name = string(value)?;
+                    if !super::patch_assets::VANILLA_SOUNDS.contains(&name.as_str())
+                        && !sound_assets.contains(&name)
+                    {
+                        // DataPatcher disables asset loading. ContentParser then
+                        // warns and writes Sounds.none for an unregistered name.
+                        *target = "none".into();
+                        return Ok(Some(format!("Sound not found: {name}")));
+                    }
+                    *target = name;
+                }
+            }
             Self::Content(target, ContentType::Bullet) => {
                 *target = builtin_bullet(value, bullets)?;
             }
@@ -124,9 +167,37 @@ impl<'a> Field<'a> {
                     .map(|value| builtin_bullet(value, bullets))
                     .collect::<Result<_, _>>()?;
             }
-            field => return field.assign(value, registry),
+            Self::ContentMapEntry(target, key, ContentType::Bullet) => {
+                if matches!(value, Jval::String(value) if value == "-") {
+                    if let Some(index) = target.iter().position(|entry| entry.0 == key) {
+                        target.remove(index);
+                    }
+                } else {
+                    let bullet = builtin_bullet(value, bullets)?;
+                    if let Some(entry) = target.iter_mut().find(|entry| entry.0 == key) {
+                        entry.1 = bullet;
+                    } else {
+                        target.push((key, bullet));
+                    }
+                }
+            }
+            Self::UnlockableBulletEntry(target, key) => {
+                if matches!(value, Jval::String(value) if value == "-") {
+                    if let Some(index) = target.iter().position(|entry| entry.0 == key) {
+                        target.remove(index);
+                    }
+                } else {
+                    let bullet = builtin_bullet(value, bullets)?;
+                    if let Some(entry) = target.iter_mut().find(|entry| entry.0 == key) {
+                        entry.1 = bullet;
+                    } else {
+                        target.push((key, bullet));
+                    }
+                }
+            }
+            field => return field.assign(value, registry).map(|()| None),
         }
-        Ok(())
+        Ok(None)
     }
     pub fn append_with_bullets(
         self,
@@ -156,10 +227,28 @@ impl<'a> Field<'a> {
                 content_type: *kind,
                 id: **id,
             }),
+            Self::MassDriverBoltRef(id) => Some(ContentKey {
+                content_type: ContentType::Bullet,
+                id: **id,
+            }),
             Self::OptionalContent(Some(id), kind) => Some(crate::ctype::ContentKey {
                 content_type: *kind,
                 id: *id,
             }),
+            Self::ContentMapEntry(values, key, kind) => values
+                .iter()
+                .find(|entry| entry.0 == *key)
+                .map(|entry| crate::ctype::ContentKey {
+                    content_type: *kind,
+                    id: entry.1,
+                }),
+            Self::UnlockableBulletEntry(values, key) => values
+                .iter()
+                .find(|entry| entry.0 == *key)
+                .map(|entry| ContentKey {
+                    content_type: ContentType::Bullet,
+                    id: entry.1,
+                }),
             _ => None,
         }
     }
@@ -168,6 +257,10 @@ impl<'a> Field<'a> {
             Self::Object(object) => object.field(name),
             Self::BlockObject(world, id) => super::patch_blocks::field(world, id, name),
             Self::Color(color) => color.field(name),
+            Self::Colors(values) => {
+                let index = index(name, values.len())?;
+                Ok(Self::Color(&mut values[index]))
+            }
             Self::OptionalColor(color) => color
                 .as_mut()
                 .ok_or("Cannot resolve field on null Color")?
@@ -178,8 +271,9 @@ impl<'a> Field<'a> {
             }
             Self::Patterns(values) => {
                 let index = index(name, values.len())?;
-                Ok(Self::Object(&mut values[index]))
+                Ok(Self::Pattern(&mut values[index]))
             }
+            Self::Pattern(value) => value.field(name),
             Self::Engines(values) => {
                 let index = index(name, values.len())?;
                 Ok(Self::Object(&mut values[index]))
@@ -206,14 +300,31 @@ impl<'a> Field<'a> {
                 let index = index(name, values.len())?;
                 Ok(Self::Object(&mut values[index]))
             }
+            Self::LiquidStacks(values) => {
+                let index = index(name, values.len())?;
+                Ok(Self::Object(&mut values[index]))
+            }
             Self::ContentVec(values, kind) => {
                 let index = index(name, values.len())?;
                 Ok(Self::Content(&mut values[index], kind))
             }
+            Self::OptionalContentVec(values, kind) => {
+                let values = values
+                    .as_mut()
+                    .ok_or("Cannot resolve index on null content sequence")?;
+                let index = index(name, values.len())?;
+                Ok(Self::Content(&mut values[index], kind))
+            }
+            Self::ContentMap(values, key_kind, value_kind) => {
+                let key = content(&Jval::String(name.to_owned()), key_kind, registry)?;
+                Ok(Self::ContentMapEntry(values, key, value_kind))
+            }
+            Self::UnlockableBulletMap(values) => Ok(Self::UnlockableBulletEntry(
+                values,
+                unlockable(name, registry)?,
+            )),
             Self::ContentFloatMap(values, kind) => {
-                let key = registry
-                    .id(kind, name)
-                    .ok_or_else(|| format!("Unknown {} map key '{name}'", kind.name()))?;
+                let key = content(&Jval::String(name.to_owned()), kind, registry)?;
                 Ok(Self::ContentFloatEntry(values, key))
             }
             Self::F32Vec(values) => {
@@ -244,15 +355,21 @@ impl<'a> Field<'a> {
             Self::Object(_)
                 | Self::BlockObject(_, _)
                 | Self::Color(_)
+                | Self::Colors(_)
                 | Self::OptionalColor(Some(_))
                 | Self::Weapons(_)
                 | Self::Patterns(_)
+                | Self::Pattern(_)
                 | Self::Engines(_)
                 | Self::ItemStacks(_)
                 | Self::OptionalItemStacks(Some(_))
                 | Self::OptionalLiquidStack(Some(_))
                 | Self::OptionalLiquidStacks(Some(_))
+                | Self::LiquidStacks(_)
                 | Self::ContentVec(_, _)
+                | Self::OptionalContentVec(Some(_), _)
+                | Self::ContentMap(_, _, _)
+                | Self::UnlockableBulletMap(_)
                 | Self::ContentFloatMap(_, _)
                 | Self::F32Vec(_)
                 | Self::I32Vec(_)
@@ -263,6 +380,8 @@ impl<'a> Field<'a> {
     pub fn snapshot(&self) -> Result<Stored, String> {
         Ok(match self {
             Self::F32(v) => Stored::F32(**v),
+            Self::Interp(v) => Stored::Interp(**v),
+            Self::InterpValue(v) => Stored::InterpValue(**v),
             Self::F32Cell(v) => Stored::F32(v.get()),
             Self::F64(v) => Stored::F64(**v),
             Self::I32(v) => Stored::I32(**v),
@@ -278,11 +397,20 @@ impl<'a> Field<'a> {
             Self::OptionalEffectName(v) => Stored::OptionalText((**v).clone()),
             Self::OptionalText(v) => Stored::OptionalText((**v).clone()),
             Self::Color(v) => Stored::Color(**v),
+            Self::Colors(v) => Stored::Colors((**v).clone()),
             Self::OptionalColor(v) => Stored::OptionalColor(**v),
             Self::Content(v, _) => Stored::Content(**v),
+            Self::MassDriverBoltRef(v) => Stored::Content(**v),
             Self::OptionalContent(v, _) => Stored::OptionalContent(**v),
             Self::ContentSet(v, _) => Stored::ContentSet((**v).clone()),
             Self::ContentVec(v, _) => Stored::ContentVec((**v).clone()),
+            Self::OptionalContentVec(v, _) => Stored::OptionalContentVec((**v).clone()),
+            Self::ContentMap(v, _, _) | Self::ContentMapEntry(v, _, _) => {
+                Stored::ContentMap((**v).clone())
+            }
+            Self::UnlockableBulletMap(v) | Self::UnlockableBulletEntry(v, _) => {
+                Stored::UnlockableBulletMap((**v).clone())
+            }
             Self::ContentFloatMap(v, _) => Stored::ContentFloatMap((**v).clone()),
             Self::ContentFloatEntry(v, key) => Stored::ContentFloatEntry(v.get(key).copied()),
             Self::F32Vec(v) => Stored::F32Vec((**v).clone()),
@@ -292,11 +420,16 @@ impl<'a> Field<'a> {
             Self::OptionalItemStacks(v) => Stored::OptionalItemStacks((**v).clone()),
             Self::OptionalLiquidStack(v) => Stored::OptionalLiquidStack(**v),
             Self::OptionalLiquidStacks(v) => Stored::OptionalLiquidStacks((**v).clone()),
+            Self::LiquidStacks(v) => Stored::LiquidStacks((**v).clone()),
             Self::Weapons(v) => Stored::Weapons((**v).clone()),
             Self::Patterns(v) => Stored::Patterns((**v).clone()),
+            Self::Pattern(v) => Stored::Pattern((**v).clone()),
             Self::Engines(v) => Stored::Engines((**v).clone()),
             Self::Attributes(v) => Stored::Attributes((**v).clone()),
             Self::Attribute(v, index) => Stored::F32(v.get(*index)),
+            Self::Consumers(world, id) => {
+                Stored::Consumers(super::patch_consumers::snapshot(world, *id))
+            }
             Self::Object(_) | Self::BlockObject(_, _) => {
                 return Err(
                     "Whole-object assignment requires its concrete ContentParser constructor"
@@ -308,6 +441,8 @@ impl<'a> Field<'a> {
     pub fn restore(self, previous: Stored) -> Result<(), String> {
         match (self, previous) {
             (Self::F32(v), Stored::F32(p)) => *v = p,
+            (Self::Interp(v), Stored::Interp(p)) => *v = p,
+            (Self::InterpValue(v), Stored::InterpValue(p)) => *v = p,
             (Self::F32Cell(v), Stored::F32(p)) => v.set(p),
             (Self::F64(v), Stored::F64(p)) => *v = p,
             (Self::I32(v), Stored::I32(p)) => *v = p,
@@ -323,11 +458,21 @@ impl<'a> Field<'a> {
             (Self::OptionalEffectName(v), Stored::OptionalText(p)) => *v = p,
             (Self::OptionalText(v), Stored::OptionalText(p)) => *v = p,
             (Self::Color(v), Stored::Color(p)) => *v = p,
+            (Self::Colors(v), Stored::Colors(p)) => *v = p,
             (Self::OptionalColor(v), Stored::OptionalColor(p)) => *v = p,
             (Self::Content(v, _), Stored::Content(p)) => *v = p,
+            (Self::MassDriverBoltRef(v), Stored::Content(p)) => *v = p,
             (Self::OptionalContent(v, _), Stored::OptionalContent(p)) => *v = p,
             (Self::ContentSet(v, _), Stored::ContentSet(p)) => *v = p,
             (Self::ContentVec(v, _), Stored::ContentVec(p)) => *v = p,
+            (Self::OptionalContentVec(v, _), Stored::OptionalContentVec(p)) => *v = p,
+            (Self::ContentMap(v, _, _) | Self::ContentMapEntry(v, _, _), Stored::ContentMap(p)) => {
+                *v = p
+            }
+            (
+                Self::UnlockableBulletMap(v) | Self::UnlockableBulletEntry(v, _),
+                Stored::UnlockableBulletMap(p),
+            ) => *v = p,
             (Self::ContentFloatMap(v, _), Stored::ContentFloatMap(p)) => *v = p,
             (Self::ContentFloatEntry(v, key), Stored::ContentFloatEntry(p)) => {
                 if let Some(value) = p {
@@ -343,11 +488,16 @@ impl<'a> Field<'a> {
             (Self::OptionalItemStacks(v), Stored::OptionalItemStacks(p)) => *v = p,
             (Self::OptionalLiquidStack(v), Stored::OptionalLiquidStack(p)) => *v = p,
             (Self::OptionalLiquidStacks(v), Stored::OptionalLiquidStacks(p)) => *v = p,
+            (Self::LiquidStacks(v), Stored::LiquidStacks(p)) => *v = p,
             (Self::Weapons(v), Stored::Weapons(p)) => *v = p,
             (Self::Patterns(v), Stored::Patterns(p)) => *v = p,
+            (Self::Pattern(v), Stored::Pattern(p)) => *v = p,
             (Self::Engines(v), Stored::Engines(p)) => *v = p,
             (Self::Attributes(v), Stored::Attributes(p)) => *v = p,
             (Self::Attribute(v, index), Stored::F32(p)) => v.set(index, p),
+            (Self::Consumers(world, id), Stored::Consumers(previous)) => {
+                super::patch_consumers::restore(world, id, previous)
+            }
             _ => return Err("Patch reset record no longer matches the live typed field".into()),
         }
         Ok(())
@@ -355,6 +505,8 @@ impl<'a> Field<'a> {
     pub fn assign(self, value: &Jval, registry: &ContentRegistry) -> Result<(), String> {
         match self {
             Self::F32(v) => *v = number(value)? as f32,
+            Self::Interp(v) => *v = interpolation(value)?,
+            Self::InterpValue(v) => *v = interpolation_value(value)?,
             Self::F32Cell(v) => v.set(number(value)? as f32),
             Self::F64(v) => *v = number(value)?,
             Self::I32(v) => *v = integer(value)?,
@@ -400,6 +552,7 @@ impl<'a> Field<'a> {
                 }
             }
             Self::Color(v) => *v = color(value)?,
+            Self::Colors(v) => *v = array(value)?.iter().map(color).collect::<Result<_, _>>()?,
             Self::OptionalColor(v) => {
                 *v = if matches!(value, Jval::Null) {
                     None
@@ -408,6 +561,7 @@ impl<'a> Field<'a> {
                 }
             }
             Self::Content(v, kind) => *v = content(value, kind, registry)?,
+            Self::MassDriverBoltRef(_) => return Err("MassDriverBolt replacement constructor is not implemented; existing bullet fields can be patched".into()),
             Self::OptionalContent(v, kind) => {
                 *v = if matches!(value, Jval::Null) {
                     None
@@ -427,6 +581,13 @@ impl<'a> Field<'a> {
                     .map(|value| content(value, kind, registry))
                     .collect::<Result<_, _>>()?
             }
+            Self::OptionalContentVec(v,kind) => *v=if matches!(value,Jval::Null) {None} else {Some(array(value)?.iter().map(|value|content(value,kind,registry)).collect::<Result<_,_>>()?)},
+            Self::ContentMap(_, _, _) | Self::ContentMapEntry(_, _, _) => {
+                return Err("Content map replacement requires the live typed content owner".into());
+            }
+            Self::UnlockableBulletMap(_) | Self::UnlockableBulletEntry(_, _) => {
+                return Err("UnlockableContent bullet map replacement requires the live typed content owner".into());
+            }
             Self::ContentFloatMap(v, kind) => {
                 let Jval::Object(fields) = value else {
                     return Err("Expected map object".into());
@@ -435,9 +596,7 @@ impl<'a> Field<'a> {
                     .iter()
                     .map(|(key, value)| {
                         Ok((
-                            registry.id(kind, key).ok_or_else(|| {
-                                format!("Unknown {} map key '{key}'", kind.name())
-                            })?,
+                            content(&Jval::String(key.clone()), kind, registry)?,
                             number(value)? as f32,
                         ))
                     })
@@ -505,15 +664,25 @@ impl<'a> Field<'a> {
                     )
                 };
             }
+            Self::LiquidStacks(v) => {
+                *v = array(value)?
+                    .iter()
+                    .map(|value| liquid_stack(value, registry))
+                    .collect::<Result<_, _>>()?
+            }
             Self::Weapons(v) => {
                 *v = array(value)?
                     .iter()
                     .map(|value| weapon(value, registry))
                     .collect::<Result<_, _>>()?
             }
-            Self::Patterns(_) => {
-                return Err("ShootPattern array constructors are not implemented".into());
+            Self::Patterns(v) => {
+                *v = array(value)?
+                    .iter()
+                    .map(|value| super::patch_patterns::construct(value, registry))
+                    .collect::<Result<_, _>>()?
             }
+            Self::Pattern(v) => *v = super::patch_patterns::construct(value, registry)?,
             Self::Engines(v) => {
                 *v = array(value)?
                     .iter()
@@ -541,6 +710,7 @@ impl<'a> Field<'a> {
                     "New object requires a supported concrete ContentParser constructor".into(),
                 );
             }
+            Self::Consumers(world,id) => super::patch_consumers::apply(world,id,value,registry)?,
         }
         Ok(())
     }
@@ -556,12 +726,24 @@ impl<'a> Field<'a> {
                     .map(|value| content(value, kind, registry))
                     .collect::<Result<Vec<_>, _>>()?,
             ),
+            Self::Colors(target) => {
+                target.extend(values.iter().map(color).collect::<Result<Vec<_>, _>>()?)
+            }
             Self::ContentVec(target, kind) => target.extend(
                 values
                     .iter()
                     .map(|value| content(value, kind, registry))
                     .collect::<Result<Vec<_>, _>>()?,
             ),
+            Self::OptionalContentVec(target, kind) => target
+                .as_mut()
+                .ok_or("Cannot append to null content sequence")?
+                .extend(
+                    values
+                        .iter()
+                        .map(|value| content(value, kind, registry))
+                        .collect::<Result<Vec<_>, _>>()?,
+                ),
             Self::F32Vec(target) => target.extend(
                 values
                     .iter()
@@ -598,6 +780,12 @@ impl<'a> Field<'a> {
                         .map(|value| liquid_stack(value, registry))
                         .collect::<Result<Vec<_>, _>>()?,
                 ),
+            Self::LiquidStacks(target) => target.extend(
+                values
+                    .iter()
+                    .map(|value| liquid_stack(value, registry))
+                    .collect::<Result<Vec<_>, _>>()?,
+            ),
             Self::Weapons(target) => target.extend(
                 values
                     .iter()
@@ -610,9 +798,12 @@ impl<'a> Field<'a> {
                     .map(|value| engine(value, registry))
                     .collect::<Result<Vec<_>, _>>()?,
             ),
-            Self::Patterns(_) => {
-                return Err("ShootPattern array constructors are not implemented".into());
-            }
+            Self::Patterns(target) => target.extend(
+                values
+                    .iter()
+                    .map(|value| super::patch_patterns::construct(value, registry))
+                    .collect::<Result<Vec<_>, _>>()?,
+            ),
             _ => return Err("'+' is valid only for arrays, sequences and sets".into()),
         }
         Ok(())
@@ -740,10 +931,19 @@ fn content(
         return Err("BulletType symbol resolution in this constructor is not implemented".into());
     }
     let name = string(value)?;
-    registry
-        .id(kind, &name)
-        .or_else(|| registry.id(kind, &format!("dp-{name}")))
-        .ok_or_else(|| format!("Unknown {} content '{name}'", kind.name()))
+    // StatusEffect has a dedicated class parser using locate (vanilla first).
+    // Other Content fields use internalRead, which prefers the current mod.
+    let transformed = registry.transform_name(&name);
+    let id = match kind {
+        ContentType::UnitCommand | ContentType::UnitStance => registry.id(kind, &name),
+        ContentType::Status => registry
+            .id(kind, &name)
+            .or_else(|| registry.id(kind, &transformed)),
+        _ => registry
+            .id(kind, &transformed)
+            .or_else(|| registry.id(kind, &name)),
+    };
+    id.ok_or_else(|| format!("Unknown {} content '{name}'", kind.name()))
 }
 fn builtin_bullet(
     value: &Jval,
@@ -763,6 +963,28 @@ fn builtin_bullet(
         _ => return Err(format!("Unknown Bullets field '{name}'")),
     })
 }
+fn unlockable(name: &str, registry: &ContentRegistry) -> Result<ContentKey, String> {
+    // ContentParser's UnlockableContent class search is distinct from generic
+    // Content fields: typesToSearch order, each using vanilla-first locate.
+    for kind in [
+        ContentType::Block,
+        ContentType::Item,
+        ContentType::Unit,
+        ContentType::Liquid,
+        ContentType::Planet,
+    ] {
+        if let Some(id) = registry
+            .id(kind, name)
+            .or_else(|| registry.id(kind, &registry.transform_name(name)))
+        {
+            return Ok(ContentKey {
+                content_type: kind,
+                id,
+            });
+        }
+    }
+    Err(format!("No UnlockableContent found with name '{name}'"))
+}
 fn array(value: &Jval) -> Result<&[Jval], String> {
     match value {
         Jval::Array(values) => Ok(values),
@@ -775,9 +997,7 @@ fn item_stack(value: &Jval, registry: &ContentRegistry) -> Result<ItemStack, Str
             .split_once('/')
             .ok_or("ItemStack string requires item/amount")?;
         return Ok(ItemStack::new(
-            registry
-                .id(ContentType::Item, name)
-                .ok_or_else(|| format!("Unknown item '{name}'"))?,
+            content(&Jval::String(name.to_owned()), ContentType::Item, registry)?,
             amount.parse().map_err(|_| "Invalid item amount")?,
         ));
     }
@@ -886,5 +1106,120 @@ pub(crate) fn unlockable_field<'a>(
         "databaseCategory" => Field::OptionalText(&mut content.database_category),
         "databaseTag" => Field::OptionalText(&mut content.database_tag),
         _ => return Err(format!("Unknown or not-yet-mapped typed field '{name}'")),
+    })
+}
+
+// ContentParser resolves named public fields on Arc Interp.
+fn interpolation(value: &Jval) -> Result<fn(f32) -> f32, String> {
+    use crate::arc::math::Interp;
+    Ok(match string(value)?.as_str() {
+        "linear" => |alpha| Interp::LINEAR.apply(alpha),
+        "reverse" => |alpha| Interp::REVERSE.apply(alpha),
+        "smooth" => |alpha| Interp::SMOOTH.apply(alpha),
+        "smooth2" => |alpha| Interp::SMOOTH2.apply(alpha),
+        "one" => |alpha| Interp::ONE.apply(alpha),
+        "zero" => |alpha| Interp::ZERO.apply(alpha),
+        "slope" => |alpha| Interp::SLOPE.apply(alpha),
+        "smoother" => |alpha| Interp::SMOOTHER.apply(alpha),
+        "fade" => |alpha| Interp::FADE.apply(alpha),
+        "pow2" => |alpha| Interp::POW2.apply(alpha),
+        "pow2In" => |alpha| Interp::POW2_IN.apply(alpha),
+        "slowFast" => |alpha| Interp::SLOW_FAST.apply(alpha),
+        "pow2Out" => |alpha| Interp::POW2_OUT.apply(alpha),
+        "fastSlow" => |alpha| Interp::FAST_SLOW.apply(alpha),
+        "pow2InInverse" => |alpha| Interp::POW2_IN_INVERSE.apply(alpha),
+        "pow2OutInverse" => |alpha| Interp::POW2_OUT_INVERSE.apply(alpha),
+        "pow3" => |alpha| Interp::POW3.apply(alpha),
+        "pow3In" => |alpha| Interp::POW3_IN.apply(alpha),
+        "pow3Out" => |alpha| Interp::POW3_OUT.apply(alpha),
+        "pow3InInverse" => |alpha| Interp::POW3_IN_INVERSE.apply(alpha),
+        "pow3OutInverse" => |alpha| Interp::POW3_OUT_INVERSE.apply(alpha),
+        "pow4" => |alpha| Interp::POW4.apply(alpha),
+        "pow4In" => |alpha| Interp::POW4_IN.apply(alpha),
+        "pow4Out" => |alpha| Interp::POW4_OUT.apply(alpha),
+        "pow5" => |alpha| Interp::POW5.apply(alpha),
+        "pow5In" => |alpha| Interp::POW5_IN.apply(alpha),
+        "pow10In" => |alpha| Interp::POW10_IN.apply(alpha),
+        "pow10Out" => |alpha| Interp::POW10_OUT.apply(alpha),
+        "pow5Out" => |alpha| Interp::POW5_OUT.apply(alpha),
+        "sine" => |alpha| Interp::SINE.apply(alpha),
+        "sineIn" => |alpha| Interp::SINE_IN.apply(alpha),
+        "sineOut" => |alpha| Interp::SINE_OUT.apply(alpha),
+        "exp10" => |alpha| Interp::EXP10.apply(alpha),
+        "exp10In" => |alpha| Interp::EXP10_IN.apply(alpha),
+        "exp10Out" => |alpha| Interp::EXP10_OUT.apply(alpha),
+        "exp5" => |alpha| Interp::EXP5.apply(alpha),
+        "exp5In" => |alpha| Interp::EXP5_IN.apply(alpha),
+        "exp5Out" => |alpha| Interp::EXP5_OUT.apply(alpha),
+        "circle" => |alpha| Interp::CIRCLE.apply(alpha),
+        "circleIn" => |alpha| Interp::CIRCLE_IN.apply(alpha),
+        "circleOut" => |alpha| Interp::CIRCLE_OUT.apply(alpha),
+        "elastic" => |alpha| Interp::ELASTIC.apply(alpha),
+        "elasticIn" => |alpha| Interp::ELASTIC_IN.apply(alpha),
+        "elasticOut" => |alpha| Interp::ELASTIC_OUT.apply(alpha),
+        "swing" => |alpha| Interp::SWING.apply(alpha),
+        "swingIn" => |alpha| Interp::SWING_IN.apply(alpha),
+        "swingOut" => |alpha| Interp::SWING_OUT.apply(alpha),
+        "bounce" => |alpha| Interp::BOUNCE.apply(alpha),
+        "bounceIn" => |alpha| Interp::BOUNCE_IN.apply(alpha),
+        "bounceOut" => |alpha| Interp::BOUNCE_OUT.apply(alpha),
+        name => return Err(format!("Unknown Interp field '{name}'")),
+    })
+}
+
+fn interpolation_value(value: &Jval) -> Result<crate::arc::math::Interp, String> {
+    use crate::arc::math::Interp;
+    Ok(match string(value)?.as_str() {
+        "linear" => Interp::LINEAR,
+        "reverse" => Interp::REVERSE,
+        "smooth" => Interp::SMOOTH,
+        "smooth2" => Interp::SMOOTH2,
+        "one" => Interp::ONE,
+        "zero" => Interp::ZERO,
+        "slope" => Interp::SLOPE,
+        "smoother" => Interp::SMOOTHER,
+        "fade" => Interp::FADE,
+        "pow2" => Interp::POW2,
+        "pow2In" => Interp::POW2_IN,
+        "slowFast" => Interp::SLOW_FAST,
+        "pow2Out" => Interp::POW2_OUT,
+        "fastSlow" => Interp::FAST_SLOW,
+        "pow2InInverse" => Interp::POW2_IN_INVERSE,
+        "pow2OutInverse" => Interp::POW2_OUT_INVERSE,
+        "pow3" => Interp::POW3,
+        "pow3In" => Interp::POW3_IN,
+        "pow3Out" => Interp::POW3_OUT,
+        "pow3InInverse" => Interp::POW3_IN_INVERSE,
+        "pow3OutInverse" => Interp::POW3_OUT_INVERSE,
+        "pow4" => Interp::POW4,
+        "pow4In" => Interp::POW4_IN,
+        "pow4Out" => Interp::POW4_OUT,
+        "pow5" => Interp::POW5,
+        "pow5In" => Interp::POW5_IN,
+        "pow10In" => Interp::POW10_IN,
+        "pow10Out" => Interp::POW10_OUT,
+        "pow5Out" => Interp::POW5_OUT,
+        "sine" => Interp::SINE,
+        "sineIn" => Interp::SINE_IN,
+        "sineOut" => Interp::SINE_OUT,
+        "exp10" => Interp::EXP10,
+        "exp10In" => Interp::EXP10_IN,
+        "exp10Out" => Interp::EXP10_OUT,
+        "exp5" => Interp::EXP5,
+        "exp5In" => Interp::EXP5_IN,
+        "exp5Out" => Interp::EXP5_OUT,
+        "circle" => Interp::CIRCLE,
+        "circleIn" => Interp::CIRCLE_IN,
+        "circleOut" => Interp::CIRCLE_OUT,
+        "elastic" => Interp::ELASTIC,
+        "elasticIn" => Interp::ELASTIC_IN,
+        "elasticOut" => Interp::ELASTIC_OUT,
+        "swing" => Interp::SWING,
+        "swingIn" => Interp::SWING_IN,
+        "swingOut" => Interp::SWING_OUT,
+        "bounce" => Interp::BOUNCE,
+        "bounceIn" => Interp::BOUNCE_IN,
+        "bounceOut" => Interp::BOUNCE_OUT,
+        name => return Err(format!("Unknown Interp field '{name}'")),
     })
 }

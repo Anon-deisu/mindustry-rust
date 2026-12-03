@@ -1,10 +1,41 @@
 // Source: core/src/mindustry/world/meta/StatValue.java
 use super::StatUnit;
-use crate::{ContentId, type_::ItemStack};
+use crate::{ContentId, ctype::ContentKey, type_::ItemStack};
 
 /// Semantic stat cells consumed by the native content-information table.
 #[derive(Clone, Debug)]
 pub enum StatValue {
+    StatusEffect { status: crate::ContentId, duration: f32, chance: f32 },
+    Boosters { reload: f32, max_used: f32, multiplier: f32, base_reload: bool, liquids: Vec<crate::ContentId> },
+    UnitAbilities {
+        unit: ContentId,
+    },
+    UnitWeapons {
+        unit: ContentId,
+    },
+    StatusEffects {
+        effects: Vec<ContentId>,
+    },
+    Ammo {
+        entries: Vec<(ContentKey, ContentId)>,
+        show_unit: bool,
+        block_name: Option<String>,
+    },
+    UnitPlans {
+        plans: Vec<(ContentId, f32, Vec<ItemStack>)>,
+    },
+    UnitUpgrades {
+        upgrades: Vec<[ContentId; 2]>,
+    },
+    AssemblerPlans {
+        plans: Vec<(
+            ContentId,
+            f32,
+            Vec<crate::type_::PayloadStack>,
+            Vec<ItemStack>,
+            Vec<crate::type_::LiquidStack>,
+        )>,
+    },
     ItemPercent {
         item: ContentId,
         percent: i32,
@@ -14,7 +45,7 @@ pub enum StatValue {
         drill_time: f32,
         hardness_multiplier: f32,
         size: f32,
-        multipliers: Vec<(ContentId, f32)>,
+        multipliers: Option<Vec<(ContentId, f32)>>,
         blocks: Vec<ContentId>,
     },
     SpeedBoosters {

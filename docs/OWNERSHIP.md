@@ -1,5 +1,7 @@
 # 当前文件所有权与交接
 
+> Historical document retained from snapshot05a. Its feature, ownership and approval statements describe that published snapshot, not diagnostic43. Current checkpoint limits and changed module-chain review status are documented in WIP43.md.
+
 核对时间：2026-12-03 02:15（Asia/Shanghai）。本表来自各 owner 的直接确认及主线程分工；下方“51 并发恢复后的明确变更”覆盖此前批次的目录归属。它记录写入边界，不表示对应功能完成。路径省略前缀时，Rust 路径位于 `crates/mindustry/src/`。
 
 ## 协作约定

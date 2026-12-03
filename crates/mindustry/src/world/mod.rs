@@ -1,7 +1,13 @@
 pub mod block;
 mod block_research;
 pub mod building;
+pub mod building_ref;
+pub use building_ref::BuildingRef;
+pub mod building_configuration;
+pub use building_configuration::BuildingConfigurationContext;
 pub mod build;
+pub mod build_context;
+pub use build_context::{BuildingCreateContext, ItemContext};
 pub mod consumers;
 pub mod edges;
 pub mod meta;
@@ -16,7 +22,7 @@ pub mod item_buffer;
 
 pub use block::{Block, BlockKind};
 pub use building::Building;
-pub use tile::Tile;
+pub use tile::{Tile, TileKind};
 pub use tiles::Tiles;
 pub use directional_item_buffer::DirectionalItemBuffer;
 pub use item_buffer::ItemBuffer;

@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/world/blocks/liquid/Conduit.java
+use super::LiquidWorldView;
 
 use super::LiquidWorld;
 use crate::{ContentId, TilePosition};
@@ -48,11 +49,11 @@ impl Default for ConduitBuild {
 }
 
 impl ConduitBuild {
-    pub fn accept_liquid(
+    pub fn accept_liquid<K: Copy + Eq>(
         &self,
-        world: &impl LiquidWorld,
-        position: TilePosition,
-        source: TilePosition,
+        world: &impl LiquidWorldView<K>,
+        position: K,
+        source: K,
         liquid: ContentId,
     ) -> bool {
         let b = world.building(position);

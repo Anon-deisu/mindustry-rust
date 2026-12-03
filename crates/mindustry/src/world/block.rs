@@ -24,6 +24,7 @@ pub struct Block {
     pub kind: BlockKind,
     pub map_color: crate::arc::graphics::Color,
     pub light_color: crate::arc::graphics::Color,
+    pub light_liquid: Option<ContentId>,
     pub outline_color: crate::arc::graphics::Color,
     pub place_sound: String,
     pub break_sound: String,
@@ -217,6 +218,7 @@ impl Block {
             kind: BlockKind::Block,
             map_color: crate::arc::graphics::Color::BLACK,
             light_color: crate::arc::graphics::Color::WHITE,
+            light_liquid: None,
             outline_color: crate::arc::graphics::Color::rgba8888(0x404049ff),
             place_sound: "unset".into(),
             break_sound: "unset".into(),
@@ -403,6 +405,9 @@ impl Block {
     pub fn synthetic(&self) -> bool {
         self.update || self.destructible
     }
+    pub fn has_building(&self) -> bool {
+        self.destructible || self.update
+    }
     pub fn is_accessible(&self) -> bool {
         self.has_items && self.item_capacity > 0
     }
@@ -439,20 +444,13 @@ impl Block {
         items: &[crate::type_::Item],
         liquids: &[crate::type_::Liquid],
     ) {
-        let item_count = items.len();
-        let liquid_count = liquids.len();
-        let content = super::consumers::ConsumerContext { items, liquids };
-        self.item_filter = vec![false; item_count];
-        self.liquid_filter = vec![false; liquid_count];
-        for consumer in self.consumers.clone() {
-            consumer.apply(self, content);
-        }
-        self.has_consumers = !self.consumers.is_empty();
+        self.reinitialize_consumers(items, liquids);
         if self.liquid_capacity < 0.0 {
             let mut amount: f32 = 1.0;
             for consumer in &self.consumers {
                 match consumer {
                     super::consumers::Consumer::Liquid(c) => amount = amount.max(c.amount * 60.0),
+                    super::consumers::Consumer::LandingPadLiquid(c) => amount = amount.max(c.liquid.amount * 60.0),
                     super::consumers::Consumer::Liquids(c) => {
                         for stack in &c.liquids {
                             amount = amount.max(stack.amount * 60.0);
@@ -462,6 +460,30 @@ impl Block {
                 }
             }
             self.liquid_capacity = (10.0 * amount + 0.5).floor();
+        }
+    }
+    /// Block.reinitializeConsumers: consumer views are filtered from the one
+    /// authoritative collection by Building, without rerunning Block.init.
+    pub fn reinitialize_consumers(
+        &mut self,
+        items: &[crate::type_::Item],
+        liquids: &[crate::type_::Liquid],
+    ) {
+        let item_count = items.len();
+        let liquid_count = liquids.len();
+        let content = super::consumers::ConsumerContext { items, liquids };
+        self.cons_power = self.consumers.iter().find_map(|consumer| match consumer {
+            super::consumers::Consumer::Power(power) => Some(power.clone()),
+            _ => None,
+        });
+        self.has_consumers = !self.consumers.is_empty();
+        self.item_filter = vec![false; item_count];
+        self.liquid_filter = vec![false; liquid_count];
+        if self.outputs_power {
+            self.has_power = true;
+        }
+        for consumer in self.consumers.clone() {
+            consumer.apply(self, content);
         }
     }
     pub fn is_air(&self) -> bool {

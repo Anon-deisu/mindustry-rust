@@ -131,25 +131,21 @@ impl FlyingFollowAI {
         }
         if self.flying.base.timer_get(2, context.time, 30.0) {
             self.following = context
-                .units
-                .units
-                .values()
-                .filter(|other| {
-                    other.team == unit.team
-                        && other.is_valid()
-                        && other.type_id != unit.type_id
-                        && !matches!(
-                            other.controller,
-                            UnitControllerKind::Factory(ControllerFactory::FlyingFollow)
-                        )
-                        && other.within(unit.x, unit.y, definition.range.max(400.0))
-                })
-                .min_by(|a, b| {
-                    (-a.max_health + Mathf::dst2(a.x, a.y, unit.x, unit.y) / 6400.0).total_cmp(
-                        &(-b.max_health + Mathf::dst2(b.x, b.y, unit.x, unit.y) / 6400.0),
-                    )
-                })
-                .map(|other| WeaponTargetId::Unit(other.id));
+                .closest_ally(
+                    unit,
+                    definition.range.max(400.0),
+                    |other| {
+                        other.type_id != unit.type_id
+                            && !matches!(
+                                other.controller,
+                                UnitControllerKind::Factory(ControllerFactory::FlyingFollow)
+                            )
+                    },
+                    |other| {
+                        -other.max_health + Mathf::dst2(other.x, other.y, unit.x, unit.y) / 6400.0
+                    },
+                )
+                .map(WeaponTargetId::Unit);
         }
     }
     pub fn update_unit(&mut self, unit: &mut Unit, definition: &UnitType, context: &AiContext<'_>) {

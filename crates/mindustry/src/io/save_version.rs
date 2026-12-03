@@ -15,8 +15,12 @@ use std::{
 #[derive(Clone, Debug)]
 pub struct ContentHeader {
     pub entries: Vec<(ContentType, Vec<String>)>,
+    pub mapped: Option<BTreeMap<ContentType, Vec<Option<ContentId>>>>,
 }
 impl ContentHeader {
+    pub fn install_mapper(&mut self, registry: &ContentRegistry) {
+        self.mapped = Some(self.resolve(registry));
+    }
     pub fn map_object(&self, registry: &ContentRegistry, object: &mut type_io::Object) {
         use type_io::Object;
         match object {
@@ -49,6 +53,12 @@ impl ContentHeader {
     ) -> Option<ContentId> {
         if id < 0 {
             return None;
+        }
+        if let Some(mapped) = &self.mapped {
+            if let Some(values) = mapped.get(&kind).filter(|values| !values.is_empty()) {
+                return Some(values.get(id as usize).copied().flatten().unwrap_or(0));
+            }
+            return ((id as usize) < registry.count(kind)).then_some(id);
         }
         match self
             .entries
@@ -129,7 +139,10 @@ pub fn read_content_header<R: Read>(input: &mut Reads<R>) -> io::Result<ContentH
             .collect::<io::Result<_>>()?;
         entries.push((kind, names));
     }
-    Ok(ContentHeader { entries })
+    Ok(ContentHeader {
+        entries,
+        mapped: None,
+    })
 }
 pub fn write_content_header<W: Write>(
     output: &mut Writes<W>,

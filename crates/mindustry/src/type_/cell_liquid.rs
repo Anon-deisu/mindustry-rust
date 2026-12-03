@@ -1,5 +1,6 @@
 // Source: core/src/mindustry/type/CellLiquid.java
 use crate::{ContentId, TilePosition, arc::graphics::Color};
+use std::io;
 
 /// CellLiquid's extension fields. Stored alongside Liquid in the content object.
 #[derive(Clone, Debug)]
@@ -39,13 +40,13 @@ pub trait CellLiquidWorld {
         target: TilePosition,
         liquid: ContentId,
         amount: f32,
-    );
-    fn damage_building(&mut self, tile: TilePosition, amount: f32);
+    ) -> io::Result<()>;
+    fn damage_building(&mut self, tile: TilePosition, amount: f32) -> io::Result<()>;
     fn puddle(&self, tile: TilePosition) -> Option<(ContentId, f32)>;
     fn subtract_puddle(&mut self, tile: TilePosition, amount: f32);
     fn add_puddle_liquid(&mut self, tile: TilePosition, amount: f32);
     fn remove_puddle(&mut self, tile: TilePosition);
-    fn neoplasm_reacted(&mut self);
+    fn neoplasm_reacted(&mut self) -> io::Result<()>;
 }
 impl CellLiquid {
     pub fn react(&self, other: ContentId, amount: f32) -> f32 {
@@ -65,12 +66,12 @@ impl CellLiquid {
         delta: f32,
         fire_enabled: bool,
         neoplasm: ContentId,
-    ) {
+    ) -> io::Result<()> {
         if !fire_enabled {
-            return;
+            return Ok(());
         }
         let Some(target) = self.spread_target else {
-            return;
+            return Ok(());
         };
         let scaling = (amount / max_liquid).clamp(0.0, 1.0).powf(2.0);
         let mut reacted = false;
@@ -80,7 +81,7 @@ impl CellLiquid {
                 if let Some(stored) = world.building_liquid(other, target).filter(|&v| v > 0.0001) {
                     let converted = stored.min(self.max_spread * delta * scaling);
                     world.remove_building_liquid(other, target, converted * self.remove_scaling);
-                    world.deposit(other, other, liquid, converted * self.spread_conversion);
+                    world.deposit(other, other, liquid, converted * self.spread_conversion)?;
                     reacted = true;
                 }
             }
@@ -91,10 +92,10 @@ impl CellLiquid {
                 let spread = (stored * self.spread_conversion).min(self.max_spread * delta) / 2.0;
                 for (dx, dy) in D4 {
                     if let Some(other) = world.nearby(tile, dx, dy) {
-                        world.deposit(other, tile, liquid, spread);
+                        world.deposit(other, tile, liquid, spread)?;
                     }
                 }
-                world.damage_building(tile, self.spread_damage * delta * scaling);
+                world.damage_building(tile, self.spread_damage * delta * scaling)?;
             }
         }
         for (dx, dy) in D4 {
@@ -109,14 +110,15 @@ impl CellLiquid {
                         reacted = true;
                         if other_amount - converted <= max_liquid / 3.0 {
                             world.remove_puddle(other);
-                            world.deposit(tile, other, liquid, converted.max(max_liquid / 3.0));
+                            world.deposit(tile, other, liquid, converted.max(max_liquid / 3.0))?;
                         }
                     }
                 }
             }
         }
         if reacted && liquid == neoplasm {
-            world.neoplasm_reacted();
+            world.neoplasm_reacted()?;
         }
+        Ok(())
     }
 }

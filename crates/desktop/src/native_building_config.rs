@@ -1,0 +1,309 @@
+// Source: reference/Mindustry/core/src/mindustry/entities/comp/BuildingComp.java
+// Source: reference/Mindustry/core/src/mindustry/logic/LogicDialog.java
+// Source: reference/Mindustry/core/src/mindustry/world/blocks/logic/LogicBlock.java
+// Source: reference/Mindustry/core/src/mindustry/world/blocks/logic/MessageBlock.java
+// Source: reference/Mindustry/core/src/mindustry/world/blocks/logic/CanvasBlock.java
+// Source: reference/Mindustry/core/src/mindustry/world/blocks/power/LightBlock.java
+// Source: reference/Mindustry/core/src/mindustry/ui/dialogs/CanvasEditDialog.java
+// Source: reference/Mindustry/core/src/mindustry/ui/dialogs/PausedDialog.java
+// Source: reference/Mindustry/core/src/mindustry/ui/dialogs/ContentInfoDialog.java
+// Source: reference/Arc/arc-core/src/arc/scene/ui/TextField.java
+//! Application-thread configuration callbacks. The tileConfig provider owns
+//! lastConfig, authorization, configured(), ConfigEvent and network delivery.
+
+use mindustry::{
+    ctype::{ContentKey, ContentType},
+    io::type_io::Object,
+    ui::{
+        UiAction,
+        dialogs::{
+            canvas_edit_dialog::{CanvasEditAction, CanvasEditDialog, CanvasFileSession},
+            logic_dialog::LogicDialogAction,
+        },
+        fragments::block_config_fragment::BuildingConfigCommand,
+    },
+    world::blocks::logic::{
+        LogicBlock,
+        canvas_block::CanvasPixmap,
+        runtime::{LogicRuntime, LogicState},
+    },
+};
+use std::{error::Error, io, path::PathBuf};
+
+/// The native chooser captures the original dialog image, not whichever canvas
+/// happens to be open when the operating system returns its result.
+pub struct CanvasFileRequest {
+    pub import: bool,
+    pub session: CanvasFileSession,
+}
+
+impl super::Application {
+    pub(super) fn handle_native_building_config_action(
+        &mut self,
+        action: UiAction,
+    ) -> Result<Option<UiAction>, Box<dyn Error>> {
+        match action {
+            UiAction::BuildingConfig(command) => match command {
+                BuildingConfigCommand::Configure { building, value } => {
+                    let reference = self.logic.world.buildings[&building].reference.clone();
+                    self.submit_tile_configuration(reference, value.into_object())?;
+                }
+                BuildingConfigCommand::ConfigureRef { building, value } => {
+                    self.submit_tile_configuration(building, value.into_object())?;
+                }
+                BuildingConfigCommand::ConfigureWithSound {
+                    building,
+                    value,
+                    sound,
+                } => {
+                    self.submit_tile_configuration(building.clone(), value.into_object())?;
+                    let building =
+                        self.logic
+                            .world
+                            .resolve_building_ref(&self.logic.units, &building, None);
+                    if let Some(audio) = &mut self.audio {
+                        audio.play_at(audio.sound_id(&sound), building.x, building.y, 1.0, 1.0);
+                    }
+                }
+                BuildingConfigCommand::AcceptMessage { building, text } => {
+                    self.submit_tile_configuration(building, Object::from_utf16(text))?;
+                    self.ui.message_config.hide();
+                }
+                BuildingConfigCommand::OpenLogic { building } => {
+                    self.ui.logic_dialog.in_editor = self.ui.editor.shown;
+                    if let Err(error) = self
+                        .ui
+                        .logic_dialog
+                        .show_processor(building, &self.logic.world)
+                    {
+                        // LogicDialog.show logs malformed saved code and opens
+                        // its empty canvas, retaining the real processor target.
+                        eprintln!("[Logic] {error}");
+                    }
+                    self.sync_native_modal_pause()?;
+                    self.refresh_logic_clipboard()?;
+                }
+                BuildingConfigCommand::OpenCanvas { building } => {
+                    self.ui.canvas.show_world(building, &self.logic.world);
+                }
+                BuildingConfigCommand::EditMessage { building } => {
+                    self.ui.message_config.show(
+                        building,
+                        &self.logic.world,
+                        self.native.as_ref().unwrap().renderer.font_metrics(),
+                    );
+                }
+                BuildingConfigCommand::PickLightColor { building, color } => {
+                    self.ui.show_light_color(&self.logic.world, building, color);
+                }
+                BuildingConfigCommand::PlaySound { building, sound } => {
+                    let building = &self.logic.world.buildings[&building];
+                    if let Some(audio) = &mut self.audio {
+                        audio.play_at(audio.sound_id(&sound), building.x, building.y, 1.0, 1.0);
+                    }
+                }
+                command @ BuildingConfigCommand::Campaign { .. } => {
+                    return Ok(Some(UiAction::BuildingConfig(command)));
+                }
+            },
+            UiAction::LogicDialog(command) => self.handle_native_logic_dialog(command)?,
+            UiAction::CanvasCommand(command) => self.handle_native_canvas_command(command)?,
+            UiAction::ApplyGameRules => {
+                // PausedDialog's hidden callback assigns the edited copy first.
+                // A failed transmission must not roll back the local Rules.
+                self.logic.state.rules = self.ui.take_game_rules();
+                mindustry::net::call::set_rules(
+                    &mut self.net,
+                    &self.logic.state.rules,
+                    &self.content,
+                )?;
+            }
+            UiAction::ShowContentInfo(key) => self.show_native_content_info(key)?,
+            UiAction::ShowBlockInfo(id) => self.show_native_content_info(ContentKey {
+                content_type: ContentType::Block,
+                id,
+            })?,
+            action => return Ok(Some(action)),
+        }
+        Ok(None)
+    }
+
+    fn show_native_content_info(&mut self, key: ContentKey) -> Result<(), Box<dyn Error>> {
+        self.ui.show_content_info(
+            &mut self.logic,
+            &self.planets,
+            &self.sector_presets,
+            key,
+            self.native.as_ref().unwrap().renderer.content_icons(),
+        )?;
+        Ok(())
+    }
+
+    pub(super) fn refresh_logic_clipboard(&mut self) -> Result<(), Box<dyn Error>> {
+        self.ui.logic_dialog.clipboard_available = self.clipboard_text()?.is_some();
+        Ok(())
+    }
+
+    fn handle_native_logic_dialog(
+        &mut self,
+        command: LogicDialogAction,
+    ) -> Result<(), Box<dyn Error>> {
+        match command {
+            LogicDialogAction::Apply => {
+                // BaseDialog's hidden listener resumes the game before the
+                // LogicDialog hidden consumer compresses/configures its code.
+                self.ui.logic_dialog.begin_hidden();
+                self.sync_native_modal_pause()?;
+                if let Some((building, configuration)) = self
+                    .ui
+                    .logic_dialog
+                    .pending_configuration_ref(&self.logic.world, &self.logic.units)?
+                {
+                    let Object::Bytes(bytes) = &configuration else {
+                        unreachable!("Logic editor submits compressed processor code")
+                    };
+                    if bytes.len() > LogicBlock::MAX_COMPRESSED_LEN {
+                        self.ui.show_error_message(self.ui.bundle.format(
+                            "logic.error.toolong",
+                            &[
+                                &LogicBlock::MAX_COMPRESSED_LEN.to_string(),
+                                &bytes.len().to_string(),
+                            ],
+                        ));
+                    } else {
+                        self.submit_tile_configuration(building, configuration)?;
+                    }
+                }
+                self.ui.logic_dialog.applied();
+            }
+            LogicDialogAction::CopyClipboard(text) => self.copy_text(&text)?,
+            LogicDialogAction::LoadClipboard => {
+                let text = self.clipboard_text()?.ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::NotFound, "Clipboard does not contain text")
+                })?;
+                self.ui.logic_dialog.clipboard_loaded(&text)?;
+            }
+            LogicDialogAction::SetTag(tag) => {
+                let reference = self.ui.logic_dialog.processor_reference().unwrap().clone();
+                self.submit_tile_configuration(reference.clone(), Object::String(tag.clone()))?;
+                // The source deliberately assigns tag again after configure(),
+                // including when privilege checks ignored the configuration.
+                LogicRuntime::set_tag_for_reference(
+                    &reference,
+                    &mut self.logic.world,
+                    &mut self.logic.units,
+                    tag.clone(),
+                );
+                self.ui.logic_dialog.tag = tag;
+            }
+            LogicDialogAction::VariablesShown(_) => {
+                self.sync_native_modal_pause()?;
+            }
+            LogicDialogAction::TextField(commands) => {
+                for command in commands {
+                    match self.handle_native_text_command(command)? {
+                        super::native_text::NativeTextDispatch::Input(event) => {
+                            let action = self.ui.logic_dialog.input(
+                                event,
+                                &self.ui.bundle,
+                                self.native.as_ref().unwrap().renderer.font_metrics(),
+                            );
+                            if let Some(action) = action {
+                                self.handle_native_logic_dialog(action)?;
+                            }
+                        }
+                        super::native_text::NativeTextDispatch::Consumed => {}
+                        super::native_text::NativeTextDispatch::TraverseFocus { .. }
+                        | super::native_text::NativeTextDispatch::Typed(_) => {
+                            unreachable!("LogicDialog consumes field listeners and traversal")
+                        }
+                    }
+                }
+            }
+            LogicDialogAction::TextError(error) => return Err(error.into()),
+        }
+        Ok(())
+    }
+
+    fn handle_native_canvas_command(
+        &mut self,
+        command: CanvasEditAction,
+    ) -> Result<(), Box<dyn Error>> {
+        match command {
+            CanvasEditAction::Save { close } => {
+                if close {
+                    self.ui.canvas.begin_hidden();
+                }
+                // CanvasEditDialog.save explicitly checks canvas.isValid().
+                // Logic and light callbacks do not share this restriction.
+                if self.ui.canvas.valid(&self.logic.world) {
+                    let id = self.ui.canvas.building_id();
+                    let LogicState::Canvas(canvas) = &self.logic.world.processors.states[&id]
+                    else {
+                        unreachable!("Canvas dialog retains its CanvasBuild")
+                    };
+                    if let Some(configuration) = self.ui.canvas.pending_configuration(canvas) {
+                        self.submit_tile_configuration(
+                            self.ui.canvas.target().clone(),
+                            configuration,
+                        )?;
+                    }
+                }
+                // hidden(save; dispose) only disposes after save returns.
+                self.ui.canvas.saved(close);
+            }
+            CanvasEditAction::Import | CanvasEditAction::Export => {
+                let import = command == CanvasEditAction::Import;
+                let request = if import {
+                    CanvasEditDialog::import_request(&self.ui.bundle)?
+                } else {
+                    CanvasEditDialog::export_request(&self.ui.bundle)?
+                };
+                self.queue_native_canvas_file(
+                    request,
+                    CanvasFileRequest {
+                        import,
+                        session: self.ui.canvas.file_session(),
+                    },
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn complete_native_canvas_file(
+        &mut self,
+        purpose: CanvasFileRequest,
+        files: Vec<PathBuf>,
+    ) -> Result<(), Box<dyn Error>> {
+        if purpose.import {
+            let result = (|| -> Result<(), Box<dyn Error>> {
+                let image = image::open(&files[0])?.into_rgba8();
+                purpose.session.import_pixmap(CanvasPixmap {
+                    width: image.width() as i32,
+                    height: image.height() as i32,
+                    rgba: image.into_raw(),
+                })?;
+                Ok(())
+            })();
+            if let Err(error) = result {
+                return Err(format!(
+                    "{}\n{error}",
+                    self.ui.bundle.get("editor.errorload").unwrap()
+                )
+                .into());
+            }
+        } else {
+            let pixmap = purpose.session.pixmap()?;
+            image::save_buffer_with_format(
+                &files[0],
+                &pixmap.rgba,
+                pixmap.width as u32,
+                pixmap.height as u32,
+                image::ColorType::Rgba8,
+                image::ImageFormat::Png,
+            )?;
+        }
+        Ok(())
+    }
+}

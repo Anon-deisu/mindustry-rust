@@ -1,6 +1,5 @@
 // Source: core/src/mindustry/content/Fx.java
-//! Implemented definitions retain their original Fx construction IDs. Unported
-//! definitions remain absent, not mapped to a generic replacement effect.
+//! All Fx definitions retain their original construction IDs and renderers.
 use crate::{
     arc::{
         graphics::Color,
@@ -13,6 +12,22 @@ use crate::{
     },
 };
 use std::cell::RefCell;
+
+mod ambient;
+mod block;
+mod combat;
+mod data;
+mod explosion;
+mod firing;
+mod heavy;
+mod movement;
+mod naval;
+mod positional;
+mod production;
+mod projectile;
+mod resources;
+mod unit;
+mod weapon;
 
 pub struct Fx;
 impl Fx {
@@ -88,6 +103,21 @@ impl Fx {
             }
             system.register_at(id, effect);
         }
+        block::load(system);
+        data::load(system);
+        ambient::load(system);
+        combat::load(system);
+        explosion::load(system);
+        heavy::load(system);
+        firing::load(system);
+        movement::load(system);
+        naval::load(system);
+        positional::load(system);
+        projectile::load(system);
+        production::load(system);
+        resources::load(system);
+        unit::load(system);
+        weapon::load(system);
         system.reserve_ids(Self::BUILTIN_COUNT);
     }
 }
@@ -168,14 +198,22 @@ fn absorb(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer, _: &
 }
 fn shield_break(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {
     use crate::entities::abilities::ShieldEffectData;
+    use crate::entities::effect::BlockEffectData;
+    use crate::world::blocks::defense::runtime::DefenseBlock;
     d.color = e.color;
     d.stroke = 3.0 * e.fout();
-    let (sides, rotation) = if let Some(ShieldEffectData::ForceField { sides, rotation }) =
+    let projector = e.data::<BlockEffectData>().and_then(|data| {
+        match e.world.defense.blocks.get(&data.block) {
+            Some(DefenseBlock::Force(projector)) => Some(projector),
+            _ => None,
+        }
+    });
+    let (sides, rotation) = if let Some(projector) = projector {
+        (projector.sides, projector.shield_rotation)
+    } else if let Some(ShieldEffectData::ForceField { sides, rotation }) =
         e.data::<ShieldEffectData>()
     {
         (*sides, *rotation)
-    } else if let Some(projector) = e.data::<crate::world::blocks::defense::ForceProjector>() {
-        (projector.sides, projector.shield_rotation)
     } else {
         (6, 6.0)
     };

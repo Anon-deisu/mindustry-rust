@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/graphics/FogRenderer.java
+// Source: core/src/mindustry/graphics/MinimapRenderer.java (shared fog texture pass)
 // Source: core/assets/shaders/fog.frag
 // Source: Arc/arc-core/src/arc/graphics/g2d/Draw.java
 //! Native framebuffer execution of FogRenderer's prepared original passes.
@@ -195,6 +196,13 @@ void main(){
             gl.use_program(Some(self.fog_program));
             gl.bind_vertex_array(Some(self.vao));
             gl.active_texture(glow::TEXTURE0);
+            // FogRenderer.draw restores these after MinimapRenderer's nearest
+            // sampling. Texture filter state belongs to the shared FBO textures.
+            for texture in [Some(self.dynamic_texture), frame.static_fog.then_some(self.static_texture)].into_iter().flatten() {
+                gl.bind_texture(glow::TEXTURE_2D, Some(texture));
+                gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, glow::LINEAR as i32);
+                gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAG_FILTER, glow::LINEAR as i32);
+            }
             self.composite_mask(
                 gl,
                 self.dynamic_texture,
@@ -208,6 +216,50 @@ void main(){
                     frame.uv(view, true),
                     frame.static_color,
                 );
+            }
+        }
+    }
+    /// MinimapRenderer draws the same reveal textures in its entity transform.
+    /// The enclosing actor owns framebuffer, viewport and scissor state.
+    pub fn composite_minimap(
+        &self,
+        gl: &glow::Context,
+        frame: &mindustry::graphics::minimap_renderer::MinimapFog,
+        screen: [u32; 2],
+        outer: Option<&mindustry::arc::math::Mat>,
+    ) {
+        let mut transform = frame.transform;
+        if let Some(outer) = outer { transform.mul_left(outer); }
+        let [width, height] = frame.world_size;
+        let points = [[0.0, 0.0], [width, 0.0], [width, height], [0.0, height]];
+        let uv = frame.uv;
+        let uvs = [[uv[0], uv[3]], [uv[2], uv[3]], [uv[2], uv[1]], [uv[0], uv[1]]];
+        let m = transform.val;
+        let mut vertices = Vec::with_capacity(24);
+        for index in [0, 1, 2, 2, 3, 0] {
+            let [x, y] = points[index];
+            vertices.extend_from_slice(&[
+                (m[0]*x + m[3]*y + m[6]) / screen[0] as f32 * 2.0 - 1.0,
+                (m[1]*x + m[4]*y + m[7]) / screen[1] as f32 * 2.0 - 1.0,
+                uvs[index][0], uvs[index][1],
+            ]);
+        }
+        unsafe {
+            gl.enable(glow::BLEND);
+            gl.blend_equation(glow::FUNC_ADD);
+            gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
+            gl.use_program(Some(self.fog_program));
+            gl.bind_vertex_array(Some(self.vao));
+            gl.active_texture(glow::TEXTURE0);
+            for (texture, color) in [
+                Some((self.dynamic_texture, frame.dynamic_color)),
+                frame.static_fog.then_some((self.static_texture, Color::BLACK)),
+            ].into_iter().flatten() {
+                gl.bind_texture(glow::TEXTURE_2D, Some(texture));
+                gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, glow::NEAREST as i32);
+                gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAG_FILTER, glow::NEAREST as i32);
+                gl.uniform_4_f32(Some(&self.fog_color), color.r, color.g, color.b, color.a);
+                self.submit(gl, &vertices);
             }
         }
     }

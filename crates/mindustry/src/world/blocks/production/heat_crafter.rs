@@ -56,7 +56,7 @@ impl HeatCrafterBuild {
         heat: f32,
         side_heat: [f32; 4],
         context: &mut impl ProductionContext,
-    ) {
+    ) -> std::io::Result<()> {
         self.heat = heat;
         self.side_heat = side_heat;
         let modifiers = CrafterModifiers {
@@ -64,7 +64,8 @@ impl HeatCrafterBuild {
             ..CrafterModifiers::default()
         };
         self.crafter
-            .update_tile(&block.crafter, delta, modifiers, context);
+            .update_tile(&block.crafter, delta, modifiers, context)?;
+        Ok(())
     }
 }
 impl HeatConsumer for HeatCrafterBuild {

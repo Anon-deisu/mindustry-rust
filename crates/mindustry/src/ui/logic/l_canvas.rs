@@ -1,0 +1,1048 @@
+// Source: core/src/mindustry/logic/LCanvas.java
+// Source: Arc/arc-core/src/arc/scene/ui/TextField.java
+use super::statement_editor::{self, StatementField};
+use crate::{
+    arc::{
+        math::geom::{Intersector, Vec2},
+        scene::ui::text_field::{TextField, TextFieldCommand, TextFieldStyle},
+    },
+    graphics::{
+        Pal,
+        draw::{DrawList, FontKind, align},
+    },
+    logic::{LAssembler, LParser, LStatement, ParseError},
+    ui::{
+        Bundle, Styles, UiInput,
+        element::{Bounds, TextMetrics, WHITE, alpha},
+        fonts::icon_code,
+    },
+};
+use std::collections::BTreeMap;
+
+pub const MAX_INSTRUCTIONS: usize = 1000;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub struct StatementId(u64);
+
+#[derive(Clone, Debug)]
+pub struct StatementElem {
+    pub id: StatementId,
+    pub statement: LStatement,
+    pub destination: Option<StatementId>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum CanvasAction {
+    AddAt(usize),
+    TextField(Vec<TextFieldCommand>),
+    TextError(String),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Hit {
+    Header(StatementId),
+    Add(StatementId),
+    Copy(StatementId),
+    Delete(StatementId),
+    Field(StatementId, usize),
+    Jump(StatementId),
+    Choice(usize),
+}
+
+struct Selection {
+    statement: StatementId,
+    field: usize,
+    values: Vec<&'static str>,
+    scroll: f32,
+}
+struct Drag {
+    statement: StatementId,
+    grab: [f32; 2],
+    insert: usize,
+}
+
+pub struct LCanvas {
+    pub statements: Vec<StatementElem>,
+    pub privileged: bool,
+    pub localized: bool,
+    pub logic_unit_build: bool,
+    pub logic_unit_deconstruct: bool,
+    pub scroll: f32,
+    next_id: u64,
+    bounds: Bounds,
+    screen: [f32; 2],
+    scale: f32,
+    pointer: [f32; 2],
+    pressed: Option<Hit>,
+    focused: Option<(StatementId, usize)>,
+    selection: Option<Selection>,
+    dragging: Option<Drag>,
+    connecting: Option<StatementId>,
+    editors: BTreeMap<(StatementId, usize), TextField>,
+    text_style: TextFieldStyle,
+}
+impl Default for LCanvas {
+    fn default() -> Self {
+        Self {
+            statements: Vec::new(),
+            privileged: false,
+            localized: true,
+            logic_unit_build: true,
+            logic_unit_deconstruct: false,
+            scroll: 0.0,
+            next_id: 0,
+            bounds: Bounds::default(),
+            screen: [0.0; 2],
+            scale: 1.0,
+            pointer: [0.0; 2],
+            pressed: None,
+            focused: None,
+            selection: None,
+            dragging: None,
+            connecting: None,
+            editors: BTreeMap::new(),
+            text_style: TextFieldStyle::default(),
+        }
+    }
+}
+impl LCanvas {
+    pub fn is_compact(&self) -> bool {
+        self.screen[0] < 1080.0 * self.scale
+    }
+    pub fn target_width(&self) -> f32 {
+        if self.is_compact() {
+            410.0 * self.scale
+        } else {
+            (self.screen[0] / self.scale * 0.95 - 80.0).clamp(400.0, 1200.0) * self.scale
+        }
+    }
+    pub fn resize(&mut self, bounds: Bounds, screen: [f32; 2], scale: f32) {
+        self.bounds = bounds;
+        self.screen = screen;
+        self.scale = scale;
+        self.clamp_scroll();
+    }
+    /// Uses the canonical Arc field's glyph layout, UTF-16 buffer and cursor.
+    pub fn set_text_style(&mut self, style: TextFieldStyle) {
+        self.text_style = style;
+    }
+    pub fn prepare(&mut self, metrics: &impl TextMetrics) {
+        for (id, card) in self.cards() {
+            let fields = statement_editor::fields(&self.statement(id).statement);
+            for (position, field) in fields.into_iter().enumerate() {
+                if !field.choices.is_empty() {
+                    continue;
+                }
+                let key = (id, field.index);
+                let bounds = self.field_bounds(card, position);
+                let value = self.statement(id).statement.fields[field.index].clone();
+                let editor = self
+                    .editors
+                    .entry(key)
+                    .or_insert_with(|| TextField::new(&value, metrics));
+                editor.scale = self.scale;
+                editor.style = self.text_style.clone();
+                editor.set_bounds(bounds, metrics);
+                editor.set_focused(self.focused == Some(key));
+                editor.prepare(metrics);
+            }
+        }
+        self.editors
+            .retain(|(id, _), _| self.statements.iter().any(|element| element.id == *id));
+    }
+    fn edit_input(&mut self, event: &UiInput, metrics: &impl TextMetrics) -> Option<CanvasAction> {
+        let key = self.focused?;
+        let response = self.editors.get_mut(&key).unwrap().input(event, metrics);
+        if response.changed {
+            match self.editors[&key].text() {
+                Ok(value) => self.set_field(key.0, key.1, &value),
+                Err(error) => return Some(CanvasAction::TextError(error.to_string())),
+            }
+        }
+        let mut commands = Vec::new();
+        for command in response.commands {
+            match command {
+                TextFieldCommand::TraverseFocus { backwards } => {
+                    if !self.traverse(backwards) {
+                        commands.push(TextFieldCommand::OnscreenKeyboard(false));
+                    }
+                }
+                TextFieldCommand::Typed(_) => {}
+                command => commands.push(command),
+            }
+        }
+        (!commands.is_empty()).then_some(CanvasAction::TextField(commands))
+    }
+    fn traverse(&mut self, backwards: bool) -> bool {
+        let fields: Vec<_> = self
+            .statements
+            .iter()
+            .flat_map(|element| {
+                statement_editor::fields(&element.statement)
+                    .into_iter()
+                    .filter(|field| field.choices.is_empty())
+                    .map(move |field| (element.id, field.index))
+            })
+            .collect();
+        if fields.len() <= 1 {
+            return false;
+        }
+        let next = match self.focused {
+            Some(key) => {
+                let index = fields.iter().position(|field| *field == key).unwrap();
+                if backwards {
+                    (index + fields.len() - 1) % fields.len()
+                } else {
+                    (index + 1) % fields.len()
+                }
+            }
+            None => {
+                if backwards {
+                    fields.len() - 1
+                } else {
+                    0
+                }
+            }
+        };
+        for field in self.editors.values_mut() {
+            field.set_focused(false);
+        }
+        self.focused = Some(fields[next]);
+        let field = self.editors.get_mut(&fields[next]).unwrap();
+        field.set_focused(true);
+        true
+    }
+    pub fn can_add(&self) -> bool {
+        self.statements.len() < MAX_INSTRUCTIONS
+    }
+    pub fn validate_text(&self) -> Result<(), std::string::FromUtf16Error> {
+        for editor in self.editors.values() {
+            editor.text()?;
+        }
+        Ok(())
+    }
+    pub fn index(&self, id: StatementId) -> usize {
+        self.statements.iter().position(|s| s.id == id).unwrap()
+    }
+    pub fn statement(&self, id: StatementId) -> &StatementElem {
+        &self.statements[self.index(id)]
+    }
+    pub fn statement_mut(&mut self, id: StatementId) -> &mut StatementElem {
+        let index = self.index(id);
+        &mut self.statements[index]
+    }
+    pub fn add_at(&mut self, at: usize, mut statement: LStatement) -> StatementId {
+        statement_editor::prepare_ui(&mut statement);
+        let id = StatementId(self.next_id);
+        self.next_id += 1;
+        self.statements.insert(
+            at,
+            StatementElem {
+                id,
+                statement,
+                destination: None,
+            },
+        );
+        id
+    }
+    pub fn copy(&mut self, id: StatementId) -> StatementId {
+        let index = self.index(id);
+        let source = self.statements[index].clone();
+        let copy = self.add_at(index + 1, source.statement);
+        self.statement_mut(copy).destination = source.destination;
+        copy
+    }
+    pub fn remove(&mut self, id: StatementId) {
+        self.statements.remove(self.index(id));
+        self.editors.retain(|(statement, _), _| *statement != id);
+        for statement in &mut self.statements {
+            if statement.destination == Some(id) {
+                statement.destination = None;
+            }
+        }
+        self.clear_interaction();
+        self.clamp_scroll();
+    }
+    pub fn reorder(&mut self, id: StatementId, at: usize) {
+        let statement = self.statements.remove(self.index(id));
+        self.statements.insert(at, statement);
+    }
+    pub fn connect(&mut self, from: StatementId, to: Option<StatementId>) {
+        self.statement_mut(from).destination = to;
+    }
+    pub fn clear_statements(&mut self) {
+        self.statements.clear();
+        self.editors.clear();
+        self.scroll = 0.0;
+        self.clear_interaction();
+    }
+    fn clear_interaction(&mut self) {
+        self.pressed = None;
+        self.focused = None;
+        self.selection = None;
+        self.dragging = None;
+        self.connecting = None;
+    }
+    pub fn save(&self) -> String {
+        let statements: Vec<_> = self
+            .statements
+            .iter()
+            .map(|element| {
+                let mut statement = element.statement.clone();
+                if statement.opcode == "jump" {
+                    statement.fields[0] = match element.destination {
+                        Some(id) => self.index(id).to_string(),
+                        None => "-1".into(),
+                    };
+                }
+                statement
+            })
+            .collect();
+        LAssembler::write(&statements)
+    }
+    pub fn load(&mut self, text: &str) -> Result<(), ParseError> {
+        self.load_parser(LParser::new(text, self.privileged))
+    }
+    pub fn load_parser(&mut self, parser: LParser) -> Result<(), ParseError> {
+        let mut parsed = parser.parse()?;
+        parsed.truncate(MAX_INSTRUCTIONS);
+        self.clear_statements();
+        for statement in parsed {
+            self.add_at(self.statements.len(), statement);
+        }
+        for index in 0..self.statements.len() {
+            if self.statements[index].statement.opcode == "jump" {
+                let destination: i32 = self.statements[index].statement.fields[0].parse().unwrap();
+                if destination >= 0 && (destination as usize) < self.statements.len() {
+                    self.statements[index].destination =
+                        Some(self.statements[destination as usize].id);
+                }
+            }
+        }
+        Ok(())
+    }
+    pub fn set_field(&mut self, id: StatementId, field: usize, text: &str) {
+        self.statement_mut(id).statement.fields[field] = LStatement::sanitize(text);
+    }
+    pub fn choose(&mut self, id: StatementId, field: usize, value: &str) {
+        let before = self.statement(id).statement.fields.clone();
+        statement_editor::choose(&mut self.statement_mut(id).statement, field, value);
+        let after = self.statement(id).statement.fields.clone();
+        self.editors
+            .retain(|(statement, index), _| *statement != id || before[*index] == after[*index]);
+        self.clamp_scroll();
+    }
+    fn columns(&self) -> usize {
+        ((self.target_width() - 16.0 * self.scale) / (200.0 * self.scale)) as usize
+    }
+    fn height(&self, element: &StatementElem) -> f32 {
+        let count = statement_editor::fields(&element.statement).len();
+        (49.0 + count.div_ceil(self.columns()) as f32 * 64.0) * self.scale
+    }
+    fn total_height(&self) -> f32 {
+        self.statements
+            .iter()
+            .map(|s| self.height(s) + 10.0 * self.scale)
+            .sum()
+    }
+    fn clamp_scroll(&mut self) {
+        self.scroll = self
+            .scroll
+            .clamp(0.0, (self.total_height() - self.bounds.height).max(0.0));
+    }
+    fn cards(&self) -> Vec<(StatementId, Bounds)> {
+        let width = self.target_width();
+        let x = self.bounds.x + (self.bounds.width - width) * 0.5
+            - if self.is_compact() {
+                0.0
+            } else {
+                25.0 * self.scale
+            };
+        let mut y = self.bounds.y + self.bounds.height + self.scroll;
+        let mut cards = Vec::new();
+        let mut position = 0;
+        for element in &self.statements {
+            if self
+                .dragging
+                .as_ref()
+                .is_some_and(|drag| drag.statement == element.id)
+            {
+                continue;
+            }
+            if let Some(drag) = &self.dragging {
+                if position == drag.insert {
+                    y -= self.height(self.statement(drag.statement)) + 10.0 * self.scale;
+                }
+            }
+            let height = self.height(element);
+            y -= height;
+            cards.push((element.id, Bounds::new(x, y, width, height)));
+            y -= 10.0 * self.scale;
+            position += 1;
+        }
+        if let Some(drag) = &self.dragging {
+            let height = self.height(self.statement(drag.statement));
+            cards.push((
+                drag.statement,
+                Bounds::new(
+                    self.pointer[0] - drag.grab[0],
+                    self.pointer[1] - drag.grab[1],
+                    width,
+                    height,
+                ),
+            ));
+        }
+        cards
+    }
+    fn header(&self, card: Bounds) -> Bounds {
+        Bounds::new(
+            card.x,
+            card.y + card.height - 38.0 * self.scale,
+            card.width,
+            38.0 * self.scale,
+        )
+    }
+    fn header_button(&self, card: Bounds, index: usize) -> Bounds {
+        Bounds::new(
+            card.x + card.width - (30.0 + index as f32 * 30.0) * self.scale,
+            card.y + card.height - 31.0 * self.scale,
+            24.0 * self.scale,
+            24.0 * self.scale,
+        )
+    }
+    fn jump_node(&self, card: Bounds) -> Bounds {
+        Bounds::new(
+            card.x + card.width - 15.0 * self.scale,
+            card.y + 9.0 * self.scale,
+            30.0 * self.scale,
+            30.0 * self.scale,
+        )
+    }
+    fn field_bounds(&self, card: Bounds, position: usize) -> Bounds {
+        let width = (card.width - 16.0 * self.scale) / self.columns() as f32;
+        Bounds::new(
+            card.x + 8.0 * self.scale + (position % self.columns()) as f32 * width,
+            card.y + card.height - (96.0 + (position / self.columns()) as f32 * 64.0) * self.scale,
+            width - 8.0 * self.scale,
+            38.0 * self.scale,
+        )
+    }
+    fn selection_pane(&self) -> Bounds {
+        Bounds::new(
+            self.screen[0] / 2.0 - 240.0 * self.scale,
+            self.screen[1] * 0.1,
+            480.0 * self.scale,
+            self.screen[1] * 0.8,
+        )
+    }
+    fn choice_bounds(&self, index: usize) -> Bounds {
+        let pane = self.selection_pane();
+        Bounds::new(
+            pane.x + (index % 3) as f32 * 160.0 * self.scale,
+            pane.y + pane.height + self.selection.as_ref().unwrap().scroll
+                - (index / 3 + 1) as f32 * 44.0 * self.scale,
+            160.0 * self.scale,
+            44.0 * self.scale,
+        )
+    }
+    fn hit(&self) -> Option<Hit> {
+        let has = |bounds: Bounds| bounds.contains(self.pointer[0], self.pointer[1]);
+        if let Some(selection) = &self.selection {
+            if has(self.selection_pane()) {
+                for index in 0..selection.values.len() {
+                    if has(self.choice_bounds(index)) {
+                        return Some(Hit::Choice(index));
+                    }
+                }
+            }
+            return None;
+        }
+        if !has(self.bounds) {
+            return None;
+        }
+        for (id, card) in self.cards().into_iter().rev() {
+            if has(self.header_button(card, 0)) {
+                return Some(Hit::Delete(id));
+            }
+            if self.can_add() && has(self.header_button(card, 1)) {
+                return Some(Hit::Copy(id));
+            }
+            if self.can_add() && has(self.header_button(card, 2)) {
+                return Some(Hit::Add(id));
+            }
+            if has(self.header(card)) {
+                return Some(Hit::Header(id));
+            }
+            let element = self.statement(id);
+            if element.statement.opcode == "jump" && has(self.jump_node(card)) {
+                return Some(Hit::Jump(id));
+            }
+            for (position, field) in statement_editor::fields(&element.statement)
+                .iter()
+                .enumerate()
+            {
+                if has(self.field_bounds(card, position)) {
+                    return Some(Hit::Field(id, field.index));
+                }
+            }
+        }
+        None
+    }
+    fn hovered(&self) -> Option<StatementId> {
+        if !self.bounds.contains(self.pointer[0], self.pointer[1]) {
+            return None;
+        }
+        self.cards()
+            .iter()
+            .find(|(_, b)| b.contains(self.pointer[0], self.pointer[1]))
+            .map(|(id, _)| *id)
+    }
+    fn move_drag(&mut self) {
+        if let Some(drag) = &self.dragging {
+            let top = self.pointer[1] - drag.grab[1] + self.height(self.statement(drag.statement));
+            let mut y = self.bounds.y + self.bounds.height + self.scroll;
+            let mut insert = 0;
+            for element in &self.statements {
+                if element.id == drag.statement {
+                    continue;
+                }
+                y -= self.height(element);
+                if top < y {
+                    insert += 1;
+                }
+                y -= 10.0 * self.scale;
+            }
+            self.dragging.as_mut().unwrap().insert = insert;
+        }
+    }
+    pub fn update(&mut self, delta_ticks: f32) {
+        if self.dragging.is_some() || self.connecting.is_some() {
+            let distance = (self.pointer[1] - self.bounds.y).min(self.screen[1] - self.pointer[1]);
+            if distance < 100.0 * self.scale {
+                self.scroll += (self.screen[1] / 2.0 - self.pointer[1]).signum()
+                    * 15.0
+                    * self.scale
+                    * delta_ticks;
+                self.clamp_scroll();
+                self.move_drag();
+            }
+        }
+    }
+    pub fn input(&mut self, event: UiInput, metrics: &impl TextMetrics) -> Option<CanvasAction> {
+        self.prepare(metrics);
+        match event {
+            UiInput::PointerMoved { x, y } => {
+                self.pointer = [x, y];
+                self.move_drag();
+                return self.edit_input(&UiInput::PointerMoved { x, y }, metrics);
+            }
+            UiInput::PointerDown => {
+                self.pressed = self.hit();
+                self.focused = None;
+                for field in self.editors.values_mut() {
+                    field.set_focused(false);
+                }
+                match self.pressed {
+                    Some(Hit::Header(id)) => {
+                        let card = self
+                            .cards()
+                            .into_iter()
+                            .find(|(other, _)| *other == id)
+                            .unwrap()
+                            .1;
+                        self.dragging = Some(Drag {
+                            statement: id,
+                            grab: [self.pointer[0] - card.x, self.pointer[1] - card.y],
+                            insert: self.index(id),
+                        });
+                    }
+                    Some(Hit::Jump(id)) => {
+                        self.connect(id, None);
+                        self.connecting = Some(id);
+                    }
+                    Some(Hit::Field(id, index)) => {
+                        let field = statement_editor::fields(&self.statement(id).statement)
+                            .into_iter()
+                            .find(|f| f.index == index)
+                            .unwrap();
+                        if field.choices.is_empty() {
+                            self.focused = Some((id, index));
+                            self.editors.get_mut(&(id, index)).unwrap().input(
+                                &UiInput::PointerMoved {
+                                    x: self.pointer[0],
+                                    y: self.pointer[1],
+                                },
+                                metrics,
+                            );
+                            return self.edit_input(&UiInput::PointerDown, metrics);
+                        }
+                    }
+                    None if self.selection.is_some() => self.selection = None,
+                    _ => {}
+                }
+            }
+            UiInput::PointerMiddleDown => {
+                if let Some(Hit::Header(id)) = self.hit() {
+                    self.copy(id);
+                }
+            }
+            UiInput::PointerUp => {
+                if self.focused.is_some() {
+                    self.edit_input(&UiInput::PointerUp, metrics);
+                }
+                if let Some(drag) = self.dragging.take() {
+                    self.reorder(drag.statement, drag.insert);
+                    self.pressed = None;
+                    return None;
+                }
+                if let Some(from) = self.connecting.take() {
+                    let destination = self.hovered().filter(|id| *id != from);
+                    self.connect(from, destination);
+                    self.pressed = None;
+                    return None;
+                }
+                let hit = self.hit();
+                let pressed = self.pressed.take();
+                if pressed == hit {
+                    match pressed {
+                        Some(Hit::Delete(id)) => self.remove(id),
+                        Some(Hit::Copy(id)) => {
+                            self.copy(id);
+                        }
+                        Some(Hit::Add(id)) => return Some(CanvasAction::AddAt(self.index(id) + 1)),
+                        Some(Hit::Field(id, field)) => {
+                            let mut descriptor =
+                                statement_editor::fields(&self.statement(id).statement)
+                                    .into_iter()
+                                    .find(|f| f.index == field)
+                                    .unwrap();
+                            if self.statement(id).statement.opcode == "ucontrol" && field == 0 {
+                                descriptor.choices.retain(|value| match *value {
+                                    "build" => self.logic_unit_build,
+                                    "deconstruct" => self.logic_unit_deconstruct,
+                                    _ => true,
+                                });
+                            }
+                            if !descriptor.choices.is_empty() {
+                                self.selection = Some(Selection {
+                                    statement: id,
+                                    field,
+                                    values: descriptor.choices,
+                                    scroll: 0.0,
+                                });
+                            }
+                        }
+                        Some(Hit::Choice(index)) => {
+                            let selection = self.selection.take().unwrap();
+                            self.choose(
+                                selection.statement,
+                                selection.field,
+                                selection.values[index],
+                            );
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            UiInput::Text(_)
+            | UiInput::TextField(_)
+            | UiInput::SelectAll
+            | UiInput::KeyBackspace
+            | UiInput::KeyDelete
+            | UiInput::KeyLeft
+            | UiInput::KeyRight
+            | UiInput::KeyHome
+            | UiInput::KeyEnd
+            | UiInput::KeyUp
+            | UiInput::KeyDown
+            | UiInput::KeyEnter
+            | UiInput::KeyShiftEnter => return self.edit_input(&event, metrics),
+            UiInput::KeyTab => {
+                return self.edit_input(&event, metrics);
+            }
+            UiInput::KeyF5
+            | UiInput::KeyBindingEvent(_)
+            | UiInput::PointerRightDown
+            | UiInput::PointerRightUp => {}
+            UiInput::KeyEscape => self.clear_interaction(),
+            UiInput::Scroll { amount } => {
+                let pane = self.selection_pane();
+                if let Some(selection) = &mut self.selection {
+                    let height = selection.values.len().div_ceil(3) as f32 * 44.0 * self.scale;
+                    selection.scroll = (selection.scroll + amount * 40.0 * self.scale)
+                        .clamp(0.0, (height - pane.height).max(0.0));
+                } else {
+                    self.scroll += amount * 40.0 * self.scale;
+                    self.clamp_scroll();
+                }
+            }
+        }
+        None
+    }
+    pub fn has_popup(&self) -> bool {
+        self.selection.is_some()
+    }
+    pub fn draw(
+        &mut self,
+        list: &mut DrawList,
+        bundle: &Bundle,
+        styles: &Styles,
+        metrics: &impl TextMetrics,
+    ) {
+        self.prepare(metrics);
+        let cards = self.cards();
+        list.push_clip(self.bounds.rect());
+        if let Some(drag) = &self.dragging {
+            let mut y = self.bounds.y + self.bounds.height + self.scroll;
+            for element in self
+                .statements
+                .iter()
+                .filter(|s| s.id != drag.statement)
+                .take(drag.insert)
+            {
+                y -= self.height(element) + 10.0 * self.scale;
+            }
+            let height = self.height(self.statement(drag.statement));
+            list.color = Pal::GRAY;
+            list.nine_patch(
+                "pane",
+                [
+                    self.bounds.x + (self.bounds.width - self.target_width()) / 2.0,
+                    y - height,
+                    self.target_width(),
+                    height,
+                ],
+                self.scale,
+            );
+        }
+        for (id, card) in &cards {
+            let element = self.statement(*id).clone();
+            let color = statement_editor::color(&element.statement.opcode);
+            list.color = alpha(color, 0.22);
+            list.nine_patch("white-pane", card.rect(), self.scale);
+            list.color = alpha(color, 0.30);
+            let header = self.header(*card);
+            list.rect(header.x, header.y, header.width, header.height);
+            list.color = color;
+            let mut title =
+                statement_editor::localized_name(&element.statement.opcode, bundle, self.localized);
+            if let Some(destination) = element.destination {
+                title.push_str(&format!(" -> {}", self.index(destination)));
+            }
+            list.text(
+                title,
+                [card.x + 8.0 * self.scale, header.y + 19.0 * self.scale],
+                self.scale,
+                0.0,
+                align::LEFT,
+                FontKind::Outline,
+            );
+            list.text(
+                self.index(*id).to_string(),
+                [
+                    card.x + card.width - 104.0 * self.scale,
+                    header.y + 19.0 * self.scale,
+                ],
+                self.scale,
+                0.0,
+                align::RIGHT,
+                FontKind::Outline,
+            );
+            for (position, icon) in ["cancel", "copy", "add"].iter().enumerate() {
+                let bounds = self.header_button(*card, position);
+                list.color = if position > 0 && !self.can_add() {
+                    Pal::GRAY
+                } else {
+                    WHITE
+                };
+                list.text(
+                    icon_code(icon).unwrap().to_string(),
+                    [
+                        bounds.x + bounds.width / 2.0,
+                        bounds.y + bounds.height / 2.0,
+                    ],
+                    self.scale * 0.8,
+                    0.0,
+                    align::CENTER,
+                    FontKind::Icon,
+                );
+            }
+            for (position, field) in statement_editor::fields(&element.statement)
+                .iter()
+                .enumerate()
+            {
+                self.draw_field(
+                    list,
+                    bundle,
+                    styles,
+                    &element,
+                    field,
+                    self.field_bounds(*card, position),
+                    metrics,
+                );
+            }
+            if element.statement.opcode == "jump" {
+                let node = self.jump_node(*card);
+                list.color = WHITE;
+                list.sprite(
+                    "logic-node",
+                    node.x + node.width / 2.0,
+                    node.y + node.height / 2.0,
+                    node.width,
+                    node.height,
+                    0.0,
+                );
+            }
+            if self.connecting.is_some() && self.hovered() == Some(*id) {
+                list.color = Pal::PLACE;
+                list.stroke = 3.0 * self.scale;
+                outline(list, *card);
+            }
+        }
+        let lanes = self.jump_lanes();
+        for element in &self.statements {
+            if element.statement.opcode != "jump" {
+                continue;
+            }
+            let selecting = self.connecting == Some(element.id);
+            let destination = if selecting {
+                self.hovered().filter(|id| *id != element.id)
+            } else {
+                element.destination
+            };
+            if destination.is_none() && !selecting {
+                continue;
+            }
+            let source = cards.iter().find(|(id, _)| *id == element.id).unwrap().1;
+            let node = self.jump_node(source);
+            let from = [node.x + node.width / 2.0, node.y + node.height / 2.0];
+            let to = match destination {
+                Some(destination) => {
+                    let card = cards.iter().find(|(id, _)| *id == destination).unwrap().1;
+                    [card.x + card.width, card.y + card.height / 2.0]
+                }
+                None => self.pointer,
+            };
+            if to[1] == from[1] {
+                continue;
+            }
+            let lane = if selecting { 0 } else { lanes[&element.id] };
+            let height = if self.screen[0] < self.screen[1] {
+                20.0 + lane as f32 * 8.0
+            } else {
+                40.0 + lane as f32 * 10.0
+            } * self.scale;
+            let dy = (to[1] - from[1]).signum() * height * 0.5;
+            list.color = if selecting { Pal::PLACE } else { WHITE };
+            list.stroke = 4.0 * self.scale;
+            let a = [from[0] + height, from[1] + dy];
+            let b = [from[0] + height, to[1] - dy];
+            let mut intersection = Vec2::new(0.0, 0.0);
+            if Intersector::intersect_segments(
+                Vec2::new(from[0], from[1]),
+                Vec2::new(a[0], a[1]),
+                Vec2::new(to[0], to[1]),
+                Vec2::new(b[0], b[1]),
+                Some(&mut intersection),
+            ) {
+                list.line(from, [intersection.x, intersection.y]);
+                list.line([intersection.x, intersection.y], to);
+            } else {
+                list.line(from, a);
+                list.line(a, b);
+                list.line(b, to);
+            }
+            list.sprite(
+                "logic-node",
+                to[0] + 7.5 * self.scale,
+                to[1],
+                -30.0 * self.scale,
+                30.0 * self.scale,
+                0.0,
+            );
+        }
+        list.pop_clip();
+        if let Some(selection) = &self.selection {
+            list.color = crate::ui::element::rgba(0x00000099);
+            list.rect(0.0, 0.0, self.screen[0], self.screen[1]);
+            let pane = self.selection_pane();
+            list.color = WHITE;
+            list.nine_patch("pane-solid", pane.rect(), self.scale);
+            list.push_clip(pane.rect());
+            for (index, value) in selection.values.iter().enumerate() {
+                let b = self.choice_bounds(index);
+                let current =
+                    &self.statement(selection.statement).statement.fields[selection.field];
+                list.color = if current == value { Pal::ACCENT } else { WHITE };
+                list.text(
+                    statement_editor::choice_label(
+                        &self.statement(selection.statement).statement,
+                        selection.field,
+                        value,
+                        bundle,
+                        self.localized,
+                    ),
+                    [b.x + b.width / 2.0, b.y + b.height / 2.0],
+                    self.scale,
+                    0.0,
+                    align::CENTER,
+                    FontKind::Outline,
+                );
+            }
+            list.pop_clip();
+        }
+        list.reset();
+    }
+    fn draw_field(
+        &mut self,
+        list: &mut DrawList,
+        bundle: &Bundle,
+        styles: &Styles,
+        element: &StatementElem,
+        field: &StatementField,
+        bounds: Bounds,
+        metrics: &impl TextMetrics,
+    ) {
+        let label = if self.localized {
+            bundle
+                .get(&format!("name.token.{}", field.label))
+                .unwrap_or(field.label)
+        } else {
+            field.label
+        };
+        list.color = statement_editor::color(&element.statement.opcode);
+        list.text(
+            label,
+            [bounds.x + 4.0 * self.scale, bounds.y + 48.0 * self.scale],
+            self.scale * 0.8,
+            0.0,
+            align::LEFT,
+            FontKind::Default,
+        );
+        if field.choices.is_empty() {
+            let editor = self.editors.get_mut(&(element.id, field.index)).unwrap();
+            editor.draw(list, metrics, 1.0);
+        } else {
+            styles
+                .get("nodeField")
+                .drawable("background")
+                .unwrap()
+                .draw(list, bounds, self.scale, 1.0);
+            list.push_clip(bounds.rect());
+            list.color = WHITE;
+            list.text(
+                statement_editor::choice_label(
+                    &element.statement,
+                    field.index,
+                    &element.statement.fields[field.index],
+                    bundle,
+                    self.localized,
+                ),
+                [bounds.x + 5.0 * self.scale, bounds.y + bounds.height / 2.0],
+                self.scale,
+                0.0,
+                align::LEFT,
+                FontKind::Default,
+            );
+            list.pop_clip();
+        }
+    }
+    /// Group equal-destination curves, then allocate nested intervals before
+    /// their enclosing interval, as DragLayout.setJumpHeights does upstream.
+    pub fn jump_lanes(&self) -> BTreeMap<StatementId, usize> {
+        #[derive(Clone)]
+        struct Curve {
+            begin: usize,
+            end: usize,
+            flipped: bool,
+            lane: Option<usize>,
+        }
+        let mut before = BTreeMap::<usize, Curve>::new();
+        let mut after = BTreeMap::<usize, Curve>::new();
+        for (index, element) in self.statements.iter().enumerate() {
+            if let Some(destination) = element.destination {
+                let end = self.index(destination);
+                let flipped = index >= end;
+                let curve = Curve {
+                    begin: index.min(end),
+                    end: index.max(end),
+                    flipped,
+                    lane: None,
+                };
+                let map = if flipped { &mut after } else { &mut before };
+                let key = if flipped { curve.begin } else { curve.end };
+                if let Some(previous) = map.get(&key) {
+                    if (flipped && previous.end >= curve.end)
+                        || (!flipped && previous.begin <= curve.begin)
+                    {
+                        continue;
+                    }
+                }
+                map.insert(key, curve);
+            }
+        }
+        let mut curves: Vec<_> = before.values().chain(after.values()).cloned().collect();
+        curves.sort_by_key(|c| c.begin);
+        fn lane(index: usize, curves: &mut [Curve], occupants: &[(usize, usize)]) -> usize {
+            if let Some(lane) = curves[index].lane {
+                return lane;
+            }
+            let end = curves[index].end;
+            let mut nested = occupants.to_vec();
+            let mut minimum = 0;
+            for next in index + 1..curves.len() {
+                if curves[next].end > end {
+                    continue;
+                }
+                let begin = curves[next].begin;
+                nested.retain(|(end, _)| *end > begin);
+                let height = lane(next, curves, &nested);
+                nested.push((curves[next].end, height));
+                minimum = minimum.max(height + 1);
+            }
+            while occupants.iter().any(|(_, height)| *height == minimum) {
+                minimum += 1;
+            }
+            curves[index].lane = Some(minimum);
+            minimum
+        }
+        let mut occupants = Vec::new();
+        for index in 0..curves.len() {
+            occupants.retain(|(end, _)| *end > curves[index].begin);
+            let height = lane(index, &mut curves, &occupants);
+            occupants.push((curves[index].end, height));
+        }
+        for curve in curves {
+            if curve.flipped {
+                after.insert(curve.begin, curve);
+            } else {
+                before.insert(curve.end, curve);
+            }
+        }
+        let mut result = BTreeMap::new();
+        for (index, element) in self.statements.iter().enumerate() {
+            if let Some(destination) = element.destination {
+                let target = self.index(destination);
+                let representative = if index >= target {
+                    &after[&target]
+                } else {
+                    &before[&target]
+                };
+                result.insert(element.id, representative.lane.unwrap());
+            }
+        }
+        result
+    }
+}
+
+fn outline(list: &mut DrawList, b: Bounds) {
+    let points = [
+        [b.x, b.y],
+        [b.x + b.width, b.y],
+        [b.x + b.width, b.y + b.height],
+        [b.x, b.y + b.height],
+    ];
+    for index in 0..4 {
+        list.line(points[index], points[(index + 1) % 4]);
+    }
+}

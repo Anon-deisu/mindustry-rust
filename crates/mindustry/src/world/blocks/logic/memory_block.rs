@@ -112,7 +112,7 @@ impl MemoryBuild {
         &mut self,
         content: &impl Fn(crate::ctype::ContentType, i16) -> Option<i16>,
         building: &impl Fn(crate::TilePosition) -> Option<crate::EntityId>,
-        unit: &impl Fn(crate::EntityId) -> bool,
+        unit: &impl Fn(crate::EntityId) -> Option<crate::entities::unit_ref::UnitRef>,
     ) {
         for (index, value) in self.pending_load.drain(..) {
             self.memory[index] = match value.resolve(content, building, unit) {

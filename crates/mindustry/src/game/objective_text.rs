@@ -1,0 +1,138 @@
+// Source: core/src/mindustry/game/MapObjectives.java (text)
+// Source: core/src/mindustry/ui/fragments/HudFragment.java (objective status)
+use super::{GameState, GameStats, MapObjectiveContext};
+use crate::{
+    ContentId, TeamId,
+    content::ContentRegistry,
+    core::{Logic, World},
+    ctype::{ContentKey, ContentType},
+    entities::UnitWorld,
+    ui::{Bundle, fonts::ContentIcons},
+};
+
+/// Canonical fields are read while the actual objectives are temporarily moved,
+/// then restored. Timer text's source mutation is retained, not applied to a clone.
+pub fn hud_objective_texts<'a>(
+    logic: &mut Logic,
+    registry: &ContentRegistry,
+    bundle: &Bundle,
+    icons: &ContentIcons,
+    current_locale: &str,
+    extra_localized_name: impl Fn(ContentKey) -> &'a str,
+) -> Vec<String> {
+    let mut objectives = std::mem::take(&mut logic.state.rules.objectives);
+    let context = ObjectiveTextContext {
+        world: &logic.world,
+        units: &logic.units,
+        weather: &logic.weather.definitions,
+        state: &logic.state,
+        registry,
+        bundle,
+        icons,
+        current_locale,
+        extra_localized_name,
+    };
+    let mut texts = Vec::new();
+    for index in 0..objectives.all().len() {
+        if !objectives.qualified(index) {
+            continue;
+        }
+        let objective = objectives.get_mut(index as i32).unwrap();
+        if objective.hidden {
+            continue;
+        }
+        if let Some(text) = objective.kind.text(&context) {
+            if !text.is_empty() {
+                texts.push(crate::ui::format::format_icons(&text, icons));
+            }
+        }
+    }
+    logic.state.rules.objectives = objectives;
+    texts
+}
+
+pub struct ObjectiveTextContext<'a, F> {
+    pub world: &'a World,
+    pub units: &'a UnitWorld,
+    pub weather: &'a [crate::type_::Weather],
+    pub state: &'a GameState,
+    pub registry: &'a ContentRegistry,
+    pub bundle: &'a Bundle,
+    pub icons: &'a ContentIcons,
+    pub current_locale: &'a str,
+    pub extra_localized_name: F,
+}
+impl<'context, 'extra: 'context, F: Fn(ContentKey) -> &'extra str> MapObjectiveContext
+    for ObjectiveTextContext<'context, F>
+{
+    fn core_items(&self, item: ContentId) -> i32 {
+        self.state
+            .teams
+            .cores(self.state.rules.default_team)
+            .first()
+            .map_or(0, |core| {
+                self.world
+                    .resolve_building_ref(self.units, core, None)
+                    .items
+                    .as_ref()
+                    .unwrap()
+                    .get(item)
+            })
+    }
+    fn stats(&self) -> &GameStats {
+        &self.state.stats
+    }
+    fn unit_count(&self, unit: ContentId) -> i32 {
+        self.state
+            .teams
+            .get(self.state.rules.default_team)
+            .map_or(0, |team| team.count_type(unit))
+    }
+    fn timer_multiplier(&self) -> f32 {
+        self.state.rules.objective_timer_multiplier
+    }
+    fn building_at(&self, x: i32, y: i32) -> Option<(TeamId, ContentId)> {
+        self.world
+            .build(x, y)
+            .map(|building| (building.team, building.block))
+    }
+    fn content_emoji(&self, content: ContentKey) -> &str {
+        self.icons.unicode_str(
+            self.registry
+                .name(content.content_type, content.id)
+                .unwrap(),
+        )
+    }
+    fn content_localized_name(&self, content: ContentKey) -> &str {
+        match content.content_type {
+            ContentType::Item => &self.world.items[content.id as usize].localized_name,
+            ContentType::Block => &self.world.block(content.id).localized_name,
+            ContentType::Liquid => &self.world.liquids[content.id as usize].localized_name,
+            ContentType::Status => &self.units.status_effects[content.id as usize].localized_name,
+            ContentType::Unit => &self.units.unit_type(content.id).localized_name,
+            ContentType::Weather => &self.weather[content.id as usize].localized_name,
+            _ => (self.extra_localized_name)(content),
+        }
+    }
+    fn map_locale(&self, key: &str) -> Option<&str> {
+        self.state
+            .map_locales
+            .get(self.current_locale)
+            .and_then(|entries| entries.get(key))
+            .or_else(|| {
+                self.state
+                    .map_locales
+                    .get("en")
+                    .and_then(|entries| entries.get(key))
+            })
+            .map(String::as_str)
+    }
+    fn format(&self, key: &str, args: &[String]) -> String {
+        let args: Vec<_> = args.iter().map(String::as_str).collect();
+        self.bundle.format(key, &args)
+    }
+    fn format_raw(&self, template: &str, args: &[String]) -> Result<String, String> {
+        let args: Vec<_> = args.iter().map(String::as_str).collect();
+        self.bundle.format_string(template, &args)
+    }
+}

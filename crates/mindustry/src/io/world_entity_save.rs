@@ -1,6 +1,8 @@
 // Source: core/src/mindustry/io/SaveVersion.java
 // Source: annotations/src/main/java/mindustry/annotations/entity/EntityIO.java
 // Source: annotations/src/main/resources/revisions/{FireComp,PuddleComp,WeatherStateComp}
+// Source: core/src/mindustry/world/blocks/campaign/LaunchPad.java
+// Source: annotations/src/main/resources/revisions/LaunchPayloadComp/0.json
 use super::data::{Reads, Writes};
 use crate::{
     ContentId, EntityId,
@@ -8,9 +10,12 @@ use crate::{
     ctype::ContentType,
     entities::{
         Fires, Puddles, WeatherWorld,
+        all_group::AllEntity,
         comp::{fire_comp::Fire, puddle_comp::Puddle, weather_comp::WeatherState},
         entity_group,
+        entity_pool::EntityHandle,
     },
+    world::blocks::campaign::LaunchPayload,
 };
 use std::io::{self, Read, Write};
 
@@ -25,14 +30,32 @@ pub enum DecodedWorldEntity {
     Fire(Fire),
     Puddle(Puddle),
     Weather(WeatherState),
+    LaunchPayload(LaunchPayload),
 }
 
 impl DecodedWorldEntity {
+    /// Fire/Puddle.afterRead registers the object before duplicate IDs are reassigned.
+    pub fn tile_registration(
+        &self,
+    ) -> Option<(
+        u8,
+        crate::TilePosition,
+        crate::entities::entity_pool::EntityHandle,
+    )> {
+        match self {
+            Self::Fire(entity) => entity
+                .tile
+                .map(|tile| (FIRE_CLASS, tile, entity.identity.clone())),
+            Self::Puddle(entity) => Some((PUDDLE_CLASS, entity.tile, entity.identity.clone())),
+            Self::Weather(_) | Self::LaunchPayload(_) => None,
+        }
+    }
     pub fn id(&self) -> EntityId {
         match self {
             Self::Fire(entity) => entity.id,
             Self::Puddle(entity) => entity.id,
             Self::Weather(entity) => entity.id,
+            Self::LaunchPayload(entity) => entity.id,
         }
     }
 
@@ -41,6 +64,7 @@ impl DecodedWorldEntity {
             Self::Fire(entity) => entity.set_id(id),
             Self::Puddle(entity) => entity.set_id(id),
             Self::Weather(entity) => entity.set_id(id),
+            Self::LaunchPayload(entity) => entity.set_id(id),
         }
     }
 
@@ -49,31 +73,25 @@ impl DecodedWorldEntity {
             Self::Fire(entity) => Fires::add(world, entity),
             Self::Puddle(entity) => Puddles::add(world, entity),
             Self::Weather(entity) => weather.add(world, entity),
+            Self::LaunchPayload(entity) => world.add_launch_payload(entity),
         }
     }
 }
 
 /// SaveVersion writes Groups.all in its own insertion/swap-removal order,
 /// followed by Groups.unit; the caller appends units separately.
-pub fn world_entities(world: &World, weather: &WeatherWorld) -> io::Result<Vec<(u8, EntityId)>> {
+pub fn world_entities(world: &World) -> Vec<(u8, EntityHandle)> {
     world
         .all_entities
         .copy()
         .into_iter()
-        .map(|id| {
-            let class = if world.fires.by_id.contains_key(&id) {
-                FIRE_CLASS
-            } else if world.puddles.by_id.contains_key(&id) {
-                PUDDLE_CLASS
-            } else if weather.states.contains_key(&id) {
-                WEATHER_CLASS
-            } else {
-                return Err(io::Error::new(
-                    io::ErrorKind::Unsupported,
-                    format!("No save class provider for Groups.all entity {id}"),
-                ));
-            };
-            Ok((class, id))
+        .filter_map(|entity| match entity {
+            AllEntity::Fire(reference) => Some((FIRE_CLASS, reference)),
+            AllEntity::Puddle(reference) => Some((PUDDLE_CLASS, reference)),
+            AllEntity::Weather(reference) => Some((WEATHER_CLASS, reference)),
+            AllEntity::LaunchPayload(reference) => Some((LAUNCH_PAYLOAD_CLASS, reference)),
+            // Both definitions explicitly set serialize=false.
+            AllEntity::Decal(_) | AllEntity::WorldLabel(_) => None,
         })
         .collect()
 }
@@ -83,13 +101,13 @@ pub fn world_entities(world: &World, weather: &WeatherWorld) -> io::Result<Vec<(
 pub fn write_entity<W: Write>(
     output: &mut Writes<W>,
     class: u8,
-    id: EntityId,
+    reference: &EntityHandle,
     world: &World,
     weather: &WeatherWorld,
 ) -> io::Result<()> {
     match class {
         FIRE_CLASS => {
-            let entity = &world.fires.by_id[&id];
+            let entity = world.fires.resolve(reference);
             output.write_i16(1)?;
             output.write_f32(entity.lifetime)?;
             // TypeIO.writeTile(null) writes Point2.pack(-1, -1), i.e. -1.
@@ -99,7 +117,7 @@ pub fn write_entity<W: Write>(
             output.write_f32(entity.y)
         }
         PUDDLE_CLASS => {
-            let entity = &world.puddles.by_id[&id];
+            let entity = world.puddles.resolve(reference);
             output.write_i16(1)?;
             output.write_f32(entity.amount)?;
             output.write_i16(entity.liquid)?;
@@ -108,7 +126,7 @@ pub fn write_entity<W: Write>(
             output.write_f32(entity.y)
         }
         WEATHER_CLASS => {
-            let entity = &weather.states[&id];
+            let entity = weather.resolve(reference);
             output.write_i16(2)?;
             output.write_f32(entity.effect_timer)?;
             output.write_f32(entity.intensity)?;
@@ -117,6 +135,19 @@ pub fn write_entity<W: Write>(
             output.write_i16(entity.weather)?;
             output.write_f32(entity.wind_vector.x)?;
             output.write_f32(entity.wind_vector.y)?;
+            output.write_f32(entity.x)?;
+            output.write_f32(entity.y)
+        }
+        LAUNCH_PAYLOAD_CLASS => {
+            let entity = world.launch_payload_ref(reference);
+            output.write_i16(0)?;
+            output.write_f32(entity.lifetime)?;
+            output.write_i32(entity.stacks.len() as i32)?;
+            for stack in &entity.stacks {
+                super::type_io::write_items(output, stack)?;
+            }
+            output.write_u8(entity.team)?;
+            output.write_f32(entity.time)?;
             output.write_f32(entity.x)?;
             output.write_f32(entity.y)
         }
@@ -129,15 +160,27 @@ pub fn read_entity<R: Read>(
     class: u8,
     id: EntityId,
     world: &mut World,
-    _weather: &mut WeatherWorld,
+    weather: &mut WeatherWorld,
+    mapper: &mut impl FnMut(ContentType, ContentId) -> Option<ContentId>,
+) -> io::Result<DecodedWorldEntity> {
+    read_entity_with_id(input, class, Some(id), world, weather, mapper)
+}
+pub fn read_entity_with_id<R: Read>(
+    input: &mut Reads<R>,
+    class: u8,
+    id: Option<EntityId>,
+    world: &mut World,
+    weather: &mut WeatherWorld,
     mapper: &mut impl FnMut(ContentType, ContentId) -> Option<ContentId>,
 ) -> io::Result<DecodedWorldEntity> {
     match class {
         FIRE_CLASS => {
             // EntityMapping registers Class::new, unlike gameplay's pooled create.
             let mut entity = Fire::new(&mut world.rng);
-            entity_group::check_next_id(id);
-            entity.set_id(id);
+            if let Some(id) = id {
+                entity_group::check_next_id(id);
+                entity.set_id(id);
+            }
             let revision = input.read_i16()?;
             match revision {
                 0 => {
@@ -169,8 +212,10 @@ pub fn read_entity<R: Read>(
                 world.time,
                 &mut world.rng,
             );
-            entity_group::check_next_id(id);
-            entity.set_id(id);
+            if let Some(id) = id {
+                entity_group::check_next_id(id);
+                entity.set_id(id);
+            }
             let revision = input.read_i16()?;
             match revision {
                 0 | 1 => {
@@ -189,8 +234,10 @@ pub fn read_entity<R: Read>(
         }
         WEATHER_CLASS => {
             let mut entity = WeatherState::new(&mut world.rng);
-            entity_group::check_next_id(id);
-            entity.set_id(id);
+            if let Some(id) = id {
+                entity_group::check_next_id(id);
+                entity.set_id(id);
+            }
             let revision = input.read_i16()?;
             match revision {
                 0 => {}
@@ -207,6 +254,42 @@ pub fn read_entity<R: Read>(
             entity.x = input.read_f32()?;
             entity.y = input.read_f32()?;
             Ok(DecodedWorldEntity::Weather(entity))
+        }
+        LAUNCH_PAYLOAD_CLASS => {
+            let fresh_id = entity_group::next_id();
+            let id = match id {
+                Some(id) => {
+                    entity_group::check_next_id(id);
+                    id
+                }
+                None => fresh_id,
+            };
+            let revision = input.read_i16()?;
+            if revision != 0 {
+                return Err(unknown_revision(class, revision));
+            }
+            let lifetime = input.read_f32()?;
+            let mut stacks = Vec::new();
+            for _ in 0..input.read_i32()? {
+                // Seq uses TypeIO.readItems(read), whose ItemStack constructor
+                // replaces a null item with copper (unlike the stack mutator).
+                let saved_item = input.read_i16()?;
+                let item =
+                    mapper(ContentType::Item, saved_item).unwrap_or(crate::content::Items::COPPER);
+                stacks.push(crate::type_::ItemStack::new(item, input.read_i32()?));
+            }
+            Ok(DecodedWorldEntity::LaunchPayload(LaunchPayload {
+                id,
+                identity: EntityHandle::new(id),
+                added: false,
+                lifetime,
+                stacks,
+                team: input.read_u8()?,
+                time: input.read_f32()?,
+                x: input.read_f32()?,
+                y: input.read_f32()?,
+                smoke_interval: crate::arc::util::Interval::new(1),
+            }))
         }
         _ => Err(unsupported_class(class)),
     }
@@ -236,10 +319,6 @@ fn unknown_revision(class: u8, revision: i16) -> io::Error {
 fn unsupported_class(class: u8) -> io::Error {
     io::Error::new(
         io::ErrorKind::Unsupported,
-        if class == LAUNCH_PAYLOAD_CLASS {
-            "LaunchPayload runtime is not ported".to_owned()
-        } else {
-            format!("Unsupported non-unit entity class {class}")
-        },
+        format!("Unsupported non-unit entity class {class}"),
     )
 }

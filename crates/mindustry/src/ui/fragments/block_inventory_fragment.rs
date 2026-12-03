@@ -1,14 +1,14 @@
 // Source: core/src/mindustry/ui/fragments/BlockInventoryFragment.java
 //! The live building inventory; withdrawal uses the canonical InputHandler/Player/UnitWorld chain.
-//! Non-uniform Arc table animation and network snapshot transport are separate consumers.
+//! Arc table scale and pointer coordinates share the same transform; snapshot transport is external.
 use crate::ui::{
     Bundle, UiInput,
     element::{Bounds, WHITE},
 };
 use crate::{
     ContentId, EntityId, TilePosition,
-    core::World,
-    entities::{UnitWorld, comp::Player},
+    core::{World, runtime_context::UnitFrameContext},
+    entities::{UnitWorld, comp::Player, entity_pool::EntityHandle},
     game::GameState,
     graphics::draw::{DrawList, FontKind, align},
     input::InputHandler,
@@ -23,7 +23,6 @@ pub struct BlockInventoryFragment {
     pub scale_x: f32,
     /// Call.requestBlockSnapshot positions to be sent by the actual networking owner when connected.
     pub snapshot_requests: Vec<TilePosition>,
-    display_build: Option<EntityId>,
     items: Vec<ContentId>,
     container: BTreeSet<ContentId>,
     shrink_hold_times: Vec<f32>,
@@ -38,6 +37,7 @@ pub struct BlockInventoryFragment {
     scale: f32,
     hiding: bool,
     elapsed: f32,
+    animation_start: f32,
 }
 impl Default for BlockInventoryFragment {
     fn default() -> Self {
@@ -47,7 +47,6 @@ impl Default for BlockInventoryFragment {
             touchable: false,
             scale_x: 1.0,
             snapshot_requests: Vec::new(),
-            display_build: None,
             items: Vec::new(),
             container: BTreeSet::new(),
             shrink_hold_times: Vec::new(),
@@ -62,6 +61,7 @@ impl Default for BlockInventoryFragment {
             scale: 1.0,
             hiding: false,
             elapsed: 0.0,
+            animation_start: 1.0,
         }
     }
 }
@@ -84,6 +84,7 @@ impl BlockInventoryFragment {
         true
     }
     pub fn hide(&mut self) {
+        self.animation_start = self.scale_x;
         self.hiding = true;
         self.elapsed = 0.0;
         self.touchable = false;
@@ -92,7 +93,6 @@ impl BlockInventoryFragment {
     pub fn force_hide(&mut self) {
         self.hide();
         self.visible = false;
-        self.display_build = None;
         self.items.clear();
         self.container.clear();
         self.holding = false;
@@ -118,10 +118,10 @@ impl BlockInventoryFragment {
         }
         self.visible = true;
         self.touchable = true;
-        self.display_build = Some(id);
         self.hiding = false;
         self.elapsed = 0.0;
         self.scale_x = if actions { 0.0 } else { 1.0 };
+        self.animation_start = self.scale_x;
     }
     fn can_pick(
         &self,
@@ -137,10 +137,10 @@ impl BlockInventoryFragment {
         let Some(build) = world.buildings.get(&id) else {
             return false;
         };
-        if player.dead(units) || state.is_paused() {
+        if player.dead(world, units) || state.is_paused() {
             return false;
         }
-        let unit = &units.units[&player.unit.unwrap()];
+        let unit = player.unit(world, units).unwrap();
         let definition = units.unit_type(unit.type_id);
         unit.accepts_item(item, definition)
             && (player.x - build.x).powi(2) + (player.y - build.y).powi(2)
@@ -173,16 +173,26 @@ impl BlockInventoryFragment {
         handler: &mut InputHandler,
         world: &mut World,
         units: &mut UnitWorld,
-        player: &Player,
+        player_handle: &EntityHandle,
+        frame: &mut UnitFrameContext<'_, '_>,
     ) {
         if !can_withdraw {
             return;
         }
         let item = self.last_item.unwrap();
-        let unit = &units.units[&player.unit.unwrap()];
+        let player = frame.players.resolve_handle(player_handle);
+        let unit = player.unit(world, units).unwrap();
         let amount = requested.min(unit.max_accepted(item, units.unit_type(unit.type_id)));
         if amount > 0 {
-            handler.request_item(world, units, player, self.build.unwrap(), item, amount);
+            handler.request_item(
+                world,
+                units,
+                player_handle,
+                self.build.unwrap(),
+                item,
+                amount,
+                frame,
+            );
             self.holding = false;
             self.hold_time = 0.0;
             self.held = true;
@@ -226,8 +236,8 @@ impl BlockInventoryFragment {
     pub fn update(
         &mut self,
         delta_ticks: f32,
-        state: &GameState,
-        player: &Player,
+        frame: &mut UnitFrameContext<'_, '_>,
+        player_handle: &EntityHandle,
         handler: &mut InputHandler,
         world: &mut World,
         units: &mut UnitWorld,
@@ -244,15 +254,11 @@ impl BlockInventoryFragment {
         let duration = if self.hiding { 0.06 } else { 0.07 };
         let progress = (self.elapsed / duration).clamp(0.0, 1.0);
         let interpolation = 1.0 - (1.0 - progress).powi(3);
-        self.scale_x = if self.hiding {
-            1.0 - interpolation
-        } else {
-            interpolation
-        };
+        let target = if self.hiding { 0.0 } else { 1.0 };
+        self.scale_x = self.animation_start + (target - self.animation_start) * interpolation;
         if self.hiding {
             if progress >= 1.0 {
                 self.visible = false;
-                self.display_build = None;
                 self.items.clear();
                 self.container.clear();
             }
@@ -267,7 +273,7 @@ impl BlockInventoryFragment {
                         .tile_at(build.tile)
                         .is_none_or(|tile| tile.build != Some(build.id))
             });
-        if state.is_menu() || invalid || !accessible || self.empty_time >= Self::HOLD_SHRINK {
+        if frame.state.is_menu() || invalid || !accessible || self.empty_time >= Self::HOLD_SHRINK {
             self.hide();
             return;
         }
@@ -281,7 +287,7 @@ impl BlockInventoryFragment {
             self.hold_time += delta_ticks;
             if self.hold_time >= Self::HOLD_WITHDRAW {
                 self.hold_time = 0.0;
-                self.take_item(1, can_withdraw, handler, world, units, player);
+                self.take_item(1, can_withdraw, handler, world, units, player_handle, frame);
             }
         }
         self.update_position(world, scale, margins, &world_to_screen);
@@ -325,20 +331,29 @@ impl BlockInventoryFragment {
         )
     }
     fn hit(&self) -> Option<ContentId> {
+        let point = self.actor_point(self.pointer);
         self.items
             .iter()
             .enumerate()
-            .find(|(index, _)| self.cell(*index).contains(self.pointer[0], self.pointer[1]))
+            .find(|(index, _)| self.cell(*index).contains(point[0], point[1]))
             .map(|(_, id)| *id)
     }
     pub fn has_mouse(&self, point: [f32; 2]) -> bool {
+        let point = self.actor_point(point);
         self.visible && self.touchable && self.bounds.contains(point[0], point[1])
+    }
+    // Element.parentToLocalCoordinates; absolute-layout cells retain the table's translation.
+    fn actor_point(&self, point: [f32; 2]) -> [f32; 2] {
+        [
+            (point[0] - self.bounds.x) / self.scale_x + self.bounds.x,
+            point[1],
+        ]
     }
     pub fn input(
         &mut self,
         event: UiInput,
-        state: &GameState,
-        player: &Player,
+        frame: &mut UnitFrameContext<'_, '_>,
+        player_handle: &EntityHandle,
         handler: &mut InputHandler,
         world: &mut World,
         units: &mut UnitWorld,
@@ -353,7 +368,7 @@ impl BlockInventoryFragment {
                 self.held = false;
                 self.pressed = self.hit();
                 if let Some(item) = self.pressed {
-                    if self.valid_click(item, world, units, player, state) {
+                    if self.valid_click(item, world, units, frame.players.resolve_handle(player_handle), frame.state) {
                         self.last_item = Some(item);
                         self.holding = true;
                     }
@@ -363,14 +378,22 @@ impl BlockInventoryFragment {
                 let pressed = self.pressed.take();
                 if pressed == self.hit() {
                     if let Some(item) = pressed {
-                        if self.valid_click(item, world, units, player, state) && !self.held {
+                        if self.valid_click(item, world, units, frame.players.resolve_handle(player_handle), frame.state) && !self.held {
                             self.last_item = Some(item);
                             let requested = world.buildings[&self.build.unwrap()]
                                 .items
                                 .as_ref()
                                 .unwrap()
                                 .get(item);
-                            self.take_item(requested, can_withdraw, handler, world, units, player);
+                            self.take_item(
+                                requested,
+                                can_withdraw,
+                                handler,
+                                world,
+                                units,
+                                player_handle,
+                                frame,
+                            );
                         }
                     }
                 }
@@ -385,13 +408,18 @@ impl BlockInventoryFragment {
         if !self.visible {
             return;
         }
-        let Some(id) = self.display_build else {
-            return;
-        };
-        let Some(build) = world.buildings.get(&id) else {
-            return;
-        };
         list.z = crate::graphics::Layer::MAX + 1.0;
+        list.push_transform(crate::arc::math::Mat::from_values([
+            self.scale_x,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            self.bounds.x * (1.0 - self.scale_x),
+            0.0,
+            1.0,
+        ]));
         list.color = WHITE;
         list.nine_patch("inventory", self.bounds.rect(), self.scale);
         for (index, id) in self.items.iter().enumerate() {
@@ -410,10 +438,18 @@ impl BlockInventoryFragment {
                 bounds.height,
                 0.0,
             );
-            let text = if self.build.is_some() {
-                Self::round(build.items.as_ref().unwrap().get(*id) as f32, bundle)
-            } else {
-                String::new()
+            // Original itemImage label remains while hiding, but null/invalid build has no text.
+            let text = match self
+                .build
+                .and_then(|id| world.buildings.get(&id))
+                .filter(|build| {
+                    !build.dead
+                        && world
+                            .tile_at(build.tile)
+                            .is_some_and(|tile| tile.build == Some(build.id))
+                }) {
+                Some(build) => Self::round(build.items.as_ref().unwrap().get(*id) as f32, bundle),
+                None => String::new(),
             };
             list.text(
                 text,
@@ -424,6 +460,7 @@ impl BlockInventoryFragment {
                 FontKind::Default,
             );
         }
+        list.pop_transform();
         list.reset();
     }
     pub fn round(value: f32, bundle: &Bundle) -> String {

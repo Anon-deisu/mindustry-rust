@@ -128,7 +128,7 @@ impl WallCrafterBuild {
         facing: WallFacing,
         item_valid: bool,
         context: &mut impl ProductionContext,
-    ) {
+    ) -> std::io::Result<()> {
         let consume = self.should_consume(block);
         self.state.warmup = approach(
             self.state.warmup,
@@ -176,7 +176,7 @@ impl WallCrafterBuild {
         if consume {
             self.state.time += self.base.edelta(delta) * efficiency;
             if self.state.time >= block.drill_time {
-                context.offload(&mut self.base, block.output);
+                context.offload(&mut self.base, block.output)?;
                 self.state.time %= block.drill_time;
             }
         }
@@ -186,7 +186,8 @@ impl WallCrafterBuild {
             &self.base,
             block.block.dump_time as f32 / self.base.time_scale,
         ) {
-            context.dump(&mut self.base, Some(block.output));
+            context.dump(&mut self.base, Some(block.output))?;
         }
+        Ok(())
     }
 }

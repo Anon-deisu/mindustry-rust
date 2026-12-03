@@ -41,6 +41,7 @@ pub struct WeatherWorld {
     pub group: EntityIdGroup,
     pool: Vec<WeatherState>,
     pending_free: Vec<WeatherState>,
+    retained: Vec<WeatherState>,
     pool_created: bool,
 }
 impl WeatherWorld {
@@ -52,6 +53,24 @@ impl WeatherWorld {
     }
     pub fn is_active(&self, weather: ContentId) -> bool {
         self.instance(weather).is_some()
+    }
+    pub fn resolve(&self, handle: &super::entity_pool::EntityHandle) -> &WeatherState {
+        self.states
+            .values()
+            .chain(self.pending_free.iter())
+            .chain(self.pool.iter())
+            .chain(self.retained.iter())
+            .find(|state| state.identity.ptr_eq(handle))
+            .expect("Referenced WeatherState allocation must remain in its canonical owning slot")
+    }
+    pub fn resolve_mut(&mut self, handle: &super::entity_pool::EntityHandle) -> &mut WeatherState {
+        self.states
+            .values_mut()
+            .chain(self.pending_free.iter_mut())
+            .chain(self.pool.iter_mut())
+            .chain(self.retained.iter_mut())
+            .find(|state| state.identity.ptr_eq(handle))
+            .expect("Referenced WeatherState allocation must remain in its canonical owning slot")
     }
     /// Generated WeatherState.create obtains a pooled gameplay entity. Save
     /// EntityMapping uses the fresh constructor instead; group addition is separate.
@@ -71,20 +90,42 @@ impl WeatherWorld {
         let mut state = self.pending_free.remove(index);
         if !self.pool_created {
             // Pools.free ignores a class whose gameplay pool was never requested.
+            self.retained.push(state);
             return;
         }
         state.reset();
         if self.pool.len() < 5000 {
             self.pool.push(state);
+        } else {
+            self.retained.push(state);
         }
     }
-    pub fn add(&mut self, world: &mut World, mut state: WeatherState) {
-        super::entity_group::check_next_id(state.id);
-        state.added = true;
+    pub fn collect_unreferenced(&mut self) {
+        self.retained
+            .retain(|state| state.identity.reference_count() > 1);
+    }
+    pub fn add(&mut self, world: &mut World, state: WeatherState) {
         let id = state.id;
         self.states.insert(id, state);
+        self.add_existing(world, id);
+    }
+    pub fn add_existing(&mut self, world: &mut World, id: EntityId) {
+        let state = self.states.get_mut(&id).unwrap();
+        if state.added {
+            return;
+        }
+        world
+            .all_entities
+            .add(crate::entities::all_group::AllEntity::Weather(
+                state.identity.clone(),
+            ));
+        world
+            .sync_entities
+            .add(crate::entities::sync_group::SyncEntity::Weather(
+                state.identity.clone(),
+            ));
         self.group.add(id);
-        world.all_entities.add(id);
+        state.added = true;
     }
     pub fn create(
         &mut self,
@@ -125,9 +166,26 @@ impl WeatherWorld {
         }
     }
     pub fn remove(&mut self, world: &mut World, id: EntityId) {
+        let handle = self.states[&id].identity.clone();
+        self.remove_ref(world, &handle);
+    }
+    pub fn remove_ref(&mut self, world: &mut World, handle: &super::entity_pool::EntityHandle) {
+        if !self.resolve(handle).added {
+            return;
+        }
+        let id = self.resolve(handle).id;
         let mut state = self.states.remove(&id).unwrap();
         state.added = false;
-        world.all_entities.remove(id);
+        world
+            .all_entities
+            .remove(&crate::entities::all_group::AllEntity::Weather(
+                handle.clone(),
+            ));
+        world
+            .sync_entities
+            .remove(&crate::entities::sync_group::SyncEntity::Weather(
+                state.identity.clone(),
+            ));
         self.group.remove(id);
         self.events.push(WeatherEvent::Removed {
             id,
@@ -163,7 +221,26 @@ impl WeatherWorld {
         wave_team: TeamId,
         headless: bool,
     ) {
+        let identity = self.states[&id].identity.clone();
+        self.update_ref(world, units, &identity, delta, wave_team, headless);
+    }
+    pub fn update_ref(
+        &mut self,
+        world: &mut World,
+        units: &mut UnitWorld,
+        identity: &super::entity_pool::EntityHandle,
+        delta: f32,
+        wave_team: TeamId,
+        headless: bool,
+    ) {
+        let id = self.resolve(identity).id;
         let state = self.states.get_mut(&id).unwrap();
+        if units.network_client {
+            crate::io::world_entity_sync::interpolate_weather(
+                state,
+                crate::arc::util::Time::millis(),
+            );
+        }
         state.update_lifetime(delta);
         let definition = &self.definitions[state.weather as usize];
         if let WeatherKind::Particle(particle) = &definition.kind {
@@ -202,8 +279,10 @@ impl WeatherWorld {
             } else {
                 0.0
             };
-            let volume =
-                ((definition.sound_vol + noise) * state.opacity).max(definition.sound_vol_min);
+            let volume = Mathf::max(
+                (definition.sound_vol + noise) * state.opacity,
+                definition.sound_vol_min,
+            );
             self.events.push(WeatherEvent::SoundLoop {
                 sound: definition.sound.clone(),
                 volume,

@@ -9,6 +9,7 @@ impl LogisticsState {
         mut map: impl FnMut(crate::ContentId) -> Option<crate::ContentId>,
     ) {
         match self {
+            Self::StackConveyor(s) => s.last_item = s.last_item.and_then(map),
             Self::BufferedItemBridge(s) => s.buffer.remap_items(map),
             Self::Unloader(s) => s.sort_item = s.sort_item.and_then(map),
             Self::DirectionalUnloader(s) => s.unload_item = s.unload_item.and_then(map),
@@ -41,6 +42,9 @@ impl LogisticsState {
     pub fn revision(&self) -> u8 {
         match self {
             Self::Conveyor(_)
+            | Self::LaunchPad(_)
+            | Self::LandingPad(_)
+            | Self::Accelerator(_)
             | Self::Duct(_)
             | Self::DuctRouter(_)
             | Self::StackRouter(_)
@@ -52,6 +56,8 @@ impl LogisticsState {
             | Self::SolarGenerator(_)
             | Self::ThermalGenerator(_)
             | Self::ConsumeGenerator(_)
+            | Self::NuclearReactor(_)
+            | Self::ImpactReactor(_)
             | Self::Unloader(_) => 1,
             Self::Sorter(_) => 2,
             Self::OverflowGate => 4,
@@ -60,6 +66,11 @@ impl LogisticsState {
     }
     pub fn write_saved(&self, output: &mut impl Write) -> io::Result<u8> {
         match self {
+            Self::StackConveyor(state) => state.write(output)?,
+            Self::MassDriver(state) => state.write(output)?,
+            Self::LaunchPad(state) => state.write(output)?,
+            Self::LandingPad(state) => state.write(output)?,
+            Self::Accelerator(state) => state.write(output)?,
             Self::Conveyor(s) => s.write(output)?,
             Self::Duct(s) => s.write(output)?,
             Self::DuctRouter(s) => s.write(output)?,
@@ -73,6 +84,8 @@ impl LogisticsState {
             Self::SolarGenerator(s) => s.write(output)?,
             Self::ThermalGenerator(s) => s.generator.write(output)?,
             Self::ConsumeGenerator(s) => s.generator.write(output)?,
+            Self::NuclearReactor(s) => s.write(output)?,
+            Self::ImpactReactor(s) => s.write(output)?,
             Self::Unloader(s) => s.write(output)?,
             Self::DirectionalUnloader(s) => s.write(output)?,
             Self::Router(_)
@@ -92,6 +105,11 @@ impl LogisticsState {
     }
     pub fn read_saved(&mut self, input: &mut impl Read, revision: u8) -> io::Result<()> {
         match self {
+            Self::StackConveyor(state) => state.read(input)?,
+            Self::MassDriver(state) => state.read(input)?,
+            Self::LaunchPad(state) => state.read(input, revision)?,
+            Self::LandingPad(state) => state.read(input, revision)?,
+            Self::Accelerator(state) => state.read(input, revision)?,
             Self::Conveyor(s) => s.read(input, revision)?,
             Self::Duct(s) => s.read(input, revision, None)?,
             Self::DuctRouter(s) => s.read(input, revision)?,
@@ -120,6 +138,8 @@ impl LogisticsState {
             Self::SolarGenerator(s) => s.read(input, revision)?,
             Self::ThermalGenerator(s) => s.generator.read(input, revision)?,
             Self::ConsumeGenerator(s) => s.generator.read(input, revision)?,
+            Self::NuclearReactor(s) => s.read(input, revision)?,
+            Self::ImpactReactor(s) => s.read(input, revision)?,
             Self::Unloader(s) => s.read(input, revision)?,
             Self::DirectionalUnloader(s) => s.read(input)?,
             Self::Router(_)
@@ -138,6 +158,7 @@ impl LogisticsState {
     }
     pub fn after_saved_read(&mut self, building: &mut crate::world::Building) {
         match self {
+            Self::StackConveyor(state) => state.after_read(building),
             Self::Duct(s) => s.current = building.items.as_ref().unwrap().first(),
             Self::OverflowGate => building.items.as_mut().unwrap().clear(),
             _ => {}

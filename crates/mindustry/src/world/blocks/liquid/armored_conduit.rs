@@ -1,8 +1,7 @@
 // Source: core/src/mindustry/world/blocks/liquid/ArmoredConduit.java
 
 use super::ConduitBuild;
-use crate::world::blocks::distribution::runtime::LogisticsState;
-use crate::{ContentId, TilePosition, core::World};
+use crate::ContentId;
 
 pub fn defaults() -> super::Conduit {
     super::Conduit {
@@ -12,25 +11,19 @@ pub fn defaults() -> super::Conduit {
     }
 }
 
-pub fn accept_liquid(
+pub fn accept_liquid<K: Copy + Eq>(
     state: &ConduitBuild,
-    world: &World,
-    position: TilePosition,
-    source: TilePosition,
+    world: &impl super::LiquidWorldView<K>,
+    position: K,
+    source: K,
     liquid: ContentId,
 ) -> bool {
-    let from = world.build_at(source).unwrap();
-    let to = world.build_at(position).unwrap();
+    let from = world.building(source);
+    let to = world.building(position);
     state.accept_liquid(world, position, source, liquid)
-        && (matches!(
-            world.logistics.states.get(&source),
-            Some(LogisticsState::Conduit(_) | LogisticsState::LiquidJunction)
-        ) || world.block(from.block).subclass.as_deref() == Some("DirectionLiquidBridge")
-            || world.tile_at(from.tile).unwrap().absolute_relative_to(
-                to.tile_x(),
-                to.tile_y(),
-                world.block(from.block).size,
-            ) as i32
-                == to.rotation
-            || !from.proximity.contains(&position))
+        && (world.is_conduit(source)
+            || world.is_liquid_junction(source)
+            || world.block(from.block).subclass.as_deref() == Some("DirectionLiquidBridge")
+            || world.relative_direction(source, position) == to.rotation
+            || !world.proximity_contains(source, position))
 }

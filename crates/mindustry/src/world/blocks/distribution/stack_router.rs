@@ -1,5 +1,7 @@
 // Source: core/src/mindustry/world/blocks/distribution/StackRouter.java
+use super::ItemWorldView;
 use super::{DuctRouter, DuctRouterBuild, ItemWorld};
+use crate::world::ItemContext;
 use crate::{ContentId, TilePosition, arc::graphics::Color, graphics::Pal, world::Block};
 
 #[derive(Clone, Debug)]
@@ -38,6 +40,7 @@ impl StackRouterBuild {
         config: &StackRouter,
         world: &mut impl ItemWorld,
         position: TilePosition,
+        item_context: ItemContext<'_>,
     ) {
         let build = world.building(position);
         let efficiency = if build.enabled {
@@ -61,18 +64,18 @@ impl StackRouterBuild {
         }
         if self.unloading {
             if let Some(item) = self.router.current {
-                let mut target = self.router.target(world, position);
+                let mut target = self.router.target(world, position, item_context);
                 while target.is_some()
                     && world.building(position).items.as_ref().unwrap().get(item) > 0
                 {
-                    world.handle_item(target.unwrap(), position, item);
+                    world.handle_item(target.unwrap(), position, item, item_context);
                     world
                         .building_mut(position)
                         .items
                         .as_mut()
                         .unwrap()
                         .remove(item, 1);
-                    target = self.router.target(world, position);
+                    target = self.router.target(world, position, item_context);
                 }
                 if world.building(position).items.as_ref().unwrap().get(item) == 0 {
                     self.router.current = None;
@@ -93,11 +96,11 @@ impl StackRouterBuild {
         }
     }
 
-    pub fn accept_item(
+    pub fn accept_item<K: Copy + Eq>(
         &self,
-        world: &impl ItemWorld,
-        position: TilePosition,
-        source: TilePosition,
+        world: &impl ItemWorldView<K>,
+        position: K,
+        source: K,
         item: ContentId,
     ) -> bool {
         let build = world.building(position);

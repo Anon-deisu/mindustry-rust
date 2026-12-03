@@ -93,7 +93,12 @@ impl PumpBuild {
                 && self.base.enabled
         })
     }
-    pub fn update_tile(&mut self, block: &Pump, delta: f32, context: &mut impl ProductionContext) {
+    pub fn update_tile(
+        &mut self,
+        block: &Pump,
+        delta: f32,
+        context: &mut impl ProductionContext,
+    ) -> std::io::Result<()> {
         if self.base.efficiency > 0.0 && self.liquid_drop.is_some() {
             let liquid = self.liquid_drop.unwrap();
             let maximum = (block.block.liquid_capacity
@@ -115,8 +120,9 @@ impl PumpBuild {
         }
         self.total_progress += self.warmup * delta;
         if let Some(liquid) = self.liquid_drop {
-            context.dump_liquid(&mut self.base, liquid, 2.0, -1);
+            context.dump_liquid(&mut self.base, liquid, 2.0, -1)?;
         }
+        Ok(())
     }
     pub fn progress(&self, block: &Pump) -> f32 {
         (self.cons_timer / block.consume_time).clamp(0.0, 1.0)

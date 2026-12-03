@@ -3,11 +3,14 @@
 // Source: core/src/mindustry/world/blocks/power/PowerNode.java
 // Source: core/src/mindustry/world/blocks/distribution/Conveyor.java
 // Source: core/src/mindustry/world/blocks/distribution/Junction.java
-use super::runtime::{LogisticsBlock, LogisticsRuntime};
+use super::runtime::{LogisticsBlock, LogisticsRuntime, LogisticsState};
 use crate::{
     ContentId, TeamId,
+    arc::util::strings,
     core::World,
     game::Rules,
+    logic::LAccess,
+    ui::{Bundle, bar::Bar},
     world::{
         Block,
         meta::{Stat, StatUnit, StatValue, Stats},
@@ -26,15 +29,21 @@ impl LogisticsRuntime {
         if !matches!(
             definition,
             LogisticsBlock::Conveyor(_)
+                | LogisticsBlock::StackConveyor(_)
                 | LogisticsBlock::ArmoredConveyor(_)
                 | LogisticsBlock::SolarGenerator(_)
                 | LogisticsBlock::ThermalGenerator(_)
                 | LogisticsBlock::ConsumeGenerator(_)
+                | LogisticsBlock::NuclearReactor(_)
+                | LogisticsBlock::ImpactReactor(_)
         ) {
             return None;
         }
         let state = &world.logistics.states[&building.tile];
         let (audible, volume) = match state {
+            super::runtime::LogisticsState::StackConveyor(state) => {
+                (state.should_ambient_sound(), building.efficiency)
+            }
             super::runtime::LogisticsState::Conveyor(state) => {
                 (state.should_ambient_sound(), building.efficiency)
             }
@@ -46,6 +55,12 @@ impl LogisticsRuntime {
             }
             super::runtime::LogisticsState::ConsumeGenerator(state) => {
                 (building.should_consume(), state.generator.ambient_volume())
+            }
+            LogisticsState::NuclearReactor(state) => {
+                (building.should_consume(), state.generator.ambient_volume())
+            }
+            LogisticsState::ImpactReactor(state) => {
+                (building.should_consume(), state.ambient_volume())
             }
             _ => unreachable!("a registered ambient override has its matching building state"),
         };
@@ -176,6 +191,8 @@ impl LogisticsRuntime {
     pub fn stats_time_period(&self, id: ContentId) -> Option<f32> {
         match self.definitions.get(&id) {
             Some(LogisticsBlock::ConsumeGenerator(config)) => Some(config.item_duration),
+            Some(LogisticsBlock::NuclearReactor(config)) => Some(config.item_duration),
+            Some(LogisticsBlock::ImpactReactor(config)) => Some(config.item_duration),
             _ => None,
         }
     }
@@ -184,6 +201,25 @@ impl LogisticsRuntime {
             return;
         };
         match definition {
+            LogisticsBlock::MassDriver(config) => {
+                stats.add_number(
+                    Stat::SHOOT_RANGE,
+                    config.range / crate::world::TILE_SIZE,
+                    StatUnit::BLOCKS,
+                );
+                stats.add_number(Stat::RECEIVE_RATE, 60.0, StatUnit::ITEMS_SECOND);
+            }
+
+            LogisticsBlock::StackConveyor(config) => stats.add_number(
+                Stat::ITEMS_MOVED,
+                (block.item_capacity as f32 * config.speed * 60.0 + 0.5).floor(),
+                StatUnit::ITEMS_SECOND,
+            ),
+            LogisticsBlock::LaunchPad(config) => stats.add_number(
+                Stat::LAUNCH_TIME,
+                config.launch_time / 60.0,
+                StatUnit::SECONDS,
+            ),
             LogisticsBlock::DuctBridge(config) => stats.add_number(
                 Stat::ITEMS_MOVED,
                 60.0 / config.speed,
@@ -281,6 +317,34 @@ impl LogisticsRuntime {
                     StatUnit::NONE,
                 );
             }
+            LogisticsBlock::NuclearReactor(config) => {
+                stats.add_number(
+                    Stat::BASE_POWER_GENERATION,
+                    config.generator.power_production * 60.0,
+                    StatUnit::POWER_SECOND,
+                );
+                if block.has_items {
+                    stats.add_number(
+                        Stat::PRODUCTION_TIME,
+                        config.item_duration / 60.0,
+                        StatUnit::SECONDS,
+                    );
+                }
+            }
+            LogisticsBlock::ImpactReactor(config) => {
+                stats.add_number(
+                    Stat::BASE_POWER_GENERATION,
+                    config.generator.power_production * 60.0,
+                    StatUnit::POWER_SECOND,
+                );
+                if block.has_items {
+                    stats.add_number(
+                        Stat::PRODUCTION_TIME,
+                        config.item_duration / 60.0,
+                        StatUnit::SECONDS,
+                    );
+                }
+            }
             LogisticsBlock::SolarGenerator(config) => stats.add_number(
                 Stat::BASE_POWER_GENERATION,
                 config.generator.power_production * 60.0,
@@ -326,6 +390,130 @@ impl LogisticsRuntime {
                 }
             }
             _ => {}
+        }
+    }
+}
+
+impl LogisticsRuntime {
+    /// Localized source stats are evaluated when the content table opens.
+    /// `show_heat_output` is the caller's live planet selection/game condition.
+    pub fn append_localized_stats(
+        &self,
+        id: ContentId,
+        block: &Block,
+        stats: &mut Stats,
+        bundle: &Bundle,
+        show_heat_output: bool,
+    ) {
+        match self.definitions.get(&id) {
+            Some(LogisticsBlock::MassDriver(config)) => {
+                stats.add(
+                    Stat::RELOAD,
+                    StatValue::Text(format!(
+                        "{}{} ~ {} {}",
+                        strings::auto_fixed(60.0 / config.reload, 2),
+                        StatUnit::PER_SECOND.localized(|key| bundle.get(key).unwrap().into()),
+                        strings::auto_fixed(block.item_capacity as f32 * (60.0 / config.reload), 2),
+                        StatUnit::ITEMS_SECOND.localized(|key| bundle.get(key).unwrap().into()),
+                    )),
+                );
+            }
+
+            Some(LogisticsBlock::NuclearReactor(config)) => {
+                let meltdown = match config.meltdown_time(block.item_capacity) {
+                    Some(time) => format!(
+                        "{} {} {}",
+                        strings::auto_fixed(time, 2),
+                        StatUnit::SECONDS.localized(|key| bundle.get(key).unwrap().into()),
+                        bundle.format("bar.whenfull", &[]),
+                    ),
+                    None => bundle.format("bar.nevermelts", &[]),
+                };
+                stats.add(Stat::MELTDOWN_TIME, StatValue::Text(meltdown));
+                if config.heat_output > 0.0 && show_heat_output {
+                    let output = format!(
+                        "[red]{}[] {} {}",
+                        crate::ui::fonts::icon_code("waves").unwrap(),
+                        strings::fixed(config.heat_output, 0),
+                        bundle.get("unit.heatunitsperside").unwrap(),
+                    );
+                    stats.add(
+                        Stat::OUTPUT,
+                        StatValue::Text(bundle.format("bar.upto", &[&output])),
+                    );
+                }
+            }
+            Some(LogisticsBlock::ImpactReactor(config)) => {
+                if let Some(power) = &block.cons_power {
+                    let maximum = config.stat_warmup(0.001);
+                    let equal = config.stat_warmup(
+                        1.0 - crate::arc::math::Mathf::pow(
+                            power.usage / config.generator.power_production,
+                            1.0 / 5.0,
+                        ),
+                    );
+                    let seconds =
+                        StatUnit::SECONDS.localized(|key| bundle.get(key).unwrap().into());
+                    stats.add(
+                        Stat::WARMUP_TIME,
+                        StatValue::Text(format!(
+                            "{} {} ~ {} {} {}",
+                            strings::auto_fixed(maximum, 2),
+                            seconds,
+                            strings::auto_fixed(equal, 2),
+                            seconds,
+                            StatUnit::POWER_EQUILIBRIUM
+                                .localized(|key| bundle.get(key).unwrap().into()),
+                        )),
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub fn reactor_stat_tooltip(
+        &self,
+        id: ContentId,
+        stat: &Stat,
+        bundle: &Bundle,
+    ) -> Option<String> {
+        match self.definitions.get(&id) {
+            Some(LogisticsBlock::ImpactReactor(config)) if stat == &Stat::WARMUP_TIME => {
+                Some(config.warmup_tooltip(bundle))
+            }
+            _ => None,
+        }
+    }
+
+    /// The returned key replaces/adds the source subclass bar after base bars.
+    pub fn reactor_bar(
+        &self,
+        building: &crate::world::Building,
+        block: &Block,
+        bundle: &Bundle,
+    ) -> Option<(&'static str, Bar)> {
+        match (
+            self.definitions.get(&building.block)?,
+            &self.states[&building.tile],
+        ) {
+            (LogisticsBlock::NuclearReactor(_), LogisticsState::NuclearReactor(state)) => {
+                Some(("heat", state.heat_bar(bundle)))
+            }
+            (LogisticsBlock::ImpactReactor(config), LogisticsState::ImpactReactor(state)) => {
+                Some(("power", state.power_bar(config, building, block, bundle)))
+            }
+            _ => None,
+        }
+    }
+}
+
+impl LogisticsState {
+    pub fn reactor_sense(&self, sensor: LAccess) -> Option<f64> {
+        match self {
+            Self::NuclearReactor(state) => state.sense(sensor),
+            Self::ImpactReactor(state) => state.sense(sensor),
+            _ => None,
         }
     }
 }

@@ -467,16 +467,16 @@ impl FogControl {
             }
             self.ensure_team(team);
             let mut unit_events = Vec::new();
-            for &id in &team_data.units {
-                let unit = units.units.get_mut(&id).unwrap();
-                let definition = &units.unit_types[&unit.type_id];
-                if definition.fog_radius <= 0.0 {
+            for reference in &team_data.units {
+                let unit = units.resolve_ref(world, reference, None);
+                let radius = units.unit_type(unit.type_id).fog_radius;
+                if radius <= 0.0 {
                     continue;
                 }
                 let x = unit.tile_x();
                 let y = unit.tile_y();
                 let position = x + y * self.width;
-                let event = FogEvent::new(x, y, definition.fog_radius as i32, team);
+                let event = FogEvent::new(x, y, radius as i32, team);
                 unit_events.push(event);
                 if unit.last_fog_pos != position {
                     self.push_event(
@@ -486,7 +486,7 @@ impl FogControl {
                         player_team,
                         &mut render_event,
                     );
-                    unit.last_fog_pos = position;
+                    units.resolve_ref_mut(world, reference, None).last_fog_pos = position;
                     self.data_mut(team).unwrap().dynamic_updated = true;
                 }
             }
@@ -525,25 +525,7 @@ impl FogControl {
         let block = &world.blocks[build.block as usize];
         let x = build.tile_x();
         let y = build.tile_y();
-        let discovered = if rules.limit_map_area && world.get_darkness(x, y, rules) >= 3.0 {
-            false
-        } else if !rules.static_fog {
-            true
-        } else if block.size <= 2 {
-            self.is_discovered(Some(viewer), x, y, rules, campaign)
-        } else {
-            let offset = block.size / 2;
-            [
-                (x, y),
-                (x - offset, y - offset),
-                (x - offset, y + offset),
-                (x + offset, y + offset),
-                (x + offset, y - offset),
-            ]
-            .into_iter()
-            .any(|(x, y)| self.is_discovered(Some(viewer), x, y, rules, campaign))
-        };
-        if !discovered {
+        if !self.building_is_discovered(build, Some(viewer), world, rules, campaign) {
             return true;
         }
         for dx in 0..block.size {
@@ -560,6 +542,38 @@ impl FogControl {
             }
         }
         true
+    }
+    /// BuildingComp.isDiscovered, including its nullable headless viewer.
+    pub fn building_is_discovered(
+        &self,
+        build: &crate::world::Building,
+        viewer: Option<TeamId>,
+        world: &crate::core::World,
+        rules: &Rules,
+        campaign: bool,
+    ) -> bool {
+        let x = build.tile_x();
+        let y = build.tile_y();
+        if rules.limit_map_area && world.get_darkness(x, y, rules) >= 3.0 {
+            return false;
+        }
+        if viewer.is_none() || !rules.static_fog || !rules.fog {
+            return true;
+        }
+        let block = world.block(build.block);
+        if block.size <= 2 {
+            return self.is_discovered(viewer, x, y, rules, campaign);
+        }
+        let offset = block.size / 2;
+        [
+            (x, y),
+            (x - offset, y - offset),
+            (x - offset, y + offset),
+            (x + offset, y + offset),
+            (x + offset, y - offset),
+        ]
+        .into_iter()
+        .any(|(x, y)| self.is_discovered(viewer, x, y, rules, campaign))
     }
     pub fn should_write(&self, rules: &Rules) -> bool {
         rules.fog && rules.static_fog && self.fog.is_some()

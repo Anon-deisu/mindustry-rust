@@ -6,15 +6,29 @@ use crate::{ContentId, TeamId};
 #[derive(Clone)]
 pub enum SimulationTask {
     Effect(super::effect::EffectSpawn),
+    ShockwaveDust(super::effect::shockwave_dust::ShockwaveDustTask),
+    PowerGeneratorIgnition(crate::world::blocks::power::generator_explosion::PowerGeneratorIgnition),
+    MassDriverRelease(crate::world::blocks::distribution::mass_driver::DriverRelease),
+    CoreCapture(crate::world::blocks::storage::core_lifecycle::CoreCaptureTask),
+    AcceleratorCharge(crate::world::blocks::campaign::accelerator::AcceleratorCharge),
+    AcceleratorDust(crate::world::blocks::campaign::accelerator::AcceleratorDust),
+    UnitSpirit(crate::input::remote_control::UnitSpiritTask),
     Combat(CombatTask),
     Wave(crate::ai::WaveTask),
     WaveVisual(crate::ai::WaveVisualTask),
     Weapon(crate::type_::weapon::WeaponShotTask),
     Turret(crate::world::blocks::defense::turrets::runtime::TurretShotTask),
     Mining(super::comp::miner_comp::MiningTask),
+    BuildingSplash(crate::world::blocks::defense::block_unit_world::BuildingSplashTask),
 }
 #[derive(Clone)]
 pub enum CombatTask {
+    Suppression(
+        super::damage_suppression::SuppressionTask<
+            crate::world::BuildingRef,
+            super::damage_suppression::SuppressionSource,
+        >,
+    ),
     Explosion(super::dynamic_explosion::ExplosionTask),
     Flak {
         bullet: EntityHandle,

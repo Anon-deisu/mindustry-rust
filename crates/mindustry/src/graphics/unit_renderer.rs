@@ -1,8 +1,7 @@
 // Source: core/src/mindustry/type/UnitType.java
 // Source: core/src/mindustry/type/Weapon.java
-//! Shared body, cell, engine, mount and shadow drawing for the canonical Unit.
-//! Ground chassis, legs, payload contents, parts, shields and beams are separate
-//! source branches and are not replaced by a body-only implementation here.
+//! Shared unit drawing with the original Mech leg/base and body-sway branch.
+//! Tank/Legs/Crawl chassis and payload contents remain separate source branches.
 use super::{
     DrawList, Drawf, Layer, Pal,
     draw::{BlendMode, RegionSource, TextureRegion},
@@ -18,8 +17,349 @@ use crate::{
     type_::{UnitType, Weapon},
 };
 
+pub type UnitRenderTargets = std::collections::BTreeMap<
+    crate::EntityId,
+    crate::type_::weapons::repair_beam_weapon::HealBeamTarget,
+>;
+
+/// Read-only world/configuration inputs used while the canonical current Unit
+/// is mutably borrowed for beam state and source-defined Mech body translation.
+#[derive(Clone, Copy)]
+pub struct UnitDrawContext<'a> {
+    pub world: &'a World,
+    pub rules: &'a crate::game::Rules,
+    pub targets: &'a UnitRenderTargets,
+    pub lod: &'a super::Lod,
+    pub editor: bool,
+    pub time: f32,
+    pub delta: f32,
+    pub linear: bool,
+    pub pixelate: bool,
+    pub ui_scale: f32,
+    pub unit_laser_opacity: f32,
+    pub animate_shields: bool,
+}
+
 pub struct UnitRenderer;
 impl UnitRenderer {
+    /// UnitType.draw's shared and Mech phases. The translation affects the one
+    /// live Unit for its body/weapons/abilities, then is undone as in the source.
+    pub fn draw(
+        unit: &mut Unit,
+        def: &UnitType,
+        context: &UnitDrawContext<'_>,
+        regions: &impl RegionSource,
+        draw: &mut DrawList,
+    ) {
+        if let Some((z, offset)) = Self::draw_before_payload(unit, def, context, regions, draw) {
+            Self::draw_after_payload(unit, def, context, regions, draw, z, offset);
+        }
+    }
+    /// Generated entity draw methods run UnitComp before WaterMoveComp. A
+    /// carried UnitPayload calls UnitType.draw directly and skips this phase.
+    pub fn draw_components(
+        unit: &mut Unit,
+        def: &UnitType,
+        context: &UnitDrawContext<'_>,
+        draw: &mut DrawList,
+    ) {
+        if let Some(mut water) = unit.water_move.take() {
+            water.draw(unit, def, context.world, draw, context.delta);
+            unit.water_move = Some(water);
+        }
+    }
+    /// Uses the same source phases as ordinary rendering, with the original
+    /// Payloadc callback before soft shadow/body. The mutable backend is only
+    /// borrowed by the callback during this phase, so no texture/state aliasing.
+    pub fn draw_with_payload<R: RegionSource>(
+        unit: &mut Unit,
+        def: &UnitType,
+        context: &UnitDrawContext<'_>,
+        regions: &mut R,
+        draw: &mut DrawList,
+        draw_payload: &mut impl FnMut(&mut Unit, &mut R, &mut DrawList),
+    ) {
+        if let Some((z, offset)) = Self::draw_before_payload(unit, def, context, regions, draw) {
+            draw.z = (z - 0.01).min(Layer::BULLET - 1.0);
+            draw_payload(unit, regions, draw);
+            Self::draw_after_payload(unit, def, context, regions, draw, z, offset);
+        }
+    }
+    fn draw_before_payload(
+        unit: &mut Unit,
+        def: &UnitType,
+        context: &UnitDrawContext<'_>,
+        regions: &impl RegionSource,
+        draw: &mut DrawList,
+    ) -> Option<(f32, Vec2)> {
+        if unit.hidden_in_fog {
+            return None;
+        }
+        if unit.added && def.build_speed > 0.0 && def.draw_build_beam {
+            let focus = def.build_beam_offset + Mathf::absin(context.time, 3.0, 0.6);
+            unit.draw_building_beam(
+                unit.x + Angles::trnsx(unit.rotation, focus),
+                unit.y + Angles::trnsy(unit.rotation, focus),
+                def,
+                context.world,
+                context.rules,
+                context.editor,
+                context.time,
+                context.animate_shields,
+                draw,
+            );
+        }
+        if unit.added
+            && def.draw_mine_beam
+            && unit.mining(def, context.world, context.rules, context.editor)
+        {
+            let focus = def.mine_beam_offset + Mathf::absin(context.time, 1.1, 0.5);
+            Self::draw_mining_beam(
+                unit,
+                def,
+                context.world,
+                context.rules,
+                context.editor,
+                context.time,
+                context.unit_laser_opacity,
+                regions,
+                draw,
+                context.lod,
+                unit.x + Angles::trnsx(unit.rotation, focus),
+                unit.y + Angles::trnsy(unit.rotation, focus),
+            );
+        }
+        let z = Self::layer(unit, def, draw.z);
+        if unit.added && (unit.is_flying() || def.shadow_elevation > 0.0) {
+            draw.z = Layer::DARKNESS.min(z - 1.0);
+            Self::draw_shadow(unit, def, context.world, regions, draw, context.delta);
+        }
+        draw.z = z - 0.02;
+        let offset = if unit.is_mech {
+            Self::draw_mech(unit, def, context.world, draw);
+            Self::mech_offset(unit, def)
+        } else {
+            Vec2::ZERO
+        };
+        unit.x += offset.x;
+        unit.y += offset.y;
+        Some((z, offset))
+    }
+    fn draw_after_payload(
+        unit: &mut Unit,
+        def: &UnitType,
+        context: &UnitDrawContext<'_>,
+        regions: &impl RegionSource,
+        draw: &mut DrawList,
+        z: f32,
+        offset: Vec2,
+    ) {
+        draw.z = z;
+        Self::draw_body_prefix(unit, def, regions, draw, context.linear, z);
+        if def.trail_length > 0 && !def.naval && (unit.is_flying() || !def.use_engine_elevation) {
+            Self::draw_trail(unit, def, draw, context.time);
+        }
+        Self::draw_body_suffix(unit, def, regions, draw, context.time, z);
+        Self::draw_weapons(
+            unit,
+            def,
+            context.world,
+            context.targets,
+            context.rules,
+            context.editor,
+            context.time,
+            context.unit_laser_opacity,
+            context.animate_shields,
+            regions,
+            draw,
+            context.lod,
+        );
+        if def.draw_items {
+            Self::draw_items(
+                unit,
+                def,
+                context.world,
+                draw,
+                context.time,
+                context.pixelate,
+                context.ui_scale,
+            );
+        }
+        if unit.added && context.rules.unit_light && def.light_radius > 0.0 {
+            Drawf::light_circle(
+                draw,
+                unit.x,
+                unit.y,
+                def.light_radius,
+                def.light_color,
+                def.light_opacity,
+            );
+        }
+        if unit.shield_comp.shield_alpha > 0.0 && def.draw_shields {
+            Self::draw_shield(unit, def, draw);
+        }
+        Self::draw_parts(unit, def, regions, draw, context.time);
+        Self::draw_abilities(
+            unit,
+            def,
+            draw,
+            context.animate_shields,
+            context.time,
+            regions,
+        );
+        unit.x -= offset.x;
+        unit.y -= offset.y;
+        draw.reset();
+    }
+    /// The single UnitType.drawMiningBeam implementation, also called by
+    /// MineWeapon after it calculates its original mounted muzzle position.
+    pub fn draw_mining_beam(
+        unit: &Unit,
+        def: &UnitType,
+        world: &World,
+        rules: &crate::game::Rules,
+        editor: bool,
+        time: f32,
+        opacity: f32,
+        _regions: &impl RegionSource,
+        draw: &mut DrawList,
+        lod: &super::Lod,
+        px: f32,
+        py: f32,
+    ) {
+        if !unit.mining(def, world, rules, editor) {
+            return;
+        }
+        let tile = world.tile_at(unit.mine_tile.unwrap()).unwrap();
+        let x = tile.worldx();
+        let y = tile.worldy();
+        let ex = x + Mathf::sin_scaled(time + 48.0, 12.0, 1.0);
+        let ey = y + Mathf::sin_scaled(time + 48.0, 14.0, 1.0);
+        draw.z = Layer::FLYING_UNIT + 0.1;
+        draw.color = Color::LIGHT_GRAY;
+        draw.color
+            .lerp(Color::WHITE, 0.7 + Mathf::absin(time, 0.5, 0.3));
+        draw.color.a = opacity;
+        Drawf::laser_edge(
+            draw,
+            def.mine_laser_region
+                .as_ref()
+                .expect("UnitType regions loaded before rendering"),
+            def.mine_laser_end_region
+                .as_ref()
+                .expect("UnitType regions loaded before rendering"),
+            px,
+            py,
+            ex,
+            ey,
+            0.75,
+            lod,
+        );
+        if unit.local {
+            draw.stroke = 1.0;
+            draw.color = Pal::ACCENT;
+            let radius = 4.0 * Mathf::sqrt(2.0);
+            let points = (0..4)
+                .map(|i| {
+                    let angle = time + i as f32 * 90.0;
+                    [
+                        x + Angles::trnsx(angle, radius),
+                        y + Angles::trnsy(angle, radius),
+                    ]
+                })
+                .collect();
+            draw.push(super::draw::Primitive::Polyline {
+                points,
+                stroke: 1.0,
+                closed: true,
+            });
+        }
+        draw.color = Color::WHITE;
+    }
+    fn layer(unit: &Unit, def: &UnitType, current: f32) -> f32 {
+        if !unit.added {
+            current
+        } else if unit.elevation > 0.5 || (def.flying && unit.dead) {
+            def.flying_layer
+        } else {
+            def.ground_layer + (def.hit_size / 4000.0).clamp(0.0, 0.01)
+        }
+    }
+    pub fn mech_offset(unit: &Unit, def: &UnitType) -> Vec2 {
+        let walk = unit.walk_extend(def, true);
+        let side = Mathf::sin_scaled(walk, 2.0 / std::f32::consts::PI, 1.0)
+            * def.mech_side_sway
+            * (1.0 - unit.elevation);
+        let front = Mathf::sin_scaled(walk, 1.0 / std::f32::consts::PI, 1.0)
+            * def.mech_front_sway
+            * (1.0 - unit.elevation);
+        Vec2::new(
+            Angles::trnsx_xy(unit.base_rotation, 0.0, side)
+                + Angles::trnsx_xy(unit.base_rotation + 90.0, 0.0, front),
+            Angles::trnsy_xy(unit.base_rotation, 0.0, side)
+                + Angles::trnsy_xy(unit.base_rotation + 90.0, 0.0, front),
+        )
+    }
+    pub fn draw_mech(unit: &Unit, def: &UnitType, world: &World, draw: &mut DrawList) {
+        draw.reset();
+        let elevation = unit.elevation;
+        let sin = Mathf::sin_scaled(unit.walk_extend(def, true), 2.0 / std::f32::consts::PI, 1.0)
+            * (1.0 - elevation);
+        let extension = unit.walk_extend(def, false) * (1.0 - elevation);
+        let boost = elevation * 2.0;
+        let floor = if unit.is_flying() {
+            crate::content::Blocks::AIR
+        } else {
+            world
+                .tile_world(unit.x, unit.y)
+                .map_or(crate::content::Blocks::AIR, |tile| tile.floor)
+        };
+        if world.floors[&floor].is_liquid {
+            draw.color.lerp(world.block(floor).map_color, 0.5);
+        }
+        let leg = def
+            .leg_region
+            .as_ref()
+            .expect("UnitType regions loaded before rendering");
+        for side in [-1.0, 1.0] {
+            let mut color = def.mech_leg_color;
+            color.lerp(Color::WHITE, unit.hit_time.clamp(0.0, 1.0));
+            color.a = (side * extension / def.mech_stride)
+                .max(0.0)
+                .max(unit.hit_time);
+            draw.mix = color;
+            draw.sprite(
+                &leg.name,
+                unit.x
+                    + Angles::trnsx_xy(unit.base_rotation, extension * side - boost, -boost * side),
+                unit.y
+                    + Angles::trnsy_xy(unit.base_rotation, extension * side - boost, -boost * side),
+                leg.width * leg.scale * side,
+                leg.height * leg.scale * (1.0 - (-sin * side).max(0.0) * 0.5),
+                unit.base_rotation - 90.0 + 35.0 * side * elevation,
+            );
+        }
+        draw.mix = Color {
+            a: unit.hit_time,
+            ..Color::WHITE
+        };
+        draw.color = Color::WHITE;
+        if let Some(floor) = unit.last_drown_floor {
+            let mut color = world.block(floor).map_color;
+            color.mul(0.83);
+            draw.color.lerp(color, unit.drown_time * 0.9);
+        }
+        region(
+            draw,
+            def.base_region
+                .as_ref()
+                .expect("UnitType regions loaded before rendering"),
+            unit.x,
+            unit.y,
+            unit.base_rotation - 90.0,
+        );
+        draw.mix = Color::CLEAR;
+    }
     /// Renderer-only target projections from the canonical live store. Capture
     /// once before mutably drawing mounts so RepairBeam retains its state.
     pub fn repair_targets(
@@ -44,10 +384,10 @@ impl UnitRenderer {
             })
             .collect()
     }
-    /// Original weapon subclass draw overrides after their base sprite/parts.
+    /// Original Weapon.draw followed immediately by its subclass override.
     /// The temporary ownership move is restored; healing lastEnd/offset remains
     /// in the one canonical mount, never in a detached clone.
-    pub fn draw_weapon_behaviors(
+    pub fn draw_weapons(
         unit: &mut Unit,
         def: &UnitType,
         world: &World,
@@ -74,6 +414,7 @@ impl UnitRenderer {
         let mut mounts = std::mem::take(&mut unit.mounts);
         for mount in &mut mounts {
             let weapon = &def.weapons[mount.weapon_index];
+            Self::draw_weapon(unit, def, weapon, mount, regions, draw, time);
             match &weapon.behavior {
                 WeaponBehavior::Base | WeaponBehavior::PointDefense(_) => {}
                 WeaponBehavior::RepairBeam(repair) => {
@@ -121,6 +462,32 @@ impl UnitRenderer {
             }
         }
         unit.mounts = mounts;
+        draw.reset();
+    }
+    /// UnitType.drawShield delegates to Arc Fill.light's paired-triangle fan.
+    pub fn draw_shield(unit: &Unit, def: &UnitType, draw: &mut DrawList) {
+        let radius = unit.hit_size * 1.3;
+        let sides = 11 + (radius * 0.4) as i32;
+        let sides = (sides as f32 / 2.0).ceil() as i32 * 2;
+        let mut edge = def
+            .shield_color
+            .unwrap_or(Team::get(unit.team as i32).color);
+        edge.lerp(Color::WHITE, (unit.hit_time / 2.0).clamp(0.0, 1.0));
+        edge.a = 0.7 * unit.shield_comp.shield_alpha;
+        let space = 360.0 / sides as f32;
+        for i in (0..sides).step_by(2) {
+            let outer = |offset: i32| {
+                [
+                    unit.x + Angles::trnsx(space * (i + offset) as f32, radius),
+                    unit.y + Angles::trnsy(space * (i + offset) as f32, radius),
+                ]
+            };
+            draw.textured_quad(
+                "white",
+                [[unit.x, unit.y], outer(0), outer(1), outer(2)],
+                [Color::CLEAR, edge, edge, edge],
+            );
+        }
     }
     pub fn draw_shadow(
         unit: &mut Unit,
@@ -160,6 +527,27 @@ impl UnitRenderer {
     pub fn draw_soft_shadow(
         unit: &Unit,
         def: &UnitType,
+        regions: &impl RegionSource,
+        draw: &mut DrawList,
+        linear: bool,
+        alpha: f32,
+    ) {
+        Self::draw_soft_shadow_at(
+            unit.x,
+            unit.y,
+            unit.rotation,
+            def,
+            regions,
+            draw,
+            linear,
+            alpha,
+        );
+    }
+    pub fn draw_soft_shadow_at(
+        x: f32,
+        y: f32,
+        rotation: f32,
+        def: &UnitType,
         _regions: &impl RegionSource,
         draw: &mut DrawList,
         _linear: bool,
@@ -179,7 +567,8 @@ impl UnitRenderer {
             a: 0.4 * alpha,
             ..Color::BLACK
         };
-        draw.sprite(name, unit.x, unit.y, size, size, unit.rotation - 90.0);
+        // DrawList.sprite applies Draw.xscl/yscl once at submission.
+        draw.sprite(name, x, y, size, size, rotation - 90.0);
         draw.color = Color::WHITE;
     }
     /// UnitType.draw's ordinary flying/payload visual branch, using real mount
@@ -195,13 +584,41 @@ impl UnitRenderer {
         if unit.hidden_in_fog {
             return;
         }
-        let z = if !unit.added {
-            draw.z
-        } else if unit.elevation > 0.5 || (def.flying && unit.dead) {
-            def.flying_layer
-        } else {
-            def.ground_layer + (def.hit_size / 4000.0).clamp(0.0, 0.01)
-        };
+        Self::draw_shared_body(unit, def, regions, draw, time, linear);
+        for mount in &unit.mounts {
+            Self::draw_weapon(
+                unit,
+                def,
+                &def.weapons[mount.weapon_index],
+                mount,
+                regions,
+                draw,
+                time,
+            );
+        }
+        Self::draw_parts(unit, def, regions, draw, time);
+        draw.reset();
+    }
+    fn draw_shared_body(
+        unit: &Unit,
+        def: &UnitType,
+        regions: &impl RegionSource,
+        draw: &mut DrawList,
+        time: f32,
+        linear: bool,
+    ) {
+        let z = Self::layer(unit, def, draw.z);
+        Self::draw_body_prefix(unit, def, regions, draw, linear, z);
+        Self::draw_body_suffix(unit, def, regions, draw, time, z);
+    }
+    fn draw_body_prefix(
+        unit: &Unit,
+        def: &UnitType,
+        regions: &impl RegionSource,
+        draw: &mut DrawList,
+        linear: bool,
+        z: f32,
+    ) {
         draw.z = (z - 0.01).min(Layer::BULLET - 1.0);
         if def.draw_soft_shadow {
             Self::draw_soft_shadow(unit, def, regions, draw, linear, 1.0);
@@ -221,6 +638,15 @@ impl UnitRenderer {
         if def.engine_layer > 0.0 {
             draw.z = def.engine_layer;
         }
+    }
+    fn draw_body_suffix(
+        unit: &Unit,
+        def: &UnitType,
+        regions: &impl RegionSource,
+        draw: &mut DrawList,
+        time: f32,
+        z: f32,
+    ) {
         Self::draw_engines(unit, def, draw, time);
         draw.z = z;
         if def.draw_body {
@@ -229,17 +655,14 @@ impl UnitRenderer {
         if def.draw_cell {
             Self::draw_cell(unit, def, regions, draw, time);
         }
-        for mount in &unit.mounts {
-            Self::draw_weapon(
-                unit,
-                def,
-                &def.weapons[mount.weapon_index],
-                mount,
-                regions,
-                draw,
-                time,
-            );
-        }
+    }
+    fn draw_parts(
+        unit: &Unit,
+        def: &UnitType,
+        regions: &impl RegionSource,
+        draw: &mut DrawList,
+        time: f32,
+    ) {
         for part in &def.parts {
             let mut params = if part.weapon_index >= 0 {
                 unit.mounts
@@ -285,18 +708,13 @@ impl UnitRenderer {
         regions: &impl RegionSource,
         draw: &mut DrawList,
     ) {
-        let name = format!("{}-outline", def.name);
-        if regions.has_region(&name) {
+        let outline = def
+            .outline_region
+            .as_ref()
+            .expect("UnitType regions loaded before rendering");
+        if regions.is_found(outline) {
             Self::apply_color(unit, def, draw);
-            region(
-                draw,
-                def.outline_region
-                    .as_ref()
-                    .expect("UnitType regions loaded before rendering"),
-                unit.x,
-                unit.y,
-                unit.rotation - 90.0,
-            );
+            region(draw, outline, unit.x, unit.y, unit.rotation - 90.0);
             draw.reset();
         }
     }
@@ -307,15 +725,18 @@ impl UnitRenderer {
         draw: &mut DrawList,
     ) {
         Self::apply_color(unit, def, draw);
-        region(
-            draw,
-            def.region
-                .as_ref()
-                .expect("UnitType regions loaded before rendering"),
-            unit.x,
-            unit.y,
-            unit.rotation - 90.0,
-        );
+        let body = def
+            .region
+            .as_ref()
+            .expect("UnitType regions loaded before rendering");
+        match def.body_draw {
+            crate::type_::unit_type::UnitBodyDraw::Default => {
+                region(draw, body, unit.x, unit.y, unit.rotation - 90.0);
+            }
+            crate::type_::unit_type::UnitBodyDraw::SpinSprite => {
+                Drawf::spin_sprite(draw, body, unit.x, unit.y, unit.rotation - 90.0);
+            }
+        }
         draw.reset();
     }
     pub fn cell_color(unit: &Unit, time: f32) -> Color {
@@ -347,6 +768,20 @@ impl UnitRenderer {
         );
         draw.reset();
     }
+    pub fn draw_trail(unit: &mut Unit, def: &UnitType, draw: &mut DrawList, time: f32) {
+        let scale = if def.use_engine_elevation {
+            unit.elevation
+        } else {
+            1.0
+        };
+        let color = def.trail_color.unwrap_or(Team::get(unit.team as i32).color);
+        let width = (def.engine_size + Mathf::absin(time, 2.0, def.engine_size / 4.0) * scale)
+            * def.trail_scl;
+        let trail = unit
+            .trail
+            .get_or_insert_with(|| super::Trail::new(def.trail_length));
+        trail.draw(draw, color, width);
+    }
     pub fn draw_engines(unit: &Unit, def: &UnitType, draw: &mut DrawList, time: f32) {
         let scale = if def.use_engine_elevation {
             unit.elevation
@@ -365,23 +800,24 @@ impl UnitRenderer {
                 .color
                 .or(def.engine_color)
                 .unwrap_or(Team::get(unit.team as i32).color);
-            draw.sprite(
-                "circle",
-                unit.x + offset.x,
-                unit.y + offset.y,
-                radius * 2.0,
-                radius * 2.0,
-                0.0,
-            );
+            draw.push(super::Primitive::Sprite {
+                region: "circle".into(),
+                center: [unit.x + offset.x, unit.y + offset.y],
+                size: [radius * 2.0; 2],
+                origin: [radius; 2],
+                rotation: 0.0,
+            });
             draw.color = def.engine_color_inner;
-            draw.sprite(
-                "circle",
-                unit.x + offset.x - Angles::trnsx(rot + engine.rotation, radius / 4.0),
-                unit.y + offset.y - Angles::trnsy(rot + engine.rotation, radius / 4.0),
-                radius,
-                radius,
-                0.0,
-            );
+            draw.push(super::Primitive::Sprite {
+                region: "circle".into(),
+                center: [
+                    unit.x + offset.x - Angles::trnsx(rot + engine.rotation, radius / 4.0),
+                    unit.y + offset.y - Angles::trnsy(rot + engine.rotation, radius / 4.0),
+                ],
+                size: [radius; 2],
+                origin: [radius / 2.0; 2],
+                rotation: 0.0,
+            });
         }
         draw.color = Color::WHITE;
     }
@@ -476,14 +912,95 @@ impl UnitRenderer {
         draw.scale[0] = 1.0;
         draw.z = z;
     }
-    pub fn draw_abilities(unit: &Unit, draw: &mut DrawList, animate_shields: bool) {
+    /// UnitType.drawItems uses the canonical stack and ItemsComp.itemTime.
+    pub fn draw_items(
+        unit: &Unit,
+        def: &UnitType,
+        world: &World,
+        draw: &mut DrawList,
+        time: f32,
+        pixelate: bool,
+        _ui_scale: f32,
+    ) {
+        Self::apply_color(unit, def, draw);
+        if unit.item_time > 0.01 {
+            let sin = Mathf::absin(time, 5.0, 1.0);
+            let size = (5.0 + sin) * unit.item_time;
+            let x = unit.x + Angles::trnsx(unit.rotation + 180.0, def.item_offset_y);
+            let y = unit.y + Angles::trnsy(unit.rotation + 180.0, def.item_offset_y);
+            draw.mix = Color {
+                a: sin * 0.1,
+                ..Pal::ACCENT
+            };
+            let item = &world.items[unit.stack.item as usize];
+            let icon = item
+                .full_icon
+                .as_ref()
+                .expect("Item icons loaded before rendering");
+            draw.sprite(&icon.name, x, y, size, size, unit.rotation);
+            draw.mix = Color::CLEAR;
+            let size = ((3.0 + sin) * unit.item_time + 0.5) * 2.0;
+            draw.color = Pal::ACCENT;
+            let ring = def
+                .item_circle_region
+                .as_ref()
+                .expect("UnitType regions loaded before rendering");
+            draw.sprite(&ring.name, x, y, size, size, 0.0);
+            if unit.local && !pixelate {
+                let integer_positions = draw.text_integer_positions;
+                draw.text_integer_positions = false;
+                draw.text(
+                    unit.stack.amount.to_string(),
+                    [x, y - 3.0],
+                    0.25 * unit.item_time,
+                    0.0,
+                    super::draw::align::CENTER | super::draw::align::TOP,
+                    super::draw::FontKind::Outline,
+                );
+                draw.text_integer_positions = integer_positions;
+            }
+            draw.reset();
+        }
+    }
+    pub fn draw_abilities(
+        unit: &mut Unit,
+        def: &UnitType,
+        draw: &mut DrawList,
+        animate_shields: bool,
+        time: f32,
+        regions: &impl RegionSource,
+    ) {
         if !unit.added {
             return;
         }
-        for ability in &unit.abilities {
+        let mut abilities = std::mem::take(&mut unit.abilities);
+        for ability in &mut abilities {
             draw.reset();
-            ability.draw(unit, draw, animate_shields);
+            match ability {
+                crate::entities::abilities::Ability::ArmorPlate(plate) => plate.draw(
+                    unit,
+                    draw,
+                    &mut UnitRenderer,
+                    regions,
+                    &def.name,
+                    def.region
+                        .as_ref()
+                        .expect("UnitType regions loaded before rendering"),
+                    Team::get(unit.team as i32).color,
+                    time,
+                ),
+                other => other.draw(
+                    unit,
+                    draw,
+                    animate_shields,
+                    time,
+                    regions,
+                    def.shield_color
+                        .unwrap_or(Team::get(unit.team as i32).color),
+                ),
+            }
         }
+        unit.abilities = abilities;
         draw.reset();
     }
     pub fn apply_color(unit: &Unit, def: &UnitType, draw: &mut DrawList) {
@@ -571,4 +1088,20 @@ fn region(draw: &mut DrawList, region: &TextureRegion, x: f32, y: f32, rotation:
         region.height * region.scale,
         rotation,
     );
+}
+
+impl crate::entities::abilities::ArmorPlateDraw for UnitRenderer {
+    fn armor_shine(
+        &mut self,
+        draw: &mut DrawList,
+        region: &TextureRegion,
+        x: f32,
+        y: f32,
+        rotation: f32,
+        progress: f32,
+        time: f32,
+        color: Color,
+    ) {
+        Drawf::unit_armor(draw, region, x, y, rotation, progress, time, color);
+    }
 }

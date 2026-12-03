@@ -36,6 +36,9 @@ pub struct ForceProjector {
     pub consume_coolant: bool,
     pub crash_damage_multiplier: f32,
     pub hit_sound_volume: f32,
+    pub absorb_effect: String,
+    pub shield_break_effect: String,
+    pub force_shrink_effect: String,
     pub item_consumer: Option<Consumer>,
     pub coolant_consumer: Option<ConsumeCoolant>,
 }
@@ -71,6 +74,9 @@ impl ForceProjector {
             consume_coolant: true,
             crash_damage_multiplier: 2.0,
             hit_sound_volume: 0.12,
+            absorb_effect: "absorb".into(),
+            shield_break_effect: "shieldBreak".into(),
+            force_shrink_effect: "forceShrink".into(),
             item_consumer: None,
             coolant_consumer: Some(coolant),
         }
@@ -92,7 +98,7 @@ pub trait ShieldBullet {
     fn absorbable(&self) -> bool;
     fn absorbed(&self) -> bool;
     fn shield_damage(&self) -> f32;
-    fn absorb(&mut self);
+    fn absorb(&mut self) -> std::io::Result<()>;
 }
 #[derive(Clone, Copy, Debug)]
 pub struct ShieldBulletSnapshot {
@@ -116,7 +122,7 @@ pub trait ForceContext {
     fn default_team(&self) -> TeamId;
     fn bullets_in_rect(&self, x: f32, y: f32, width: f32, height: f32) -> Vec<EntityId>;
     fn bullet(&self, id: EntityId) -> ShieldBulletSnapshot;
-    fn absorb_bullet(&mut self, id: EntityId) -> ShieldBulletSnapshot;
+    fn absorb_bullet(&mut self, id: EntityId) -> std::io::Result<ShieldBulletSnapshot>;
     fn absorbed_bullet(&mut self, bullet: ShieldBulletSnapshot, hit_sound_volume: f32);
     fn absorb_explosion_effect(&mut self, x: f32, y: f32);
     fn force_shrink(&mut self, building: &Building, radius: f32);
@@ -187,7 +193,7 @@ impl ForceBuild {
         block: &ForceProjector,
         delta: f32,
         context: &mut impl ForceContext,
-    ) {
+    ) -> std::io::Result<()> {
         let phase_valid = context.phase_valid(&self.base);
         self.phase_heat = lerp_delta(
             self.phase_heat,
@@ -238,9 +244,13 @@ impl ForceBuild {
         if self.hit > 0.0 {
             self.hit -= 1.0 / 5.0 * delta;
         }
-        self.deflect_bullets(block, context);
+        self.deflect_bullets(block, context)
     }
-    pub fn deflect_bullets(&mut self, block: &ForceProjector, context: &mut impl ForceContext) {
+    pub fn deflect_bullets(
+        &mut self,
+        block: &ForceProjector,
+        context: &mut impl ForceContext,
+    ) -> std::io::Result<()> {
         let radius = self.real_radius(block);
         if radius > 0.0 && !self.broken {
             for id in context.bullets_in_rect(
@@ -263,13 +273,14 @@ impl ForceBuild {
                         bullet.y,
                     )
                 {
-                    let absorbed = context.absorb_bullet(id);
+                    let absorbed = context.absorb_bullet(id)?;
                     context.absorbed_bullet(absorbed, block.hit_sound_volume);
                     self.hit = 1.0;
                     self.buildup += absorbed.shield_damage;
                 }
             }
         }
+        Ok(())
     }
     pub fn absorb_explosion(
         &mut self,
@@ -310,14 +321,41 @@ impl ForceBuild {
         animate: bool,
         draw: &mut DrawList,
     ) {
-        if self.buildup > 0.0 {
-            draw.color.a = self.buildup / block.shield_health * 0.75;
+        Self::draw_overlay_fields(
+            &self.base,
+            block,
+            self.buildup,
+            self.broken,
+            self.radscl,
+            self.hit,
+            self.phase_heat,
+            top,
+            team_color,
+            animate,
+            draw,
+        );
+    }
+    pub fn draw_overlay_fields(
+        building: &Building,
+        block: &ForceProjector,
+        buildup: f32,
+        broken: bool,
+        radscl: f32,
+        hit: f32,
+        phase_heat: f32,
+        top: &TextureRegion,
+        team_color: Color,
+        animate: bool,
+        draw: &mut DrawList,
+    ) {
+        if buildup > 0.0 {
+            draw.color.a = buildup / block.shield_health * 0.75;
             draw.z = Layer::BLOCK_ADDITIVE;
             draw.blend = BlendMode::Additive;
             draw.sprite(
                 &top.name,
-                self.base.x,
-                self.base.y,
+                building.x,
+                building.y,
                 top.width * top.scale,
                 top.height * top.scale,
                 0.0,
@@ -326,7 +364,9 @@ impl ForceBuild {
             draw.z = Layer::BLOCK;
             draw.reset();
         }
-        self.draw_shield(block, team_color, animate, draw);
+        Self::draw_shield_fields(
+            building, block, broken, radscl, hit, phase_heat, team_color, animate, draw,
+        );
     }
     pub fn draw_shield(
         &self,
@@ -335,25 +375,48 @@ impl ForceBuild {
         animate: bool,
         draw: &mut DrawList,
     ) {
-        let radius = self.real_radius(block);
-        if !self.broken && radius > 0.001 {
+        Self::draw_shield_fields(
+            &self.base,
+            block,
+            self.broken,
+            self.radscl,
+            self.hit,
+            self.phase_heat,
+            team_color,
+            animate,
+            draw,
+        );
+    }
+    pub fn draw_shield_fields(
+        building: &Building,
+        block: &ForceProjector,
+        broken: bool,
+        radscl: f32,
+        hit: f32,
+        phase_heat: f32,
+        team_color: Color,
+        animate: bool,
+        draw: &mut DrawList,
+    ) {
+        let radius = (block.radius + phase_heat * block.phase_radius_boost) * radscl;
+        if !broken && radius > 0.001 {
             draw.color = team_color;
-            draw.color.lerp(Color::WHITE, self.hit.clamp(0.0, 1.0));
+            draw.color.lerp(Color::WHITE, hit.clamp(0.0, 1.0));
             let points = (0..block.sides)
                 .map(|i| {
                     let angle = 360.0 / block.sides as f32 * i as f32 + block.shield_rotation;
                     [
-                        self.base.x + Mathf::cos_deg(angle) * radius,
-                        self.base.y + Mathf::sin_deg(angle) * radius,
+                        building.x + Mathf::cos_deg(angle) * radius,
+                        building.y + Mathf::sin_deg(angle) * radius,
                     ]
                 })
                 .collect::<Vec<_>>();
             if animate {
-                draw.z = Layer::SHIELDS + 0.001 * self.hit;
+                draw.z = Layer::SHIELDS + 0.001 * hit;
                 draw.push(Primitive::Polygon(points));
             } else {
                 draw.z = Layer::SHIELDS;
-                draw.color.a = 0.09 + (0.08 * self.hit).clamp(0.0, 1.0);
+                draw.color.a = 0.09 + (0.08 * hit).clamp(0.0, 1.0);
                 draw.push(Primitive::Polygon(points.clone()));
                 draw.color.a = 1.0;
                 draw.push(Primitive::Polyline {

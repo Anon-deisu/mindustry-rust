@@ -1,7 +1,6 @@
 // Source: core/src/mindustry/world/draw/DrawTurret.java
-use super::{DrawBehavior, DrawContext, PlanContext, sprite, white};
+use super::{sprite, white, DrawBehavior, DrawContext, PlanContext};
 use crate::{
-    ContentId,
     arc::math::Rand,
     core::World,
     ctype::{ContentKey, ContentType, ModOrigin},
@@ -13,9 +12,10 @@ use crate::{
         light_renderer::{LightRenderer, Lighting},
     },
     world::{
-        Block, Building,
         blocks::defense::turrets::{TurretBuild, TurretDefinition},
+        Block, Building,
     },
+    ContentId,
 };
 use std::collections::BTreeMap;
 #[derive(Clone, Debug)]
@@ -79,7 +79,7 @@ impl DrawTurret {
                 content_type: ContentType::Item,
                 id: entry.item,
             }),
-            TurretDefinition::Liquid(_) => b
+            TurretDefinition::Liquid(_) | TurretDefinition::ContinuousLiquid(_) => b
                 .liquids
                 .as_ref()
                 .filter(|module| module.current_amount() > 0.0)
@@ -87,6 +87,14 @@ impl DrawTurret {
                     content_type: ContentType::Liquid,
                     id: module.current(),
                 }),
+            TurretDefinition::PayloadAmmo(config) => {
+                let crate::world::blocks::defense::turrets::TurretSpecialState::PayloadAmmo(state) =
+                    &state.special
+                else {
+                    unreachable!("payload ammo turret owns its ammo sequence")
+                };
+                state.current_ammo(config)
+            }
             _ => None,
         }
     }

@@ -9,6 +9,12 @@ use crate::{ContentId, TilePosition, core::World, world::Building};
 impl LogisticsRuntime {
     pub fn should_consume(&self, building: &Building) -> bool {
         match self.definitions.get(&building.block) {
+            Some(LogisticsBlock::LaunchPad(config)) => {
+                let LogisticsState::LaunchPad(state) = &self.states[&building.tile] else {
+                    unreachable!("LaunchPad owns LaunchPadBuild");
+                };
+                state.should_consume(config)
+            }
             Some(LogisticsBlock::ItemBridge(_) | LogisticsBlock::LiquidBridge(_)) => {
                 let (LogisticsState::ItemBridge(state) | LogisticsState::LiquidBridge(state)) =
                     &self.states[&building.tile]
@@ -63,7 +69,7 @@ impl World {
         for i in 0..proximity.len() {
             let b = self.build_at_mut(position).unwrap();
             b.cdump = (b.cdump + 1) % proximity.len() as i32;
-            let other = LiquidWorld::liquid_destination(
+            let other = crate::world::blocks::liquid::LiquidWorldView::liquid_destination(
                 self,
                 proximity[(i + dump) % proximity.len()],
                 position,

@@ -1,4 +1,6 @@
 // Source: core/src/mindustry/world/blocks/distribution/Sorter.java
+use super::ItemWorldView;
+use crate::world::ItemContext;
 
 use super::ItemWorld;
 
@@ -43,21 +45,22 @@ impl SorterBuild {
         self.sort_item = item;
     }
 
-    pub fn tile_target(
+    pub fn tile_target<K: Copy + Eq>(
         &self,
         block: &Sorter,
-        world: &impl ItemWorld,
-        position: TilePosition,
-        source: TilePosition,
+        world: &impl ItemWorldView<K>,
+        position: K,
+        source: K,
         item: ContentId,
         rotation: &mut i32,
         flip: bool,
-    ) -> Option<TilePosition> {
+        item_context: ItemContext<'_>,
+    ) -> Option<K> {
         let direction = world.facing_direction(source, position);
         if direction == -1 {
             return None;
         }
-        let instant = |id: TilePosition| world.block(world.building(id).block).instant_transfer;
+        let instant = |id: K| world.block(world.building(id).block).instant_transfer;
         if ((Some(item) == self.sort_item) != block.invert) == world.building(position).enabled {
             let target = world.nearby(position, direction);
             if instant(source) && target.is_some_and(instant) {
@@ -68,8 +71,9 @@ impl SorterBuild {
         } else {
             let a = world.nearby(position, (direction - 1).rem_euclid(4));
             let b = world.nearby(position, (direction + 1).rem_euclid(4));
-            let accepts = |id: TilePosition| {
-                !(instant(id) && instant(source)) && world.accept_item(id, position, item)
+            let accepts = |id: K| {
+                !(instant(id) && instant(source))
+                    && world.accept_item(id, position, item, item_context)
             };
             let accepts_a = a.is_some_and(accepts);
             let accepts_b = b.is_some_and(accepts);
@@ -92,36 +96,56 @@ impl SorterBuild {
         }
     }
 
-    pub fn accept_item(
+    pub fn accept_item<K: Copy + Eq>(
         &self,
         block: &Sorter,
-        world: &impl ItemWorld,
-        position: TilePosition,
-        source: TilePosition,
+        world: &impl ItemWorldView<K>,
+        position: K,
+        source: K,
         item: ContentId,
+        item_context: ItemContext<'_>,
     ) -> bool {
         let mut rotation = world.building(position).rotation;
-        self.tile_target(block, world, position, source, item, &mut rotation, false)
-            .is_some_and(|target| {
-                world.accept_item(target, position, item)
-                    && world.building(target).team == world.building(position).team
-            })
+        self.tile_target(
+            block,
+            world,
+            position,
+            source,
+            item,
+            &mut rotation,
+            false,
+            item_context,
+        )
+        .is_some_and(|target| {
+            world.accept_item(target, position, item, item_context)
+                && world.building(target).team == world.building(position).team
+        })
     }
 
-    pub fn handle_item(
+    pub fn handle_item<K: Copy + Eq>(
         &self,
         block: &Sorter,
-        world: &mut impl ItemWorld,
-        position: TilePosition,
-        source: TilePosition,
+        world: &mut impl ItemWorld<K>,
+        position: K,
+        source: K,
         item: ContentId,
+        item_context: ItemContext<'_>,
     ) {
         let mut rotation = world.building(position).rotation;
         let target = self
-            .tile_target(block, world, position, source, item, &mut rotation, true)
+            .tile_target(
+                block,
+                world,
+                position,
+                source,
+                item,
+                &mut rotation,
+                true,
+                item_context,
+            )
             .unwrap();
         world.building_mut(position).rotation = rotation;
-        world.handle_item(target, position, item);
+        world.handle_item(target, position, item, item_context);
     }
 
     pub fn write(&self, output: &mut impl Write) -> io::Result<()> {

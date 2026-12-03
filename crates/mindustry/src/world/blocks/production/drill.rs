@@ -165,7 +165,7 @@ impl DrillBuild {
         delta: f32,
         optional_efficiency: f32,
         context: &mut impl ProductionContext,
-    ) {
+    ) -> std::io::Result<()> {
         if context.dump_timer(
             &self.base,
             block.block.dump_time as f32 / self.base.time_scale,
@@ -173,10 +173,10 @@ impl DrillBuild {
             let item = self
                 .dominant_item
                 .filter(|&item| self.base.items.as_ref().unwrap().get(item) > 0);
-            context.dump(&mut self.base, item);
+            context.dump(&mut self.base, item)?;
         }
         let Some(item) = self.dominant_item else {
-            return;
+            return Ok(());
         };
         self.time_drilled += self.warmup * self.base.delta(delta);
         let delay = block.get_drill_time(item, self.dominant_hardness);
@@ -201,7 +201,7 @@ impl DrillBuild {
         } else {
             self.last_drill_speed = 0.0;
             self.warmup = approach(self.warmup, 0.0, block.warmup_speed * delta);
-            return;
+            return Ok(());
         }
         if self.dominant_items > 0
             && self.progress >= delay
@@ -209,7 +209,7 @@ impl DrillBuild {
         {
             let amount = (self.progress / delay) as i32;
             for _ in 0..amount {
-                context.offload(&mut self.base, item);
+                context.offload(&mut self.base, item)?;
             }
             self.progress %= delay;
             if context.was_visible(&self.base)
@@ -223,6 +223,7 @@ impl DrillBuild {
                 );
             }
         }
+        Ok(())
     }
     pub fn progress(&self, block: &Drill) -> f32 {
         match self.dominant_item {

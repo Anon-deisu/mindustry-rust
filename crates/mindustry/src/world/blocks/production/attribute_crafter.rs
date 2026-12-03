@@ -94,9 +94,10 @@ impl AttributeCrafterBuild {
         delta: f32,
         environment_attribute: f32,
         context: &mut impl ProductionContext,
-    ) {
+    ) -> std::io::Result<()> {
         let modifiers = self.modifiers(block, environment_attribute);
         self.crafter
-            .update_tile(&block.crafter, delta, modifiers, context);
+            .update_tile(&block.crafter, delta, modifiers, context)?;
+        Ok(())
     }
 }

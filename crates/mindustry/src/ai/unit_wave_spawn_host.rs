@@ -2,21 +2,28 @@
 // Source: core/src/mindustry/game/SpawnGroup.java
 // Source: core/src/mindustry/entities/Damage.java
 
-use super::WaveSpawnHost;
+use super::{WaveSpawnHost, WaveSpawner, WorldPathfinder};
 use crate::{
-    ContentId, EntityId, TeamId, TilePosition,
+    ContentId, EntityId, TeamId,
     arc::math::{Mathf, Vec2},
+    asyncs::PhysicsProcess,
     content::StatusEffects,
-    core::World,
-    entities::{
-        UnitWorld,
-        damage::{self, ExplosionBuilding, TileDamageWorld},
-        simulation_timers::SimulationTask,
+    core::{
+        World,
+        runtime_context::{RuntimeServices, UnitFrameContext},
     },
-    game::{GameState, Rules, SpawnGroup},
+    entities::{
+        CombatWorld, PlayerWorld, UnitCombatAccess, UnitWorld,
+        damage::{self, ExplosionBuilding, TileDamageWorld},
+        effect::EffectSystem,
+        entity_pool::EntityHandle,
+        simulation_timers::SimulationTask,
+        unit_creation::UnitCreateContext,
+    },
+    game::{FogControl, GameState, Rules, SpawnGroup, event_type::UnitSpawnEvent},
+    net::{rpc::RpcPacket, rpc_schema::RpcId},
     world::Building,
 };
-use std::collections::BTreeMap;
 
 #[derive(Clone, Debug)]
 pub enum WaveSpawnEvent {
@@ -57,34 +64,45 @@ impl WaveVisualTask {
 }
 
 /// The wave-spawn runtime uses the same UnitWorld as combat and simulation.
-pub struct UnitWaveSpawnHost<'a> {
-    pub units: &'a mut UnitWorld,
-    pub rules: Rules,
-    pub campaign_multiplier: Option<f32>,
-    pub core_commands: BTreeMap<TilePosition, Vec2>,
-    pub events: &'a mut Vec<WaveSpawnEvent>,
+pub struct WaveFrame<'a, 'services> {
+    pub combat: &'a mut CombatWorld,
+    pub paths: &'a mut WorldPathfinder,
+    pub fog: &'a mut FogControl,
+    pub players: &'a mut PlayerWorld,
+    pub unit_physics: &'a mut PhysicsProcess,
+    pub effects: &'a mut EffectSystem,
+    pub services: &'a mut RuntimeServices<'services>,
 }
 
-impl<'a> UnitWaveSpawnHost<'a> {
+pub struct UnitWaveSpawnHost<'a, 'services> {
+    pub units: &'a mut UnitWorld,
+    pub campaign_multiplier: Option<f32>,
+    pub events: &'a mut Vec<WaveSpawnEvent>,
+    pub frame: WaveFrame<'a, 'services>,
+}
+
+impl<'a, 'services> UnitWaveSpawnHost<'a, 'services> {
     pub fn new(
         units: &'a mut UnitWorld,
         rules: &Rules,
         campaign_multiplier: Option<f32>,
-        core_commands: BTreeMap<TilePosition, Vec2>,
         events: &'a mut Vec<WaveSpawnEvent>,
+        frame: WaveFrame<'a, 'services>,
     ) -> Self {
         units.rules = rules.clone();
         Self {
             units,
-            rules: rules.clone(),
             campaign_multiplier,
-            core_commands,
             events,
+            frame,
         }
     }
 }
 
-impl WaveSpawnHost for UnitWaveSpawnHost<'_> {
+impl WaveSpawnHost for UnitWaveSpawnHost<'_, '_> {
+    fn unit_world(&self) -> &UnitWorld {
+        self.units
+    }
     fn unit_flying(&self, unit_type: ContentId) -> bool {
         self.units.unit_types[&unit_type].flying
     }
@@ -95,19 +113,21 @@ impl WaveSpawnHost for UnitWaveSpawnHost<'_> {
     fn boss_status(&self) -> ContentId {
         StatusEffects::BOSS
     }
-    fn core_command_position(&self, core: &Building) -> Option<Vec2> {
-        self.core_commands.get(&core.tile).copied()
+    fn core_command_position(&self, world: &World, core: &Building) -> Option<Vec2> {
+        super::wave_spawner::core_command_position(world, self.units, core)
     }
 
     fn shockwave(
         &mut self,
         world: &mut World,
+        state: &mut GameState,
+        spawner: &mut WaveSpawner,
         team: TeamId,
         x: f32,
         y: f32,
         radius: f32,
         amount: f32,
-    ) {
+    ) -> std::io::Result<()> {
         self.events.push(WaveSpawnEvent::Shockwave { x, y, radius });
         let targets: Vec<_> = self
             .units
@@ -134,7 +154,7 @@ impl WaveSpawnHost for UnitWaveSpawnHost<'_> {
             let _ = self.units.damage_unit(
                 id,
                 damage::calculate_damage(distance, radius, amount),
-                &self.rules,
+                &state.rules,
             );
             let length = (if radius > 0.0 {
                 1.0 - distance / radius
@@ -154,86 +174,167 @@ impl WaveSpawnHost for UnitWaveSpawnHost<'_> {
                     .push(WaveSpawnEvent::ExclusionDeath { unit: id });
             }
         }
+        let mut frame = UnitFrameContext {
+            state,
+            paths: self.frame.paths,
+            fog: self.frame.fog,
+            players: self.frame.players,
+            unit_physics: self.frame.unit_physics,
+            effects: self.frame.effects,
+            spawner,
+            services: self.frame.services,
+        };
         damage::complete_damage(
-            &mut WaveBuildingDamage(world),
+            &mut WaveBuildingDamage {
+                world,
+                combat: self.frame.combat,
+                units: self.units,
+                frame: &mut frame,
+            },
             Some(team),
             x,
             y,
             radius,
             amount,
-        );
+        )
     }
 
     fn spawn_wave_unit(
         &mut self,
         world: &mut World,
-        group: &SpawnGroup,
+        state: &mut GameState,
+        spawner: &mut WaveSpawner,
+        group: usize,
         team: TeamId,
         x: f32,
         y: f32,
         rotation: f32,
         wave: i32,
-    ) -> EntityId {
-        let wave_team = self.rules.wave_team;
+    ) -> std::io::Result<EntityId> {
         let events = &mut *self.events;
-        let timers = world.timers.clone();
-        group.create_unit(
+        let mut frame = UnitFrameContext {
+            state,
+            paths: self.frame.paths,
+            fog: self.frame.fog,
+            players: self.frame.players,
+            unit_physics: self.frame.unit_physics,
+            effects: self.frame.effects,
+            spawner,
+            services: self.frame.services,
+        };
+        SpawnGroup::create_registered_unit(
+            group,
             self.units,
             team,
             x,
             y,
             rotation,
             wave,
-            wave_team,
-            &mut world.rng,
-            |units, id, random| {
-                units.apply_status(id, StatusEffects::UNMOVING, 30.0, wave_team, random);
-                units.apply_status(id, StatusEffects::INVINCIBLE, 60.0, wave_team, random);
-                units.unloaded(id, random);
-                events.push(WaveSpawnEvent::UnitSpawn { unit: id });
-                let unit = &units.units[&id];
-                events.push(WaveSpawnEvent::SpawnEffect {
-                    x: unit.x,
-                    y: unit.y,
-                    rotation: unit.rotation,
-                    unit_type: unit.type_id,
-                });
-                timers.run(
+            &mut UnitCreateContext {
+                world,
+                frame: &mut frame,
+            },
+            &mut |units, id, context| {
+                let wave_team = context.frame.state.rules.wave_team;
+                units.apply_status(
+                    id,
+                    StatusEffects::UNMOVING,
                     30.0,
-                    SimulationTask::WaveVisual(WaveVisualTask::Spawn {
-                        x: unit.x,
-                        y: unit.y,
-                    }),
+                    wave_team,
+                    &mut context.world.rng,
                 );
+                units.apply_status(
+                    id,
+                    StatusEffects::INVINCIBLE,
+                    60.0,
+                    wave_team,
+                    &mut context.world.rng,
+                );
+                units.unloaded(id, &mut context.world.rng);
+                let reference = units.units[&id].unit_ref();
+                let mut event = UnitSpawnEvent {
+                    unit: reference.clone(),
+                };
+                context
+                    .frame
+                    .fire_event(context.world, units, &mut event, None, None)?;
+                events.push(WaveSpawnEvent::UnitSpawn { unit: id });
+                let unit = units.resolve_ref(context.world, &reference, None);
+                let (x, y, rotation, unit_type) = (unit.x, unit.y, unit.rotation, unit.type_id);
+                if context
+                    .frame
+                    .services
+                    .net
+                    .invokes_locally(RpcId::SpawnEffect)
+                {
+                    events.push(WaveSpawnEvent::SpawnEffect {
+                        x,
+                        y,
+                        rotation,
+                        unit_type,
+                    });
+                    context.world.timers.run(
+                        30.0,
+                        SimulationTask::WaveVisual(WaveVisualTask::Spawn { x, y }),
+                    );
+                }
+                if context.frame.services.net.transmits(RpcId::SpawnEffect) {
+                    let packet = RpcPacket::new(RpcId::SpawnEffect, |out| {
+                        out.write_f32(x)?;
+                        out.write_f32(y)?;
+                        out.write_f32(rotation)?;
+                        out.write_i16(unit_type)
+                    })?;
+                    context.frame.services.net.send_rpc(&packet)?;
+                }
+                Ok(())
             },
         )
     }
 }
 
-struct WaveBuildingDamage<'a>(&'a mut World);
-impl TileDamageWorld for WaveBuildingDamage<'_> {
+struct WaveBuildingDamage<'a, 'frame, 'services> {
+    world: &'a mut World,
+    combat: &'a mut CombatWorld,
+    units: &'a mut UnitWorld,
+    frame: &'a mut UnitFrameContext<'frame, 'services>,
+}
+impl TileDamageWorld for WaveBuildingDamage<'_, '_, '_> {
     fn width(&self) -> i32 {
-        self.0.width()
+        self.world.width()
     }
     fn height(&self) -> i32 {
-        self.0.height()
+        self.world.height()
     }
     fn building_at(&self, x: i32, y: i32) -> Option<ExplosionBuilding> {
-        let building = self.0.build(x, y)?;
+        let building = self.world.build(x, y)?;
         Some(ExplosionBuilding {
             id: building.id,
             team: building.team,
-            size: self.0.block(building.block).size,
+            size: self.world.block(building.block).size,
             health: building.health,
         })
     }
     fn damage_building(
         &mut self,
         id: EntityId,
-        _source: Option<EntityId>,
-        _team: Option<TeamId>,
+        source: Option<EntityHandle>,
+        team: Option<TeamId>,
         amount: f32,
-    ) {
-        self.0.damage_building(id, amount);
+    ) -> std::io::Result<()> {
+        let reference = self.world.buildings[&id].object_ref();
+        crate::world::blocks::defense::block_unit_world::damage_building_ref(
+            self.world,
+            self.combat,
+            &mut UnitCombatAccess::new(self.units),
+            self.frame,
+            &reference,
+            team,
+            source,
+            amount,
+            None,
+            None,
+            None,
+        )
     }
 }

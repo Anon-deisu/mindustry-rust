@@ -1,0 +1,470 @@
+// Source: core/src/mindustry/net/NetworkIO.java
+// Source: core/src/mindustry/io/SaveVersion.java
+// Source: core/src/mindustry/entities/comp/UnitComp.java
+//! The uncompressed world stream used by NetworkIO.writeWorld/loadWorld.
+//! Transport framing and compression remain with NetServer/NetClient. Every
+//! installed object belongs to the supplied canonical Logic; no SaveDocument or
+//! replacement World is constructed to adapt the network stream to the save API.
+
+use super::{
+    building_save,
+    data::{Reads, Writes},
+    data_patches,
+    entity_save::EntityWriter,
+    json_io, json_reader,
+    map_io::{self, MapReadState},
+    player_serialization::{self, PlayerUnitResolver},
+    save_file_reader::{read_string_map, write_string_map},
+    save_legacy,
+    save_runtime::{self, CustomChunks},
+    save_version, world_entity_io,
+};
+use crate::{
+    EntityId, TeamId,
+    arc::math::geom::Geometry,
+    content::ContentRegistry,
+    core::{
+        Logic,
+        runtime_context::{RuntimeServices, UnitFrameContext},
+    },
+    ctype::{ContentKey, ContentType},
+    entities::{Unit, UnitCombatAccess},
+    game::MapMarkers,
+    maps::Map,
+    modding::{
+        data::Asset, data_asset_cache::DataAssetCache, data_manager::DataAssetRuntime,
+        data_patcher::PatchContext,
+    },
+};
+use std::{
+    collections::BTreeMap,
+    io::{self, Read, Write},
+    path::Path,
+};
+
+/// Application-owned dependencies of the server's world stream.
+pub struct NetworkWriteContext<'a> {
+    pub registry: &'a ContentRegistry,
+    pub asset_cache: &'a DataAssetCache,
+    pub custom_chunks: &'a mut CustomChunks,
+    pub entity_mapping: &'a BTreeMap<i16, String>,
+    pub player_units: &'a dyn PlayerUnitResolver,
+    /// Evaluates `c instanceof UnlockableContent u && u.unlocked() &&
+    /// u.techNode != null` against the application's actual typed content.
+    /// Called only in campaign, after rules.researched has been cleared.
+    pub unlocked_with_tech_node: &'a dyn Fn(&Logic, ContentKey) -> bool,
+}
+
+/// The original mutable DataPatchLoadEvent and application UUID source.
+/// Asset installation itself uses DataManager, not an application replacement.
+pub trait NetworkReadHooks {
+    fn random_uuid(&mut self) -> String;
+    fn data_patch_load_event(&mut self, assets: &mut Vec<Asset>) -> io::Result<()>;
+    /// Temporarily borrows the application's real synchronous event/network/
+    /// renderer services after the data-asset installation phase has finished.
+    fn with_runtime_services(
+        &mut self,
+        logic: &mut Logic,
+        registry: &ContentRegistry,
+        resources: Option<(
+            &dyn crate::graphics::draw::RegionSource,
+            &mut crate::graphics::minimap_renderer::MinimapRenderer,
+        )>,
+        player_units: &mut dyn PlayerUnitResolver,
+        local_player: EntityId,
+        action: &mut dyn FnMut(&mut Logic, &mut RuntimeServices<'_>) -> io::Result<()>,
+    ) -> io::Result<()>;
+    /// Original WorldLoadEvent listeners, after world.context.end and before
+    /// world entities are read. Native resources are short borrows of the same
+    /// application atlas/minimap used during created().
+    fn world_load_event(
+        &mut self,
+        logic: &mut Logic,
+        registry: &ContentRegistry,
+        local_player: EntityId,
+        resources: Option<(
+            &dyn crate::graphics::draw::RegionSource,
+            &mut crate::graphics::minimap_renderer::MinimapRenderer,
+        )>,
+        player_units: &mut dyn PlayerUnitResolver,
+    ) -> io::Result<()>;
+}
+
+pub struct NetworkReadContext<'a> {
+    pub registry: &'a mut ContentRegistry,
+    pub asset_cache: &'a mut DataAssetCache,
+    pub asset_runtime: Option<&'a mut dyn DataAssetRuntime>,
+    pub custom_chunks: &'a mut CustomChunks,
+    pub custom_map_directory: &'a Path,
+    /// The same local Player survives Groups.clear and changes its network ID.
+    pub local_player: &'a mut EntityId,
+    pub player_units: &'a mut dyn PlayerUnitResolver,
+    pub hooks: &'a mut dyn NetworkReadHooks,
+    pub headless: bool,
+}
+
+/// Writes the body consumed by the stock NetworkIO.loadWorld, in source order.
+pub fn write_world(
+    logic: &mut Logic,
+    player_id: EntityId,
+    output: &mut dyn Write,
+    context: &mut NetworkWriteContext<'_>,
+) -> io::Result<()> {
+    if logic.state.is_campaign() {
+        logic.state.rules.researched.clear();
+        for kind in ContentType::ALL {
+            for id in 0..context.registry.count(kind) {
+                let key = ContentKey {
+                    content_type: kind,
+                    id: id as i16,
+                };
+                if (context.unlocked_with_tech_node)(logic, key) {
+                    logic.state.rules.researched.insert(key);
+                }
+            }
+        }
+    }
+
+    let mut output = Writes::new(output);
+    data_patches::write_data_patches(
+        &mut output,
+        &logic.state.data.borrow().assets,
+        false,
+        context.asset_cache,
+    )?;
+    output.write_utf(&json_io::write(&logic.state.rules, context.registry).map_err(invalid)?)?;
+    output.write_utf(&serde_json::to_string(&logic.state.map_locales).map_err(invalid)?)?;
+    let tags = logic
+        .state
+        .map
+        .tags
+        .iter()
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    write_string_map(&mut output, &tags)?;
+    output.write_i32(logic.state.wave)?;
+    output.write_f32(logic.state.wavetime)?;
+    output.write_f64(logic.state.tick)?;
+    {
+        let random = logic.world.processors.globals.random.borrow();
+        output.write_i64(random.seed0)?;
+        output.write_i64(random.seed1)?;
+    }
+
+    let player = logic.players.player(player_id);
+    output.write_i32(player.id)?;
+    player_serialization::write_player(
+        player,
+        &logic.world,
+        &logic.units,
+        &mut output,
+        context.player_units,
+    )?;
+    let player_team = player.team;
+
+    let header = save_runtime::content_header(context.registry);
+    save_version::write_content_header(&mut output, &header)?;
+    let writer = EntityWriter {
+        world: &logic.world,
+        units: &logic.units,
+        registry: context.registry,
+        fog: logic.state.rules.fog,
+    };
+    save_version::write_map(&mut output, &building_save::capture_map(&writer)?)?;
+
+    let filter = |logic: &Logic, unit: &Unit| !unit_in_fog_to(logic, unit, player_team);
+    let unit_filter = if logic.state.rules.fog {
+        Some(&filter as &dyn Fn(&Logic, &Unit) -> bool)
+    } else {
+        None
+    };
+    world_entity_io::write_entities(
+        &mut output,
+        logic,
+        context.registry,
+        context.entity_mapping,
+        unit_filter,
+    )?;
+    logic.state.markers.write(&mut output, context.registry)?;
+    context.custom_chunks.write(&mut output, logic, true)
+}
+
+/// Loads directly into the existing Logic and local Player. NetClient calls
+/// addRemovedEntity for Groups.all/Groups.unit immediately after this succeeds,
+/// before enabling queued packets or sending connectConfirm; it owns that set.
+pub fn read_world(
+    logic: &mut Logic,
+    input: &mut dyn Read,
+    context: &mut NetworkReadContext<'_>,
+) -> io::Result<()> {
+    let mut input = Reads::new(input);
+    // Arc Time.clear cancels pending tasks, not the simulation clock.
+    logic.world.timers.clear();
+    read_patches(logic, &mut input, context)?;
+
+    logic.state.rules = json_io::read(&input.read_utf()?, context.registry).map_err(invalid)?;
+    let locales =
+        json_reader::parse(&input.read_utf()?.replace("io.anuke.", "")).map_err(invalid)?;
+    logic.state.map_locales = serde_json::from_value(locales).map_err(invalid)?;
+    let tags = read_string_map(&mut input)?;
+    logic.state.map = Map::from_tags(tags.into_iter().collect(), context.custom_map_directory);
+    logic.state.wave = input.read_i32()?;
+    logic.state.wavetime = input.read_f32()?;
+    logic.state.tick = input.read_f64()?;
+    {
+        // GlobalVars.rand is shared by all LExecutor instances, unlike World.rng.
+        let mut random = logic.world.processors.globals.random.borrow_mut();
+        random.seed0 = input.read_i64()?;
+        random.seed1 = input.read_i64()?;
+    }
+
+    let mut clear_groups =
+        |logic: &mut Logic, services: &mut RuntimeServices<'_>| logic.clear_groups(services);
+    match context.asset_runtime.as_mut() {
+        Some(runtime) => runtime.with_map_resources(&mut |regions, minimap| {
+            context.hooks.with_runtime_services(
+                logic,
+                context.registry,
+                Some((regions, minimap)),
+                context.player_units,
+                *context.local_player,
+                &mut clear_groups,
+            )
+        })?,
+        None => context.hooks.with_runtime_services(
+            logic,
+            context.registry,
+            None,
+            context.player_units,
+            *context.local_player,
+            &mut clear_groups,
+        )?,
+    }
+    let id = input.read_i32()?;
+    let previous_id = *context.local_player;
+    let mut player = logic.players.player_mut(previous_id);
+    player
+        .reset(&mut logic.world, &mut logic.units, &logic.state.rules)
+        .map_err(io::Error::other)?;
+    player_serialization::read_player(
+        &mut player,
+        &mut logic.world,
+        &mut logic.units,
+        &mut input,
+        &logic.state.rules,
+        context.player_units,
+    )?;
+    drop(player);
+    logic.players.rekey_removed_player(previous_id, id);
+    *context.local_player = id;
+    logic.players.add(id);
+    logic.player_team = logic.players.player(id).team;
+    logic.units.rules = logic.state.rules.clone();
+
+    // ContentHeader is the scoped equivalent of the temporary content mapper.
+    // It is created after Player.read and is dropped on both success and error.
+    let mut header = save_version::read_content_header(&mut input)?;
+    header.install_mapper(context.registry);
+    let stored = save_version::read_map(&mut input)?;
+    let was_generating = logic.world.is_generating();
+    let mut read_buildings = Vec::new();
+    let registry = &*context.registry;
+    let mut install = |logic: &mut Logic, services: &mut RuntimeServices<'_>| {
+        let time = logic.time.time;
+        let mut access = UnitCombatAccess::new(&mut logic.units);
+        let mut frame = UnitFrameContext {
+            state: &mut logic.state,
+            paths: &mut logic.pathfinder,
+            fog: &mut logic.fog,
+            players: &mut logic.players,
+            effects: &mut logic.effects,
+            spawner: &mut logic.spawner,
+            unit_physics: &mut logic.physics,
+            services,
+        };
+        map_io::install_stored_map(
+            &mut logic.world,
+            registry,
+            &header,
+            &stored,
+            13,
+            None,
+            true,
+            Some(MapReadState {
+                header: &header,
+                time,
+                read_buildings: &mut read_buildings,
+            }),
+            &mut logic.combat,
+            &mut access,
+            &mut frame,
+        )
+    };
+    let map_result = match context.asset_runtime.as_mut() {
+        Some(runtime) => runtime.with_map_resources(&mut |regions, minimap| {
+            context.hooks.with_runtime_services(
+                logic,
+                registry,
+                Some((regions, minimap)),
+                context.player_units,
+                *context.local_player,
+                &mut install,
+            )
+        }),
+        None => context.hooks.with_runtime_services(
+            logic,
+            registry,
+            None,
+            context.player_units,
+            *context.local_player,
+            &mut install,
+        ),
+    };
+    if !was_generating {
+        logic.on_world_load();
+        match context.asset_runtime.as_mut() {
+            Some(runtime) => runtime.with_map_resources(&mut |regions, minimap| {
+                context.hooks.world_load_event(
+                    logic,
+                    registry,
+                    *context.local_player,
+                    Some((regions, minimap)),
+                    context.player_units,
+                )
+            })?,
+            None => context.hooks.world_load_event(
+                logic,
+                registry,
+                *context.local_player,
+                None,
+                context.player_units,
+            )?,
+        }
+    }
+    map_result?;
+
+    let entities = save_legacy::read_entities(&mut input, 13)?;
+    let mut entities = Some(entities);
+    let mut install_entities = |logic: &mut Logic, services: &mut RuntimeServices<'_>| {
+        world_entity_io::install_entities(
+            logic,
+            registry,
+            &header,
+            entities
+                .take()
+                .expect("Runtime services execute the entity installation phase once"),
+            &read_buildings,
+            services,
+        )
+    };
+    match context.asset_runtime.as_mut() {
+        Some(runtime) => runtime.with_map_resources(&mut |regions, minimap| {
+            context.hooks.with_runtime_services(
+                logic,
+                registry,
+                Some((regions, minimap)),
+                context.player_units,
+                *context.local_player,
+                &mut install_entities,
+            )
+        })?,
+        None => context.hooks.with_runtime_services(
+            logic,
+            registry,
+            None,
+            context.player_units,
+            *context.local_player,
+            &mut install_entities,
+        )?,
+    }
+    logic.refresh_team_stats();
+    logic.state.markers = MapMarkers::read(&mut input, context.registry)?;
+    context.custom_chunks.read(&mut input, logic)
+}
+
+fn read_patches(
+    logic: &mut Logic,
+    input: &mut Reads<&mut dyn Read>,
+    context: &mut NetworkReadContext<'_>,
+) -> io::Result<()> {
+    let mut assets = data_patches::read_data_patches(input, 13, context.asset_cache, || {
+        context.hooks.random_uuid()
+    })?;
+    context.hooks.data_patch_load_event(&mut assets)?;
+    let planet = context
+        .registry
+        .name(ContentType::Planet, logic.state.rules.planet)
+        .map(str::to_owned);
+    let data = logic.state.data.clone();
+    if let Some(runtime) = context.asset_runtime.as_mut() {
+        runtime.bind_owner(data.clone());
+    }
+    let mut patch_context = PatchContext {
+        world: &mut logic.world,
+        units: Some(&mut logic.units),
+        combat: Some(&mut logic.combat),
+        registry: context.registry,
+        headless: context.headless,
+        editor: false,
+        planet: planet.as_deref(),
+    };
+    let report = match context.asset_runtime.as_mut() {
+        Some(runtime) => data.borrow_mut().load(
+            assets,
+            &mut patch_context,
+            context.asset_cache,
+            Some(&mut **runtime),
+        ),
+        None => data
+            .borrow_mut()
+            .load(assets, &mut patch_context, context.asset_cache, None),
+    }
+    .map_err(invalid)?;
+    if !report.unimplemented.is_empty() {
+        match context.asset_runtime.as_mut() {
+            Some(runtime) => data
+                .borrow_mut()
+                .unload(&mut patch_context, Some(&mut **runtime)),
+            None => data.borrow_mut().unload(&mut patch_context, None),
+        }
+        .map_err(invalid)?;
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            report.unimplemented.join("; "),
+        ));
+    }
+    // SaveReadState.ruleString is null in NetworkIO, so readRules is a no-op.
+    // The explicit rules string follows this phase in the network stream.
+    Ok(())
+}
+
+/// UnitComp.inFogTo, including its perimeter test for hit sizes above 16.
+pub(crate) fn unit_in_fog_to(logic: &Logic, unit: &Unit, viewer: TeamId) -> bool {
+    if unit.team == viewer || !logic.state.rules.fog {
+        return false;
+    }
+    let visible = |x, y| {
+        logic.fog.is_visible(
+            Some(viewer),
+            x,
+            y,
+            &logic.state.rules,
+            logic.state.is_campaign(),
+        )
+    };
+    if unit.hit_size <= 16.0 {
+        !visible(unit.x, unit.y)
+    } else {
+        let translation = unit.hit_size / 2.0;
+        !Geometry::D8.iter().any(|point| {
+            visible(
+                unit.x + point.x as f32 * translation,
+                unit.y + point.y as f32 * translation,
+            )
+        })
+    }
+}
+
+fn invalid(error: impl std::fmt::Display) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, error.to_string())
+}

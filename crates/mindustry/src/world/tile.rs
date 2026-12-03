@@ -2,8 +2,18 @@
 use super::{Block, TILE_SIZE};
 use crate::{ContentId, EntityId, TilePosition};
 
+/// The actual Tile/EditorTile runtime class, independent of current game rules.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TileKind {
+    #[default]
+    Normal,
+    Editor,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tile {
+    pub kind: TileKind,
+    pub changing: bool,
     pub x: i16,
     pub y: i16,
     pub block: ContentId,
@@ -61,6 +71,8 @@ impl Tile {
         block: ContentId,
     ) -> Self {
         Self {
+            kind: TileKind::Normal,
+            changing: false,
             x: x as i16,
             y: y as i16,
             block,
@@ -72,6 +84,21 @@ impl Tile {
             overlay_data: 0,
             extra_data: 0,
         }
+    }
+    pub fn with_editor_blocks(
+        x: i32,
+        y: i32,
+        floor: ContentId,
+        overlay: ContentId,
+        block: ContentId,
+    ) -> Self {
+        Self {
+            kind: TileKind::Editor,
+            ..Self::with_blocks(x, y, floor, overlay, block)
+        }
+    }
+    pub fn is_editor_tile(&self) -> bool {
+        self.kind == TileKind::Editor
     }
     pub fn pos(&self) -> TilePosition {
         ((self.x as i32) << 16) | (self.y as u16 as i32)

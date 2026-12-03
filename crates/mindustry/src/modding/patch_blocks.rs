@@ -17,6 +17,31 @@ pub(crate) fn field<'a>(
     id: ContentId,
     name: &str,
 ) -> Result<Field<'a>, String> {
+    if name == "consumes" {
+        if world.defense.turrets.blocks.contains_key(&id)
+            || world.defense.turrets.point_blocks.contains_key(&id)
+            || world.defense.turrets.tractor_blocks.contains_key(&id)
+        {
+            return Err(
+                "Turret reinitializeConsumers coolant identity provider is not implemented".into(),
+            );
+        }
+        return Ok(Field::Consumers(world, id));
+    }
+    if name == "bullet"
+        && matches!(
+            world.logistics.definitions.get(&id),
+            Some(crate::world::blocks::distribution::runtime::LogisticsBlock::MassDriver(_))
+        )
+    {
+        return Ok(Field::MassDriverBoltRef(
+            world
+                .logistics
+                .mass_driver_bullets
+                .get_mut(&id)
+                .ok_or("MassDriver's canonical CombatWorld bullet has not been registered")?,
+        ));
+    }
     if let Some(floor) = world.floors.get_mut(&id) {
         return floor.field(name);
     }
@@ -28,6 +53,12 @@ pub(crate) fn field<'a>(
         return definition.block_field(canonical, name);
     }
     if let Some(definition) = world.defense.turrets.point_blocks.get_mut(&id) {
+        return definition.block_field(canonical, name);
+    }
+    if let Some(definition) = world.defense.turrets.tractor_blocks.get_mut(&id) {
+        return definition.block_field(canonical, name);
+    }
+    if let Some(definition) = world.defense.blocks.get_mut(&id) {
         return definition.block_field(canonical, name);
     }
     if let Some(definition) = world.logistics.definitions.get_mut(&id) {

@@ -17,6 +17,13 @@ pub enum TurretCoolant {
     Filter(ConsumeLiquidFilter),
 }
 impl TurretCoolant {
+    pub fn consumes(&self, liquid: &Liquid) -> bool {
+        match self {
+            Self::Coolant(c) => c.consumes(liquid),
+            Self::Liquid(c) => c.consumes(liquid.id),
+            Self::Filter(c) => c.consumes(liquid),
+        }
+    }
     pub fn prepare(&mut self) {
         let base = match self {
             Self::Coolant(c) => &mut c.base,

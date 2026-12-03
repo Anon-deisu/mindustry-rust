@@ -5,11 +5,13 @@ use crate::{EntityId, entities::units::unit_controller::UnitController};
 #[derive(Clone, Debug, Default)]
 pub struct NoAI {
     pub unit_id: Option<EntityId>,
+    pub bound_object: Option<u64>,
 }
 impl NoAI {
     pub fn new(unit: EntityId) -> Self {
         Self {
             unit_id: Some(unit),
+            bound_object: None,
         }
     }
     pub fn update_unit(&mut self) {}

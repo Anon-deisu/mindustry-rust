@@ -1,0 +1,765 @@
+// Source: core/src/mindustry/core/NetClient.java
+use crate::{
+    EntityId,
+    arc::{
+        math::Rand,
+        settings::{SettingValue, Settings},
+    },
+    content::ContentRegistry,
+    core::{Logic, Version},
+    game::State,
+    io::{data::Reads, type_io},
+    modding::data_asset_cache::DataAssetCache,
+    net::{
+        Net, NetEvent,
+        net::now_millis,
+        network_io,
+        packets::ConnectPacket,
+        rpc::RpcPacket,
+        rpc_schema::RpcId,
+        streamable::{IncrementalStream, Streamable},
+    },
+};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use flate2::read::ZlibDecoder;
+use std::{
+    collections::HashSet,
+    io::{self, Read},
+    sync::mpsc::{self, Receiver, TryRecvError},
+    thread,
+};
+
+pub const ENTITY_SNAPSHOT_TIMEOUT: i64 = 20_000;
+pub const DATA_TIMEOUT: f32 = 60.0 * 30.0;
+pub struct NetClient {
+    ping: i64,
+    connecting: bool,
+    quiet: bool,
+    quiet_reset: bool,
+    timeout_time: f32,
+    last_snapshot_timestamp: i64,
+    pub last_sent: i32,
+    removed: HashSet<EntityId>,
+    asset_results: Option<Receiver<io::Result<Option<Vec<u8>>>>>,
+    last_player_sync: i64,
+    last_ping: i64,
+    last_plan_sync: i64,
+}
+impl Default for NetClient {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+impl NetClient {
+    pub fn new() -> Self {
+        Self {
+            ping: 0,
+            connecting: false,
+            quiet: false,
+            quiet_reset: false,
+            timeout_time: 0.0,
+            last_snapshot_timestamp: 0,
+            last_sent: 0,
+            removed: HashSet::new(),
+            asset_results: None,
+            last_player_sync: 0,
+            last_ping: 0,
+            last_plan_sync: 0,
+        }
+    }
+    pub fn is_connecting(&self) -> bool {
+        self.connecting
+    }
+    pub fn get_ping(&self) -> i32 {
+        self.ping as i32
+    }
+    pub fn quiet(&self) -> bool {
+        self.quiet
+    }
+    pub fn quiet_reset(&self) -> bool {
+        self.quiet_reset
+    }
+    pub fn begin_connecting(&mut self) {
+        self.connecting = true;
+    }
+    pub fn world_data_begin(&mut self, net: &mut Net) {
+        self.removed.clear();
+        self.connecting = true;
+        self.asset_results = None;
+        net.set_client_loaded(false);
+    }
+    pub fn set_quiet(&mut self) {
+        self.quiet = true;
+    }
+    pub fn reset_timeout(&mut self) {
+        self.timeout_time = 0.0;
+    }
+    pub fn add_removed_entity(&mut self, id: EntityId) {
+        self.removed.insert(id);
+    }
+    pub fn clear_removed_entity(&mut self, id: EntityId) {
+        self.removed.remove(&id);
+    }
+    pub fn is_entity_used(&self, id: EntityId) -> bool {
+        self.removed.contains(&id)
+    }
+    pub fn received_snapshot(&mut self) {
+        self.last_snapshot_timestamp = now_millis();
+    }
+    pub fn disconnect_quietly(&mut self, net: &mut Net) -> io::Result<()> {
+        self.quiet = true;
+        self.connecting = false;
+        self.asset_results = None;
+        net.disconnect()
+    }
+    pub fn disconnect_no_reset(&mut self, net: &mut Net) -> io::Result<()> {
+        self.quiet = true;
+        self.quiet_reset = true;
+        self.asset_results = None;
+        net.disconnect()
+    }
+    pub fn reset(&mut self, net: &mut Net) {
+        net.set_client_loaded(false);
+        self.removed.clear();
+        self.timeout_time = 0.0;
+        self.connecting = true;
+        self.quiet_reset = false;
+        self.quiet = false;
+        self.last_sent = 0;
+        self.last_snapshot_timestamp = 0;
+        self.asset_results = None;
+    }
+    pub fn connected(
+        &mut self,
+        net: &mut Net,
+        logic: &mut Logic,
+        local_player: EntityId,
+        address: &str,
+        settings: &mut Settings,
+        version: &Version,
+        uuid: &str,
+        mods: &[String],
+        mobile: bool,
+        system_locale: &str,
+        clear_groups: impl FnOnce(&mut NetClient, &mut Net, &mut Logic, &mut Settings) -> io::Result<()>,
+    ) -> io::Result<()> {
+        logic.players.player_mut(local_player).admin = false;
+        self.reset(net);
+        clear_groups(self, net, logic, settings)?;
+        if !net.client() {
+            return self.disconnect_quietly(net);
+        }
+        let configured_locale = settings.get_string_or("locale", "default");
+        let locale = if configured_locale == "default" {
+            system_locale
+        } else {
+            configured_locale
+        }
+        .to_owned();
+        let usid = get_usid(settings, address);
+        let player = logic.players.player(local_player);
+        let packet = ConnectPacket {
+            version: version.build,
+            version_type: Some(version.kind.clone()),
+            mods: mods.iter().cloned().map(Some).collect(),
+            name: player.name.clone(),
+            locale: Some(locale),
+            uuid: uuid.into(),
+            usid: Some(usid),
+            mobile,
+            color: player.color.rgba() as i32,
+        };
+        net.send_connect(&packet, version.build)
+    }
+    /// Only a successful canonical NetworkIO load enables normal packets and sends
+    /// connectConfirm. Queued RPC bodies run before the confirmation, as in Net.java.
+    pub fn receive_world<C>(
+        &mut self,
+        net: &mut Net,
+        logic: &mut Logic,
+        stream: Streamable,
+        context: &mut C,
+        load_world: impl FnOnce(
+            &mut NetClient,
+            &mut Logic,
+            &mut Net,
+            &mut dyn Read,
+            &mut C,
+        ) -> io::Result<()>,
+        set_playing: impl FnOnce(&mut NetClient, &mut Logic, &mut Net, &mut C) -> io::Result<()>,
+        mut deliver_queued: impl FnMut(
+            &mut NetClient,
+            &mut Logic,
+            &mut Net,
+            RpcPacket,
+            &mut C,
+        ) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let mut input = ZlibDecoder::new(stream.stream);
+        load_world(self, logic, net, &mut input, context)?;
+        for entity in logic.world.all_entities.copy() {
+            self.add_removed_entity(entity.id());
+        }
+        for id in logic.units.unit_group.copy() {
+            self.add_removed_entity(id);
+        }
+        set_playing(self, logic, net, context)?;
+        self.connecting = false;
+        for event in net.set_client_loaded(true) {
+            match event {
+                NetEvent::Rpc { packet, .. } => deliver_queued(self, logic, net, packet, context)?,
+                _ => unreachable!("Client loading queue only holds generated RPCs"),
+            }
+        }
+        if net.transmits(RpcId::ConnectConfirm) {
+            net.send_rpc(&RpcPacket::new(RpcId::ConnectConfirm, |_| Ok(()))?)?;
+        }
+        self.last_snapshot_timestamp = now_millis();
+        Ok(())
+    }
+    pub fn receive_asset_requirements(
+        &mut self,
+        net: &mut Net,
+        cache: &DataAssetCache,
+        stream: Streamable,
+    ) -> io::Result<()> {
+        let hashes =
+            network_io::read_required_assets(&mut Reads::new(ZlibDecoder::new(stream.stream)))?;
+        let missing = hashes
+            .iter()
+            .enumerate()
+            .filter(|(_, hash)| cache.get_bytes(hash).is_none())
+            .map(|(index, _)| index as i16)
+            .collect::<Vec<_>>();
+        net.send_rpc(&RpcPacket::new(RpcId::RequestAssets, |out| {
+            type_io::write_shorts(out, &missing)
+        })?)
+    }
+    /// The worker only decodes the blocking stream. Main-thread poll_assets writes
+    /// into the one canonical asset cache, then sends requestWorld after the EOF.
+    pub fn begin_asset_stream(&mut self, stream: IncrementalStream) -> io::Result<()> {
+        let (sender, receiver) = mpsc::channel();
+        thread::Builder::new()
+            .name("Receive Mindustry assets".into())
+            .spawn(move || {
+                let result = network_io::load_assets(&mut Reads::new(stream), |bytes| {
+                    sender.send(Ok(Some(bytes))).map_err(|error| {
+                        io::Error::new(io::ErrorKind::BrokenPipe, error.to_string())
+                    })
+                });
+                let result = match result {
+                    Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+                    result => result,
+                };
+                let _ = sender.send(result.map(|_| None));
+            })?;
+        self.asset_results = Some(receiver);
+        Ok(())
+    }
+    pub fn poll_assets(&mut self, net: &mut Net, cache: &mut DataAssetCache) -> io::Result<()> {
+        let Some(receiver) = &self.asset_results else {
+            return Ok(());
+        };
+        loop {
+            match receiver.try_recv() {
+                Ok(Ok(Some(bytes))) => {
+                    cache.add(&bytes)?;
+                }
+                Ok(Ok(None)) => {
+                    self.asset_results = None;
+                    if net.transmits(RpcId::RequestWorld) {
+                        net.send_rpc(&RpcPacket::new(RpcId::RequestWorld, |_| Ok(()))?)?;
+                    }
+                    return Ok(());
+                }
+                Ok(Err(error)) => {
+                    self.asset_results = None;
+                    return Err(error);
+                }
+                Err(TryRecvError::Empty) => return Ok(()),
+                Err(TryRecvError::Disconnected) => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::UnexpectedEof,
+                        "Asset decoder ended without completing its stream",
+                    ));
+                }
+            }
+        }
+    }
+    pub fn apply_rules(
+        &mut self,
+        logic: &mut Logic,
+        packet: &RpcPacket,
+        registry: &ContentRegistry,
+    ) -> io::Result<()> {
+        logic.state.rules = packet.read(|input| type_io::read_rules(input, registry))?;
+        Ok(())
+    }
+    pub fn ping_response(&mut self, time: i64) {
+        self.ping = now_millis().wrapping_sub(time);
+    }
+    // Source: core/src/mindustry/core/Logic.java:gameOver
+    pub fn game_over(
+        &mut self,
+        logic: &mut Logic,
+        local_player: EntityId,
+        winner: crate::TeamId,
+        schedule_restart: impl FnOnce(f32, crate::TeamId),
+    ) {
+        logic.state.stats.waves_lasted = logic.state.wave;
+        logic.state.won = logic.players.player(local_player).team == winner;
+        schedule_restart(60.0 * 3.0, winner);
+        self.set_quiet();
+    }
+    // Source: core/src/mindustry/core/Logic.java:updateGameOver
+    pub fn update_game_over(
+        &mut self,
+        logic: &mut Logic,
+        local_player: Option<EntityId>,
+        headless: bool,
+        winner: crate::TeamId,
+    ) {
+        logic.state.game_over = true;
+        if !headless {
+            logic.state.won = logic
+                .players
+                .player(local_player.expect("Graphical runtime owns the local Player"))
+                .team
+                == winner;
+        }
+    }
+    pub fn player_disconnect(&mut self, logic: &mut Logic, id: EntityId) -> io::Result<()> {
+        if logic.players.players.contains_key(&id) {
+            logic
+                .players
+                .remove(id, &mut logic.world, &mut logic.units, &logic.state.rules)
+                .map_err(|error| io::Error::other(error.to_string()))?;
+        }
+        self.add_removed_entity(id);
+        Ok(())
+    }
+    pub fn build_health_update(&mut self, logic: &mut Logic, buildings: &[i32]) -> io::Result<()> {
+        let mut pairs = buildings.chunks_exact(2);
+        for pair in &mut pairs {
+            let Some(id) = logic.world.build_at(pair[0]).map(|building| building.id) else {
+                continue;
+            };
+            let health = f32::from_bits(pair[1] as u32);
+            let building = logic.world.buildings.get_mut(&id).unwrap();
+            if building.health != health {
+                building.health = health;
+                logic.world.block_indexer.notify_health_changed(building);
+            }
+        }
+        if !pairs.remainder().is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Unpaired buildHealthUpdate health",
+            ));
+        }
+        Ok(())
+    }
+    pub fn block_snapshot(
+        &mut self,
+        world: &mut crate::core::World,
+        registry: &ContentRegistry,
+        header: &crate::io::save_version::ContentHeader,
+        rules: &crate::game::Rules,
+        packet: &RpcPacket,
+        mut entities: Option<&mut crate::io::map_io::MapEntityContext<'_>>,
+    ) -> io::Result<()> {
+        let (amount, bytes) =
+            packet.read(|input| Ok((input.read_i16()?, type_io::read_bytes(input)?)))?;
+        let mut input = Reads::new(bytes.as_slice());
+        for _ in 0..amount {
+            let position = input.read_i32()?;
+            let block = input.read_i16()?;
+            let building = world.build_at(position).ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::NotFound,
+                    format!("Missing entity at {position}. Skipping block snapshot."),
+                )
+            })?;
+            if building.block != block {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!(
+                        "Block ID mismatch at {position}: {} != {block}. Skipping block snapshot.",
+                        building.block
+                    ),
+                ));
+            }
+            let id = building.id;
+            crate::io::building_sync::read_building_sync(
+                &mut input,
+                world,
+                registry,
+                header,
+                rules,
+                id,
+                entities.as_deref_mut(),
+            )?;
+        }
+        Ok(())
+    }
+    pub fn client_plan_snapshot_received(
+        &mut self,
+        logic: &mut Logic,
+        packet: &RpcPacket,
+        registry: &ContentRegistry,
+    ) -> io::Result<()> {
+        let (id, group, plans) = packet.read(|input| {
+            Ok((
+                input.read_i32()?,
+                input.read_i32()?,
+                type_io::read_client_plans(input, &logic.world, registry)?,
+            ))
+        })?;
+        if let Some(crate::entities::sync_group::SyncEntity::Player(reference)) =
+            logic.world.sync_entities.get_by_id(id)
+        {
+            let player = logic
+                .players
+                .players
+                .values_mut()
+                .find(|player| player.reference.ptr_eq(&reference))
+                .ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "Groups.sync Player has no canonical owner",
+                    )
+                })?;
+            player.handle_preview_plans(group, plans.as_deref(), now_millis());
+        }
+        Ok(())
+    }
+    pub fn hidden_snapshot(&mut self, logic: &mut Logic, ids: &[EntityId]) {
+        for &id in ids {
+            if let Some(crate::entities::sync_group::SyncEntity::Unit(reference)) =
+                logic.world.sync_entities.get_by_id(id)
+            {
+                logic
+                    .units
+                    .remove_ref(&mut logic.world, &mut logic.combat, &reference, None);
+                self.clear_removed_entity(id);
+            }
+        }
+    }
+
+    pub fn send_ping(&mut self, net: &mut Net) -> io::Result<()> {
+        net.send_rpc(&RpcPacket::new(RpcId::Ping, |out| {
+            out.write_i64(now_millis())
+        })?)
+    }
+    pub fn sync(
+        &mut self,
+        net: &mut Net,
+        logic: &mut Logic,
+        local_player: EntityId,
+        input: &crate::input::input_handler::InputHandler,
+        chatting: bool,
+        camera: crate::graphics::Viewport,
+    ) -> io::Result<()> {
+        if !net.client() || !logic.state.is_game() || self.connecting {
+            return Ok(());
+        }
+        let now = now_millis();
+        if now - self.last_player_sync > 66 {
+            self.last_player_sync = now;
+            crate::net::client_snapshot::send_client_snapshot(
+                net,
+                logic,
+                local_player,
+                input,
+                chatting,
+                camera,
+                &mut self.last_sent,
+            )?;
+        }
+        if now - self.last_ping > 1000 {
+            self.last_ping = now;
+            self.send_ping(net)?;
+        }
+        if now - self.last_plan_sync > 500 {
+            self.last_plan_sync = now;
+            let player = logic.players.player_mut(local_player);
+            player.last_preview_plan_group = player.last_preview_plan_group.wrapping_add(1);
+            let group = player.last_preview_plan_group;
+            // InputHandler.getSyncedPlans visits lastPlans in order, excluding breaks.
+            let plans = input
+                .last_plans
+                .iter()
+                .filter_map(|plan| {
+                    let plan = plan.borrow();
+                    (!plan.breaking).then(|| plan.clone())
+                })
+                .take(1000)
+                .collect::<Vec<_>>();
+            let mut send = |plans: &[crate::entities::units::BuildPlan]| -> io::Result<()> {
+                net.send_rpc(&RpcPacket::new(RpcId::ClientPlanSnapshot, |output| {
+                    output.write_i32(group)?;
+                    type_io::write_client_plans(output, plans, &logic.world)
+                })?)
+            };
+            if plans.is_empty() {
+                send(&[])?;
+            } else {
+                for chunk in plans.chunks(75) {
+                    send(chunk)?;
+                }
+            }
+        }
+        Ok(())
+    }
+    pub fn set_position(&mut self, logic: &mut Logic, local_player: EntityId, x: f32, y: f32) {
+        let player = logic.players.player_mut(local_player);
+        if player.dead(&logic.world, &logic.units) {
+            return;
+        }
+        if let Some(unit) = player.unit_mut(&mut logic.world, &mut logic.units) {
+            unit.x = x;
+            unit.y = y;
+        }
+        player.x = x;
+        player.y = y;
+    }
+    /// Returns the original UI localization key on a timeout. The disconnect itself
+    /// is performed here, not deferred to a presentation event.
+    pub fn update_timeout(
+        &mut self,
+        net: &mut Net,
+        logic: &Logic,
+    ) -> io::Result<Option<&'static str>> {
+        if !net.client() {
+            return Ok(None);
+        }
+        if logic.state.is_game() {
+            if !self.connecting
+                && self.last_snapshot_timestamp > 0
+                && now_millis() - self.last_snapshot_timestamp > ENTITY_SNAPSHOT_TIMEOUT
+            {
+                self.quiet = true;
+                net.disconnect()?;
+                self.last_snapshot_timestamp = 0;
+                return Ok(Some("@disconnect.snapshottimeout"));
+            }
+        } else if !self.connecting {
+            net.disconnect()?;
+        } else {
+            self.timeout_time += logic.time.delta;
+            if self.timeout_time > DATA_TIMEOUT {
+                self.quiet = true;
+                net.disconnect()?;
+                self.timeout_time = 0.0;
+                return Ok(Some("@disconnect.data"));
+            }
+        }
+        Ok(None)
+    }
+}
+pub fn get_usid(settings: &mut Settings, address: &str) -> String {
+    let address = address
+        .split_once('/')
+        .map_or(address, |(_, address)| address);
+    let key = format!("usid-{address}");
+    if let Some(value) = settings.get_string(&key) {
+        return value.to_owned();
+    }
+    let mut bytes = [0; 8];
+    Rand::default().next_bytes(&mut bytes);
+    let value = STANDARD.encode(bytes);
+    settings.put(&key, SettingValue::String(value.clone()));
+    value
+}
+
+// Source: core/src/mindustry/core/Platform.java:getUUID
+pub fn get_uuid(settings: &mut Settings) -> String {
+    if let Some(value) = settings
+        .get_string("uuid")
+        .filter(|value| !value.is_empty())
+    {
+        return value.to_owned();
+    }
+    let mut bytes = [0; 8];
+    Rand::default().next_bytes(&mut bytes);
+    let value = STANDARD.encode(bytes);
+    settings.put("uuid", SettingValue::String(value.clone()));
+    value
+}
+
+// Source: core/src/mindustry/input/InputHandler.java:pingLocation
+pub fn ping_location(
+    logic: &mut Logic,
+    actor: Option<EntityId>,
+    local_player: Option<EntityId>,
+    x: f32,
+    y: f32,
+    text: Option<&str>,
+) {
+    let (Some(actor), Some(local_player)) = (actor, local_player) else {
+        return;
+    };
+    if logic.players.player(actor).team != logic.players.player(local_player).team {
+        return;
+    }
+    let player = logic.players.player_mut(actor);
+    player.ping_x = x;
+    player.ping_y = y;
+    player.ping_time = 1.0;
+    player.ping_text = text.filter(|text| !text.is_empty()).map(|text| {
+        let units = text.encode_utf16().collect::<Vec<_>>();
+        if units.len() > 40 {
+            format!("{}...", String::from_utf16_lossy(&units[..40]))
+        } else {
+            text.into()
+        }
+    });
+}
+
+// Source: core/src/mindustry/entities/Units.java:unitDeath,unitDestroy
+pub fn unit_death(
+    world: &mut crate::core::World,
+    units: &mut crate::entities::UnitWorld,
+    combat: &mut crate::entities::CombatWorld,
+    frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+    id: EntityId,
+) -> io::Result<()> {
+    frame
+        .services
+        .net_client
+        .as_mut()
+        .expect("Client UnitDeath requires canonical NetClient")
+        .add_removed_entity(id);
+    units.unit_death(world, combat, frame, id, None)
+}
+pub fn unit_destroy(
+    world: &mut crate::core::World,
+    units: &mut crate::entities::UnitWorld,
+    combat: &mut crate::entities::CombatWorld,
+    frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+    id: EntityId,
+) -> io::Result<()> {
+    frame
+        .services
+        .net_client
+        .as_mut()
+        .expect("Client UnitDestroy requires canonical NetClient")
+        .add_removed_entity(id);
+    units.unit_destroy(world, combat, frame, id, None)
+}
+
+// Source: core/src/mindustry/entities/Units.java:unitDespawn,unitSafeDeath,unitCapDeath,unitEnvDeath
+pub fn unit_lifecycle_rpc(
+    world: &mut crate::core::World,
+    units: &mut crate::entities::UnitWorld,
+    combat: &mut crate::entities::CombatWorld,
+    frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+    packet: &RpcPacket,
+) -> io::Result<()> {
+    if !matches!(
+        packet.id,
+        RpcId::UnitDespawn | RpcId::UnitSafeDeath | RpcId::UnitCapDeath | RpcId::UnitEnvDeath
+    ) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Expected Unit reference lifecycle RPC",
+        ));
+    }
+    let reference = packet.read(|input| {
+        crate::io::player_serialization::read_unit_reference(
+            input,
+            world,
+            units,
+            &frame.state.rules,
+            frame.services.player_units,
+        )
+    })?;
+    if let Some(reference) = reference {
+        let was_added = units.resolve_ref(world, &reference, None).added;
+        match packet.id {
+            RpcId::UnitDespawn => units.unit_despawn_ref(world, combat, &reference, None),
+            RpcId::UnitSafeDeath => units.unit_safe_death_ref(world, combat, &reference, None),
+            RpcId::UnitCapDeath => units.unit_cap_death_ref(world, frame, &reference, None),
+            RpcId::UnitEnvDeath => units.unit_env_death_ref(world, frame, &reference, None),
+            _ => unreachable!(),
+        }
+        if was_added
+            && matches!(packet.id, RpcId::UnitDespawn | RpcId::UnitSafeDeath)
+            && frame.services.net.client()
+        {
+            frame
+                .services
+                .net_client
+                .as_mut()
+                .expect("Client unit removal requires canonical NetClient")
+                .add_removed_entity(reference.id());
+        }
+    }
+    Ok(())
+}
+
+pub fn state_snapshot(
+    logic: &mut Logic,
+    packet: &RpcPacket,
+    services: &mut crate::core::runtime_context::RuntimeServices<'_>,
+    item_count: usize,
+) -> io::Result<()> {
+    use crate::world::modules::{BlockModule, ItemModule};
+    let (wave_time, wave, enemies, paused, game_over, time_data, tps, rand0, rand1, core_data) =
+        packet.read(|input| {
+            Ok((
+                input.read_f32()?,
+                input.read_i32()?,
+                input.read_i32()?,
+                input.read_bool()?,
+                input.read_bool()?,
+                input.read_i32()?,
+                input.read_i8()?,
+                input.read_i64()?,
+                input.read_i64()?,
+                type_io::read_bytes(input)?,
+            ))
+        })?;
+    if wave > logic.state.wave {
+        logic.state.wave = wave;
+        logic.events.push(crate::core::logic::LogicEvent::Wave);
+    }
+    logic.state.game_over = game_over;
+    logic.state.wavetime = wave_time;
+    logic.state.wave = wave;
+    logic.state.enemies = enemies;
+    if !logic.state.is_menu() {
+        logic.set_state(
+            if paused {
+                State::Paused
+            } else {
+                State::Playing
+            },
+            services,
+        )?;
+    }
+    logic.state.server_tps = tps as u8 as i32;
+    {
+        let mut random = logic.world.processors.globals.random.borrow_mut();
+        random.seed0 = rand0;
+        random.seed1 = rand1;
+    }
+    services.universe.update_net_seconds(time_data);
+    let mut input = Reads::new(core_data.as_slice());
+    let teams = input.read_u8()?;
+    for _ in 0..teams {
+        let team = input.read_u8()?;
+        if let Some(core) = logic.state.teams.cores(team).first() {
+            logic
+                .world
+                .resolve_building_ref_mut(&mut logic.units, core, None)
+                .items
+                .as_mut()
+                .unwrap()
+                .read(&mut input, false)?;
+        } else {
+            ItemModule::new(item_count).read(&mut input, false)?;
+        }
+    }
+    Ok(())
+}

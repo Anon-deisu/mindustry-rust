@@ -3,19 +3,26 @@
 use super::{ContentRegistry, DuplicateContentName, Items, Liquids, StatusEffects, UnitTypes};
 use crate::graphics::building_cache_layer::BuildingCacheLayer;
 use crate::world::blocks::environment::{
-    AirBlock, CharacterOverlay, Cliff, EmptyFloor, EnvironmentBlock, EnvironmentRuntime,
-    OverlayFloor, RemoveOre, RemoveWall, RuneOverlay, SeaBush, Seaweed, SpawnBlock, StaticTree,
-    StaticWall, TallBlock, TreeBlock, WobbleProp,
+    AirBlock, CharacterOverlay, Cliff, ColoredFloor, ColoredWall, EmptyFloor, EnvironmentBlock,
+    EnvironmentRuntime, OverlayFloor, RemoveOre, RemoveWall, RuneOverlay, SeaBush, Seaweed,
+    ShallowLiquid, SpawnBlock, StaticTree, StaticWall, SteamVent, TallBlock, TreeBlock, WobbleProp,
 };
 use crate::world::blocks::logic::{
-    LogicBlock, LogicDisplay, MemoryBlock, MessageBlock, runtime::LogicDefinition,
+    CanvasBlock, LogicBlock, LogicDisplay, MemoryBlock, MessageBlock, TileableLogicDisplay,
+    runtime::LogicDefinition,
 };
 use crate::world::blocks::payloads::{
     BlockProducer, Constructor, PayloadBlock, PayloadConveyor, PayloadDefinition, PayloadLoader,
     PayloadRouter, PayloadRuntime, PayloadUnloader, PayloadVoid,
 };
+use crate::world::blocks::payloads::{
+    PayloadExtraDefinition, payload_deconstructor::PayloadDeconstructor,
+    payload_mass_driver::PayloadMassDriver, payload_source::PayloadSource,
+};
+use crate::world::blocks::power::light_block::LightBlock;
 use crate::world::blocks::power::{
-    Battery, ConsumeGenerator, PowerDiode, PowerNode, SolarGenerator, ThermalGenerator,
+    Battery, ConsumeGenerator, ImpactReactor, NuclearReactor, PowerDiode, PowerNode,
+    SolarGenerator, ThermalGenerator,
 };
 use crate::world::blocks::storage::{CoreBlock, StorageBlock, Unloader};
 use crate::world::blocks::{
@@ -35,11 +42,12 @@ use crate::{
             defense::{
                 ForceProjector, MendProjector, OverdriveProjector, ShieldWall, Wall,
                 runtime::{DefenseBlock, DefenseRuntime},
+                target_dummy::TargetDummy,
             },
             distribution::{
                 BufferedItemBridge, Conveyor, DirectionLiquidBridge, DirectionalUnloader, Duct,
-                DuctBridge, DuctJunction, DuctRouter, ItemBridge, Junction, OverflowDuct,
-                OverflowGate, Router, Sorter, StackRouter,
+                DuctBridge, DuctJunction, DuctRouter, ItemBridge, Junction, MassDriver,
+                OverflowDuct, OverflowGate, Router, Sorter, StackConveyor, StackRouter,
                 runtime::{LogisticsBlock, LogisticsRuntime},
             },
             environment::Floor,
@@ -61,7 +69,8 @@ use crate::{arc::graphics::Color, graphics::pal::Pal};
 use crate::{
     entities::{CombatWorld, bullet::*, part::*, pattern::*},
     world::blocks::defense::turrets::{
-        ItemTurret, LiquidTurret, PointDefenseTurret, PowerTurret, TurretCoolant, TurretDefinition,
+        ContinuousLiquidTurret, ContinuousTurret, ItemTurret, LaserTurret, LiquidTurret,
+        PointDefenseTurret, PowerTurret, TractorBeamTurret, TurretCoolant, TurretDefinition,
     },
 };
 use crate::{graphics::layer::Layer, world::draw::*};
@@ -991,44 +1000,53 @@ impl Blocks {
         // Blocks.java:264 — ShallowLiquid
         {
             let id = registry.register(ContentType::Block, "darksand-tainted-water")?;
-            let mut config = Floor::with_variants(id, "darksand-tainted-water", 3);
-            config.block.albedo = 0.9;
-            config.block.subclass = Some("ShallowLiquid".into());
-            config.speed_multiplier = 0.75;
-            config.status_duration = 60.0;
-            config.supports_overlay = true;
-            config.block.attributes.set(Attribute::SPORES, 0.1);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut config = ShallowLiquid::new(id, "darksand-tainted-water");
+            config.floor.block.albedo = 0.9;
+            config.floor.block.subclass = Some("ShallowLiquid".into());
+            config.floor.speed_multiplier = 0.75;
+            config.floor.status_duration = 60.0;
+            config.floor.supports_overlay = true;
+            config.floor.block.attributes.set(Attribute::SPORES, 0.1);
+            initialize(&mut config.floor.block, items, liquids);
+            all.push(config.floor.block.clone());
+            floors.insert(id, config.floor.clone());
+            environment
+                .definitions
+                .insert(id, EnvironmentBlock::ShallowLiquid(config));
         }
 
         // Blocks.java:272 — ShallowLiquid
         {
             let id = registry.register(ContentType::Block, "sand-water")?;
-            let mut config = Floor::with_variants(id, "sand-water", 3);
-            config.block.albedo = 0.9;
-            config.block.subclass = Some("ShallowLiquid".into());
-            config.speed_multiplier = 0.8;
-            config.status_duration = 50.0;
-            config.supports_overlay = true;
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut config = ShallowLiquid::new(id, "sand-water");
+            config.floor.block.albedo = 0.9;
+            config.floor.block.subclass = Some("ShallowLiquid".into());
+            config.floor.speed_multiplier = 0.8;
+            config.floor.status_duration = 50.0;
+            config.floor.supports_overlay = true;
+            initialize(&mut config.floor.block, items, liquids);
+            all.push(config.floor.block.clone());
+            floors.insert(id, config.floor.clone());
+            environment
+                .definitions
+                .insert(id, EnvironmentBlock::ShallowLiquid(config));
         }
 
         // Blocks.java:279 — ShallowLiquid
         {
             let id = registry.register(ContentType::Block, "darksand-water")?;
-            let mut config = Floor::with_variants(id, "darksand-water", 3);
-            config.block.albedo = 0.9;
-            config.block.subclass = Some("ShallowLiquid".into());
-            config.speed_multiplier = 0.8;
-            config.status_duration = 50.0;
-            config.supports_overlay = true;
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut config = ShallowLiquid::new(id, "darksand-water");
+            config.floor.block.albedo = 0.9;
+            config.floor.block.subclass = Some("ShallowLiquid".into());
+            config.floor.speed_multiplier = 0.8;
+            config.floor.status_duration = 50.0;
+            config.floor.supports_overlay = true;
+            initialize(&mut config.floor.block, items, liquids);
+            all.push(config.floor.block.clone());
+            floors.insert(id, config.floor.clone());
+            environment
+                .definitions
+                .insert(id, EnvironmentBlock::ShallowLiquid(config));
         }
 
         // Blocks.java:286 — Floor
@@ -1498,113 +1516,145 @@ impl Blocks {
         // Blocks.java:504 — SteamVent
         {
             let id = registry.register(ContentType::Block, "rhyolite-vent")?;
-            let mut config = Floor::with_variants(id, "rhyolite-vent", 3);
-            config.block.variants = 2;
-            config.block.flags = vec![BlockFlag::SteamVent];
-            config.block.subclass = Some("SteamVent".into());
-            config.blend_group = Self::RHYOLITE;
-            config.block.attributes.set(Attribute::STEAM, 1.0);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut config = SteamVent::new(id, "rhyolite-vent");
+            config.floor.block.variants = 2;
+            config.floor.block.flags = vec![BlockFlag::SteamVent];
+            config.floor.block.subclass = Some("SteamVent".into());
+            config.parent = Self::RHYOLITE;
+            config.floor.blend_group = Self::RHYOLITE;
+            config.floor.block.attributes.set(Attribute::STEAM, 1.0);
+            initialize(&mut config.floor.block, items, liquids);
+            all.push(config.floor.block.clone());
+            floors.insert(id, config.floor.clone());
+            environment
+                .definitions
+                .insert(id, EnvironmentBlock::SteamVent(config));
         }
 
         // Blocks.java:509 — SteamVent
         {
             let id = registry.register(ContentType::Block, "carbon-vent")?;
-            let mut config = Floor::with_variants(id, "carbon-vent", 3);
-            config.block.variants = 2;
-            config.block.flags = vec![BlockFlag::SteamVent];
-            config.block.subclass = Some("SteamVent".into());
-            config.blend_group = Self::CARBON_STONE;
-            config.block.attributes.set(Attribute::STEAM, 1.0);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut config = SteamVent::new(id, "carbon-vent");
+            config.floor.block.variants = 2;
+            config.floor.block.flags = vec![BlockFlag::SteamVent];
+            config.floor.block.subclass = Some("SteamVent".into());
+            config.parent = Self::CARBON_STONE;
+            config.floor.blend_group = Self::CARBON_STONE;
+            config.floor.block.attributes.set(Attribute::STEAM, 1.0);
+            initialize(&mut config.floor.block, items, liquids);
+            all.push(config.floor.block.clone());
+            floors.insert(id, config.floor.clone());
+            environment
+                .definitions
+                .insert(id, EnvironmentBlock::SteamVent(config));
         }
 
         // Blocks.java:514 — SteamVent
         {
             let id = registry.register(ContentType::Block, "arkyic-vent")?;
-            let mut config = Floor::with_variants(id, "arkyic-vent", 3);
-            config.block.variants = 2;
-            config.block.flags = vec![BlockFlag::SteamVent];
-            config.block.subclass = Some("SteamVent".into());
-            config.blend_group = Self::ARKYIC_STONE;
-            config.block.attributes.set(Attribute::STEAM, 1.0);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut config = SteamVent::new(id, "arkyic-vent");
+            config.floor.block.variants = 2;
+            config.floor.block.flags = vec![BlockFlag::SteamVent];
+            config.floor.block.subclass = Some("SteamVent".into());
+            config.parent = Self::ARKYIC_STONE;
+            config.floor.blend_group = Self::ARKYIC_STONE;
+            config.floor.block.attributes.set(Attribute::STEAM, 1.0);
+            initialize(&mut config.floor.block, items, liquids);
+            all.push(config.floor.block.clone());
+            floors.insert(id, config.floor.clone());
+            environment
+                .definitions
+                .insert(id, EnvironmentBlock::SteamVent(config));
         }
 
         // Blocks.java:519 — SteamVent
         {
             let id = registry.register(ContentType::Block, "yellow-stone-vent")?;
-            let mut config = Floor::with_variants(id, "yellow-stone-vent", 3);
-            config.block.variants = 2;
-            config.block.flags = vec![BlockFlag::SteamVent];
-            config.block.subclass = Some("SteamVent".into());
-            config.blend_group = Self::YELLOW_STONE;
-            config.block.attributes.set(Attribute::STEAM, 1.0);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut config = SteamVent::new(id, "yellow-stone-vent");
+            config.floor.block.variants = 2;
+            config.floor.block.flags = vec![BlockFlag::SteamVent];
+            config.floor.block.subclass = Some("SteamVent".into());
+            config.parent = Self::YELLOW_STONE;
+            config.floor.blend_group = Self::YELLOW_STONE;
+            config.floor.block.attributes.set(Attribute::STEAM, 1.0);
+            initialize(&mut config.floor.block, items, liquids);
+            all.push(config.floor.block.clone());
+            floors.insert(id, config.floor.clone());
+            environment
+                .definitions
+                .insert(id, EnvironmentBlock::SteamVent(config));
         }
 
         // Blocks.java:524 — SteamVent
         {
             let id = registry.register(ContentType::Block, "red-stone-vent")?;
-            let mut config = Floor::with_variants(id, "red-stone-vent", 3);
-            config.block.variants = 2;
-            config.block.flags = vec![BlockFlag::SteamVent];
-            config.block.subclass = Some("SteamVent".into());
-            config.blend_group = Self::DENSE_RED_STONE;
-            config.block.attributes.set(Attribute::STEAM, 1.0);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut config = SteamVent::new(id, "red-stone-vent");
+            config.floor.block.variants = 2;
+            config.floor.block.flags = vec![BlockFlag::SteamVent];
+            config.floor.block.subclass = Some("SteamVent".into());
+            config.parent = Self::DENSE_RED_STONE;
+            config.floor.blend_group = Self::DENSE_RED_STONE;
+            config.floor.block.attributes.set(Attribute::STEAM, 1.0);
+            initialize(&mut config.floor.block, items, liquids);
+            all.push(config.floor.block.clone());
+            floors.insert(id, config.floor.clone());
+            environment
+                .definitions
+                .insert(id, EnvironmentBlock::SteamVent(config));
         }
 
         // Blocks.java:529 — SteamVent
         {
             let id = registry.register(ContentType::Block, "crystalline-vent")?;
-            let mut config = Floor::with_variants(id, "crystalline-vent", 3);
-            config.block.variants = 2;
-            config.block.flags = vec![BlockFlag::SteamVent];
-            config.block.subclass = Some("SteamVent".into());
-            config.blend_group = Self::CRYSTALLINE_STONE;
-            config.block.attributes.set(Attribute::STEAM, 1.0);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut config = SteamVent::new(id, "crystalline-vent");
+            config.floor.block.variants = 2;
+            config.floor.block.flags = vec![BlockFlag::SteamVent];
+            config.floor.block.subclass = Some("SteamVent".into());
+            config.parent = Self::CRYSTALLINE_STONE;
+            config.floor.blend_group = Self::CRYSTALLINE_STONE;
+            config.floor.block.attributes.set(Attribute::STEAM, 1.0);
+            initialize(&mut config.floor.block, items, liquids);
+            all.push(config.floor.block.clone());
+            floors.insert(id, config.floor.clone());
+            environment
+                .definitions
+                .insert(id, EnvironmentBlock::SteamVent(config));
         }
 
         // Blocks.java:534 — SteamVent
         {
             let id = registry.register(ContentType::Block, "stone-vent")?;
-            let mut config = Floor::with_variants(id, "stone-vent", 3);
-            config.block.variants = 2;
-            config.block.flags = vec![BlockFlag::SteamVent];
-            config.block.subclass = Some("SteamVent".into());
-            config.blend_group = Self::STONE;
-            config.block.attributes.set(Attribute::STEAM, 1.0);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut config = SteamVent::new(id, "stone-vent");
+            config.floor.block.variants = 2;
+            config.floor.block.flags = vec![BlockFlag::SteamVent];
+            config.floor.block.subclass = Some("SteamVent".into());
+            config.parent = Self::STONE;
+            config.floor.blend_group = Self::STONE;
+            config.floor.block.attributes.set(Attribute::STEAM, 1.0);
+            initialize(&mut config.floor.block, items, liquids);
+            all.push(config.floor.block.clone());
+            floors.insert(id, config.floor.clone());
+            environment
+                .definitions
+                .insert(id, EnvironmentBlock::SteamVent(config));
         }
 
         // Blocks.java:539 — SteamVent
         {
             let id = registry.register(ContentType::Block, "basalt-vent")?;
-            let mut config = Floor::with_variants(id, "basalt-vent", 3);
-            config.block.variants = 2;
-            config.block.flags = vec![BlockFlag::SteamVent];
-            config.block.subclass = Some("SteamVent".into());
-            config.blend_group = Self::BASALT;
-            config.block.attributes.set(Attribute::STEAM, 1.0);
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut config = SteamVent::new(id, "basalt-vent");
+            config.floor.block.variants = 2;
+            config.floor.block.flags = vec![BlockFlag::SteamVent];
+            config.floor.block.subclass = Some("SteamVent".into());
+            config.parent = Self::BASALT;
+            config.floor.blend_group = Self::BASALT;
+            config.floor.block.attributes.set(Attribute::STEAM, 1.0);
+            initialize(&mut config.floor.block, items, liquids);
+            all.push(config.floor.block.clone());
+            floors.insert(id, config.floor.clone());
+            environment
+                .definitions
+                .insert(id, EnvironmentBlock::SteamVent(config));
         }
 
         // Blocks.java:544 — Floor
@@ -3393,46 +3443,55 @@ impl Blocks {
         // Blocks.java:945 — ColoredFloor
         {
             let id = registry.register(ContentType::Block, "colored-floor")?;
-            let mut config = Floor::with_variants(id, "colored-floor", 3);
-            config.block.save_data = true;
-            config.block.editor_configurable = true;
-            config.block.save_config = true;
-            config.block.subclass = Some("ColoredFloor".into());
-            config.autotile = true;
-            config.draw_edge_out = false;
-            config.draw_edge_in = false;
-            initialize(&mut config.block, items, liquids);
-            all.push(config.block.clone());
-            floors.insert(id, config);
+            let mut config = ColoredFloor::new(id, "colored-floor");
+            config.floor.block.save_data = true;
+            config.floor.block.editor_configurable = true;
+            config.floor.block.save_config = true;
+            config.floor.block.subclass = Some("ColoredFloor".into());
+            config.floor.autotile = true;
+            config.floor.draw_edge_out = false;
+            config.floor.draw_edge_in = false;
+            initialize(&mut config.floor.block, items, liquids);
+            all.push(config.floor.block.clone());
+            floors.insert(id, config.floor.clone());
+            environment
+                .definitions
+                .insert(id, EnvironmentBlock::ColoredFloor(config));
         }
 
         // Blocks.java:951 — ColoredWall
         {
             let id = registry.register(ContentType::Block, "colored-wall")?;
-            let mut b = Block::new(id, "colored-wall");
-            b.breakable = true;
-            b.always_replace = true;
-            b.instant_deconstruct = true;
-            b.unit_move_breakable = true;
-            b.break_effect = "breakProp".into();
-            b.break_sound = "rockBreak".into();
-            b.breakable = false;
-            b.always_replace = false;
-            b.unit_move_breakable = false;
-            b.solid = true;
-            b.variants = 2;
-            b.cache_layer = 8;
-            b.allow_rectangle_placement = true;
-            b.place_effect = "rotateBlock".into();
-            b.instant_build = true;
-            b.ignore_build_darkness = true;
-            b.placeable_liquid = true;
-            b.save_data = true;
-            b.editor_configurable = true;
-            b.save_config = true;
-            b.subclass = Some("ColoredWall".into());
-            initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let mut config = ColoredWall::new(id, "colored-wall");
+            config.wall.prop.block.breakable = true;
+            config.wall.prop.block.always_replace = true;
+            config.wall.prop.block.instant_deconstruct = true;
+            config.wall.prop.block.unit_move_breakable = true;
+            config.wall.prop.block.break_effect = "breakProp".into();
+            config.wall.prop.block.break_sound = "rockBreak".into();
+            config.wall.prop.block.breakable = false;
+            config.wall.prop.block.always_replace = false;
+            config.wall.prop.block.unit_move_breakable = false;
+            config.wall.prop.block.solid = true;
+            config.wall.prop.block.variants = 2;
+            config.wall.prop.block.cache_layer = 8;
+            config.wall.prop.block.allow_rectangle_placement = true;
+            config.wall.prop.block.place_effect = "rotateBlock".into();
+            config.wall.prop.block.instant_build = true;
+            config.wall.prop.block.ignore_build_darkness = true;
+            config.wall.prop.block.placeable_liquid = true;
+            config.wall.prop.block.save_data = true;
+            config.wall.prop.block.editor_configurable = true;
+            config.wall.prop.block.save_config = true;
+            config.wall.prop.block.subclass = Some("ColoredWall".into());
+            config.wall.autotile = true;
+            initialize(&mut config.wall.prop.block, items, liquids);
+            config.init();
+            all.push(config.wall.prop.block.clone());
+            static_walls.insert(id, config.wall.clone());
+            environment
+                .definitions
+                .insert(id, EnvironmentBlock::ColoredWall(config));
         }
 
         // Blocks.java:955 — CharacterOverlay
@@ -4211,6 +4270,7 @@ impl Blocks {
             config.block.env_enabled = env::ANY;
             config.block.draw_liquid_light = true;
             config.block.liquid_capacity = 36.0;
+            config.block.light_liquid = Some(Liquids::CRYOFLUID);
             config.block.subclass = Some("GenericCrafter".into());
             config.output_liquids = Some(vec![LiquidStack::new(Liquids::CRYOFLUID, 12.0 / 60.0)]);
             config.drawer = Drawer::multi(vec![
@@ -5453,6 +5513,7 @@ impl Blocks {
             config.max_efficiency = 1.0;
             config.crafter.craft_time = 60.0 * 3.0 / 4.0;
             config.crafter.output_items = Some(vec![ItemStack::new(Items::SURGE_ALLOY, 1)]);
+            config.crafter.craft_effect = "block-effect-4e03d7783ad581a4".into();
             config.crafter.drawer = Drawer::multi(vec![
                 DrawRegion::new("-bottom").into(),
                 {
@@ -5698,6 +5759,7 @@ impl Blocks {
             config.crafter.block.item_capacity = 20;
             config.crafter.block.subclass = Some("HeatProducer".into());
             config.crafter.craft_time = 60.0 * 10.0;
+            config.crafter.craft_effect = "block-effect-92d9c8b88fe3cf9a".into();
             config.crafter.output_items = Some(vec![ItemStack::new(Items::FISSILE_MATTER, 1)]);
             config.crafter.block.category = Category::Crafting;
             config.crafter.block.build_visibility = BuildVisibility::DebugOnly;
@@ -6056,7 +6118,6 @@ impl Blocks {
                 ItemStack::new(Items::TITANIUM, 6),
                 ItemStack::new(Items::SILICON, 4),
             ];
-            initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
 
@@ -6081,7 +6142,6 @@ impl Blocks {
             b.category = Category::Defense;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = ItemStack::mult(&all[Self::DOOR as usize].requirements, 4.0);
-            initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
 
@@ -6210,7 +6270,6 @@ impl Blocks {
             b.category = Category::Defense;
             b.build_visibility = BuildVisibility::SandboxOnly;
             b.requirements = vec![ItemStack::new(Items::SCRAP, 96)];
-            initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
 
@@ -6346,7 +6405,6 @@ impl Blocks {
                 ItemStack::new(Items::TUNGSTEN, 24),
                 ItemStack::new(Items::SILICON, 24),
             ];
-            initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
 
@@ -6737,7 +6795,6 @@ impl Blocks {
                 ItemStack::new(Items::LEAD, 25),
                 ItemStack::new(Items::SILICON, 12),
             ];
-            initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
 
@@ -6765,7 +6822,6 @@ impl Blocks {
                 ItemStack::new(Items::BERYLLIUM, 10),
             ];
             b.add_consumer(Consumer::Power(ConsumePower::new(0.6, 0.0, false)));
-            initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
 
@@ -6837,7 +6893,6 @@ impl Blocks {
                 c.base = c.base.boost();
                 b.add_consumer(Consumer::Items(c));
             }
-            initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
 
@@ -6861,7 +6916,6 @@ impl Blocks {
                 LiquidStack::new(Liquids::CYANOGEN, 1.5 / 60.0),
             ])));
             b.add_consumer(Consumer::Power(ConsumePower::new(100.0 / 60.0, 0.0, false)));
-            initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
 
@@ -6880,7 +6934,6 @@ impl Blocks {
             b.build_visibility = BuildVisibility::EditorOnly;
             b.requirements = vec![];
             b.add_consumer(Consumer::Power(ConsumePower::new(5.0, 0.0, false)));
-            initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
 
@@ -6899,7 +6952,6 @@ impl Blocks {
             b.build_visibility = BuildVisibility::EditorOnly;
             b.requirements = vec![];
             b.add_consumer(Consumer::Power(ConsumePower::new(5.0, 0.0, false)));
-            initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
 
@@ -6970,6 +7022,8 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "plastanium-conveyor")?;
             let mut b = Block::new(id, "plastanium-conveyor");
+            let mut config = StackConveyor::default();
+            config.apply(&mut b);
             b.rotate = true;
             b.update = true;
             b.group = BlockGroup::Transportation;
@@ -6984,6 +7038,7 @@ impl Blocks {
             b.health = 90;
             b.item_capacity = 10;
             b.subclass = Some("StackConveyor".into());
+            config.speed = 4.0 / 60.0;
             b.category = Category::Distribution;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![
@@ -6993,6 +7048,9 @@ impl Blocks {
             ];
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logistics
+                .definitions
+                .insert(id, LogisticsBlock::StackConveyor(config));
         }
 
         // Blocks.java:2092 — ArmoredConveyor
@@ -7371,6 +7429,8 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "mass-driver")?;
             let mut b = Block::new(id, "mass-driver");
+            let mut config = MassDriver::default();
+            config.apply(&mut b);
             b.update = true;
             b.solid = true;
             b.configurable = true;
@@ -7382,6 +7442,8 @@ impl Blocks {
             b.size = 3;
             b.item_capacity = 120;
             b.subclass = Some("MassDriver".into());
+            config.reload = 200.0;
+            config.range = 440.0;
             b.category = Category::Distribution;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![
@@ -7393,6 +7455,9 @@ impl Blocks {
             b.add_consumer(Consumer::Power(ConsumePower::new(1.75, 0.0, false)));
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logistics
+                .definitions
+                .insert(id, LogisticsBlock::MassDriver(config));
         }
 
         // Blocks.java:2179 — Duct
@@ -7668,6 +7733,8 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "surge-conveyor")?;
             let mut b = Block::new(id, "surge-conveyor");
+            let mut config = StackConveyor::default();
+            config.apply(&mut b);
             b.rotate = true;
             b.update = true;
             b.group = BlockGroup::Transportation;
@@ -7690,6 +7757,9 @@ impl Blocks {
                 ItemStack::new(Items::TUNGSTEN, 80),
             ]);
             b.subclass = Some("StackConveyor".into());
+            config.speed = 5.0 / 60.0;
+            config.output_router = false;
+            config.base_efficiency = 1.0;
             b.category = Category::Distribution;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![
@@ -7699,6 +7769,9 @@ impl Blocks {
             b.add_consumer(Consumer::Power(ConsumePower::new(1.0 / 60.0, 0.0, false)));
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logistics
+                .definitions
+                .insert(id, LogisticsBlock::StackConveyor(config));
         }
 
         // Blocks.java:2256 — StackRouter
@@ -9070,6 +9143,8 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "thorium-reactor")?;
             let mut b = Block::new(id, "thorium-reactor");
+            let mut config = NuclearReactor::default();
+            config.apply(&mut b);
             b.update = true;
             b.solid = true;
             b.has_power = true;
@@ -9093,6 +9168,20 @@ impl Blocks {
             b.size = 3;
             b.health = 1400;
             b.subclass = Some("NuclearReactor".into());
+            config.generator.explosion_shake = 6.0;
+            config.generator.explosion_shake_duration = 16.0;
+            config.generator.explosion_radius = 19;
+            config.generator.explosion_damage = 1250 * 4;
+            config.generator.explode_effect = "reactorExplosion".into();
+            config.generator.explode_sound = "explosionReactor".into();
+            config.item_duration = 360.0;
+            config.generator.power_production = 15.0;
+            config.heating = 0.005;
+            config.coolant_power = 0.125;
+            config.generator.explosion_shake = 4.0;
+            config.generator.explosion_scorch_size = 8;
+            config.generator.explosion_ignition_chance = 0.5;
+            config.generator.explosion_fireballs = 11;
             b.category = Category::Power;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![
@@ -9106,14 +9195,26 @@ impl Blocks {
                 Items::THORIUM,
                 1,
             )])));
+            {
+                let mut c =
+                    ConsumeLiquid::new(Liquids::CRYOFLUID, config.heating / config.coolant_power);
+                c.base = c.base.update(false);
+                b.add_consumer(Consumer::Liquid(c));
+            }
+            config.init(&mut b);
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logistics
+                .definitions
+                .insert(id, LogisticsBlock::NuclearReactor(config));
         }
 
         // Blocks.java:2650 — ImpactReactor
         {
             let id = registry.register(ContentType::Block, "impact-reactor")?;
             let mut b = Block::new(id, "impact-reactor");
+            let mut config = ImpactReactor::default();
+            config.apply(&mut b);
             b.update = true;
             b.solid = true;
             b.has_power = true;
@@ -9139,6 +9240,19 @@ impl Blocks {
             b.ambient_sound_volume = 0.08;
             b.liquid_capacity = 80.0;
             b.subclass = Some("ImpactReactor".into());
+            config.generator.drawer = Drawer::multi(vec![
+                DrawRegion::new("-bottom").into(),
+                DrawPlasma::default().into(),
+                DrawDefault::default().into(),
+            ]);
+            config.generator.explosion_shake = 6.0;
+            config.generator.explosion_shake_duration = 16.0;
+            config.generator.explosion_damage = 1900 * 4;
+            config.generator.explosion_min_warmup = 0.3;
+            config.generator.explode_effect = "impactReactorExplosion".into();
+            config.generator.explode_sound = "explosionReactor2".into();
+            config.generator.power_production = 130.0;
+            config.item_duration = 140.0;
             b.category = Category::Power;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![
@@ -9158,8 +9272,12 @@ impl Blocks {
                 Liquids::CRYOFLUID,
                 0.25,
             )));
+            config.init(&mut b);
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logistics
+                .definitions
+                .insert(id, LogisticsBlock::ImpactReactor(config));
         }
 
         // Blocks.java:2667 — BeamNode
@@ -10138,6 +10256,7 @@ impl Blocks {
             config.drill.block.subclass = Some("BurstDrill".into());
             config.drill.drill_time = 60.0 * 12.0;
             config.drill.tier = 6;
+            config.drill.drill_effect = "block-effect-0631bc4e2b1b99ee".into();
             config.shake = 4.0;
             config.drill.blocked_items = vec![Items::THORIUM];
             config.drill.drill_multipliers.insert(Items::BERYLLIUM, 2.0);
@@ -10195,6 +10314,7 @@ impl Blocks {
             config.drill.block.subclass = Some("BurstDrill".into());
             config.drill.drill_time = 281.25;
             config.drill.tier = 7;
+            config.drill.drill_effect = "block-effect-f757f19fd565a9eb".into();
             config.shake = 4.0;
             config.arrow_offset = 2.0;
             config.arrow_spacing = 5.0;
@@ -10982,28 +11102,37 @@ impl Blocks {
         // Blocks.java:3662 — TractorBeamTurret
         {
             let id = registry.register(ContentType::Block, "parallax")?;
-            let mut b = Block::new(id, "parallax");
-            b.update = true;
-            b.solid = true;
-            b.outline_icon = true;
-            b.attacks = true;
-            b.group = BlockGroup::Turrets;
-            b.flags = vec![BlockFlag::Turret];
-            b.env_enabled |= env::SPACE;
-            b.has_power = true;
-            b.size = 2;
-            b.scaled_health = 160.0;
-            b.subclass = Some("TractorBeamTurret".into());
-            b.category = Category::Turret;
-            b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
+            let mut config = TractorBeamTurret::new(id, "parallax");
+            config.base.block.update = true;
+            config.base.block.solid = true;
+            config.base.block.outline_icon = true;
+            config.base.block.attacks = true;
+            config.base.block.group = BlockGroup::Turrets;
+            config.base.block.flags = vec![BlockFlag::Turret];
+            config.base.block.env_enabled |= env::SPACE;
+            config.base.block.has_power = true;
+            config.base.block.size = 2;
+            config.base.block.scaled_health = 160.0;
+            config.base.block.subclass = Some("TractorBeamTurret".into());
+            config.force = 16.0;
+            config.scaled_force = 9.0;
+            config.range = 300.0;
+            config.damage = 0.5;
+            config.rotate_speed = 12.0;
+            config.base.block.category = Category::Turret;
+            config.base.block.build_visibility = BuildVisibility::Shown;
+            config.base.block.requirements = vec![
                 ItemStack::new(Items::SILICON, 160),
                 ItemStack::new(Items::TITANIUM, 110),
                 ItemStack::new(Items::GRAPHITE, 50),
             ];
-            b.add_consumer(Consumer::Power(ConsumePower::new(3.3, 0.0, false)));
-            initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            config
+                .base
+                .block
+                .add_consumer(Consumer::Power(ConsumePower::new(3.3, 0.0, false)));
+            config.init(|block| initialize(block, items, liquids));
+            all.push(config.base.block.clone());
+            defense.turrets.register_tractor(config);
         }
 
         // Blocks.java:3677 — ItemTurret
@@ -11194,7 +11323,6 @@ impl Blocks {
                 ItemStack::new(Items::GRAPHITE, 225),
                 ItemStack::new(Items::THORIUM, 100),
             ];
-            initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
 
@@ -11232,7 +11360,6 @@ impl Blocks {
                 ItemStack::new(Items::GRAPHITE, 135),
                 ItemStack::new(Items::TITANIUM, 60),
             ];
-            initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
 
@@ -11312,7 +11439,6 @@ impl Blocks {
                 ItemStack::new(Items::SILICON, 600),
             ];
             b.add_consumer(Consumer::Power(ConsumePower::new(10.0, 0.0, false)));
-            initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
 
@@ -11394,7 +11520,6 @@ impl Blocks {
                 ItemStack::new(Items::SILICON, 325),
             ];
             b.add_consumer(Consumer::Power(ConsumePower::new(17.0, 0.0, false)));
-            initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
 
@@ -11435,7 +11560,6 @@ impl Blocks {
                 ItemStack::new(Items::SILICON, 150),
                 ItemStack::new(Items::GRAPHITE, 125),
             ];
-            initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
 
@@ -11521,7 +11645,6 @@ impl Blocks {
                 ItemStack::new(Items::OXIDE, 40),
                 ItemStack::new(Items::BERYLLIUM, 400),
             ];
-            initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
 
@@ -11563,7 +11686,6 @@ impl Blocks {
                 Liquids::HYDROGEN,
                 5.0 / 60.0,
             )));
-            initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
 
@@ -11645,7 +11767,6 @@ impl Blocks {
                 ItemStack::new(Items::OXIDE, 40),
             ];
             b.add_consumer(Consumer::Power(ConsumePower::new(5.0, 0.0, false)));
-            initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
 
@@ -11690,7 +11811,6 @@ impl Blocks {
                 6.0 / 60.0,
             )));
             b.add_consumer(Consumer::Power(ConsumePower::new(200.0 / 60.0, 0.0, false)));
-            initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
 
@@ -11731,7 +11851,6 @@ impl Blocks {
                 ItemStack::new(Items::OXIDE, 100),
                 ItemStack::new(Items::CARBIDE, 200),
             ];
-            initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
 
@@ -11772,7 +11891,6 @@ impl Blocks {
                 ItemStack::new(Items::CARBIDE, 500),
                 ItemStack::new(Items::PHASE_FABRIC, 300),
             ];
-            initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
 
@@ -11814,7 +11932,6 @@ impl Blocks {
                 ItemStack::new(Items::PHASE_FABRIC, 200),
             ];
             b.add_consumer(Consumer::Power(ConsumePower::new(40.0, 0.0, false)));
-            initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
 
@@ -11855,7 +11972,6 @@ impl Blocks {
                 ItemStack::new(Items::SILICON, 80),
             ];
             b.add_consumer(Consumer::Power(ConsumePower::new(1.2, 0.0, false)));
-            initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
 
@@ -11896,7 +12012,6 @@ impl Blocks {
                 ItemStack::new(Items::SILICON, 60),
             ];
             b.add_consumer(Consumer::Power(ConsumePower::new(1.2, 0.0, false)));
-            initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
 
@@ -11937,7 +12052,6 @@ impl Blocks {
                 ItemStack::new(Items::METAGLASS, 120),
             ];
             b.add_consumer(Consumer::Power(ConsumePower::new(1.2, 0.0, false)));
-            initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
 
@@ -11974,7 +12088,6 @@ impl Blocks {
                 ItemStack::new(Items::SILICON, 40),
                 ItemStack::new(Items::GRAPHITE, 40),
             ])));
-            initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
 
@@ -12013,7 +12126,6 @@ impl Blocks {
                 ItemStack::new(Items::TITANIUM, 80),
                 ItemStack::new(Items::METAGLASS, 40),
             ])));
-            initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
 
@@ -12058,7 +12170,6 @@ impl Blocks {
                 Liquids::CRYOFLUID,
                 1.0,
             )));
-            initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
 
@@ -12104,7 +12215,6 @@ impl Blocks {
                 Liquids::CRYOFLUID,
                 3.0,
             )));
-            initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
 
@@ -12203,7 +12313,6 @@ impl Blocks {
                 ItemStack::new(Items::BERYLLIUM, 150),
             ];
             b.add_consumer(Consumer::Power(ConsumePower::new(1.5, 0.0, false)));
-            initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
 
@@ -12245,7 +12354,6 @@ impl Blocks {
                 ItemStack::new(Items::BERYLLIUM, 200),
             ];
             b.add_consumer(Consumer::Power(ConsumePower::new(1.5, 0.0, false)));
-            initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
 
@@ -12288,7 +12396,6 @@ impl Blocks {
                 ItemStack::new(Items::TUNGSTEN, 10),
             ];
             b.add_consumer(Consumer::Power(ConsumePower::new(1.5, 0.0, false)));
-            initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
 
@@ -12330,7 +12437,6 @@ impl Blocks {
                 ItemStack::new(Items::SILICON, 40),
                 ItemStack::new(Items::TUNGSTEN, 30),
             ])));
-            initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
 
@@ -12378,7 +12484,6 @@ impl Blocks {
                 ItemStack::new(Items::SILICON, 60),
                 ItemStack::new(Items::TUNGSTEN, 40),
             ])));
-            initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
 
@@ -12420,7 +12525,6 @@ impl Blocks {
                 ItemStack::new(Items::SILICON, 50),
                 ItemStack::new(Items::TUNGSTEN, 40),
             ])));
-            initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
 
@@ -12463,7 +12567,6 @@ impl Blocks {
                 ItemStack::new(Items::THORIUM, 80),
                 ItemStack::new(Items::SILICON, 100),
             ])));
-            initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
 
@@ -12506,7 +12609,6 @@ impl Blocks {
                 Liquids::CYANOGEN,
                 9.0 / 60.0,
             )));
-            initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
 
@@ -12549,7 +12651,6 @@ impl Blocks {
                 Liquids::CYANOGEN,
                 12.0 / 60.0,
             )));
-            initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
 
@@ -12592,7 +12693,6 @@ impl Blocks {
                 Liquids::CYANOGEN,
                 12.0 / 60.0,
             )));
-            initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
 
@@ -12620,7 +12720,6 @@ impl Blocks {
                 ItemStack::new(Items::PHASE_FABRIC, 400),
             ];
             b.add_consumer(Consumer::Power(ConsumePower::new(3.5, 0.0, false)));
-            initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
 
@@ -12780,142 +12879,189 @@ impl Blocks {
         // Blocks.java:6654 — PayloadMassDriver
         {
             let id = registry.register(ContentType::Block, "payload-mass-driver")?;
-            let mut b = Block::new(id, "payload-mass-driver");
-            b.update = true;
-            b.sync = true;
-            b.group = BlockGroup::Payloads;
-            b.accepts_unit_payloads = true;
-            b.env_enabled |= env::SPACE | env::UNDERWATER;
-            b.update = true;
-            b.solid = true;
-            b.configurable = true;
-            b.has_power = true;
-            b.outline_icon = true;
-            b.sync = true;
-            b.rotate = true;
-            b.outputs_payload = true;
-            b.group = BlockGroup::Units;
-            b.region_rotated1 = 1;
-            b.size = 3;
-            b.fog_radius = 5;
-            b.subclass = Some("PayloadMassDriver".into());
-            b.category = Category::Units;
-            b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
+            let mut config = PayloadMassDriver::new(id, "payload-mass-driver");
+            config.payload.block.update = true;
+            config.payload.block.sync = true;
+            config.payload.block.group = BlockGroup::Payloads;
+            config.payload.block.accepts_unit_payloads = true;
+            config.payload.block.env_enabled |= env::SPACE | env::UNDERWATER;
+            config.payload.block.update = true;
+            config.payload.block.solid = true;
+            config.payload.block.configurable = true;
+            config.payload.block.has_power = true;
+            config.payload.block.outline_icon = true;
+            config.payload.block.sync = true;
+            config.payload.block.rotate = true;
+            config.payload.block.outputs_payload = true;
+            config.payload.block.group = BlockGroup::Units;
+            config.payload.block.region_rotated1 = 1;
+            config.payload.block.size = 3;
+            config.payload.block.fog_radius = 5;
+            config.payload.block.subclass = Some("PayloadMassDriver".into());
+            config.payload.region_suffix = "-dark".into();
+            config.reload = 45.0;
+            config.charge_time = 70.0;
+            config.range = 700.0;
+            config.max_payload_size = 2.5;
+            config.payload.block.category = Category::Units;
+            config.payload.block.build_visibility = BuildVisibility::Shown;
+            config.payload.block.requirements = vec![
                 ItemStack::new(Items::TUNGSTEN, 40),
                 ItemStack::new(Items::SILICON, 50),
                 ItemStack::new(Items::GRAPHITE, 20),
             ];
-            b.add_consumer(Consumer::Power(ConsumePower::new(0.5, 0.0, false)));
-            initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            config
+                .payload
+                .block
+                .add_consumer(Consumer::Power(ConsumePower::new(0.5, 0.0, false)));
+            initialize(&mut config.payload.block, items, liquids);
+            config.init();
+            all.push(config.payload.block.clone());
+            payloads.definitions.insert(
+                id,
+                PayloadDefinition::Extra(PayloadExtraDefinition::MassDriver(config)),
+            );
         }
 
         // Blocks.java:6666 — PayloadMassDriver
         {
             let id = registry.register(ContentType::Block, "large-payload-mass-driver")?;
-            let mut b = Block::new(id, "large-payload-mass-driver");
-            b.update = true;
-            b.sync = true;
-            b.group = BlockGroup::Payloads;
-            b.accepts_unit_payloads = true;
-            b.env_enabled |= env::SPACE | env::UNDERWATER;
-            b.update = true;
-            b.solid = true;
-            b.configurable = true;
-            b.has_power = true;
-            b.outline_icon = true;
-            b.sync = true;
-            b.rotate = true;
-            b.outputs_payload = true;
-            b.group = BlockGroup::Units;
-            b.region_rotated1 = 1;
-            b.size = 5;
-            b.subclass = Some("PayloadMassDriver".into());
-            b.category = Category::Units;
-            b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
+            let mut config = PayloadMassDriver::new(id, "large-payload-mass-driver");
+            config.payload.block.update = true;
+            config.payload.block.sync = true;
+            config.payload.block.group = BlockGroup::Payloads;
+            config.payload.block.accepts_unit_payloads = true;
+            config.payload.block.env_enabled |= env::SPACE | env::UNDERWATER;
+            config.payload.block.update = true;
+            config.payload.block.solid = true;
+            config.payload.block.configurable = true;
+            config.payload.block.has_power = true;
+            config.payload.block.outline_icon = true;
+            config.payload.block.sync = true;
+            config.payload.block.rotate = true;
+            config.payload.block.outputs_payload = true;
+            config.payload.block.group = BlockGroup::Units;
+            config.payload.block.region_rotated1 = 1;
+            config.payload.block.size = 5;
+            config.payload.block.subclass = Some("PayloadMassDriver".into());
+            config.payload.region_suffix = "-dark".into();
+            config.reload = 130.0;
+            config.charge_time = 100.0;
+            config.range = 2100.0;
+            config.max_payload_size = 4.0;
+            config.payload.block.category = Category::Units;
+            config.payload.block.build_visibility = BuildVisibility::Shown;
+            config.payload.block.requirements = vec![
                 ItemStack::new(Items::PHASE_FABRIC, 10),
                 ItemStack::new(Items::TUNGSTEN, 120),
                 ItemStack::new(Items::SILICON, 150),
                 ItemStack::new(Items::GRAPHITE, 60),
                 ItemStack::new(Items::OXIDE, 30),
             ];
-            b.add_consumer(Consumer::Power(ConsumePower::new(3.0, 0.0, false)));
-            initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            config
+                .payload
+                .block
+                .add_consumer(Consumer::Power(ConsumePower::new(3.0, 0.0, false)));
+            initialize(&mut config.payload.block, items, liquids);
+            config.init();
+            all.push(config.payload.block.clone());
+            payloads.definitions.insert(
+                id,
+                PayloadDefinition::Extra(PayloadExtraDefinition::MassDriver(config)),
+            );
         }
 
         // Blocks.java:6677 — PayloadDeconstructor
         {
             let id = registry.register(ContentType::Block, "small-deconstructor")?;
-            let mut b = Block::new(id, "small-deconstructor");
-            b.update = true;
-            b.sync = true;
-            b.group = BlockGroup::Payloads;
-            b.accepts_unit_payloads = true;
-            b.env_enabled |= env::SPACE | env::UNDERWATER;
-            b.outputs_payload = false;
-            b.accepts_payload = true;
-            b.update = true;
-            b.rotate = false;
-            b.solid = true;
-            b.size = 5;
-            b.clip_size = 120.0;
-            b.has_items = true;
-            b.has_power = true;
-            b.item_capacity = 100;
-            b.item_capacity = 100;
-            b.size = 3;
-            b.separate_item_capacity = true;
-            b.subclass = Some("PayloadDeconstructor".into());
-            b.category = Category::Units;
-            b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
+            let mut config = PayloadDeconstructor::new(id, "small-deconstructor");
+            config.payload.block.update = true;
+            config.payload.block.sync = true;
+            config.payload.block.group = BlockGroup::Payloads;
+            config.payload.block.accepts_unit_payloads = true;
+            config.payload.block.env_enabled |= env::SPACE | env::UNDERWATER;
+            config.payload.block.outputs_payload = false;
+            config.payload.block.accepts_payload = true;
+            config.payload.block.update = true;
+            config.payload.block.rotate = false;
+            config.payload.block.solid = true;
+            config.payload.block.size = 5;
+            config.payload.block.clip_size = 120.0;
+            config.payload.block.has_items = true;
+            config.payload.block.has_power = true;
+            config.payload.block.item_capacity = 100;
+            config.payload.block.item_capacity = 100;
+            config.payload.block.size = 3;
+            config.payload.block.separate_item_capacity = true;
+            config.payload.block.subclass = Some("PayloadDeconstructor".into());
+            config.payload.region_suffix = "-dark".into();
+            config.item_buffer = config.payload.block.item_capacity - 20;
+            config.deconstruct_speed = 3.0;
+            config.max_payload_size = 3.0;
+            config.payload.block.category = Category::Units;
+            config.payload.block.build_visibility = BuildVisibility::Shown;
+            config.payload.block.requirements = vec![
                 ItemStack::new(Items::BERYLLIUM, 70),
                 ItemStack::new(Items::SILICON, 70),
                 ItemStack::new(Items::OXIDE, 25),
                 ItemStack::new(Items::GRAPHITE, 50),
             ];
-            b.add_consumer(Consumer::Power(ConsumePower::new(1.0, 0.0, false)));
-            initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            config
+                .payload
+                .block
+                .add_consumer(Consumer::Power(ConsumePower::new(1.0, 0.0, false)));
+            initialize(&mut config.payload.block, items, liquids);
+            all.push(config.payload.block.clone());
+            payloads.definitions.insert(
+                id,
+                PayloadDefinition::Extra(PayloadExtraDefinition::Deconstructor(config)),
+            );
         }
 
         // Blocks.java:6691 — PayloadDeconstructor
         {
             let id = registry.register(ContentType::Block, "deconstructor")?;
-            let mut b = Block::new(id, "deconstructor");
-            b.update = true;
-            b.sync = true;
-            b.group = BlockGroup::Payloads;
-            b.accepts_unit_payloads = true;
-            b.env_enabled |= env::SPACE | env::UNDERWATER;
-            b.outputs_payload = false;
-            b.accepts_payload = true;
-            b.update = true;
-            b.rotate = false;
-            b.solid = true;
-            b.size = 5;
-            b.clip_size = 120.0;
-            b.has_items = true;
-            b.has_power = true;
-            b.item_capacity = 100;
-            b.item_capacity = 320;
-            b.size = 5;
-            b.separate_item_capacity = true;
-            b.subclass = Some("PayloadDeconstructor".into());
-            b.category = Category::Units;
-            b.build_visibility = BuildVisibility::Shown;
-            b.requirements = vec![
+            let mut config = PayloadDeconstructor::new(id, "deconstructor");
+            config.payload.block.update = true;
+            config.payload.block.sync = true;
+            config.payload.block.group = BlockGroup::Payloads;
+            config.payload.block.accepts_unit_payloads = true;
+            config.payload.block.env_enabled |= env::SPACE | env::UNDERWATER;
+            config.payload.block.outputs_payload = false;
+            config.payload.block.accepts_payload = true;
+            config.payload.block.update = true;
+            config.payload.block.rotate = false;
+            config.payload.block.solid = true;
+            config.payload.block.size = 5;
+            config.payload.block.clip_size = 120.0;
+            config.payload.block.has_items = true;
+            config.payload.block.has_power = true;
+            config.payload.block.item_capacity = 100;
+            config.payload.block.item_capacity = 320;
+            config.payload.block.size = 5;
+            config.payload.block.separate_item_capacity = true;
+            config.payload.block.subclass = Some("PayloadDeconstructor".into());
+            config.payload.region_suffix = "-dark".into();
+            config.item_buffer = config.payload.block.item_capacity - 20;
+            config.deconstruct_speed = 6.0;
+            config.payload.block.category = Category::Units;
+            config.payload.block.build_visibility = BuildVisibility::Shown;
+            config.payload.block.requirements = vec![
                 ItemStack::new(Items::BERYLLIUM, 250),
                 ItemStack::new(Items::OXIDE, 100),
                 ItemStack::new(Items::SILICON, 250),
                 ItemStack::new(Items::CARBIDE, 50),
             ];
-            b.add_consumer(Consumer::Power(ConsumePower::new(3.0, 0.0, false)));
-            initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            config
+                .payload
+                .block
+                .add_consumer(Consumer::Power(ConsumePower::new(3.0, 0.0, false)));
+            initialize(&mut config.payload.block, items, liquids);
+            all.push(config.payload.block.clone());
+            payloads.definitions.insert(
+                id,
+                PayloadDefinition::Extra(PayloadExtraDefinition::Deconstructor(config)),
+            );
         }
 
         // Blocks.java:6702 — Constructor
@@ -13259,34 +13405,38 @@ impl Blocks {
         // Blocks.java:6780 — PayloadSource
         {
             let id = registry.register(ContentType::Block, "payload-source")?;
-            let mut b = Block::new(id, "payload-source");
-            b.update = true;
-            b.sync = true;
-            b.group = BlockGroup::Payloads;
-            b.accepts_unit_payloads = true;
-            b.env_enabled |= env::SPACE | env::UNDERWATER;
-            b.size = 3;
-            b.update = true;
-            b.outputs_payload = true;
-            b.has_power = false;
-            b.rotate = true;
-            b.configurable = true;
-            b.selection_rows = 8;
-            b.selection_columns = 8;
-            b.clip_size = 120.0;
-            b.no_update_disabled = true;
-            b.clear_on_double_tap = true;
-            b.region_rotated1 = 1;
-            b.accepts_unit_payloads = false;
-            b.commandable = true;
-            b.size = 5;
-            b.always_unlocked = true;
-            b.subclass = Some("PayloadSource".into());
-            b.category = Category::Units;
-            b.build_visibility = BuildVisibility::SandboxOnly;
-            b.requirements = vec![];
-            initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let mut config = PayloadSource::new(id, "payload-source");
+            config.payload.block.update = true;
+            config.payload.block.sync = true;
+            config.payload.block.group = BlockGroup::Payloads;
+            config.payload.block.accepts_unit_payloads = true;
+            config.payload.block.env_enabled |= env::SPACE | env::UNDERWATER;
+            config.payload.block.size = 3;
+            config.payload.block.update = true;
+            config.payload.block.outputs_payload = true;
+            config.payload.block.has_power = false;
+            config.payload.block.rotate = true;
+            config.payload.block.configurable = true;
+            config.payload.block.selection_rows = 8;
+            config.payload.block.selection_columns = 8;
+            config.payload.block.clip_size = 120.0;
+            config.payload.block.no_update_disabled = true;
+            config.payload.block.clear_on_double_tap = true;
+            config.payload.block.region_rotated1 = 1;
+            config.payload.block.accepts_unit_payloads = false;
+            config.payload.block.commandable = true;
+            config.payload.block.size = 5;
+            config.payload.block.always_unlocked = true;
+            config.payload.block.subclass = Some("PayloadSource".into());
+            config.payload.block.category = Category::Units;
+            config.payload.block.build_visibility = BuildVisibility::SandboxOnly;
+            config.payload.block.requirements = vec![];
+            initialize(&mut config.payload.block, items, liquids);
+            all.push(config.payload.block.clone());
+            payloads.definitions.insert(
+                id,
+                PayloadDefinition::Extra(PayloadExtraDefinition::Source(config)),
+            );
         }
 
         // Blocks.java:6786 — PayloadVoid
@@ -13366,30 +13516,33 @@ impl Blocks {
         // Blocks.java:6806 — TargetDummy
         {
             let id = registry.register(ContentType::Block, "target-dummy")?;
-            let mut b = Block::new(id, "target-dummy");
-            b.update = true;
-            b.always_update_in_units = true;
-            b.configurable = true;
-            b.logic_configurable = true;
-            b.under_bullets = true;
-            b.targetable = false;
-            b.allowed_in_payloads = false;
-            b.can_overdrive = false;
-            b.save_config = true;
-            b.size = 2;
-            b.always_unlocked = true;
-            b.subclass = Some("TargetDummy".into());
-            b.category = Category::Defense;
-            b.build_visibility = BuildVisibility::SandboxOnly;
-            b.requirements = vec![];
-            initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            let mut config = TargetDummy::new(id, "target-dummy");
+            config.block.update = true;
+            config.block.always_update_in_units = true;
+            config.block.configurable = true;
+            config.block.logic_configurable = true;
+            config.block.under_bullets = true;
+            config.block.targetable = false;
+            config.block.allowed_in_payloads = false;
+            config.block.can_overdrive = false;
+            config.block.save_config = true;
+            config.block.size = 2;
+            config.block.always_unlocked = true;
+            config.block.subclass = Some("TargetDummy".into());
+            config.block.category = Category::Defense;
+            config.block.build_visibility = BuildVisibility::SandboxOnly;
+            config.block.requirements = vec![];
+            initialize(&mut config.block, items, liquids);
+            all.push(config.block.clone());
+            defense.register(DefenseBlock::TargetDummy(config));
         }
 
         // Blocks.java:6813 — LightBlock
         {
             let id = registry.register(ContentType::Block, "illuminator")?;
             let mut b = Block::new(id, "illuminator");
+            let mut config = LightBlock::default();
+            config.apply(&mut b);
             b.has_power = true;
             b.update = true;
             b.configurable = true;
@@ -13397,6 +13550,8 @@ impl Blocks {
             b.env_enabled |= env::SPACE;
             b.swap_diagonal_placement = true;
             b.subclass = Some("LightBlock".into());
+            config.brightness = 0.75;
+            config.radius = 140.0;
             b.category = Category::Effect;
             b.build_visibility = BuildVisibility::LightingOnly;
             b.requirements = vec![
@@ -13405,8 +13560,10 @@ impl Blocks {
                 ItemStack::new(Items::LEAD, 8),
             ];
             b.add_consumer(Consumer::Power(ConsumePower::new(0.05, 0.0, false)));
+            config.init(&mut b);
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logic_definitions.insert(id, LogicDefinition::Light(config));
         }
 
         // Blocks.java:6824 — LegacyMechPad
@@ -13856,6 +14013,8 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "tile-logic-display")?;
             let mut b = Block::new(id, "tile-logic-display");
+            let mut config = TileableLogicDisplay::default();
+            config.apply(&mut b);
             b.update = true;
             b.solid = true;
             b.can_overdrive = false;
@@ -13864,6 +14023,7 @@ impl Blocks {
             b.env_enabled = env::ANY;
             b.allow_rectangle_placement = true;
             b.subclass = Some("TileableLogicDisplay".into());
+            config.display.display_size = 32;
             b.category = Category::Logic;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![
@@ -13873,19 +14033,25 @@ impl Blocks {
                 ItemStack::new(Items::PHASE_FABRIC, 3),
             ];
             initialize(&mut b, items, liquids);
+            config.init(&mut b);
             all.push(b.clone());
+            logic_definitions.insert(id, LogicDefinition::TileableDisplay(config));
         }
 
         // Blocks.java:6954 — CanvasBlock
         {
             let id = registry.register(ContentType::Block, "canvas")?;
             let mut b = Block::new(id, "canvas");
+            let mut config = CanvasBlock::default();
+            config.apply(&mut b);
             b.configurable = true;
             b.destructible = true;
             b.can_overdrive = false;
             b.solid = true;
             b.size = 2;
             b.subclass = Some("CanvasBlock".into());
+            config.canvas_size = 12;
+            config.padding = 7.0 / 4.0 * 2.0;
             b.category = Category::Logic;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![
@@ -13893,19 +14059,30 @@ impl Blocks {
                 ItemStack::new(Items::BERYLLIUM, 10),
             ];
             initialize(&mut b, items, liquids);
+            config.init(&mut b);
             all.push(b.clone());
+            logic_definitions.insert(id, LogicDefinition::Canvas(config));
         }
 
         // Blocks.java:6963 — CanvasBlock
         {
             let id = registry.register(ContentType::Block, "large-canvas")?;
             let mut b = Block::new(id, "large-canvas");
+            let mut config = CanvasBlock::default();
+            config.apply(&mut b);
             b.configurable = true;
             b.destructible = true;
             b.can_overdrive = false;
             b.solid = true;
             b.size = 3;
             b.subclass = Some("CanvasBlock".into());
+            config.canvas_size = 24;
+            config.padding = 7.0 / 4.0 * 2.0;
+            config.palette = vec![
+                0x452b3fff, 0x8a5865ff, 0xe08d51ff, 0xfabf61ff, 0xf5eeb0ff, 0x2c5e3bff, 0x609c4fff,
+                0xc6cc54ff, 0x78c2d6ff, 0x5479b0ff, 0x56546eff, 0x839fa6ff, 0xe0d3c8ff, 0xf05b5bff,
+                0x8f325fff, 0xeb6c98ff,
+            ];
             b.category = Category::Logic;
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![
@@ -13914,7 +14091,9 @@ impl Blocks {
                 ItemStack::new(Items::SURGE_ALLOY, 5),
             ];
             initialize(&mut b, items, liquids);
+            config.init(&mut b);
             all.push(b.clone());
+            logic_definitions.insert(id, LogicDefinition::Canvas(config));
         }
 
         // Blocks.java:6992 — MessageBlock
@@ -14043,40 +14222,44 @@ impl Blocks {
             all.push(b.clone());
         }
         {
-            let liquid = floors[&Self::TAINTED_WATER].clone();
-            let variants = all[Self::DARKSAND as usize].variants;
-            let target = floors.get_mut(&Self::DARKSAND_TAINTED_WATER).unwrap();
-            target.is_liquid = true;
-            target.block.variants = variants;
-            target.status = liquid.status;
-            target.liquid_drop = liquid.liquid_drop;
-            target.block.cache_layer = liquid.block.cache_layer;
-            target.shallow = true;
-            all[Self::DARKSAND_TAINTED_WATER as usize] = target.block.clone();
+            let liquid = &floors[&Self::TAINTED_WATER];
+            let floor = &floors[&Self::DARKSAND];
+            let EnvironmentBlock::ShallowLiquid(target) = environment
+                .definitions
+                .get_mut(&Self::DARKSAND_TAINTED_WATER)
+                .unwrap()
+            else {
+                unreachable!()
+            };
+            target.set(liquid, floor);
+            all[Self::DARKSAND_TAINTED_WATER as usize] = target.floor.block.clone();
+            floors.insert(Self::DARKSAND_TAINTED_WATER, target.floor.clone());
         }
         {
-            let liquid = floors[&Self::WATER].clone();
-            let variants = all[Self::SAND as usize].variants;
-            let target = floors.get_mut(&Self::SAND_WATER).unwrap();
-            target.is_liquid = true;
-            target.block.variants = variants;
-            target.status = liquid.status;
-            target.liquid_drop = liquid.liquid_drop;
-            target.block.cache_layer = liquid.block.cache_layer;
-            target.shallow = true;
-            all[Self::SAND_WATER as usize] = target.block.clone();
+            let liquid = &floors[&Self::WATER];
+            let floor = &floors[&Self::SAND];
+            let EnvironmentBlock::ShallowLiquid(target) =
+                environment.definitions.get_mut(&Self::SAND_WATER).unwrap()
+            else {
+                unreachable!()
+            };
+            target.set(liquid, floor);
+            all[Self::SAND_WATER as usize] = target.floor.block.clone();
+            floors.insert(Self::SAND_WATER, target.floor.clone());
         }
         {
-            let liquid = floors[&Self::WATER].clone();
-            let variants = all[Self::DARKSAND as usize].variants;
-            let target = floors.get_mut(&Self::DARKSAND_WATER).unwrap();
-            target.is_liquid = true;
-            target.block.variants = variants;
-            target.status = liquid.status;
-            target.liquid_drop = liquid.liquid_drop;
-            target.block.cache_layer = liquid.block.cache_layer;
-            target.shallow = true;
-            all[Self::DARKSAND_WATER as usize] = target.block.clone();
+            let liquid = &floors[&Self::WATER];
+            let floor = &floors[&Self::DARKSAND];
+            let EnvironmentBlock::ShallowLiquid(target) = environment
+                .definitions
+                .get_mut(&Self::DARKSAND_WATER)
+                .unwrap()
+            else {
+                unreachable!()
+            };
+            target.set(liquid, floor);
+            all[Self::DARKSAND_WATER as usize] = target.floor.block.clone();
+            floors.insert(Self::DARKSAND_WATER, target.floor.clone());
         }
         floors.get_mut(&Self::METAL_FLOOR).unwrap().wall = Self::DARK_METAL;
         floors.get_mut(&Self::METAL_FLOOR_DAMAGED).unwrap().wall = Self::DARK_METAL;
@@ -14090,9 +14273,45 @@ impl Blocks {
         floors.get_mut(&Self::DARK_PANEL4).unwrap().wall = Self::DARK_METAL;
         floors.get_mut(&Self::DARK_PANEL5).unwrap().wall = Self::DARK_METAL;
         floors.get_mut(&Self::DARK_PANEL6).unwrap().wall = Self::DARK_METAL;
+        crate::world::blocks::units::content::install(
+            &mut all,
+            &mut payloads,
+            items.len(),
+            |block| initialize(block, items, liquids),
+        );
+        crate::content::block_defenses::install(&mut all, &mut defense, |block| {
+            initialize(block, items, liquids)
+        });
         for floor in floors.values_mut() {
             if floor.block.id != Self::AIR {
                 floor.init(|name| registry.id(ContentType::Block, name));
+            }
+        }
+        for definition in environment.definitions.values_mut() {
+            match definition {
+                EnvironmentBlock::CharacterOverlay(value) => {
+                    value.overlay.floor = floors[&value.overlay.floor.block.id].clone()
+                }
+                EnvironmentBlock::RuneOverlay(value) => {
+                    value.overlay.floor = floors[&value.overlay.floor.block.id].clone()
+                }
+                EnvironmentBlock::RemoveOre(value) => {
+                    value.overlay.floor = floors[&value.overlay.floor.block.id].clone()
+                }
+                EnvironmentBlock::ShallowLiquid(value) => {
+                    value.floor = floors[&value.floor.block.id].clone()
+                }
+                EnvironmentBlock::SteamVent(value) => {
+                    value.floor = floors[&value.floor.block.id].clone()
+                }
+                EnvironmentBlock::ColoredFloor(value) => {
+                    let id = value.floor.block.id;
+                    value.floor = floors[&id].clone();
+                    value.init();
+                    all[id as usize] = value.floor.block.clone();
+                    floors.insert(id, value.floor.clone());
+                }
+                _ => {}
             }
         }
         Ok(Self {
@@ -14147,62 +14366,363 @@ fn initialize(block: &mut Block, items: &[Item], liquids: &[Liquid]) {
 }
 impl Blocks {
     /// Registers concrete turret ammunition in the same combat definition store used by units.
-    pub fn load_turrets(world: &mut crate::core::World, combat: &mut CombatWorld) {
+    pub fn load_turrets(
+        world: &mut crate::core::World,
+        combat: &mut CombatWorld,
+        units: &mut crate::entities::UnitWorld,
+        registry: &mut ContentRegistry,
+    ) -> Result<(), DuplicateContentName> {
+        let missile_ids = crate::content::block_missiles::register_names(registry)?;
+        crate::world::blocks::distribution::mass_driver_runtime::register(
+            world,
+            combat,
+            Self::MASS_DRIVER,
+        );
         {
             let id = Self::DUO;
             let mut config = ItemTurret::new(id, "duo");
             let constructor_timers = config.block.timers;
             config.block = world.blocks[id as usize].clone();
             config.block.timers = constructor_timers;
-            let bullet_start = combat.bullet_types.len();
             config.ammo_types = vec![
                 (Items::COPPER, {
-                    let mut bullet = BasicBulletType::new(2.5, 9.0);
-                    bullet.width = 7.0;
-                    bullet.height = 9.0;
-                    bullet.lifetime = 60.0;
-                    bullet.ammo_multiplier = 2.0;
-                    bullet.hit_effect = "hitBulletColor".into();
-                    bullet.despawn_effect = "hitBulletColor".into();
-                    bullet.hit_color = Pal::COPPER_AMMO_BACK;
-                    bullet.back_color = Pal::COPPER_AMMO_BACK;
-                    bullet.trail_color = Pal::COPPER_AMMO_BACK;
-                    bullet.front_color = Pal::COPPER_AMMO_FRONT;
-                    combat.register_definition(bullet.into())
+                    let bullet_id =
+                        combat.allocate_definition((BasicBulletType::new(2.5, 9.0)).into());
+                    {
+                        let value = 7.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.width = value;
+                    }
+                    {
+                        let value = 9.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.height = value;
+                    }
+                    {
+                        let value = 60.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.lifetime = value;
+                    }
+                    {
+                        let value = 2.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.ammo_multiplier = value;
+                    }
+                    {
+                        let value = "hitBulletColor".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_effect = value;
+                    }
+                    {
+                        let value = "hitBulletColor".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.despawn_effect = value;
+                    }
+                    {
+                        let value = Pal::COPPER_AMMO_BACK;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_color = value;
+                    }
+                    {
+                        let value = Pal::COPPER_AMMO_BACK;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.back_color = value;
+                    }
+                    {
+                        let value = Pal::COPPER_AMMO_BACK;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_color = value;
+                    }
+                    {
+                        let value = Pal::COPPER_AMMO_FRONT;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.front_color = value;
+                    }
+                    bullet_id
                 }),
                 (Items::GRAPHITE, {
-                    let mut bullet = BasicBulletType::new(3.5, 18.0);
-                    bullet.width = 9.0;
-                    bullet.height = 12.0;
-                    bullet.ammo_multiplier = 4.0;
-                    bullet.lifetime = 60.0;
-                    bullet.reload_multiplier = 0.8;
-                    bullet.range_change = 16.0;
-                    bullet.hit_effect = "hitBulletColor".into();
-                    bullet.despawn_effect = "hitBulletColor".into();
-                    bullet.hit_color = Pal::GRAPHITE_AMMO_BACK;
-                    bullet.back_color = Pal::GRAPHITE_AMMO_BACK;
-                    bullet.trail_color = Pal::GRAPHITE_AMMO_BACK;
-                    bullet.front_color = Pal::GRAPHITE_AMMO_FRONT;
-                    combat.register_definition(bullet.into())
+                    let bullet_id =
+                        combat.allocate_definition((BasicBulletType::new(3.5, 18.0)).into());
+                    {
+                        let value = 9.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.width = value;
+                    }
+                    {
+                        let value = 12.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.height = value;
+                    }
+                    {
+                        let value = 4.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.ammo_multiplier = value;
+                    }
+                    {
+                        let value = 60.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.lifetime = value;
+                    }
+                    {
+                        let value = 0.8;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.reload_multiplier = value;
+                    }
+                    {
+                        let value = 16.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.range_change = value;
+                    }
+                    {
+                        let value = "hitBulletColor".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_effect = value;
+                    }
+                    {
+                        let value = "hitBulletColor".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.despawn_effect = value;
+                    }
+                    {
+                        let value = Pal::GRAPHITE_AMMO_BACK;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_color = value;
+                    }
+                    {
+                        let value = Pal::GRAPHITE_AMMO_BACK;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.back_color = value;
+                    }
+                    {
+                        let value = Pal::GRAPHITE_AMMO_BACK;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_color = value;
+                    }
+                    {
+                        let value = Pal::GRAPHITE_AMMO_FRONT;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.front_color = value;
+                    }
+                    bullet_id
                 }),
                 (Items::SILICON, {
-                    let mut bullet = BasicBulletType::new(3.0, 12.0);
-                    bullet.width = 7.0;
-                    bullet.height = 9.0;
-                    bullet.homing_power = 0.2;
-                    bullet.reload_multiplier = 1.5;
-                    bullet.ammo_multiplier = 5.0;
-                    bullet.lifetime = 60.0;
-                    bullet.trail_length = 5;
-                    bullet.trail_width = 1.5;
-                    bullet.hit_effect = "hitBulletColor".into();
-                    bullet.despawn_effect = "hitBulletColor".into();
-                    bullet.hit_color = Pal::SILICON_AMMO_BACK;
-                    bullet.back_color = Pal::SILICON_AMMO_BACK;
-                    bullet.trail_color = Pal::SILICON_AMMO_BACK;
-                    bullet.front_color = Pal::SILICON_AMMO_FRONT;
-                    combat.register_definition(bullet.into())
+                    let bullet_id =
+                        combat.allocate_definition((BasicBulletType::new(3.0, 12.0)).into());
+                    {
+                        let value = 7.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.width = value;
+                    }
+                    {
+                        let value = 9.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.height = value;
+                    }
+                    {
+                        let value = 0.2;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.homing_power = value;
+                    }
+                    {
+                        let value = 1.5;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.reload_multiplier = value;
+                    }
+                    {
+                        let value = 5.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.ammo_multiplier = value;
+                    }
+                    {
+                        let value = 60.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.lifetime = value;
+                    }
+                    {
+                        let value = 5;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_length = value;
+                    }
+                    {
+                        let value = 1.5;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_width = value;
+                    }
+                    {
+                        let value = "hitBulletColor".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_effect = value;
+                    }
+                    {
+                        let value = "hitBulletColor".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.despawn_effect = value;
+                    }
+                    {
+                        let value = Pal::SILICON_AMMO_BACK;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_color = value;
+                    }
+                    {
+                        let value = Pal::SILICON_AMMO_BACK;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.back_color = value;
+                    }
+                    {
+                        let value = Pal::SILICON_AMMO_BACK;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_color = value;
+                    }
+                    {
+                        let value = Pal::SILICON_AMMO_FRONT;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.front_color = value;
+                    }
+                    bullet_id
                 }),
             ];
             config.shoot = {
@@ -14251,9 +14771,6 @@ impl Blocks {
             }
             config.coolant_multiplier = 10.0;
             config.limit_range(&mut combat.bullet_types, 5.0);
-            for bullet in &mut combat.bullet_types[bullet_start..] {
-                bullet.initialize();
-            }
             config.init(&combat.bullet_types);
             initialize(&mut config.block, &world.items, &world.liquids);
             world.blocks[id as usize] = config.block.clone();
@@ -14268,69 +14785,448 @@ impl Blocks {
             let constructor_timers = config.block.timers;
             config.block = world.blocks[id as usize].clone();
             config.block.timers = constructor_timers;
-            let bullet_start = combat.bullet_types.len();
             config.ammo_types = vec![
                 (Items::SCRAP, {
-                    let mut bullet = FlakBulletType::new(4.0, 3.0);
-                    bullet.lifetime = 60.0;
-                    bullet.ammo_multiplier = 5.0;
-                    bullet.shoot_effect = "shootSmall".into();
-                    bullet.reload_multiplier = 0.5;
-                    bullet.width = 6.0;
-                    bullet.height = 8.0;
-                    bullet.hit_effect = "flakExplosion".into();
-                    bullet.splash_damage = 22.0 * 1.5;
-                    bullet.splash_damage_radius = 24.0;
-                    bullet.front_color = Pal::SCRAP_AMMO_FRONT;
-                    bullet.back_color = Pal::SCRAP_AMMO_BACK;
-                    bullet.hit_color = Pal::SCRAP_AMMO_BACK;
-                    bullet.despawn_effect = "hitBulletColor".into();
-                    combat.register_definition(bullet.into())
+                    let bullet_id =
+                        combat.allocate_definition((FlakBulletType::new(4.0, 3.0)).into());
+                    {
+                        let value = 60.0;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.lifetime = value;
+                    }
+                    {
+                        let value = 5.0;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.ammo_multiplier = value;
+                    }
+                    {
+                        let value = "shootSmall".into();
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.shoot_effect = value;
+                    }
+                    {
+                        let value = 0.5;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.reload_multiplier = value;
+                    }
+                    {
+                        let value = 6.0;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.width = value;
+                    }
+                    {
+                        let value = 8.0;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.height = value;
+                    }
+                    {
+                        let value = "flakExplosion".into();
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_effect = value;
+                    }
+                    {
+                        let value = 22.0 * 1.5;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.splash_damage = value;
+                    }
+                    {
+                        let value = 24.0;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.splash_damage_radius = value;
+                    }
+                    {
+                        let value = Pal::SCRAP_AMMO_FRONT;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.front_color = value;
+                    }
+                    {
+                        let value = Pal::SCRAP_AMMO_BACK;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.back_color = value;
+                    }
+                    {
+                        let value = Pal::SCRAP_AMMO_BACK;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_color = value;
+                    }
+                    {
+                        let value = "hitBulletColor".into();
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.despawn_effect = value;
+                    }
+                    bullet_id
                 }),
                 (Items::LEAD, {
-                    let mut bullet = FlakBulletType::new(4.2, 3.0);
-                    bullet.lifetime = 60.0;
-                    bullet.ammo_multiplier = 4.0;
-                    bullet.shoot_effect = "shootSmall".into();
-                    bullet.width = 6.0;
-                    bullet.height = 8.0;
-                    bullet.hit_effect = "flakExplosion".into();
-                    bullet.splash_damage = 27.0 * 1.5;
-                    bullet.splash_damage_radius = 15.0;
-                    combat.register_definition(bullet.into())
+                    let bullet_id =
+                        combat.allocate_definition((FlakBulletType::new(4.2, 3.0)).into());
+                    {
+                        let value = 60.0;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.lifetime = value;
+                    }
+                    {
+                        let value = 4.0;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.ammo_multiplier = value;
+                    }
+                    {
+                        let value = "shootSmall".into();
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.shoot_effect = value;
+                    }
+                    {
+                        let value = 6.0;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.width = value;
+                    }
+                    {
+                        let value = 8.0;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.height = value;
+                    }
+                    {
+                        let value = "flakExplosion".into();
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_effect = value;
+                    }
+                    {
+                        let value = 27.0 * 1.5;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.splash_damage = value;
+                    }
+                    {
+                        let value = 15.0;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.splash_damage_radius = value;
+                    }
+                    bullet_id
                 }),
                 (Items::METAGLASS, {
-                    let mut bullet = FlakBulletType::new(4.0, 3.0);
-                    bullet.back_color = Pal::GLASS_AMMO_BACK;
-                    bullet.trail_color = Pal::GLASS_AMMO_BACK;
-                    bullet.hit_color = Pal::GLASS_AMMO_FRONT;
-                    bullet.front_color = Pal::GLASS_AMMO_FRONT;
-                    bullet.despawn_effect = "hitBulletColor".into();
-                    bullet.lifetime = 60.0;
-                    bullet.ammo_multiplier = 5.0;
-                    bullet.shoot_effect = "shootSmall".into();
-                    bullet.reload_multiplier = 0.8;
-                    bullet.width = 6.0;
-                    bullet.height = 8.0;
-                    bullet.hit_effect = "flakExplosion".into();
-                    bullet.splash_damage = 30.0 * 1.5;
-                    bullet.splash_damage_radius = 20.0;
-                    bullet.frag_bullets = 6;
-                    bullet.frag_bullet = Some({
-                        let mut bullet = BasicBulletType::new(3.0, 5.0);
-                        bullet.width = 5.0;
-                        bullet.height = 12.0;
-                        bullet.shrink_y = 1.0;
-                        bullet.lifetime = 20.0;
-                        bullet.back_color = Pal::GLASS_AMMO_BACK;
-                        bullet.trail_color = Pal::GLASS_AMMO_BACK;
-                        bullet.hit_color = Pal::GLASS_AMMO_FRONT;
-                        bullet.front_color = Pal::GLASS_AMMO_FRONT;
-                        bullet.despawn_effect = "none".into();
-                        bullet.collides_ground = false;
-                        combat.register_definition(bullet.into())
-                    });
-                    combat.register_definition(bullet.into())
+                    let bullet_id =
+                        combat.allocate_definition((FlakBulletType::new(4.0, 3.0)).into());
+                    {
+                        let value = Pal::GLASS_AMMO_BACK;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.back_color = value;
+                    }
+                    {
+                        let value = Pal::GLASS_AMMO_BACK;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_color = value;
+                    }
+                    {
+                        let value = Pal::GLASS_AMMO_FRONT;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_color = value;
+                    }
+                    {
+                        let value = Pal::GLASS_AMMO_FRONT;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.front_color = value;
+                    }
+                    {
+                        let value = "hitBulletColor".into();
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.despawn_effect = value;
+                    }
+                    {
+                        let value = 60.0;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.lifetime = value;
+                    }
+                    {
+                        let value = 5.0;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.ammo_multiplier = value;
+                    }
+                    {
+                        let value = "shootSmall".into();
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.shoot_effect = value;
+                    }
+                    {
+                        let value = 0.8;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.reload_multiplier = value;
+                    }
+                    {
+                        let value = 6.0;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.width = value;
+                    }
+                    {
+                        let value = 8.0;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.height = value;
+                    }
+                    {
+                        let value = "flakExplosion".into();
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_effect = value;
+                    }
+                    {
+                        let value = 30.0 * 1.5;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.splash_damage = value;
+                    }
+                    {
+                        let value = 20.0;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.splash_damage_radius = value;
+                    }
+                    {
+                        let value = 6;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.frag_bullets = value;
+                    }
+                    {
+                        let value = Some({
+                            let bullet_id =
+                                combat.allocate_definition((BasicBulletType::new(3.0, 5.0)).into());
+                            {
+                                let value = 5.0;
+                                let BulletDefinition::Basic(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.width = value;
+                            }
+                            {
+                                let value = 12.0;
+                                let BulletDefinition::Basic(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.height = value;
+                            }
+                            {
+                                let value = 1.0;
+                                let BulletDefinition::Basic(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.shrink_y = value;
+                            }
+                            {
+                                let value = 20.0;
+                                let BulletDefinition::Basic(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.lifetime = value;
+                            }
+                            {
+                                let value = Pal::GLASS_AMMO_BACK;
+                                let BulletDefinition::Basic(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.back_color = value;
+                            }
+                            {
+                                let value = Pal::GLASS_AMMO_BACK;
+                                let BulletDefinition::Basic(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.trail_color = value;
+                            }
+                            {
+                                let value = Pal::GLASS_AMMO_FRONT;
+                                let BulletDefinition::Basic(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.hit_color = value;
+                            }
+                            {
+                                let value = Pal::GLASS_AMMO_FRONT;
+                                let BulletDefinition::Basic(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.front_color = value;
+                            }
+                            {
+                                let value = "none".into();
+                                let BulletDefinition::Basic(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.despawn_effect = value;
+                            }
+                            {
+                                let value = false;
+                                let BulletDefinition::Basic(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.collides_ground = value;
+                            }
+                            bullet_id
+                        });
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.frag_bullet = value;
+                    }
+                    bullet_id
                 }),
             ];
             config.drawer = {
@@ -14364,9 +15260,6 @@ impl Blocks {
                 config.block.add_consumer(Consumer::Coolant(coolant));
             }
             config.limit_range(&mut combat.bullet_types, 2.0);
-            for bullet in &mut combat.bullet_types[bullet_start..] {
-                bullet.initialize();
-            }
             config.init(&combat.bullet_types);
             initialize(&mut config.block, &world.items, &world.liquids);
             world.blocks[id as usize] = config.block.clone();
@@ -14381,37 +15274,213 @@ impl Blocks {
             let constructor_timers = config.block.timers;
             config.block = world.blocks[id as usize].clone();
             config.block.timers = constructor_timers;
-            let bullet_start = combat.bullet_types.len();
             config.ammo_types = vec![
                 (Items::COAL, {
-                    let mut bullet = BulletType::new(3.35, 17.0);
-                    bullet.ammo_multiplier = 3.0;
-                    bullet.hit_size = 7.0;
-                    bullet.lifetime = 18.0;
-                    bullet.pierce = true;
-                    bullet.collides_air = false;
-                    bullet.status_duration = 60.0 * 4.0;
-                    bullet.shoot_effect = "shootSmallFlame".into();
-                    bullet.hit_effect = "hitFlameSmall".into();
-                    bullet.despawn_effect = "none".into();
-                    bullet.status = StatusEffects::BURNING;
-                    bullet.hittable = false;
-                    combat.register_definition(bullet.into())
+                    let bullet_id =
+                        combat.allocate_definition((BulletType::new(3.35, 17.0)).into());
+                    {
+                        let value = 3.0;
+                        let BulletDefinition::Base(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.ammo_multiplier = value;
+                    }
+                    {
+                        let value = 7.0;
+                        let BulletDefinition::Base(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_size = value;
+                    }
+                    {
+                        let value = 18.0;
+                        let BulletDefinition::Base(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.lifetime = value;
+                    }
+                    {
+                        let value = true;
+                        let BulletDefinition::Base(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.pierce = value;
+                    }
+                    {
+                        let value = false;
+                        let BulletDefinition::Base(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.collides_air = value;
+                    }
+                    {
+                        let value = 60.0 * 4.0;
+                        let BulletDefinition::Base(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.status_duration = value;
+                    }
+                    {
+                        let value = "shootSmallFlame".into();
+                        let BulletDefinition::Base(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.shoot_effect = value;
+                    }
+                    {
+                        let value = "hitFlameSmall".into();
+                        let BulletDefinition::Base(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_effect = value;
+                    }
+                    {
+                        let value = "none".into();
+                        let BulletDefinition::Base(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.despawn_effect = value;
+                    }
+                    {
+                        let value = StatusEffects::BURNING;
+                        let BulletDefinition::Base(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.status = value;
+                    }
+                    {
+                        let value = false;
+                        let BulletDefinition::Base(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hittable = value;
+                    }
+                    bullet_id
                 }),
                 (Items::PYRATITE, {
-                    let mut bullet = BulletType::new(4.0, 30.0);
-                    bullet.ammo_multiplier = 10.0;
-                    bullet.hit_size = 7.0;
-                    bullet.lifetime = 18.0;
-                    bullet.pierce = true;
-                    bullet.collides_air = false;
-                    bullet.status_duration = 60.0 * 10.0;
-                    bullet.shoot_effect = "shootPyraFlame".into();
-                    bullet.hit_effect = "hitFlameSmall".into();
-                    bullet.despawn_effect = "none".into();
-                    bullet.status = StatusEffects::BURNING;
-                    bullet.hittable = false;
-                    combat.register_definition(bullet.into())
+                    let bullet_id = combat.allocate_definition((BulletType::new(4.0, 30.0)).into());
+                    {
+                        let value = 10.0;
+                        let BulletDefinition::Base(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.ammo_multiplier = value;
+                    }
+                    {
+                        let value = 7.0;
+                        let BulletDefinition::Base(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_size = value;
+                    }
+                    {
+                        let value = 18.0;
+                        let BulletDefinition::Base(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.lifetime = value;
+                    }
+                    {
+                        let value = true;
+                        let BulletDefinition::Base(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.pierce = value;
+                    }
+                    {
+                        let value = false;
+                        let BulletDefinition::Base(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.collides_air = value;
+                    }
+                    {
+                        let value = 60.0 * 10.0;
+                        let BulletDefinition::Base(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.status_duration = value;
+                    }
+                    {
+                        let value = "shootPyraFlame".into();
+                        let BulletDefinition::Base(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.shoot_effect = value;
+                    }
+                    {
+                        let value = "hitFlameSmall".into();
+                        let BulletDefinition::Base(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_effect = value;
+                    }
+                    {
+                        let value = "none".into();
+                        let BulletDefinition::Base(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.despawn_effect = value;
+                    }
+                    {
+                        let value = StatusEffects::BURNING;
+                        let BulletDefinition::Base(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.status = value;
+                    }
+                    {
+                        let value = false;
+                        let BulletDefinition::Base(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hittable = value;
+                    }
+                    bullet_id
                 }),
             ];
             config.recoil = 0.0;
@@ -14431,9 +15500,6 @@ impl Blocks {
                 config.coolant = Some(TurretCoolant::Coolant(coolant.clone()));
                 config.block.add_consumer(Consumer::Coolant(coolant));
             }
-            for bullet in &mut combat.bullet_types[bullet_start..] {
-                bullet.initialize();
-            }
             config.init(&combat.bullet_types);
             initialize(&mut config.block, &world.items, &world.liquids);
             world.blocks[id as usize] = config.block.clone();
@@ -14448,67 +15514,453 @@ impl Blocks {
             let constructor_timers = config.block.timers;
             config.block = world.blocks[id as usize].clone();
             config.block.timers = constructor_timers;
-            let bullet_start = combat.bullet_types.len();
             config.ammo_types = vec![
                 (Items::GRAPHITE, {
-                    let mut bullet = ArtilleryBulletType::new(3.0, 20.0);
-                    bullet.knockback = 0.8;
-                    bullet.lifetime = 80.0;
-                    bullet.width = 11.0;
-                    bullet.height = 11.0;
-                    bullet.collides_tiles = false;
-                    bullet.splash_damage_radius = 25.0 * 0.75;
-                    bullet.splash_damage = 33.0;
-                    bullet.hit_color = Pal::GRAPHITE_AMMO_BACK;
-                    bullet.back_color = Pal::GRAPHITE_AMMO_BACK;
-                    bullet.trail_color = Pal::GRAPHITE_AMMO_BACK;
-                    bullet.front_color = Pal::GRAPHITE_AMMO_FRONT;
-                    bullet.despawn_effect = "hitBulletColor".into();
-                    combat.register_definition(bullet.into())
+                    let bullet_id =
+                        combat.allocate_definition((ArtilleryBulletType::new(3.0, 20.0)).into());
+                    {
+                        let value = 0.8;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.knockback = value;
+                    }
+                    {
+                        let value = 80.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.lifetime = value;
+                    }
+                    {
+                        let value = 11.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.width = value;
+                    }
+                    {
+                        let value = 11.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.height = value;
+                    }
+                    {
+                        let value = false;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.collides_tiles = value;
+                    }
+                    {
+                        let value = 25.0 * 0.75;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.splash_damage_radius = value;
+                    }
+                    {
+                        let value = 33.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.splash_damage = value;
+                    }
+                    {
+                        let value = Pal::GRAPHITE_AMMO_BACK;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_color = value;
+                    }
+                    {
+                        let value = Pal::GRAPHITE_AMMO_BACK;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.back_color = value;
+                    }
+                    {
+                        let value = Pal::GRAPHITE_AMMO_BACK;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_color = value;
+                    }
+                    {
+                        let value = Pal::GRAPHITE_AMMO_FRONT;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.front_color = value;
+                    }
+                    {
+                        let value = "hitBulletColor".into();
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.despawn_effect = value;
+                    }
+                    bullet_id
                 }),
                 (Items::SILICON, {
-                    let mut bullet = ArtilleryBulletType::new(3.0, 20.0);
-                    bullet.knockback = 0.8;
-                    bullet.lifetime = 80.0;
-                    bullet.width = 11.0;
-                    bullet.height = 11.0;
-                    bullet.collides_tiles = false;
-                    bullet.splash_damage_radius = 25.0 * 0.75;
-                    bullet.splash_damage = 33.0;
-                    bullet.reload_multiplier = 1.2;
-                    bullet.ammo_multiplier = 3.0;
-                    bullet.homing_power = 0.08;
-                    bullet.homing_range = 50.0;
-                    bullet.trail_length = 7;
-                    bullet.trail_width = 3.0;
-                    bullet.hit_color = Pal::SILICON_AMMO_BACK;
-                    bullet.back_color = Pal::SILICON_AMMO_BACK;
-                    bullet.trail_color = Pal::SILICON_AMMO_BACK;
-                    bullet.front_color = Pal::SILICON_AMMO_FRONT;
-                    bullet.despawn_effect = "hitBulletColor".into();
-                    combat.register_definition(bullet.into())
+                    let bullet_id =
+                        combat.allocate_definition((ArtilleryBulletType::new(3.0, 20.0)).into());
+                    {
+                        let value = 0.8;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.knockback = value;
+                    }
+                    {
+                        let value = 80.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.lifetime = value;
+                    }
+                    {
+                        let value = 11.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.width = value;
+                    }
+                    {
+                        let value = 11.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.height = value;
+                    }
+                    {
+                        let value = false;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.collides_tiles = value;
+                    }
+                    {
+                        let value = 25.0 * 0.75;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.splash_damage_radius = value;
+                    }
+                    {
+                        let value = 33.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.splash_damage = value;
+                    }
+                    {
+                        let value = 1.2;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.reload_multiplier = value;
+                    }
+                    {
+                        let value = 3.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.ammo_multiplier = value;
+                    }
+                    {
+                        let value = 0.08;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.homing_power = value;
+                    }
+                    {
+                        let value = 50.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.homing_range = value;
+                    }
+                    {
+                        let value = 7;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_length = value;
+                    }
+                    {
+                        let value = 3.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_width = value;
+                    }
+                    {
+                        let value = Pal::SILICON_AMMO_BACK;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_color = value;
+                    }
+                    {
+                        let value = Pal::SILICON_AMMO_BACK;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.back_color = value;
+                    }
+                    {
+                        let value = Pal::SILICON_AMMO_BACK;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_color = value;
+                    }
+                    {
+                        let value = Pal::SILICON_AMMO_FRONT;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.front_color = value;
+                    }
+                    {
+                        let value = "hitBulletColor".into();
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.despawn_effect = value;
+                    }
+                    bullet_id
                 }),
                 (Items::PYRATITE, {
-                    let mut bullet = ArtilleryBulletType::new(3.0, 25.0);
-                    bullet.hit_effect = "blastExplosion".into();
-                    bullet.knockback = 0.8;
-                    bullet.lifetime = 80.0;
-                    bullet.width = 13.0;
-                    bullet.height = 13.0;
-                    bullet.collides_tiles = false;
-                    bullet.splash_damage_radius = 25.0 * 0.75;
-                    bullet.splash_damage = 45.0;
-                    bullet.status = StatusEffects::BURNING;
-                    bullet.status_duration = 60.0 * 12.0;
-                    bullet.front_color = Pal::LIGHTISH_ORANGE;
-                    bullet.trail_color = Pal::LIGHTISH_ORANGE;
-                    bullet.hit_color = Pal::LIGHTISH_ORANGE;
-                    bullet.back_color = Pal::LIGHT_ORANGE;
-                    bullet.make_fire = true;
-                    bullet.trail_effect = "incendTrail".into();
-                    bullet.ammo_multiplier = 4.0;
-                    bullet.despawn_effect = "hitBulletColor".into();
-                    combat.register_definition(bullet.into())
+                    let bullet_id =
+                        combat.allocate_definition((ArtilleryBulletType::new(3.0, 25.0)).into());
+                    {
+                        let value = "blastExplosion".into();
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_effect = value;
+                    }
+                    {
+                        let value = 0.8;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.knockback = value;
+                    }
+                    {
+                        let value = 80.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.lifetime = value;
+                    }
+                    {
+                        let value = 13.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.width = value;
+                    }
+                    {
+                        let value = 13.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.height = value;
+                    }
+                    {
+                        let value = false;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.collides_tiles = value;
+                    }
+                    {
+                        let value = 25.0 * 0.75;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.splash_damage_radius = value;
+                    }
+                    {
+                        let value = 45.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.splash_damage = value;
+                    }
+                    {
+                        let value = StatusEffects::BURNING;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.status = value;
+                    }
+                    {
+                        let value = 60.0 * 12.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.status_duration = value;
+                    }
+                    {
+                        let value = Pal::LIGHTISH_ORANGE;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.front_color = value;
+                    }
+                    {
+                        let value = Pal::LIGHTISH_ORANGE;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_color = value;
+                    }
+                    {
+                        let value = Pal::LIGHTISH_ORANGE;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_color = value;
+                    }
+                    {
+                        let value = Pal::LIGHT_ORANGE;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.back_color = value;
+                    }
+                    {
+                        let value = true;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.make_fire = value;
+                    }
+                    {
+                        let value = "incendTrail".into();
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_effect = value;
+                    }
+                    {
+                        let value = 4.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.ammo_multiplier = value;
+                    }
+                    {
+                        let value = "hitBulletColor".into();
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.despawn_effect = value;
+                    }
+                    bullet_id
                 }),
             ];
             config.target_air = false;
@@ -14528,9 +15980,6 @@ impl Blocks {
             }
             config.coolant_multiplier = 10.0;
             config.limit_range(&mut combat.bullet_types, 0.0);
-            for bullet in &mut combat.bullet_types[bullet_start..] {
-                bullet.initialize();
-            }
             config.init(&combat.bullet_types);
             initialize(&mut config.block, &world.items, &world.liquids);
             world.blocks[id as usize] = config.block.clone();
@@ -14545,35 +15994,105 @@ impl Blocks {
             let constructor_timers = config.block.timers;
             config.block = world.blocks[id as usize].clone();
             config.block.timers = constructor_timers;
-            let bullet_start = combat.bullet_types.len();
             config.ammo_types = vec![
                 (Liquids::WATER, {
-                    let mut bullet =
-                        LiquidBulletType::new(Some(&world.liquids[Liquids::WATER as usize]));
-                    bullet.knockback = 0.7;
-                    bullet.drag = 0.01;
-                    bullet.layer = Layer::BULLET - 2.0;
-                    combat.register_definition(bullet.into())
+                    let bullet_id = combat.allocate_definition(
+                        (LiquidBulletType::new(Some(&world.liquids[Liquids::WATER as usize])))
+                            .into(),
+                    );
+                    {
+                        let value = 0.7;
+                        let BulletDefinition::Liquid(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.knockback = value;
+                    }
+                    {
+                        let value = 0.01;
+                        let BulletDefinition::Liquid(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.drag = value;
+                    }
+                    {
+                        let value = Layer::BULLET - 2.0;
+                        let BulletDefinition::Liquid(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.layer = value;
+                    }
+                    bullet_id
                 }),
                 (Liquids::SLAG, {
-                    let mut bullet =
-                        LiquidBulletType::new(Some(&world.liquids[Liquids::SLAG as usize]));
-                    bullet.damage = 4.0;
-                    bullet.drag = 0.01;
-                    combat.register_definition(bullet.into())
+                    let bullet_id = combat.allocate_definition(
+                        (LiquidBulletType::new(Some(&world.liquids[Liquids::SLAG as usize])))
+                            .into(),
+                    );
+                    {
+                        let value = 4.0;
+                        let BulletDefinition::Liquid(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.damage = value;
+                    }
+                    {
+                        let value = 0.01;
+                        let BulletDefinition::Liquid(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.drag = value;
+                    }
+                    bullet_id
                 }),
                 (Liquids::CRYOFLUID, {
-                    let mut bullet =
-                        LiquidBulletType::new(Some(&world.liquids[Liquids::CRYOFLUID as usize]));
-                    bullet.drag = 0.01;
-                    combat.register_definition(bullet.into())
+                    let bullet_id = combat.allocate_definition(
+                        (LiquidBulletType::new(Some(&world.liquids[Liquids::CRYOFLUID as usize])))
+                            .into(),
+                    );
+                    {
+                        let value = 0.01;
+                        let BulletDefinition::Liquid(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.drag = value;
+                    }
+                    bullet_id
                 }),
                 (Liquids::OIL, {
-                    let mut bullet =
-                        LiquidBulletType::new(Some(&world.liquids[Liquids::OIL as usize]));
-                    bullet.drag = 0.01;
-                    bullet.layer = Layer::BULLET - 2.0;
-                    combat.register_definition(bullet.into())
+                    let bullet_id = combat.allocate_definition(
+                        (LiquidBulletType::new(Some(&world.liquids[Liquids::OIL as usize]))).into(),
+                    );
+                    {
+                        let value = 0.01;
+                        let BulletDefinition::Liquid(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.drag = value;
+                    }
+                    {
+                        let value = Layer::BULLET - 2.0;
+                        let BulletDefinition::Liquid(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.layer = value;
+                    }
+                    bullet_id
                 }),
             ];
             config.recoil = 0.0;
@@ -14582,9 +16101,6 @@ impl Blocks {
             config.shoot_cone = 50.0;
             config.shoot_effect = Some("shootLiquid".into());
             config.range = 110.0;
-            for bullet in &mut combat.bullet_types[bullet_start..] {
-                bullet.initialize();
-            }
             config.init(&combat.bullet_types);
             initialize(&mut config.block, &world.items, &world.liquids);
             world.blocks[id as usize] = config.block.clone();
@@ -14599,31 +16115,6 @@ impl Blocks {
             let constructor_timers = config.block.timers;
             config.block = world.blocks[id as usize].clone();
             config.block.timers = constructor_timers;
-            let bullet_start = combat.bullet_types.len();
-            config.shoot_type = {
-                let mut bullet = LaserBulletType::new(140.0);
-                bullet.colors = vec![
-                    {
-                        let mut color = Pal::LANCER_LASER;
-                        color.a(0.4);
-                        color
-                    },
-                    Pal::LANCER_LASER,
-                    Color::WHITE,
-                ];
-                bullet.charge_effect = "block-effect-b33e5081dabd201a".into();
-                bullet.building_damage_multiplier = 0.25;
-                bullet.armor_multiplier = 4.0;
-                bullet.hit_effect = "hitLancer".into();
-                bullet.hit_size = 4.0;
-                bullet.lifetime = 16.0;
-                bullet.draw_size = 400.0;
-                bullet.collides_air = false;
-                bullet.length = 173.0;
-                bullet.ammo_multiplier = 1.0;
-                bullet.pierce_cap = 4;
-                combat.register_definition(bullet.into())
-            };
             config.range = 165.0;
             pattern_base_mut(&mut config.shoot).first_shot_delay = 40.0;
             config.recoil = 2.0;
@@ -14645,9 +16136,126 @@ impl Blocks {
                 config.block.add_consumer(Consumer::Coolant(coolant));
             }
             config.charge_sound = "chargeLancer".into();
-            for bullet in &mut combat.bullet_types[bullet_start..] {
-                bullet.initialize();
-            }
+            config.shoot_type = {
+                let bullet_id = combat.allocate_definition((LaserBulletType::new(140.0)).into());
+                {
+                    let value = vec![
+                        {
+                            let mut color = Pal::LANCER_LASER;
+                            color.a(0.4);
+                            color
+                        },
+                        Pal::LANCER_LASER,
+                        Color::WHITE,
+                    ];
+                    let BulletDefinition::Laser(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.colors = value;
+                }
+                {
+                    let value = "block-effect-b33e5081dabd201a".into();
+                    let BulletDefinition::Laser(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.charge_effect = value;
+                }
+                {
+                    let value = 0.25;
+                    let BulletDefinition::Laser(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.building_damage_multiplier = value;
+                }
+                {
+                    let value = 4.0;
+                    let BulletDefinition::Laser(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.armor_multiplier = value;
+                }
+                {
+                    let value = "hitLancer".into();
+                    let BulletDefinition::Laser(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.hit_effect = value;
+                }
+                {
+                    let value = 4.0;
+                    let BulletDefinition::Laser(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.hit_size = value;
+                }
+                {
+                    let value = 16.0;
+                    let BulletDefinition::Laser(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.lifetime = value;
+                }
+                {
+                    let value = 400.0;
+                    let BulletDefinition::Laser(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.draw_size = value;
+                }
+                {
+                    let value = false;
+                    let BulletDefinition::Laser(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.collides_air = value;
+                }
+                {
+                    let value = 173.0;
+                    let BulletDefinition::Laser(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.length = value;
+                }
+                {
+                    let value = 1.0;
+                    let BulletDefinition::Laser(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.ammo_multiplier = value;
+                }
+                {
+                    let value = 4;
+                    let BulletDefinition::Laser(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.pierce_cap = value;
+                }
+                bullet_id
+            };
             config.init(&combat.bullet_types);
             initialize(&mut config.block, &world.items, &world.liquids);
             world.blocks[id as usize] = config.block.clone();
@@ -14662,29 +16270,157 @@ impl Blocks {
             let constructor_timers = config.block.timers;
             config.block = world.blocks[id as usize].clone();
             config.block.timers = constructor_timers;
-            let bullet_start = combat.bullet_types.len();
             config.shoot_type = {
-                let mut bullet = LightningBulletType::default();
-                bullet.damage = 12.0;
-                bullet.lightning_length = 25;
-                bullet.collides_air = false;
-                bullet.ammo_multiplier = 1.0;
-                bullet.building_damage_multiplier = 0.4;
-                bullet.pierce_cap = 5;
-                bullet.lightning_type = Some({
-                    let mut bullet = BulletType::new(0.0001, 0.0);
-                    bullet.lifetime = 10.0;
-                    bullet.hit_effect = "hitLancer".into();
-                    bullet.despawn_effect = "none".into();
-                    bullet.status = StatusEffects::SHOCKED;
-                    bullet.hittable = false;
-                    bullet.light_color = Color::WHITE;
-                    bullet.collides_air = false;
-                    bullet.building_damage_multiplier = 0.4;
-                    bullet.shield_damage_multiplier = 0.2;
-                    combat.register_definition(bullet.into())
-                });
-                combat.register_definition(bullet.into())
+                let bullet_id = combat.allocate_definition((LightningBulletType::default()).into());
+                {
+                    let value = 12.0;
+                    let BulletDefinition::Lightning(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.damage = value;
+                }
+                {
+                    let value = 25;
+                    let BulletDefinition::Lightning(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.lightning_length = value;
+                }
+                {
+                    let value = false;
+                    let BulletDefinition::Lightning(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.collides_air = value;
+                }
+                {
+                    let value = 1.0;
+                    let BulletDefinition::Lightning(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.ammo_multiplier = value;
+                }
+                {
+                    let value = 0.4;
+                    let BulletDefinition::Lightning(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.building_damage_multiplier = value;
+                }
+                {
+                    let value = 5;
+                    let BulletDefinition::Lightning(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.pierce_cap = value;
+                }
+                {
+                    let value = Some({
+                        let bullet_id =
+                            combat.allocate_definition((BulletType::new(0.0001, 0.0)).into());
+                        {
+                            let value = 10.0;
+                            let BulletDefinition::Base(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.lifetime = value;
+                        }
+                        {
+                            let value = "hitLancer".into();
+                            let BulletDefinition::Base(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.hit_effect = value;
+                        }
+                        {
+                            let value = "none".into();
+                            let BulletDefinition::Base(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.despawn_effect = value;
+                        }
+                        {
+                            let value = StatusEffects::SHOCKED;
+                            let BulletDefinition::Base(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.status = value;
+                        }
+                        {
+                            let value = false;
+                            let BulletDefinition::Base(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.hittable = value;
+                        }
+                        {
+                            let value = Color::WHITE;
+                            let BulletDefinition::Base(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.light_color = value;
+                        }
+                        {
+                            let value = false;
+                            let BulletDefinition::Base(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.collides_air = value;
+                        }
+                        {
+                            let value = 0.4;
+                            let BulletDefinition::Base(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.building_damage_multiplier = value;
+                        }
+                        {
+                            let value = 0.2;
+                            let BulletDefinition::Base(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.shield_damage_multiplier = value;
+                        }
+                        bullet_id
+                    });
+                    let BulletDefinition::Lightning(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.lightning_type = value;
+                }
+                bullet_id
             };
             config.reload = 35.0;
             config.shoot_cone = 40.0;
@@ -14704,9 +16440,6 @@ impl Blocks {
                 config.block.add_consumer(Consumer::Coolant(coolant));
             }
             config.coolant_multiplier = 30.0;
-            for bullet in &mut combat.bullet_types[bullet_start..] {
-                bullet.initialize();
-            }
             config.init(&combat.bullet_types);
             initialize(&mut config.block, &world.items, &world.liquids);
             world.blocks[id as usize] = config.block.clone();
@@ -14721,59 +16454,381 @@ impl Blocks {
             let constructor_timers = config.block.timers;
             config.block = world.blocks[id as usize].clone();
             config.block.timers = constructor_timers;
-            let bullet_start = combat.bullet_types.len();
             config.ammo_types = vec![
                 (Items::BLAST_COMPOUND, {
-                    let mut bullet = MissileBulletType::new(3.7, 10.0);
-                    bullet.width = 8.0;
-                    bullet.height = 8.0;
-                    bullet.shrink_y = 0.0;
-                    bullet.splash_damage_radius = 30.0;
-                    bullet.splash_damage = 30.0 * 1.5;
-                    bullet.ammo_multiplier = 5.0;
-                    bullet.hit_effect = "blastExplosion".into();
-                    bullet.despawn_effect = "blastExplosion".into();
-                    bullet.status = StatusEffects::BLASTED;
-                    bullet.hit_color = Pal::BLAST_AMMO_BACK;
-                    bullet.back_color = Pal::BLAST_AMMO_BACK;
-                    bullet.trail_color = Pal::BLAST_AMMO_BACK;
-                    bullet.front_color = Pal::BLAST_AMMO_FRONT;
-                    combat.register_definition(bullet.into())
+                    let bullet_id =
+                        combat.allocate_definition((MissileBulletType::new(3.7, 10.0)).into());
+                    {
+                        let value = 8.0;
+                        let BulletDefinition::Missile(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.width = value;
+                    }
+                    {
+                        let value = 8.0;
+                        let BulletDefinition::Missile(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.height = value;
+                    }
+                    {
+                        let value = 0.0;
+                        let BulletDefinition::Missile(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.shrink_y = value;
+                    }
+                    {
+                        let value = 30.0;
+                        let BulletDefinition::Missile(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.splash_damage_radius = value;
+                    }
+                    {
+                        let value = 30.0 * 1.5;
+                        let BulletDefinition::Missile(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.splash_damage = value;
+                    }
+                    {
+                        let value = 5.0;
+                        let BulletDefinition::Missile(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.ammo_multiplier = value;
+                    }
+                    {
+                        let value = "blastExplosion".into();
+                        let BulletDefinition::Missile(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_effect = value;
+                    }
+                    {
+                        let value = "blastExplosion".into();
+                        let BulletDefinition::Missile(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.despawn_effect = value;
+                    }
+                    {
+                        let value = StatusEffects::BLASTED;
+                        let BulletDefinition::Missile(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.status = value;
+                    }
+                    {
+                        let value = Pal::BLAST_AMMO_BACK;
+                        let BulletDefinition::Missile(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_color = value;
+                    }
+                    {
+                        let value = Pal::BLAST_AMMO_BACK;
+                        let BulletDefinition::Missile(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.back_color = value;
+                    }
+                    {
+                        let value = Pal::BLAST_AMMO_BACK;
+                        let BulletDefinition::Missile(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_color = value;
+                    }
+                    {
+                        let value = Pal::BLAST_AMMO_FRONT;
+                        let BulletDefinition::Missile(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.front_color = value;
+                    }
+                    bullet_id
                 }),
                 (Items::PYRATITE, {
-                    let mut bullet = MissileBulletType::new(3.7, 12.0);
-                    bullet.front_color = Pal::LIGHTISH_ORANGE;
-                    bullet.back_color = Pal::LIGHT_ORANGE;
-                    bullet.width = 7.0;
-                    bullet.height = 8.0;
-                    bullet.shrink_y = 0.0;
-                    bullet.homing_power = 0.08;
-                    bullet.splash_damage_radius = 20.0;
-                    bullet.splash_damage = 30.0 * 1.5;
-                    bullet.make_fire = true;
-                    bullet.ammo_multiplier = 5.0;
-                    bullet.hit_effect = "blastExplosion".into();
-                    bullet.status = StatusEffects::BURNING;
-                    combat.register_definition(bullet.into())
+                    let bullet_id =
+                        combat.allocate_definition((MissileBulletType::new(3.7, 12.0)).into());
+                    {
+                        let value = Pal::LIGHTISH_ORANGE;
+                        let BulletDefinition::Missile(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.front_color = value;
+                    }
+                    {
+                        let value = Pal::LIGHT_ORANGE;
+                        let BulletDefinition::Missile(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.back_color = value;
+                    }
+                    {
+                        let value = 7.0;
+                        let BulletDefinition::Missile(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.width = value;
+                    }
+                    {
+                        let value = 8.0;
+                        let BulletDefinition::Missile(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.height = value;
+                    }
+                    {
+                        let value = 0.0;
+                        let BulletDefinition::Missile(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.shrink_y = value;
+                    }
+                    {
+                        let value = 0.08;
+                        let BulletDefinition::Missile(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.homing_power = value;
+                    }
+                    {
+                        let value = 20.0;
+                        let BulletDefinition::Missile(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.splash_damage_radius = value;
+                    }
+                    {
+                        let value = 30.0 * 1.5;
+                        let BulletDefinition::Missile(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.splash_damage = value;
+                    }
+                    {
+                        let value = true;
+                        let BulletDefinition::Missile(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.make_fire = value;
+                    }
+                    {
+                        let value = 5.0;
+                        let BulletDefinition::Missile(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.ammo_multiplier = value;
+                    }
+                    {
+                        let value = "blastExplosion".into();
+                        let BulletDefinition::Missile(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_effect = value;
+                    }
+                    {
+                        let value = StatusEffects::BURNING;
+                        let BulletDefinition::Missile(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.status = value;
+                    }
+                    bullet_id
                 }),
                 (Items::SURGE_ALLOY, {
-                    let mut bullet = MissileBulletType::new(3.7, 18.0);
-                    bullet.width = 8.0;
-                    bullet.height = 8.0;
-                    bullet.shrink_y = 0.0;
-                    bullet.splash_damage_radius = 25.0;
-                    bullet.splash_damage = 25.0 * 1.4;
-                    bullet.hit_effect = "blastExplosion".into();
-                    bullet.despawn_effect = "blastExplosion".into();
-                    bullet.ammo_multiplier = 4.0;
-                    bullet.lightning_damage = 10.0;
-                    bullet.lightning = 2;
-                    bullet.lightning_length = 10;
-                    bullet.hit_color = Pal::SURGE_AMMO_BACK;
-                    bullet.back_color = Pal::SURGE_AMMO_BACK;
-                    bullet.trail_color = Pal::SURGE_AMMO_BACK;
-                    bullet.front_color = Pal::SURGE_AMMO_FRONT;
-                    combat.register_definition(bullet.into())
+                    let bullet_id =
+                        combat.allocate_definition((MissileBulletType::new(3.7, 18.0)).into());
+                    {
+                        let value = 8.0;
+                        let BulletDefinition::Missile(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.width = value;
+                    }
+                    {
+                        let value = 8.0;
+                        let BulletDefinition::Missile(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.height = value;
+                    }
+                    {
+                        let value = 0.0;
+                        let BulletDefinition::Missile(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.shrink_y = value;
+                    }
+                    {
+                        let value = 25.0;
+                        let BulletDefinition::Missile(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.splash_damage_radius = value;
+                    }
+                    {
+                        let value = 25.0 * 1.4;
+                        let BulletDefinition::Missile(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.splash_damage = value;
+                    }
+                    {
+                        let value = "blastExplosion".into();
+                        let BulletDefinition::Missile(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_effect = value;
+                    }
+                    {
+                        let value = "blastExplosion".into();
+                        let BulletDefinition::Missile(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.despawn_effect = value;
+                    }
+                    {
+                        let value = 4.0;
+                        let BulletDefinition::Missile(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.ammo_multiplier = value;
+                    }
+                    {
+                        let value = 10.0;
+                        let BulletDefinition::Missile(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.lightning_damage = value;
+                    }
+                    {
+                        let value = 2;
+                        let BulletDefinition::Missile(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.lightning = value;
+                    }
+                    {
+                        let value = 10;
+                        let BulletDefinition::Missile(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.lightning_length = value;
+                    }
+                    {
+                        let value = Pal::SURGE_AMMO_BACK;
+                        let BulletDefinition::Missile(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_color = value;
+                    }
+                    {
+                        let value = Pal::SURGE_AMMO_BACK;
+                        let BulletDefinition::Missile(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.back_color = value;
+                    }
+                    {
+                        let value = Pal::SURGE_AMMO_BACK;
+                        let BulletDefinition::Missile(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_color = value;
+                    }
+                    {
+                        let value = Pal::SURGE_AMMO_FRONT;
+                        let BulletDefinition::Missile(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.front_color = value;
+                    }
+                    bullet_id
                 }),
             ];
             config.shoot = {
@@ -14799,9 +16854,6 @@ impl Blocks {
                 config.block.add_consumer(Consumer::Coolant(coolant));
             }
             config.limit_range(&mut combat.bullet_types, 5.0);
-            for bullet in &mut combat.bullet_types[bullet_start..] {
-                bullet.initialize();
-            }
             config.init(&combat.bullet_types);
             initialize(&mut config.block, &world.items, &world.liquids);
             world.blocks[id as usize] = config.block.clone();
@@ -14816,89 +16868,591 @@ impl Blocks {
             let constructor_timers = config.block.timers;
             config.block = world.blocks[id as usize].clone();
             config.block.timers = constructor_timers;
-            let bullet_start = combat.bullet_types.len();
             config.ammo_types = vec![
                 (Items::COPPER, {
-                    let mut bullet = BasicBulletType::new(2.5, 15.0);
-                    bullet.width = 7.0;
-                    bullet.height = 9.0;
-                    bullet.lifetime = 60.0;
-                    bullet.ammo_multiplier = 5.0;
-                    bullet.armor_multiplier = 1.5;
-                    bullet.hit_effect = "hitBulletColor".into();
-                    bullet.despawn_effect = "hitBulletColor".into();
-                    bullet.hit_color = Pal::COPPER_AMMO_BACK;
-                    bullet.back_color = Pal::COPPER_AMMO_BACK;
-                    bullet.trail_color = Pal::COPPER_AMMO_BACK;
-                    bullet.front_color = Pal::COPPER_AMMO_FRONT;
-                    combat.register_definition(bullet.into())
+                    let bullet_id =
+                        combat.allocate_definition((BasicBulletType::new(2.5, 15.0)).into());
+                    {
+                        let value = 7.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.width = value;
+                    }
+                    {
+                        let value = 9.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.height = value;
+                    }
+                    {
+                        let value = 60.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.lifetime = value;
+                    }
+                    {
+                        let value = 5.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.ammo_multiplier = value;
+                    }
+                    {
+                        let value = 1.5;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.armor_multiplier = value;
+                    }
+                    {
+                        let value = "hitBulletColor".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_effect = value;
+                    }
+                    {
+                        let value = "hitBulletColor".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.despawn_effect = value;
+                    }
+                    {
+                        let value = Pal::COPPER_AMMO_BACK;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_color = value;
+                    }
+                    {
+                        let value = Pal::COPPER_AMMO_BACK;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.back_color = value;
+                    }
+                    {
+                        let value = Pal::COPPER_AMMO_BACK;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_color = value;
+                    }
+                    {
+                        let value = Pal::COPPER_AMMO_FRONT;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.front_color = value;
+                    }
+                    bullet_id
                 }),
                 (Items::GRAPHITE, {
-                    let mut bullet = BasicBulletType::new(3.5, 31.0);
-                    bullet.width = 9.0;
-                    bullet.height = 12.0;
-                    bullet.ammo_multiplier = 4.0;
-                    bullet.lifetime = 60.0;
-                    bullet.reload_multiplier = 0.8;
-                    bullet.range_change = 4.0 * 8.0;
-                    bullet.hit_effect = "hitBulletColor".into();
-                    bullet.despawn_effect = "hitBulletColor".into();
-                    bullet.hit_color = Pal::GRAPHITE_AMMO_BACK;
-                    bullet.back_color = Pal::GRAPHITE_AMMO_BACK;
-                    bullet.trail_color = Pal::GRAPHITE_AMMO_BACK;
-                    bullet.front_color = Pal::GRAPHITE_AMMO_FRONT;
-                    combat.register_definition(bullet.into())
+                    let bullet_id =
+                        combat.allocate_definition((BasicBulletType::new(3.5, 31.0)).into());
+                    {
+                        let value = 9.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.width = value;
+                    }
+                    {
+                        let value = 12.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.height = value;
+                    }
+                    {
+                        let value = 4.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.ammo_multiplier = value;
+                    }
+                    {
+                        let value = 60.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.lifetime = value;
+                    }
+                    {
+                        let value = 0.8;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.reload_multiplier = value;
+                    }
+                    {
+                        let value = 4.0 * 8.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.range_change = value;
+                    }
+                    {
+                        let value = "hitBulletColor".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_effect = value;
+                    }
+                    {
+                        let value = "hitBulletColor".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.despawn_effect = value;
+                    }
+                    {
+                        let value = Pal::GRAPHITE_AMMO_BACK;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_color = value;
+                    }
+                    {
+                        let value = Pal::GRAPHITE_AMMO_BACK;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.back_color = value;
+                    }
+                    {
+                        let value = Pal::GRAPHITE_AMMO_BACK;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_color = value;
+                    }
+                    {
+                        let value = Pal::GRAPHITE_AMMO_FRONT;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.front_color = value;
+                    }
+                    bullet_id
                 }),
                 (Items::PYRATITE, {
-                    let mut bullet = BasicBulletType::new(3.2, 25.0);
-                    bullet.width = 10.0;
-                    bullet.height = 12.0;
-                    bullet.front_color = Pal::LIGHTISH_ORANGE;
-                    bullet.hit_color = Pal::LIGHTISH_ORANGE;
-                    bullet.back_color = Pal::LIGHT_ORANGE;
-                    bullet.status = StatusEffects::BURNING;
-                    bullet.hit_effect = "block-effect-1b3b9c9b6fc3c39b".into();
-                    bullet.ammo_multiplier = 5.0;
-                    bullet.splash_damage = 15.0;
-                    bullet.splash_damage_radius = 22.0;
-                    bullet.make_fire = true;
-                    bullet.lifetime = 60.0;
-                    combat.register_definition(bullet.into())
+                    let bullet_id =
+                        combat.allocate_definition((BasicBulletType::new(3.2, 25.0)).into());
+                    {
+                        let value = 10.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.width = value;
+                    }
+                    {
+                        let value = 12.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.height = value;
+                    }
+                    {
+                        let value = Pal::LIGHTISH_ORANGE;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.front_color = value;
+                    }
+                    {
+                        let value = Pal::LIGHTISH_ORANGE;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_color = value;
+                    }
+                    {
+                        let value = Pal::LIGHT_ORANGE;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.back_color = value;
+                    }
+                    {
+                        let value = StatusEffects::BURNING;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.status = value;
+                    }
+                    {
+                        let value = "block-effect-1b3b9c9b6fc3c39b".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_effect = value;
+                    }
+                    {
+                        let value = 5.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.ammo_multiplier = value;
+                    }
+                    {
+                        let value = 15.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.splash_damage = value;
+                    }
+                    {
+                        let value = 22.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.splash_damage_radius = value;
+                    }
+                    {
+                        let value = true;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.make_fire = value;
+                    }
+                    {
+                        let value = 60.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.lifetime = value;
+                    }
+                    bullet_id
                 }),
                 (Items::SILICON, {
-                    let mut bullet = BasicBulletType::with_sprite(3.0, 23.0, "bullet");
-                    bullet.width = 8.0;
-                    bullet.height = 10.0;
-                    bullet.homing_power = 0.2;
-                    bullet.reload_multiplier = 1.5;
-                    bullet.ammo_multiplier = 5.0;
-                    bullet.lifetime = 60.0;
-                    bullet.trail_length = 5;
-                    bullet.trail_width = 1.5;
-                    bullet.hit_effect = "hitBulletColor".into();
-                    bullet.despawn_effect = "hitBulletColor".into();
-                    bullet.hit_color = Pal::SILICON_AMMO_BACK;
-                    bullet.back_color = Pal::SILICON_AMMO_BACK;
-                    bullet.trail_color = Pal::SILICON_AMMO_BACK;
-                    bullet.front_color = Pal::SILICON_AMMO_FRONT;
-                    combat.register_definition(bullet.into())
+                    let bullet_id = combat.allocate_definition(
+                        (BasicBulletType::with_sprite(3.0, 23.0, "bullet")).into(),
+                    );
+                    {
+                        let value = 8.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.width = value;
+                    }
+                    {
+                        let value = 10.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.height = value;
+                    }
+                    {
+                        let value = 0.2;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.homing_power = value;
+                    }
+                    {
+                        let value = 1.5;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.reload_multiplier = value;
+                    }
+                    {
+                        let value = 5.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.ammo_multiplier = value;
+                    }
+                    {
+                        let value = 60.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.lifetime = value;
+                    }
+                    {
+                        let value = 5;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_length = value;
+                    }
+                    {
+                        let value = 1.5;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_width = value;
+                    }
+                    {
+                        let value = "hitBulletColor".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_effect = value;
+                    }
+                    {
+                        let value = "hitBulletColor".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.despawn_effect = value;
+                    }
+                    {
+                        let value = Pal::SILICON_AMMO_BACK;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_color = value;
+                    }
+                    {
+                        let value = Pal::SILICON_AMMO_BACK;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.back_color = value;
+                    }
+                    {
+                        let value = Pal::SILICON_AMMO_BACK;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_color = value;
+                    }
+                    {
+                        let value = Pal::SILICON_AMMO_FRONT;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.front_color = value;
+                    }
+                    bullet_id
                 }),
                 (Items::THORIUM, {
-                    let mut bullet = BasicBulletType::with_sprite(4.0, 28.0, "bullet");
-                    bullet.width = 8.0;
-                    bullet.height = 13.0;
-                    bullet.shoot_effect = "shootBig".into();
-                    bullet.smoke_effect = "shootBigSmoke".into();
-                    bullet.ammo_multiplier = 4.0;
-                    bullet.lifetime = 60.0;
-                    bullet.armor_multiplier = 0.8;
-                    bullet.hit_effect = "hitBulletColor".into();
-                    bullet.despawn_effect = "hitBulletColor".into();
-                    bullet.back_color = Pal::THORIUM_AMMO_BACK;
-                    bullet.hit_color = Pal::THORIUM_AMMO_BACK;
-                    bullet.trail_color = Pal::THORIUM_AMMO_BACK;
-                    bullet.front_color = Pal::THORIUM_AMMO_FRONT;
-                    combat.register_definition(bullet.into())
+                    let bullet_id = combat.allocate_definition(
+                        (BasicBulletType::with_sprite(4.0, 28.0, "bullet")).into(),
+                    );
+                    {
+                        let value = 8.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.width = value;
+                    }
+                    {
+                        let value = 13.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.height = value;
+                    }
+                    {
+                        let value = "shootBig".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.shoot_effect = value;
+                    }
+                    {
+                        let value = "shootBigSmoke".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.smoke_effect = value;
+                    }
+                    {
+                        let value = 4.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.ammo_multiplier = value;
+                    }
+                    {
+                        let value = 60.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.lifetime = value;
+                    }
+                    {
+                        let value = 0.8;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.armor_multiplier = value;
+                    }
+                    {
+                        let value = "hitBulletColor".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_effect = value;
+                    }
+                    {
+                        let value = "hitBulletColor".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.despawn_effect = value;
+                    }
+                    {
+                        let value = Pal::THORIUM_AMMO_BACK;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.back_color = value;
+                    }
+                    {
+                        let value = Pal::THORIUM_AMMO_BACK;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_color = value;
+                    }
+                    {
+                        let value = Pal::THORIUM_AMMO_BACK;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_color = value;
+                    }
+                    {
+                        let value = Pal::THORIUM_AMMO_FRONT;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.front_color = value;
+                    }
+                    bullet_id
                 }),
             ];
             config.drawer = {
@@ -14943,9 +17497,6 @@ impl Blocks {
                 config.block.add_consumer(Consumer::Coolant(coolant));
             }
             config.limit_range(&mut combat.bullet_types, 9.0);
-            for bullet in &mut combat.bullet_types[bullet_start..] {
-                bullet.initialize();
-            }
             config.init(&combat.bullet_types);
             initialize(&mut config.block, &world.items, &world.liquids);
             world.blocks[id as usize] = config.block.clone();
@@ -14960,65 +17511,375 @@ impl Blocks {
             let constructor_timers = config.block.timers;
             config.block = world.blocks[id as usize].clone();
             config.block.timers = constructor_timers;
-            let bullet_start = combat.bullet_types.len();
             config.ammo_types = vec![
                 (Liquids::WATER, {
-                    let mut bullet =
-                        LiquidBulletType::new(Some(&world.liquids[Liquids::WATER as usize]));
-                    bullet.lifetime = 49.0;
-                    bullet.speed = 4.0;
-                    bullet.knockback = 1.7;
-                    bullet.puddle_size = 8.0;
-                    bullet.orb_size = 4.0;
-                    bullet.drag = 0.001;
-                    bullet.ammo_multiplier = 0.4;
-                    bullet.status_duration = 60.0 * 4.0;
-                    bullet.damage = 0.2;
-                    bullet.layer = Layer::BULLET - 2.0;
-                    combat.register_definition(bullet.into())
+                    let bullet_id = combat.allocate_definition(
+                        (LiquidBulletType::new(Some(&world.liquids[Liquids::WATER as usize])))
+                            .into(),
+                    );
+                    {
+                        let value = 49.0;
+                        let BulletDefinition::Liquid(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.lifetime = value;
+                    }
+                    {
+                        let value = 4.0;
+                        let BulletDefinition::Liquid(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.speed = value;
+                    }
+                    {
+                        let value = 1.7;
+                        let BulletDefinition::Liquid(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.knockback = value;
+                    }
+                    {
+                        let value = 8.0;
+                        let BulletDefinition::Liquid(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.puddle_size = value;
+                    }
+                    {
+                        let value = 4.0;
+                        let BulletDefinition::Liquid(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.orb_size = value;
+                    }
+                    {
+                        let value = 0.001;
+                        let BulletDefinition::Liquid(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.drag = value;
+                    }
+                    {
+                        let value = 0.4;
+                        let BulletDefinition::Liquid(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.ammo_multiplier = value;
+                    }
+                    {
+                        let value = 60.0 * 4.0;
+                        let BulletDefinition::Liquid(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.status_duration = value;
+                    }
+                    {
+                        let value = 0.2;
+                        let BulletDefinition::Liquid(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.damage = value;
+                    }
+                    {
+                        let value = Layer::BULLET - 2.0;
+                        let BulletDefinition::Liquid(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.layer = value;
+                    }
+                    bullet_id
                 }),
                 (Liquids::SLAG, {
-                    let mut bullet =
-                        LiquidBulletType::new(Some(&world.liquids[Liquids::SLAG as usize]));
-                    bullet.lifetime = 49.0;
-                    bullet.speed = 4.0;
-                    bullet.knockback = 1.3;
-                    bullet.puddle_size = 8.0;
-                    bullet.orb_size = 4.0;
-                    bullet.damage = 4.75;
-                    bullet.drag = 0.001;
-                    bullet.ammo_multiplier = 0.4;
-                    bullet.status_duration = 60.0 * 4.0;
-                    combat.register_definition(bullet.into())
+                    let bullet_id = combat.allocate_definition(
+                        (LiquidBulletType::new(Some(&world.liquids[Liquids::SLAG as usize])))
+                            .into(),
+                    );
+                    {
+                        let value = 49.0;
+                        let BulletDefinition::Liquid(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.lifetime = value;
+                    }
+                    {
+                        let value = 4.0;
+                        let BulletDefinition::Liquid(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.speed = value;
+                    }
+                    {
+                        let value = 1.3;
+                        let BulletDefinition::Liquid(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.knockback = value;
+                    }
+                    {
+                        let value = 8.0;
+                        let BulletDefinition::Liquid(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.puddle_size = value;
+                    }
+                    {
+                        let value = 4.0;
+                        let BulletDefinition::Liquid(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.orb_size = value;
+                    }
+                    {
+                        let value = 4.75;
+                        let BulletDefinition::Liquid(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.damage = value;
+                    }
+                    {
+                        let value = 0.001;
+                        let BulletDefinition::Liquid(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.drag = value;
+                    }
+                    {
+                        let value = 0.4;
+                        let BulletDefinition::Liquid(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.ammo_multiplier = value;
+                    }
+                    {
+                        let value = 60.0 * 4.0;
+                        let BulletDefinition::Liquid(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.status_duration = value;
+                    }
+                    bullet_id
                 }),
                 (Liquids::CRYOFLUID, {
-                    let mut bullet =
-                        LiquidBulletType::new(Some(&world.liquids[Liquids::CRYOFLUID as usize]));
-                    bullet.lifetime = 49.0;
-                    bullet.speed = 4.0;
-                    bullet.knockback = 1.3;
-                    bullet.puddle_size = 8.0;
-                    bullet.orb_size = 4.0;
-                    bullet.drag = 0.001;
-                    bullet.ammo_multiplier = 0.4;
-                    bullet.status_duration = 60.0 * 4.0;
-                    bullet.damage = 0.2;
-                    combat.register_definition(bullet.into())
+                    let bullet_id = combat.allocate_definition(
+                        (LiquidBulletType::new(Some(&world.liquids[Liquids::CRYOFLUID as usize])))
+                            .into(),
+                    );
+                    {
+                        let value = 49.0;
+                        let BulletDefinition::Liquid(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.lifetime = value;
+                    }
+                    {
+                        let value = 4.0;
+                        let BulletDefinition::Liquid(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.speed = value;
+                    }
+                    {
+                        let value = 1.3;
+                        let BulletDefinition::Liquid(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.knockback = value;
+                    }
+                    {
+                        let value = 8.0;
+                        let BulletDefinition::Liquid(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.puddle_size = value;
+                    }
+                    {
+                        let value = 4.0;
+                        let BulletDefinition::Liquid(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.orb_size = value;
+                    }
+                    {
+                        let value = 0.001;
+                        let BulletDefinition::Liquid(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.drag = value;
+                    }
+                    {
+                        let value = 0.4;
+                        let BulletDefinition::Liquid(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.ammo_multiplier = value;
+                    }
+                    {
+                        let value = 60.0 * 4.0;
+                        let BulletDefinition::Liquid(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.status_duration = value;
+                    }
+                    {
+                        let value = 0.2;
+                        let BulletDefinition::Liquid(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.damage = value;
+                    }
+                    bullet_id
                 }),
                 (Liquids::OIL, {
-                    let mut bullet =
-                        LiquidBulletType::new(Some(&world.liquids[Liquids::OIL as usize]));
-                    bullet.lifetime = 49.0;
-                    bullet.speed = 4.0;
-                    bullet.knockback = 1.3;
-                    bullet.puddle_size = 8.0;
-                    bullet.orb_size = 4.0;
-                    bullet.drag = 0.001;
-                    bullet.ammo_multiplier = 0.4;
-                    bullet.status_duration = 60.0 * 4.0;
-                    bullet.damage = 0.2;
-                    bullet.layer = Layer::BULLET - 2.0;
-                    combat.register_definition(bullet.into())
+                    let bullet_id = combat.allocate_definition(
+                        (LiquidBulletType::new(Some(&world.liquids[Liquids::OIL as usize]))).into(),
+                    );
+                    {
+                        let value = 49.0;
+                        let BulletDefinition::Liquid(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.lifetime = value;
+                    }
+                    {
+                        let value = 4.0;
+                        let BulletDefinition::Liquid(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.speed = value;
+                    }
+                    {
+                        let value = 1.3;
+                        let BulletDefinition::Liquid(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.knockback = value;
+                    }
+                    {
+                        let value = 8.0;
+                        let BulletDefinition::Liquid(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.puddle_size = value;
+                    }
+                    {
+                        let value = 4.0;
+                        let BulletDefinition::Liquid(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.orb_size = value;
+                    }
+                    {
+                        let value = 0.001;
+                        let BulletDefinition::Liquid(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.drag = value;
+                    }
+                    {
+                        let value = 0.4;
+                        let BulletDefinition::Liquid(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.ammo_multiplier = value;
+                    }
+                    {
+                        let value = 60.0 * 4.0;
+                        let BulletDefinition::Liquid(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.status_duration = value;
+                    }
+                    {
+                        let value = 0.2;
+                        let BulletDefinition::Liquid(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.damage = value;
+                    }
+                    {
+                        let value = Layer::BULLET - 2.0;
+                        let BulletDefinition::Liquid(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.layer = value;
+                    }
+                    bullet_id
                 }),
             ];
             config.reload = 3.0;
@@ -15033,9 +17894,6 @@ impl Blocks {
             config.shoot_cone = 45.0;
             config.shoot_effect = Some("shootLiquid".into());
             config.range = 190.0;
-            for bullet in &mut combat.bullet_types[bullet_start..] {
-                bullet.initialize();
-            }
             config.init(&combat.bullet_types);
             initialize(&mut config.block, &world.items, &world.liquids);
             world.blocks[id as usize] = config.block.clone();
@@ -15045,101 +17903,1715 @@ impl Blocks {
                 .register(TurretDefinition::Liquid(config));
         }
         {
+            let id = Self::FUSE;
+            let mut config = ItemTurret::new(id, "fuse");
+            let constructor_timers = config.block.timers;
+            config.block = world.blocks[id as usize].clone();
+            config.block.timers = constructor_timers;
+            config.reload = 35.0;
+            config.shake = 4.0;
+            config.range = 90.0;
+            config.recoil = 5.0;
+            config.shoot = {
+                let mut shoot = ShootSpread::new(3, 20.0);
+                Pattern::Spread(shoot)
+            };
+            config.shoot_cone = 30.0;
+            config.shoot_sound = "shootFuse".into();
+            config.shoot_sound_volume = 0.9;
+            {
+                let mut coolant = ConsumeCoolant::new(0.3);
+                coolant.base.optional = true;
+                coolant.base.booster = true;
+                coolant.base.update = false;
+                config.coolant = Some(TurretCoolant::Coolant(coolant.clone()));
+                config.block.add_consumer(Consumer::Coolant(coolant));
+            }
+            let brange: f32 = config.range + 10.0;
+            config.ammo_types = vec![
+                (Items::TITANIUM, {
+                    let bullet_id =
+                        combat.allocate_definition((ShrapnelBulletType::default()).into());
+                    {
+                        let value = brange;
+                        let BulletDefinition::Shrapnel(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.length = value;
+                    }
+                    {
+                        let value = 66.0;
+                        let BulletDefinition::Shrapnel(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.damage = value;
+                    }
+                    {
+                        let value = 4.0;
+                        let BulletDefinition::Shrapnel(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.ammo_multiplier = value;
+                    }
+                    {
+                        let value = 17.0;
+                        let BulletDefinition::Shrapnel(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.width = value;
+                    }
+                    {
+                        let value = 1.3;
+                        let BulletDefinition::Shrapnel(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.reload_multiplier = value;
+                    }
+                    bullet_id
+                }),
+                (Items::THORIUM, {
+                    let bullet_id =
+                        combat.allocate_definition((ShrapnelBulletType::default()).into());
+                    {
+                        let value = brange;
+                        let BulletDefinition::Shrapnel(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.length = value;
+                    }
+                    {
+                        let value = 105.0;
+                        let BulletDefinition::Shrapnel(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.damage = value;
+                    }
+                    {
+                        let value = 5.0;
+                        let BulletDefinition::Shrapnel(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.ammo_multiplier = value;
+                    }
+                    {
+                        let value = Pal::THORIUM_PINK;
+                        let BulletDefinition::Shrapnel(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.to_color = value;
+                    }
+                    {
+                        let value = "thoriumShoot".into();
+                        let BulletDefinition::Shrapnel(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.shoot_effect = value;
+                    }
+                    {
+                        let value = "thoriumShoot".into();
+                        let BulletDefinition::Shrapnel(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.smoke_effect = value;
+                    }
+                    bullet_id
+                }),
+            ];
+            config.init(&combat.bullet_types);
+            initialize(&mut config.block, &world.items, &world.liquids);
+            world.blocks[id as usize] = config.block.clone();
+            world
+                .defense
+                .turrets
+                .register(TurretDefinition::Item(config));
+        }
+        {
+            let id = Self::RIPPLE;
+            let mut config = ItemTurret::new(id, "ripple");
+            let constructor_timers = config.block.timers;
+            config.block = world.blocks[id as usize].clone();
+            config.block.timers = constructor_timers;
+            config.ammo_types = vec![
+                (Items::GRAPHITE, {
+                    let bullet_id =
+                        combat.allocate_definition((ArtilleryBulletType::new(3.0, 40.0)).into());
+                    {
+                        let value = "block-effect-c710035fa089db4b".into();
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_effect = value;
+                    }
+                    {
+                        let value = 0.8;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.knockback = value;
+                    }
+                    {
+                        let value = 80.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.lifetime = value;
+                    }
+                    {
+                        let value = 12.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.width = value;
+                    }
+                    {
+                        let value = 14.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.height = value;
+                    }
+                    {
+                        let value = false;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.collides_tiles = value;
+                    }
+                    {
+                        let value = 30.0 * 0.75;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.splash_damage_radius = value;
+                    }
+                    {
+                        let value = 70.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.splash_damage = value;
+                    }
+                    {
+                        let value = Pal::GRAPHITE_AMMO_BACK;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.back_color = value;
+                    }
+                    {
+                        let value = Pal::GRAPHITE_AMMO_BACK;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_color = value;
+                    }
+                    {
+                        let value = Pal::GRAPHITE_AMMO_BACK;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_color = value;
+                    }
+                    {
+                        let value = Pal::GRAPHITE_AMMO_FRONT;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.front_color = value;
+                    }
+                    {
+                        let value = "hitBulletColor".into();
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.despawn_effect = value;
+                    }
+                    {
+                        let value = 1.08;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.life_scale_rand_max = value;
+                    }
+                    {
+                        let value = 0.95;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.life_scale_rand_min = value;
+                    }
+                    bullet_id
+                }),
+                (Items::SILICON, {
+                    let bullet_id =
+                        combat.allocate_definition((ArtilleryBulletType::new(3.0, 40.0)).into());
+                    {
+                        let value = "block-effect-c710035fa089db4b".into();
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_effect = value;
+                    }
+                    {
+                        let value = 0.8;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.knockback = value;
+                    }
+                    {
+                        let value = 80.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.lifetime = value;
+                    }
+                    {
+                        let value = 12.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.width = value;
+                    }
+                    {
+                        let value = 14.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.height = value;
+                    }
+                    {
+                        let value = false;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.collides_tiles = value;
+                    }
+                    {
+                        let value = 30.0 * 0.75;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.splash_damage_radius = value;
+                    }
+                    {
+                        let value = 70.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.splash_damage = value;
+                    }
+                    {
+                        let value = 1.2;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.reload_multiplier = value;
+                    }
+                    {
+                        let value = 3.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.ammo_multiplier = value;
+                    }
+                    {
+                        let value = 0.08;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.homing_power = value;
+                    }
+                    {
+                        let value = 50.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.homing_range = value;
+                    }
+                    {
+                        let value = 9;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_length = value;
+                    }
+                    {
+                        let value = 3.1;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_width = value;
+                    }
+                    {
+                        let value = "hitBulletColor".into();
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.despawn_effect = value;
+                    }
+                    {
+                        let value = Pal::SILICON_AMMO_BACK;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.back_color = value;
+                    }
+                    {
+                        let value = Pal::SILICON_AMMO_BACK;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_color = value;
+                    }
+                    {
+                        let value = Pal::SILICON_AMMO_BACK;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_color = value;
+                    }
+                    {
+                        let value = Pal::SILICON_AMMO_FRONT;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.front_color = value;
+                    }
+                    {
+                        let value = 1.08;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.life_scale_rand_max = value;
+                    }
+                    {
+                        let value = 0.95;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.life_scale_rand_min = value;
+                    }
+                    {
+                        let value = crate::entities::unit_sorts::UnitSort::Closest;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.unit_sort = value;
+                    }
+                    bullet_id
+                }),
+                (Items::PYRATITE, {
+                    let bullet_id =
+                        combat.allocate_definition((ArtilleryBulletType::new(3.0, 48.0)).into());
+                    {
+                        let value = "block-effect-a6255d0d3a472199".into();
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_effect = value;
+                    }
+                    {
+                        let value = 0.8;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.knockback = value;
+                    }
+                    {
+                        let value = 80.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.lifetime = value;
+                    }
+                    {
+                        let value = 13.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.width = value;
+                    }
+                    {
+                        let value = 15.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.height = value;
+                    }
+                    {
+                        let value = false;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.collides_tiles = value;
+                    }
+                    {
+                        let value = 30.0 * 0.75;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.splash_damage_radius = value;
+                    }
+                    {
+                        let value = 90.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.splash_damage = value;
+                    }
+                    {
+                        let value = StatusEffects::BURNING;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.status = value;
+                    }
+                    {
+                        let value = 60.0 * 12.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.status_duration = value;
+                    }
+                    {
+                        let value = Pal::LIGHTISH_ORANGE;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.front_color = value;
+                    }
+                    {
+                        let value = Pal::LIGHT_ORANGE;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.back_color = value;
+                    }
+                    {
+                        let value = Pal::LIGHT_ORANGE;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_color = value;
+                    }
+                    {
+                        let value = true;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.make_fire = value;
+                    }
+                    {
+                        let value = "incendTrail".into();
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_effect = value;
+                    }
+                    {
+                        let value = 4.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.ammo_multiplier = value;
+                    }
+                    {
+                        let value = "hitBulletColor".into();
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.despawn_effect = value;
+                    }
+                    {
+                        let value = 1.08;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.life_scale_rand_max = value;
+                    }
+                    {
+                        let value = 0.95;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.life_scale_rand_min = value;
+                    }
+                    bullet_id
+                }),
+                (Items::BLAST_COMPOUND, {
+                    let bullet_id = combat.allocate_definition(
+                        (ArtilleryBulletType::with_sprite(2.0, 40.0, "shell")).into(),
+                    );
+                    {
+                        let value = "block-effect-a6255d0d3a472199".into();
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_effect = value;
+                    }
+                    {
+                        let value = 0.8;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.knockback = value;
+                    }
+                    {
+                        let value = 80.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.lifetime = value;
+                    }
+                    {
+                        let value = 14.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.width = value;
+                    }
+                    {
+                        let value = 16.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.height = value;
+                    }
+                    {
+                        let value = false;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.collides_tiles = value;
+                    }
+                    {
+                        let value = 4.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.ammo_multiplier = value;
+                    }
+                    {
+                        let value = 50.0 * 0.75;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.splash_damage_radius = value;
+                    }
+                    {
+                        let value = 90.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.splash_damage = value;
+                    }
+                    {
+                        let value = StatusEffects::BLASTED;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.status = value;
+                    }
+                    {
+                        let value = 1.08;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.life_scale_rand_max = value;
+                    }
+                    {
+                        let value = 0.95;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.life_scale_rand_min = value;
+                    }
+                    {
+                        let value = "hitBulletColor".into();
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.despawn_effect = value;
+                    }
+                    {
+                        let value = Pal::BLAST_AMMO_BACK;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.back_color = value;
+                    }
+                    {
+                        let value = Pal::BLAST_AMMO_BACK;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_color = value;
+                    }
+                    {
+                        let value = Pal::BLAST_AMMO_BACK;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_color = value;
+                    }
+                    {
+                        let value = Pal::BLAST_AMMO_FRONT;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.front_color = value;
+                    }
+                    bullet_id
+                }),
+                (Items::PLASTANIUM, {
+                    let bullet_id = combat.allocate_definition(
+                        (ArtilleryBulletType::with_sprite(3.4, 40.0, "shell")).into(),
+                    );
+                    {
+                        let value = "block-effect-438fa9fd8ffcc288".into();
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_effect = value;
+                    }
+                    {
+                        let value = 1.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.knockback = value;
+                    }
+                    {
+                        let value = 80.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.lifetime = value;
+                    }
+                    {
+                        let value = 13.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.width = value;
+                    }
+                    {
+                        let value = 15.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.height = value;
+                    }
+                    {
+                        let value = false;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.collides_tiles = value;
+                    }
+                    {
+                        let value = 40.0 * 0.75;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.splash_damage_radius = value;
+                    }
+                    {
+                        let value = 90.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.splash_damage = value;
+                    }
+                    {
+                        let value = Some({
+                            let bullet_id = combat.allocate_definition(
+                                (BasicBulletType::with_sprite(2.5, 14.0, "bullet")).into(),
+                            );
+                            {
+                                let value = 10.0;
+                                let BulletDefinition::Basic(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.width = value;
+                            }
+                            {
+                                let value = 12.0;
+                                let BulletDefinition::Basic(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.height = value;
+                            }
+                            {
+                                let value = 1.0;
+                                let BulletDefinition::Basic(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.shrink_y = value;
+                            }
+                            {
+                                let value = 15.0;
+                                let BulletDefinition::Basic(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.lifetime = value;
+                            }
+                            {
+                                let value = Pal::PLASTANIUM_BACK;
+                                let BulletDefinition::Basic(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.back_color = value;
+                            }
+                            {
+                                let value = Pal::PLASTANIUM_FRONT;
+                                let BulletDefinition::Basic(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.front_color = value;
+                            }
+                            {
+                                let value = "none".into();
+                                let BulletDefinition::Basic(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.despawn_effect = value;
+                            }
+                            {
+                                let value = false;
+                                let BulletDefinition::Basic(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.collides_air = value;
+                            }
+                            bullet_id
+                        });
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.frag_bullet = value;
+                    }
+                    {
+                        let value = 15;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.frag_bullets = value;
+                    }
+                    {
+                        let value = Pal::PLASTANIUM_BACK;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.back_color = value;
+                    }
+                    {
+                        let value = Pal::PLASTANIUM_FRONT;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.front_color = value;
+                    }
+                    {
+                        let value = 1.08;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.life_scale_rand_max = value;
+                    }
+                    {
+                        let value = 0.95;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.life_scale_rand_min = value;
+                    }
+                    bullet_id
+                }),
+            ];
+            config.target_air = false;
+            pattern_base_mut(&mut config.shoot).shots = 4;
+            config.inaccuracy = 11.0;
+            config.reload = 120.0;
+            config.ammo_eject_back = 5.0;
+            config.ammo_use_effect = "casing3Double".into();
+            config.ammo_per_shot = 2;
+            config.velocity_rnd = 0.2;
+            config.recoil = 6.0;
+            config.shake = 2.0;
+            config.range = 290.0;
+            config.min_range = 50.0;
+            {
+                let mut coolant = ConsumeCoolant::new(0.3);
+                coolant.base.optional = true;
+                coolant.base.booster = true;
+                coolant.base.update = false;
+                config.coolant = Some(TurretCoolant::Coolant(coolant.clone()));
+                config.block.add_consumer(Consumer::Coolant(coolant));
+            }
+            config.shoot_sound = "shootRipple".into();
+            config.scale_lifetime_offset = 1.0 / 10.0;
+            config.unit_sort = crate::entities::unit_sorts::UnitSort::GROUPED;
+            config.init(&combat.bullet_types);
+            initialize(&mut config.block, &world.items, &world.liquids);
+            world.blocks[id as usize] = config.block.clone();
+            world
+                .defense
+                .turrets
+                .register(TurretDefinition::Item(config));
+        }
+        {
             let id = Self::CYCLONE;
             let mut config = ItemTurret::new(id, "cyclone");
             let constructor_timers = config.block.timers;
             config.block = world.blocks[id as usize].clone();
             config.block.timers = constructor_timers;
-            let bullet_start = combat.bullet_types.len();
             config.ammo_types = vec![
                 (Items::METAGLASS, {
-                    let mut bullet = FlakBulletType::new(4.0, 6.0);
-                    bullet.ammo_multiplier = 2.0;
-                    bullet.shoot_effect = "shootSmall".into();
-                    bullet.reload_multiplier = 0.8;
-                    bullet.width = 6.0;
-                    bullet.height = 11.0;
-                    bullet.hit_effect = "flakExplosion".into();
-                    bullet.splash_damage = 45.0;
-                    bullet.splash_damage_radius = 25.0;
-                    bullet.frag_bullet = Some({
-                        let mut bullet = BasicBulletType::with_sprite(3.0, 12.0, "bullet");
-                        bullet.width = 5.0;
-                        bullet.height = 12.0;
-                        bullet.shrink_y = 1.0;
-                        bullet.lifetime = 20.0;
-                        bullet.back_color = Pal::GRAY;
-                        bullet.front_color = Color::WHITE;
-                        bullet.despawn_effect = "none".into();
-                        combat.register_definition(bullet.into())
-                    });
-                    bullet.frag_bullets = 4;
-                    bullet.explode_range = 20.0;
-                    bullet.collides_ground = true;
-                    bullet.back_color = Pal::GLASS_AMMO_BACK;
-                    bullet.hit_color = Pal::GLASS_AMMO_BACK;
-                    bullet.trail_color = Pal::GLASS_AMMO_BACK;
-                    bullet.front_color = Pal::GLASS_AMMO_FRONT;
-                    bullet.despawn_effect = "hitBulletColor".into();
-                    combat.register_definition(bullet.into())
+                    let bullet_id =
+                        combat.allocate_definition((FlakBulletType::new(4.0, 6.0)).into());
+                    {
+                        let value = 2.0;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.ammo_multiplier = value;
+                    }
+                    {
+                        let value = "shootSmall".into();
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.shoot_effect = value;
+                    }
+                    {
+                        let value = 0.8;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.reload_multiplier = value;
+                    }
+                    {
+                        let value = 6.0;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.width = value;
+                    }
+                    {
+                        let value = 11.0;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.height = value;
+                    }
+                    {
+                        let value = "flakExplosion".into();
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_effect = value;
+                    }
+                    {
+                        let value = 45.0;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.splash_damage = value;
+                    }
+                    {
+                        let value = 25.0;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.splash_damage_radius = value;
+                    }
+                    {
+                        let value = Some({
+                            let bullet_id = combat.allocate_definition(
+                                (BasicBulletType::with_sprite(3.0, 12.0, "bullet")).into(),
+                            );
+                            {
+                                let value = 5.0;
+                                let BulletDefinition::Basic(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.width = value;
+                            }
+                            {
+                                let value = 12.0;
+                                let BulletDefinition::Basic(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.height = value;
+                            }
+                            {
+                                let value = 1.0;
+                                let BulletDefinition::Basic(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.shrink_y = value;
+                            }
+                            {
+                                let value = 20.0;
+                                let BulletDefinition::Basic(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.lifetime = value;
+                            }
+                            {
+                                let value = Pal::GRAY;
+                                let BulletDefinition::Basic(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.back_color = value;
+                            }
+                            {
+                                let value = Color::WHITE;
+                                let BulletDefinition::Basic(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.front_color = value;
+                            }
+                            {
+                                let value = "none".into();
+                                let BulletDefinition::Basic(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.despawn_effect = value;
+                            }
+                            bullet_id
+                        });
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.frag_bullet = value;
+                    }
+                    {
+                        let value = 4;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.frag_bullets = value;
+                    }
+                    {
+                        let value = 20.0;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.explode_range = value;
+                    }
+                    {
+                        let value = true;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.collides_ground = value;
+                    }
+                    {
+                        let value = Pal::GLASS_AMMO_BACK;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.back_color = value;
+                    }
+                    {
+                        let value = Pal::GLASS_AMMO_BACK;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_color = value;
+                    }
+                    {
+                        let value = Pal::GLASS_AMMO_BACK;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_color = value;
+                    }
+                    {
+                        let value = Pal::GLASS_AMMO_FRONT;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.front_color = value;
+                    }
+                    {
+                        let value = "hitBulletColor".into();
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.despawn_effect = value;
+                    }
+                    bullet_id
                 }),
                 (Items::BLAST_COMPOUND, {
-                    let mut bullet = FlakBulletType::new(4.0, 8.0);
-                    bullet.shoot_effect = "shootBig".into();
-                    bullet.ammo_multiplier = 5.0;
-                    bullet.splash_damage = 45.0;
-                    bullet.splash_damage_radius = 60.0;
-                    bullet.collides_ground = true;
-                    bullet.status = StatusEffects::BLASTED;
-                    bullet.back_color = Pal::BLAST_AMMO_BACK;
-                    bullet.hit_color = Pal::BLAST_AMMO_BACK;
-                    bullet.trail_color = Pal::BLAST_AMMO_BACK;
-                    bullet.front_color = Pal::BLAST_AMMO_FRONT;
-                    bullet.despawn_effect = "hitBulletColor".into();
-                    combat.register_definition(bullet.into())
+                    let bullet_id =
+                        combat.allocate_definition((FlakBulletType::new(4.0, 8.0)).into());
+                    {
+                        let value = "shootBig".into();
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.shoot_effect = value;
+                    }
+                    {
+                        let value = 5.0;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.ammo_multiplier = value;
+                    }
+                    {
+                        let value = 45.0;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.splash_damage = value;
+                    }
+                    {
+                        let value = 60.0;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.splash_damage_radius = value;
+                    }
+                    {
+                        let value = true;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.collides_ground = value;
+                    }
+                    {
+                        let value = StatusEffects::BLASTED;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.status = value;
+                    }
+                    {
+                        let value = Pal::BLAST_AMMO_BACK;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.back_color = value;
+                    }
+                    {
+                        let value = Pal::BLAST_AMMO_BACK;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_color = value;
+                    }
+                    {
+                        let value = Pal::BLAST_AMMO_BACK;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_color = value;
+                    }
+                    {
+                        let value = Pal::BLAST_AMMO_FRONT;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.front_color = value;
+                    }
+                    {
+                        let value = "hitBulletColor".into();
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.despawn_effect = value;
+                    }
+                    bullet_id
                 }),
                 (Items::PLASTANIUM, {
-                    let mut bullet = FlakBulletType::new(4.0, 8.0);
-                    bullet.ammo_multiplier = 4.0;
-                    bullet.splash_damage_radius = 40.0;
-                    bullet.splash_damage = 37.5;
-                    bullet.frag_bullet = Some({
-                        let mut bullet = BasicBulletType::with_sprite(2.5, 12.0, "bullet");
-                        bullet.width = 10.0;
-                        bullet.height = 12.0;
-                        bullet.shrink_y = 1.0;
-                        bullet.lifetime = 15.0;
-                        bullet.back_color = Pal::PLASTANIUM_BACK;
-                        bullet.front_color = Pal::PLASTANIUM_FRONT;
-                        bullet.despawn_effect = "none".into();
-                        combat.register_definition(bullet.into())
-                    });
-                    bullet.frag_bullets = 6;
-                    bullet.hit_effect = "plasticExplosion".into();
-                    bullet.front_color = Pal::PLASTANIUM_FRONT;
-                    bullet.back_color = Pal::PLASTANIUM_BACK;
-                    bullet.shoot_effect = "shootBig".into();
-                    bullet.collides_ground = true;
-                    bullet.explode_range = 20.0;
-                    bullet.despawn_effect = "hitBulletColor".into();
-                    combat.register_definition(bullet.into())
+                    let bullet_id =
+                        combat.allocate_definition((FlakBulletType::new(4.0, 8.0)).into());
+                    {
+                        let value = 4.0;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.ammo_multiplier = value;
+                    }
+                    {
+                        let value = 40.0;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.splash_damage_radius = value;
+                    }
+                    {
+                        let value = 37.5;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.splash_damage = value;
+                    }
+                    {
+                        let value = Some({
+                            let bullet_id = combat.allocate_definition(
+                                (BasicBulletType::with_sprite(2.5, 12.0, "bullet")).into(),
+                            );
+                            {
+                                let value = 10.0;
+                                let BulletDefinition::Basic(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.width = value;
+                            }
+                            {
+                                let value = 12.0;
+                                let BulletDefinition::Basic(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.height = value;
+                            }
+                            {
+                                let value = 1.0;
+                                let BulletDefinition::Basic(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.shrink_y = value;
+                            }
+                            {
+                                let value = 15.0;
+                                let BulletDefinition::Basic(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.lifetime = value;
+                            }
+                            {
+                                let value = Pal::PLASTANIUM_BACK;
+                                let BulletDefinition::Basic(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.back_color = value;
+                            }
+                            {
+                                let value = Pal::PLASTANIUM_FRONT;
+                                let BulletDefinition::Basic(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.front_color = value;
+                            }
+                            {
+                                let value = "none".into();
+                                let BulletDefinition::Basic(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.despawn_effect = value;
+                            }
+                            bullet_id
+                        });
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.frag_bullet = value;
+                    }
+                    {
+                        let value = 6;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.frag_bullets = value;
+                    }
+                    {
+                        let value = "plasticExplosion".into();
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_effect = value;
+                    }
+                    {
+                        let value = Pal::PLASTANIUM_FRONT;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.front_color = value;
+                    }
+                    {
+                        let value = Pal::PLASTANIUM_BACK;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.back_color = value;
+                    }
+                    {
+                        let value = "shootBig".into();
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.shoot_effect = value;
+                    }
+                    {
+                        let value = true;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.collides_ground = value;
+                    }
+                    {
+                        let value = 20.0;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.explode_range = value;
+                    }
+                    {
+                        let value = "hitBulletColor".into();
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.despawn_effect = value;
+                    }
+                    bullet_id
                 }),
                 (Items::SURGE_ALLOY, {
-                    let mut bullet = FlakBulletType::new(4.5, 13.0);
-                    bullet.ammo_multiplier = 5.0;
-                    bullet.splash_damage = 50.0 * 1.5;
-                    bullet.splash_damage_radius = 38.0;
-                    bullet.lightning = 2;
-                    bullet.lightning_length = 7;
-                    bullet.shoot_effect = "shootBig".into();
-                    bullet.collides_ground = true;
-                    bullet.explode_range = 20.0;
-                    bullet.back_color = Pal::SURGE_AMMO_BACK;
-                    bullet.hit_color = Pal::SURGE_AMMO_BACK;
-                    bullet.trail_color = Pal::SURGE_AMMO_BACK;
-                    bullet.front_color = Pal::SURGE_AMMO_FRONT;
-                    bullet.despawn_effect = "hitBulletColor".into();
-                    combat.register_definition(bullet.into())
+                    let bullet_id =
+                        combat.allocate_definition((FlakBulletType::new(4.5, 13.0)).into());
+                    {
+                        let value = 5.0;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.ammo_multiplier = value;
+                    }
+                    {
+                        let value = 50.0 * 1.5;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.splash_damage = value;
+                    }
+                    {
+                        let value = 38.0;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.splash_damage_radius = value;
+                    }
+                    {
+                        let value = 2;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.lightning = value;
+                    }
+                    {
+                        let value = 7;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.lightning_length = value;
+                    }
+                    {
+                        let value = "shootBig".into();
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.shoot_effect = value;
+                    }
+                    {
+                        let value = true;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.collides_ground = value;
+                    }
+                    {
+                        let value = 20.0;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.explode_range = value;
+                    }
+                    {
+                        let value = Pal::SURGE_AMMO_BACK;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.back_color = value;
+                    }
+                    {
+                        let value = Pal::SURGE_AMMO_BACK;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_color = value;
+                    }
+                    {
+                        let value = Pal::SURGE_AMMO_BACK;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_color = value;
+                    }
+                    {
+                        let value = Pal::SURGE_AMMO_FRONT;
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.front_color = value;
+                    }
+                    {
+                        let value = "hitBulletColor".into();
+                        let BulletDefinition::Flak(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.despawn_effect = value;
+                    }
+                    bullet_id
                 }),
             ];
             config.shoot_y = 10.0;
@@ -15197,8 +19669,162 @@ impl Blocks {
                 config.block.add_consumer(Consumer::Coolant(coolant));
             }
             config.limit_range(&mut combat.bullet_types, 9.0);
-            for bullet in &mut combat.bullet_types[bullet_start..] {
-                bullet.initialize();
+            config.init(&combat.bullet_types);
+            initialize(&mut config.block, &world.items, &world.liquids);
+            world.blocks[id as usize] = config.block.clone();
+            world
+                .defense
+                .turrets
+                .register(TurretDefinition::Item(config));
+        }
+        {
+            let id = Self::FORESHADOW;
+            let mut config = ItemTurret::new(id, "foreshadow");
+            let constructor_timers = config.block.timers;
+            config.block = world.blocks[id as usize].clone();
+            config.block.timers = constructor_timers;
+            config.range = 500.0;
+            let brange: f32 = config.range;
+            config.ammo_types = vec![(Items::SURGE_ALLOY, {
+                let bullet_id = combat.allocate_definition((RailBulletType::default()).into());
+                {
+                    let value = "instShoot".into();
+                    let BulletDefinition::Rail(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.shoot_effect = value;
+                }
+                {
+                    let value = "instHit".into();
+                    let BulletDefinition::Rail(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.hit_effect = value;
+                }
+                {
+                    let value = "railHit".into();
+                    let BulletDefinition::Rail(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.pierce_effect = value;
+                }
+                {
+                    let value = "smokeCloud".into();
+                    let BulletDefinition::Rail(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.smoke_effect = value;
+                }
+                {
+                    let value = "instTrail".into();
+                    let BulletDefinition::Rail(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.point_effect = value;
+                }
+                {
+                    let value = "instBomb".into();
+                    let BulletDefinition::Rail(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.despawn_effect = value;
+                }
+                {
+                    let value = 20.0;
+                    let BulletDefinition::Rail(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.point_effect_space = value;
+                }
+                {
+                    let value = 1350.0;
+                    let BulletDefinition::Rail(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.damage = value;
+                }
+                {
+                    let value = 0.2;
+                    let BulletDefinition::Rail(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.building_damage_multiplier = value;
+                }
+                {
+                    let value = 1.0;
+                    let BulletDefinition::Rail(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.pierce_damage_factor = value;
+                }
+                {
+                    let value = brange;
+                    let BulletDefinition::Rail(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.length = value;
+                }
+                {
+                    let value = 6.0;
+                    let BulletDefinition::Rail(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.hit_shake = value;
+                }
+                {
+                    let value = 1.0;
+                    let BulletDefinition::Rail(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.ammo_multiplier = value;
+                }
+                bullet_id
+            })];
+            config.max_ammo = 40;
+            config.ammo_per_shot = 5;
+            config.rotate_speed = 1.5;
+            config.reload = 200.0;
+            config.ammo_use_effect = "casing3Double".into();
+            config.recoil = 5.0;
+            config.cooldown_time = config.reload;
+            config.shake = 4.0;
+            config.shoot_cone = 2.0;
+            config.shoot_sound = "shootForeshadow".into();
+            config.unit_sort = crate::entities::unit_sorts::UnitSort::Strongest;
+            config.coolant_multiplier = 0.4;
+            {
+                let mut coolant = ConsumeCoolant::new(1.0);
+                coolant.base.optional = true;
+                coolant.base.booster = true;
+                coolant.base.update = false;
+                config.coolant = Some(TurretCoolant::Coolant(coolant.clone()));
+                config.block.add_consumer(Consumer::Coolant(coolant));
             }
             config.init(&combat.bullet_types);
             initialize(&mut config.block, &world.items, &world.liquids);
@@ -15214,58 +19840,372 @@ impl Blocks {
             let constructor_timers = config.block.timers;
             config.block = world.blocks[id as usize].clone();
             config.block.timers = constructor_timers;
-            let bullet_start = combat.bullet_types.len();
             config.ammo_types = vec![
                 (Items::GRAPHITE, {
-                    let mut bullet = BasicBulletType::new(7.5, 50.0);
-                    bullet.hit_size = 4.8;
-                    bullet.width = 15.0;
-                    bullet.height = 21.0;
-                    bullet.shoot_effect = "shootBig".into();
-                    bullet.ammo_multiplier = 4.0;
-                    bullet.reload_multiplier = 1.7;
-                    bullet.knockback = 0.3;
-                    bullet.hit_effect = "hitBulletColor".into();
-                    bullet.despawn_effect = "hitBulletColor".into();
-                    bullet.hit_color = Pal::GRAPHITE_AMMO_BACK;
-                    bullet.back_color = Pal::GRAPHITE_AMMO_BACK;
-                    bullet.trail_color = Pal::GRAPHITE_AMMO_BACK;
-                    bullet.front_color = Pal::GRAPHITE_AMMO_FRONT;
-                    combat.register_definition(bullet.into())
+                    let bullet_id =
+                        combat.allocate_definition((BasicBulletType::new(7.5, 50.0)).into());
+                    {
+                        let value = 4.8;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_size = value;
+                    }
+                    {
+                        let value = 15.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.width = value;
+                    }
+                    {
+                        let value = 21.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.height = value;
+                    }
+                    {
+                        let value = "shootBig".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.shoot_effect = value;
+                    }
+                    {
+                        let value = 4.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.ammo_multiplier = value;
+                    }
+                    {
+                        let value = 1.7;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.reload_multiplier = value;
+                    }
+                    {
+                        let value = 0.3;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.knockback = value;
+                    }
+                    {
+                        let value = "hitBulletColor".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_effect = value;
+                    }
+                    {
+                        let value = "hitBulletColor".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.despawn_effect = value;
+                    }
+                    {
+                        let value = Pal::GRAPHITE_AMMO_BACK;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_color = value;
+                    }
+                    {
+                        let value = Pal::GRAPHITE_AMMO_BACK;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.back_color = value;
+                    }
+                    {
+                        let value = Pal::GRAPHITE_AMMO_BACK;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_color = value;
+                    }
+                    {
+                        let value = Pal::GRAPHITE_AMMO_FRONT;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.front_color = value;
+                    }
+                    bullet_id
                 }),
                 (Items::THORIUM, {
-                    let mut bullet = BasicBulletType::new(8.0, 80.0);
-                    bullet.hit_size = 5.0;
-                    bullet.width = 16.0;
-                    bullet.height = 23.0;
-                    bullet.shoot_effect = "shootBig".into();
-                    bullet.pierce_cap = 2;
-                    bullet.pierce_building = true;
-                    bullet.knockback = 0.7;
-                    bullet.back_color = Pal::THORIUM_AMMO_BACK;
-                    bullet.hit_color = Pal::THORIUM_AMMO_BACK;
-                    bullet.trail_color = Pal::THORIUM_AMMO_BACK;
-                    bullet.front_color = Pal::THORIUM_AMMO_FRONT;
-                    combat.register_definition(bullet.into())
+                    let bullet_id =
+                        combat.allocate_definition((BasicBulletType::new(8.0, 80.0)).into());
+                    {
+                        let value = 5.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_size = value;
+                    }
+                    {
+                        let value = 16.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.width = value;
+                    }
+                    {
+                        let value = 23.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.height = value;
+                    }
+                    {
+                        let value = "shootBig".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.shoot_effect = value;
+                    }
+                    {
+                        let value = 2;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.pierce_cap = value;
+                    }
+                    {
+                        let value = true;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.pierce_building = value;
+                    }
+                    {
+                        let value = 0.7;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.knockback = value;
+                    }
+                    {
+                        let value = Pal::THORIUM_AMMO_BACK;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.back_color = value;
+                    }
+                    {
+                        let value = Pal::THORIUM_AMMO_BACK;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_color = value;
+                    }
+                    {
+                        let value = Pal::THORIUM_AMMO_BACK;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_color = value;
+                    }
+                    {
+                        let value = Pal::THORIUM_AMMO_FRONT;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.front_color = value;
+                    }
+                    bullet_id
                 }),
                 (Items::PYRATITE, {
-                    let mut bullet = BasicBulletType::new(7.0, 70.0);
-                    bullet.hit_size = 5.0;
-                    bullet.width = 16.0;
-                    bullet.height = 21.0;
-                    bullet.front_color = Pal::LIGHTISH_ORANGE;
-                    bullet.back_color = Pal::LIGHT_ORANGE;
-                    bullet.status = StatusEffects::BURNING;
-                    bullet.hit_effect = "block-effect-59b4bee5b26d169d".into();
-                    bullet.shoot_effect = "shootBig".into();
-                    bullet.make_fire = true;
-                    bullet.pierce_cap = 2;
-                    bullet.pierce_building = true;
-                    bullet.knockback = 0.6;
-                    bullet.ammo_multiplier = 3.0;
-                    bullet.splash_damage = 20.0;
-                    bullet.splash_damage_radius = 25.0;
-                    combat.register_definition(bullet.into())
+                    let bullet_id =
+                        combat.allocate_definition((BasicBulletType::new(7.0, 70.0)).into());
+                    {
+                        let value = 5.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_size = value;
+                    }
+                    {
+                        let value = 16.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.width = value;
+                    }
+                    {
+                        let value = 21.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.height = value;
+                    }
+                    {
+                        let value = Pal::LIGHTISH_ORANGE;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.front_color = value;
+                    }
+                    {
+                        let value = Pal::LIGHT_ORANGE;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.back_color = value;
+                    }
+                    {
+                        let value = StatusEffects::BURNING;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.status = value;
+                    }
+                    {
+                        let value = "block-effect-59b4bee5b26d169d".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_effect = value;
+                    }
+                    {
+                        let value = "shootBig".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.shoot_effect = value;
+                    }
+                    {
+                        let value = true;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.make_fire = value;
+                    }
+                    {
+                        let value = 2;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.pierce_cap = value;
+                    }
+                    {
+                        let value = true;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.pierce_building = value;
+                    }
+                    {
+                        let value = 0.6;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.knockback = value;
+                    }
+                    {
+                        let value = 3.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.ammo_multiplier = value;
+                    }
+                    {
+                        let value = 20.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.splash_damage = value;
+                    }
+                    {
+                        let value = 25.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.splash_damage_radius = value;
+                    }
+                    bullet_id
                 }),
             ];
             config.reload = 7.0;
@@ -15292,9 +20232,939 @@ impl Blocks {
             }
             config.rotate_speed = 4.0;
             config.limit_range(&mut combat.bullet_types, 9.0);
-            for bullet in &mut combat.bullet_types[bullet_start..] {
-                bullet.initialize();
+            config.init(&combat.bullet_types);
+            initialize(&mut config.block, &world.items, &world.liquids);
+            world.blocks[id as usize] = config.block.clone();
+            world
+                .defense
+                .turrets
+                .register(TurretDefinition::Item(config));
+        }
+        {
+            let id = Self::MELTDOWN;
+            let mut config = LaserTurret::new(id, "meltdown");
+            let constructor_timers = config.block.timers;
+            config.block = world.blocks[id as usize].clone();
+            config.block.timers = constructor_timers;
+            config.shoot_effect = Some("shootBigSmoke2".into());
+            config.shoot_cone = 40.0;
+            config.recoil = 4.0;
+            config.shake = 2.0;
+            config.range = 195.0;
+            config.reload = 90.0;
+            config.firing_move_fract = 0.5;
+            config.shoot_duration = 230.0;
+            config.shoot_sound = "shootMeltdown".into();
+            config.loop_sound = "beamMeltdown".into();
+            config.loop_sound_volume = 2.0;
+            config.rotate_speed = 1.5;
+            config.shoot_type = {
+                let bullet_id =
+                    combat.allocate_definition((ContinuousLaserBulletType::new(78.0)).into());
+                {
+                    let value = 200.0;
+                    let BulletDefinition::ContinuousLaser(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.length = value;
+                }
+                {
+                    let value = "hitMeltdown".into();
+                    let BulletDefinition::ContinuousLaser(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.hit_effect = value;
+                }
+                {
+                    let value = Pal::MELTDOWN_HIT;
+                    let BulletDefinition::ContinuousLaser(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.hit_color = value;
+                }
+                {
+                    let value = StatusEffects::MELTING;
+                    let BulletDefinition::ContinuousLaser(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.status = value;
+                }
+                {
+                    let value = 420.0;
+                    let BulletDefinition::ContinuousLaser(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.draw_size = value;
+                }
+                {
+                    let value = true;
+                    let BulletDefinition::ContinuousLaser(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.timescale_damage = value;
+                }
+                {
+                    let value = 0.4;
+                    let BulletDefinition::ContinuousLaser(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.incend_chance = value;
+                }
+                {
+                    let value = 5.0;
+                    let BulletDefinition::ContinuousLaser(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.incend_spread = value;
+                }
+                {
+                    let value = 1;
+                    let BulletDefinition::ContinuousLaser(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.incend_amount = value;
+                }
+                {
+                    let value = 1.0;
+                    let BulletDefinition::ContinuousLaser(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.ammo_multiplier = value;
+                }
+                bullet_id
+            };
+            {
+                let mut coolant = ConsumeCoolant::new(0.5);
+                coolant.base.optional = true;
+                coolant.base.booster = true;
+                coolant.base.update = false;
+                config.coolant = Some(TurretCoolant::Coolant(coolant.clone()));
+                config.block.add_consumer(Consumer::Coolant(coolant));
             }
+            config.init(&combat.bullet_types, |block| {
+                initialize(block, &world.items, &world.liquids)
+            });
+            world.blocks[id as usize] = config.block.clone();
+            world
+                .defense
+                .turrets
+                .register(TurretDefinition::Laser(config));
+        }
+        {
+            let id = Self::BREACH;
+            let mut config = ItemTurret::new(id, "breach");
+            let constructor_timers = config.block.timers;
+            config.block = world.blocks[id as usize].clone();
+            config.block.timers = constructor_timers;
+            config.ammo_types = vec![
+                (Items::BERYLLIUM, {
+                    let bullet_id =
+                        combat.allocate_definition((BasicBulletType::new(7.5, 85.0)).into());
+                    {
+                        let value = 12.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.width = value;
+                    }
+                    {
+                        let value = 7.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_size = value;
+                    }
+                    {
+                        let value = 20.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.height = value;
+                    }
+                    {
+                        let value = "block-effect-dc2a5141bfa998e8".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.shoot_effect = value;
+                    }
+                    {
+                        let value = "shootBigSmoke".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.smoke_effect = value;
+                    }
+                    {
+                        let value = 1.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.ammo_multiplier = value;
+                    }
+                    {
+                        let value = 2;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.pierce_cap = value;
+                    }
+                    {
+                        let value = true;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.pierce = value;
+                    }
+                    {
+                        let value = true;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.pierce_building = value;
+                    }
+                    {
+                        let value = Pal::BERYL_SHOT;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_color = value;
+                    }
+                    {
+                        let value = Pal::BERYL_SHOT;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.back_color = value;
+                    }
+                    {
+                        let value = Pal::BERYL_SHOT;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_color = value;
+                    }
+                    {
+                        let value = Color::WHITE;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.front_color = value;
+                    }
+                    {
+                        let value = 2.1;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_width = value;
+                    }
+                    {
+                        let value = 10;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_length = value;
+                    }
+                    {
+                        let value = "hitBulletColor".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_effect = value;
+                    }
+                    {
+                        let value = "hitBulletColor".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.despawn_effect = value;
+                    }
+                    {
+                        let value = 0.3;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.building_damage_multiplier = value;
+                    }
+                    bullet_id
+                }),
+                (Items::TUNGSTEN, {
+                    let bullet_id =
+                        combat.allocate_definition((BasicBulletType::new(8.0, 95.0)).into());
+                    {
+                        let value = 13.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.width = value;
+                    }
+                    {
+                        let value = 19.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.height = value;
+                    }
+                    {
+                        let value = 7.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_size = value;
+                    }
+                    {
+                        let value = "block-effect-dc2a5141bfa998e8".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.shoot_effect = value;
+                    }
+                    {
+                        let value = "shootBigSmoke".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.smoke_effect = value;
+                    }
+                    {
+                        let value = 2.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.ammo_multiplier = value;
+                    }
+                    {
+                        let value = 1.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.reload_multiplier = value;
+                    }
+                    {
+                        let value = 4;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.pierce_cap = value;
+                    }
+                    {
+                        let value = true;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.pierce = value;
+                    }
+                    {
+                        let value = true;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.pierce_building = value;
+                    }
+                    {
+                        let value = Pal::TUNGSTEN_SHOT;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_color = value;
+                    }
+                    {
+                        let value = Pal::TUNGSTEN_SHOT;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.back_color = value;
+                    }
+                    {
+                        let value = Pal::TUNGSTEN_SHOT;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_color = value;
+                    }
+                    {
+                        let value = Color::WHITE;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.front_color = value;
+                    }
+                    {
+                        let value = 2.2;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_width = value;
+                    }
+                    {
+                        let value = 11;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_length = value;
+                    }
+                    {
+                        let value = "hitBulletColor".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_effect = value;
+                    }
+                    {
+                        let value = "hitBulletColor".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.despawn_effect = value;
+                    }
+                    {
+                        let value = 40.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.range_change = value;
+                    }
+                    {
+                        let value = 0.3;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.building_damage_multiplier = value;
+                    }
+                    bullet_id
+                }),
+                (Items::CARBIDE, {
+                    let bullet_id = combat
+                        .allocate_definition((BasicBulletType::new(12.0, 325.0 / 0.75)).into());
+                    {
+                        let value = 15.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.width = value;
+                    }
+                    {
+                        let value = 21.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.height = value;
+                    }
+                    {
+                        let value = 7.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_size = value;
+                    }
+                    {
+                        let value = "block-effect-dc2a5141bfa998e8".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.shoot_effect = value;
+                    }
+                    {
+                        let value = "shootBigSmoke".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.smoke_effect = value;
+                    }
+                    {
+                        let value = 2.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.ammo_multiplier = value;
+                    }
+                    {
+                        let value = 0.2;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.reload_multiplier = value;
+                    }
+                    {
+                        let value = Color::rgba8888(0xab8ec5ff);
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_color = value;
+                    }
+                    {
+                        let value = Color::rgba8888(0xab8ec5ff);
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.back_color = value;
+                    }
+                    {
+                        let value = Color::rgba8888(0xab8ec5ff);
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_color = value;
+                    }
+                    {
+                        let value = Color::WHITE;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.front_color = value;
+                    }
+                    {
+                        let value = 2.2;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_width = value;
+                    }
+                    {
+                        let value = 11;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_length = value;
+                    }
+                    {
+                        let value = "disperseTrail".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_effect = value;
+                    }
+                    {
+                        let value = 2.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_interval = value;
+                    }
+                    {
+                        let value = "hitBulletColor".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_effect = value;
+                    }
+                    {
+                        let value = "hitBulletColor".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.despawn_effect = value;
+                    }
+                    {
+                        let value = 7.0 * 8.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.range_change = value;
+                    }
+                    {
+                        let value = 0.3;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.building_damage_multiplier = value;
+                    }
+                    {
+                        let value = true;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_rotation = value;
+                    }
+                    {
+                        let value = "shootBreachCarbide".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.shoot_sound = value;
+                    }
+                    {
+                        let value = 3;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.frag_bullets = value;
+                    }
+                    {
+                        let value = 0.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.frag_random_spread = value;
+                    }
+                    {
+                        let value = 25.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.frag_spread = value;
+                    }
+                    {
+                        let value = 1.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.frag_velocity_min = value;
+                    }
+                    {
+                        let value = Some({
+                            let bullet_id = combat
+                                .allocate_definition((BasicBulletType::new(8.1, 227.0)).into());
+                            {
+                                let value = 8.0;
+                                let BulletDefinition::Basic(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.lifetime = value;
+                            }
+                            {
+                                let value = 11.0;
+                                let BulletDefinition::Basic(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.width = value;
+                            }
+                            {
+                                let value = 14.0;
+                                let BulletDefinition::Basic(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.height = value;
+                            }
+                            {
+                                let value = 7.0;
+                                let BulletDefinition::Basic(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.hit_size = value;
+                            }
+                            {
+                                let value = "block-effect-dc2a5141bfa998e8".into();
+                                let BulletDefinition::Basic(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.shoot_effect = value;
+                            }
+                            {
+                                let value = 1.0;
+                                let BulletDefinition::Basic(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.ammo_multiplier = value;
+                            }
+                            {
+                                let value = 1.0;
+                                let BulletDefinition::Basic(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.reload_multiplier = value;
+                            }
+                            {
+                                let value = 2;
+                                let BulletDefinition::Basic(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.pierce_cap = value;
+                            }
+                            {
+                                let value = true;
+                                let BulletDefinition::Basic(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.pierce = value;
+                            }
+                            {
+                                let value = true;
+                                let BulletDefinition::Basic(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.pierce_building = value;
+                            }
+                            {
+                                let value = Color::rgba8888(0xab8ec5ff);
+                                let BulletDefinition::Basic(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.hit_color = value;
+                            }
+                            {
+                                let value = Color::rgba8888(0xab8ec5ff);
+                                let BulletDefinition::Basic(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.back_color = value;
+                            }
+                            {
+                                let value = Color::rgba8888(0xab8ec5ff);
+                                let BulletDefinition::Basic(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.trail_color = value;
+                            }
+                            {
+                                let value = Color::WHITE;
+                                let BulletDefinition::Basic(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.front_color = value;
+                            }
+                            {
+                                let value = 1.8;
+                                let BulletDefinition::Basic(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.trail_width = value;
+                            }
+                            {
+                                let value = 11;
+                                let BulletDefinition::Basic(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.trail_length = value;
+                            }
+                            {
+                                let value = "hitBulletColor".into();
+                                let BulletDefinition::Basic(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.hit_effect = value;
+                            }
+                            {
+                                let value = "hitBulletColor".into();
+                                let BulletDefinition::Basic(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.despawn_effect = value;
+                            }
+                            {
+                                let value = 0.2;
+                                let BulletDefinition::Basic(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.building_damage_multiplier = value;
+                            }
+                            bullet_id
+                        });
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.frag_bullet = value;
+                    }
+                    bullet_id
+                }),
+            ];
+            config.coolant_multiplier = 15.0;
+            config.shoot_sound = "shootBreach".into();
+            config.target_under_blocks = false;
+            config.shake = 1.0;
+            config.ammo_per_shot = 2;
+            config.drawer = crate::content::turret_drawers::drawer(id).unwrap();
+            config.shoot_y = -2.0;
+            config.reload = 40.0;
+            config.recoil = 2.0;
+            config.range = 190.0;
+            config.shoot_cone = 3.0;
+            config.rotate_speed = 1.5;
+            {
+                let mut coolant = ConsumeLiquid::new(Liquids::WATER, 15.0 / 60.0);
+                coolant.base.optional = true;
+                coolant.base.booster = true;
+                coolant.base.update = false;
+                config.coolant = Some(TurretCoolant::Liquid(coolant.clone()));
+                config.block.add_consumer(Consumer::Liquid(coolant));
+            }
+            config.limit_range(&mut combat.bullet_types, 12.0);
             config.init(&combat.bullet_types);
             initialize(&mut config.block, &world.items, &world.liquids);
             world.blocks[id as usize] = config.block.clone();
@@ -15309,68 +21179,462 @@ impl Blocks {
             let constructor_timers = config.block.timers;
             config.block = world.blocks[id as usize].clone();
             config.block.timers = constructor_timers;
-            let bullet_start = combat.bullet_types.len();
             config.ammo_types = vec![
                 (Items::GRAPHITE, {
-                    let mut bullet = BasicBulletType::new(8.0, 41.0);
-                    bullet.knockback = 4.0;
-                    bullet.width = 25.0;
-                    bullet.hit_size = 7.0;
-                    bullet.height = 20.0;
-                    bullet.shoot_effect = "shootBigColor".into();
-                    bullet.smoke_effect = "shootSmokeSquareSparse".into();
-                    bullet.ammo_multiplier = 1.0;
-                    bullet.hit_color = Color::rgba8888(0xea8878ff);
-                    bullet.back_color = Color::rgba8888(0xea8878ff);
-                    bullet.trail_color = Color::rgba8888(0xea8878ff);
-                    bullet.front_color = Pal::RED_LIGHT;
-                    bullet.trail_width = 6.0;
-                    bullet.trail_length = 3;
-                    bullet.hit_effect = "hitSquaresColor".into();
-                    bullet.despawn_effect = "hitSquaresColor".into();
-                    bullet.building_damage_multiplier = 0.2;
-                    combat.register_definition(bullet.into())
+                    let bullet_id =
+                        combat.allocate_definition((BasicBulletType::new(8.0, 41.0)).into());
+                    {
+                        let value = 4.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.knockback = value;
+                    }
+                    {
+                        let value = 25.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.width = value;
+                    }
+                    {
+                        let value = 7.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_size = value;
+                    }
+                    {
+                        let value = 20.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.height = value;
+                    }
+                    {
+                        let value = "shootBigColor".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.shoot_effect = value;
+                    }
+                    {
+                        let value = "shootSmokeSquareSparse".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.smoke_effect = value;
+                    }
+                    {
+                        let value = 1.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.ammo_multiplier = value;
+                    }
+                    {
+                        let value = Color::rgba8888(0xea8878ff);
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_color = value;
+                    }
+                    {
+                        let value = Color::rgba8888(0xea8878ff);
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.back_color = value;
+                    }
+                    {
+                        let value = Color::rgba8888(0xea8878ff);
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_color = value;
+                    }
+                    {
+                        let value = Pal::RED_LIGHT;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.front_color = value;
+                    }
+                    {
+                        let value = 6.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_width = value;
+                    }
+                    {
+                        let value = 3;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_length = value;
+                    }
+                    {
+                        let value = "hitSquaresColor".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_effect = value;
+                    }
+                    {
+                        let value = "hitSquaresColor".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.despawn_effect = value;
+                    }
+                    {
+                        let value = 0.2;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.building_damage_multiplier = value;
+                    }
+                    bullet_id
                 }),
                 (Items::OXIDE, {
-                    let mut bullet = BasicBulletType::new(8.0, 90.0);
-                    bullet.knockback = 3.0;
-                    bullet.width = 25.0;
-                    bullet.hit_size = 7.0;
-                    bullet.height = 20.0;
-                    bullet.shoot_effect = "shootBigColor".into();
-                    bullet.smoke_effect = "shootSmokeSquareSparse".into();
-                    bullet.ammo_multiplier = 2.0;
-                    bullet.hit_color = Color::rgba8888(0xa0b380ff);
-                    bullet.back_color = Color::rgba8888(0xa0b380ff);
-                    bullet.trail_color = Color::rgba8888(0xa0b380ff);
-                    bullet.front_color = Color::rgba8888(0xe4ffd6ff);
-                    bullet.trail_width = 6.0;
-                    bullet.trail_length = 3;
-                    bullet.hit_effect = "hitSquaresColor".into();
-                    bullet.despawn_effect = "hitSquaresColor".into();
-                    bullet.building_damage_multiplier = 0.2;
-                    combat.register_definition(bullet.into())
+                    let bullet_id =
+                        combat.allocate_definition((BasicBulletType::new(8.0, 90.0)).into());
+                    {
+                        let value = 3.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.knockback = value;
+                    }
+                    {
+                        let value = 25.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.width = value;
+                    }
+                    {
+                        let value = 7.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_size = value;
+                    }
+                    {
+                        let value = 20.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.height = value;
+                    }
+                    {
+                        let value = "shootBigColor".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.shoot_effect = value;
+                    }
+                    {
+                        let value = "shootSmokeSquareSparse".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.smoke_effect = value;
+                    }
+                    {
+                        let value = 2.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.ammo_multiplier = value;
+                    }
+                    {
+                        let value = Color::rgba8888(0xa0b380ff);
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_color = value;
+                    }
+                    {
+                        let value = Color::rgba8888(0xa0b380ff);
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.back_color = value;
+                    }
+                    {
+                        let value = Color::rgba8888(0xa0b380ff);
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_color = value;
+                    }
+                    {
+                        let value = Color::rgba8888(0xe4ffd6ff);
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.front_color = value;
+                    }
+                    {
+                        let value = 6.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_width = value;
+                    }
+                    {
+                        let value = 3;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_length = value;
+                    }
+                    {
+                        let value = "hitSquaresColor".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_effect = value;
+                    }
+                    {
+                        let value = "hitSquaresColor".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.despawn_effect = value;
+                    }
+                    {
+                        let value = 0.2;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.building_damage_multiplier = value;
+                    }
+                    bullet_id
                 }),
                 (Items::SILICON, {
-                    let mut bullet = BasicBulletType::new(8.0, 35.0);
-                    bullet.knockback = 3.0;
-                    bullet.width = 25.0;
-                    bullet.hit_size = 7.0;
-                    bullet.height = 20.0;
-                    bullet.homing_power = 0.045;
-                    bullet.shoot_effect = "shootBigColor".into();
-                    bullet.smoke_effect = "shootSmokeSquareSparse".into();
-                    bullet.ammo_multiplier = 1.0;
-                    bullet.hit_color = Pal::SILICON_AMMO_BACK;
-                    bullet.back_color = Pal::SILICON_AMMO_BACK;
-                    bullet.trail_color = Pal::SILICON_AMMO_BACK;
-                    bullet.front_color = Color::rgba8888(0xdae1eeff);
-                    bullet.trail_width = 6.0;
-                    bullet.trail_length = 6;
-                    bullet.hit_effect = "hitSquaresColor".into();
-                    bullet.despawn_effect = "hitSquaresColor".into();
-                    bullet.building_damage_multiplier = 0.2;
-                    combat.register_definition(bullet.into())
+                    let bullet_id =
+                        combat.allocate_definition((BasicBulletType::new(8.0, 35.0)).into());
+                    {
+                        let value = 3.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.knockback = value;
+                    }
+                    {
+                        let value = 25.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.width = value;
+                    }
+                    {
+                        let value = 7.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_size = value;
+                    }
+                    {
+                        let value = 20.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.height = value;
+                    }
+                    {
+                        let value = 0.045;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.homing_power = value;
+                    }
+                    {
+                        let value = "shootBigColor".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.shoot_effect = value;
+                    }
+                    {
+                        let value = "shootSmokeSquareSparse".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.smoke_effect = value;
+                    }
+                    {
+                        let value = 1.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.ammo_multiplier = value;
+                    }
+                    {
+                        let value = Pal::SILICON_AMMO_BACK;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_color = value;
+                    }
+                    {
+                        let value = Pal::SILICON_AMMO_BACK;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.back_color = value;
+                    }
+                    {
+                        let value = Pal::SILICON_AMMO_BACK;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_color = value;
+                    }
+                    {
+                        let value = Color::rgba8888(0xdae1eeff);
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.front_color = value;
+                    }
+                    {
+                        let value = 6.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_width = value;
+                    }
+                    {
+                        let value = 6;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_length = value;
+                    }
+                    {
+                        let value = "hitSquaresColor".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_effect = value;
+                    }
+                    {
+                        let value = "hitSquaresColor".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.despawn_effect = value;
+                    }
+                    {
+                        let value = 0.2;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.building_damage_multiplier = value;
+                    }
+                    bullet_id
                 }),
             ];
             config.shoot = {
@@ -15416,9 +21680,1544 @@ impl Blocks {
                 config.block.add_consumer(Consumer::Liquid(coolant));
             }
             config.limit_range(&mut combat.bullet_types, 25.0);
-            for bullet in &mut combat.bullet_types[bullet_start..] {
-                bullet.initialize();
+            config.init(&combat.bullet_types);
+            initialize(&mut config.block, &world.items, &world.liquids);
+            world.blocks[id as usize] = config.block.clone();
+            world
+                .defense
+                .turrets
+                .register(TurretDefinition::Item(config));
+        }
+        {
+            let id = Self::SUBLIMATE;
+            let mut config = ContinuousLiquidTurret::new(id, "sublimate");
+            let constructor_timers = config.block.timers;
+            config.block = world.blocks[id as usize].clone();
+            config.block.timers = constructor_timers;
+            config.heat_color = Color::rgba8888(0xfa2859ff);
+            config.drawer = crate::content::turret_drawers::drawer(id).unwrap();
+            config.liquid_consumed = 18.0 / 60.0;
+            config.target_interval = 5.0;
+            config.new_target_interval = 30.0;
+            config.target_under_blocks = false;
+            config.shoot_y = 8.0;
+            config.range = 130.0;
+            let r: f32 = config.range;
+            config.loop_sound = "shootSublimate".into();
+            config.shoot_sound = "none".into();
+            config.loop_sound_volume = 1.0;
+            config.ammo_types = vec![
+                (Liquids::OZONE, {
+                    let bullet_id =
+                        combat.allocate_definition((ContinuousFlameBulletType::default()).into());
+                    {
+                        let value = 60.0;
+                        let BulletDefinition::ContinuousFlame(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.damage = value;
+                    }
+                    {
+                        let value = r;
+                        let BulletDefinition::ContinuousFlame(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.length = value;
+                    }
+                    {
+                        let value = 1.2;
+                        let BulletDefinition::ContinuousFlame(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.ammo_multiplier = value;
+                    }
+                    {
+                        let value = 1.0;
+                        let BulletDefinition::ContinuousFlame(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.knockback = value;
+                    }
+                    {
+                        let value = 2;
+                        let BulletDefinition::ContinuousFlame(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.pierce_cap = value;
+                    }
+                    {
+                        let value = 0.3;
+                        let BulletDefinition::ContinuousFlame(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.building_damage_multiplier = value;
+                    }
+                    {
+                        let value = true;
+                        let BulletDefinition::ContinuousFlame(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.timescale_damage = value;
+                    }
+                    {
+                        let value = vec![
+                            {
+                                let mut color = Color::rgba8888(0xeb7abeff);
+                                color.a(0.55);
+                                color
+                            },
+                            {
+                                let mut color = Color::rgba8888(0xe189f5ff);
+                                color.a(0.7);
+                                color
+                            },
+                            {
+                                let mut color = Color::rgba8888(0x907ef7ff);
+                                color.a(0.8);
+                                color
+                            },
+                            Color::rgba8888(0x91a4ffff),
+                            Color::WHITE,
+                        ];
+                        let BulletDefinition::ContinuousFlame(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.colors = value;
+                    }
+                    bullet_id
+                }),
+                (Liquids::CYANOGEN, {
+                    let bullet_id =
+                        combat.allocate_definition((ContinuousFlameBulletType::default()).into());
+                    {
+                        let value = 130.0;
+                        let BulletDefinition::ContinuousFlame(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.damage = value;
+                    }
+                    {
+                        let value = 70.0;
+                        let BulletDefinition::ContinuousFlame(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.range_change = value;
+                    }
+                    {
+                        let value = {
+                            let BulletDefinition::ContinuousFlame(bullet) =
+                                &combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            r + bullet.range_change
+                        };
+                        let BulletDefinition::ContinuousFlame(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.length = value;
+                    }
+                    {
+                        let value = 2.0;
+                        let BulletDefinition::ContinuousFlame(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.knockback = value;
+                    }
+                    {
+                        let value = 3;
+                        let BulletDefinition::ContinuousFlame(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.pierce_cap = value;
+                    }
+                    {
+                        let value = 0.3;
+                        let BulletDefinition::ContinuousFlame(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.building_damage_multiplier = value;
+                    }
+                    {
+                        let value = true;
+                        let BulletDefinition::ContinuousFlame(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.timescale_damage = value;
+                    }
+                    {
+                        let value = vec![
+                            {
+                                let mut color = Color::rgba8888(0x465ab8ff);
+                                color.a(0.55);
+                                color
+                            },
+                            {
+                                let mut color = Color::rgba8888(0x66a6d2ff);
+                                color.a(0.7);
+                                color
+                            },
+                            {
+                                let mut color = Color::rgba8888(0x89e8b6ff);
+                                color.a(0.8);
+                                color
+                            },
+                            Color::rgba8888(0xcafcbeff),
+                            Color::WHITE,
+                        ];
+                        let BulletDefinition::ContinuousFlame(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.colors = value;
+                    }
+                    {
+                        let value = Color::rgba8888(0x89e8b6ff);
+                        let BulletDefinition::ContinuousFlame(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.flare_color = value;
+                    }
+                    {
+                        let value = {
+                            let BulletDefinition::ContinuousFlame(bullet) =
+                                &combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.flare_color
+                        };
+                        let BulletDefinition::ContinuousFlame(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.light_color = value;
+                    }
+                    {
+                        let value = {
+                            let BulletDefinition::ContinuousFlame(bullet) =
+                                &combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.flare_color
+                        };
+                        let BulletDefinition::ContinuousFlame(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_color = value;
+                    }
+                    bullet_id
+                }),
+            ];
+            config.init(&combat.bullet_types);
+            initialize(&mut config.block, &world.items, &world.liquids);
+            world.blocks[id as usize] = config.block.clone();
+            world
+                .defense
+                .turrets
+                .register(TurretDefinition::ContinuousLiquid(config));
+        }
+        {
+            let id = Self::TITAN;
+            let mut config = ItemTurret::new(id, "titan");
+            let constructor_timers = config.block.timers;
+            config.block = world.blocks[id as usize].clone();
+            config.block.timers = constructor_timers;
+            config.ammo_types = vec![
+                (Items::THORIUM, {
+                    let bullet_id = combat.allocate_definition(
+                        (ArtilleryBulletType::with_sprite(2.5, 350.0, "shell")).into(),
+                    );
+                    {
+                        let value = "block-effect-90335a0364f40013".into();
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_effect = value;
+                    }
+                    {
+                        let value = "none".into();
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.despawn_effect = value;
+                    }
+                    {
+                        let value = 2.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.knockback = value;
+                    }
+                    {
+                        let value = 140.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.lifetime = value;
+                    }
+                    {
+                        let value = 19.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.height = value;
+                    }
+                    {
+                        let value = 17.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.width = value;
+                    }
+                    {
+                        let value = 65.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.splash_damage_radius = value;
+                    }
+                    {
+                        let value = 350.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.splash_damage = value;
+                    }
+                    {
+                        let value = true;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.scaled_splash_damage = value;
+                    }
+                    {
+                        let value = {
+                            let mut color = Color::rgba8888(0xea8878ff);
+                            color.lerp(Pal::RED_LIGHT, 0.5);
+                            color
+                        };
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.back_color = value;
+                    }
+                    {
+                        let value = {
+                            let mut color = Color::rgba8888(0xea8878ff);
+                            color.lerp(Pal::RED_LIGHT, 0.5);
+                            color
+                        };
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_color = value;
+                    }
+                    {
+                        let value = {
+                            let mut color = Color::rgba8888(0xea8878ff);
+                            color.lerp(Pal::RED_LIGHT, 0.5);
+                            color
+                        };
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_color = value;
+                    }
+                    {
+                        let value = Color::WHITE;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.front_color = value;
+                    }
+                    {
+                        let value = 1.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.ammo_multiplier = value;
+                    }
+                    {
+                        let value = "explosionTitan".into();
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_sound = value;
+                    }
+                    {
+                        let value = StatusEffects::BLASTED;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.status = value;
+                    }
+                    {
+                        let value = 32;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_length = value;
+                    }
+                    {
+                        let value = 3.35;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_width = value;
+                    }
+                    {
+                        let value = 2.5;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_sin_scl = value;
+                    }
+                    {
+                        let value = 0.5;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_sin_mag = value;
+                    }
+                    {
+                        let value = "none".into();
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_effect = value;
+                    }
+                    {
+                        let value = 7.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.despawn_shake = value;
+                    }
+                    {
+                        let value = "shootTitan".into();
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.shoot_effect = value;
+                    }
+                    {
+                        let value = "shootSmokeTitan".into();
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.smoke_effect = value;
+                    }
+                    {
+                        let value = |v| crate::arc::math::Mathf::slope(v).max(0.8);
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_interp = value;
+                    }
+                    {
+                        let value = 0.2;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.shrink_x = value;
+                    }
+                    {
+                        let value = 0.1;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.shrink_y = value;
+                    }
+                    {
+                        let value = 0.3;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.building_damage_multiplier = value;
+                    }
+                    {
+                        let value = crate::entities::unit_sorts::UnitSort::GROUPED;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.unit_sort = value;
+                    }
+                    bullet_id
+                }),
+                (Items::CARBIDE, {
+                    let bullet_id = combat.allocate_definition(
+                        (ArtilleryBulletType::with_sprite(3.25, 700.0, "shell")).into(),
+                    );
+                    {
+                        let value = "block-effect-5a08d965dff91e6f".into();
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_effect = value;
+                    }
+                    {
+                        let value = "none".into();
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.despawn_effect = value;
+                    }
+                    {
+                        let value = 3.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.knockback = value;
+                    }
+                    {
+                        let value = 140.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.lifetime = value;
+                    }
+                    {
+                        let value = 28.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.height = value;
+                    }
+                    {
+                        let value = 15.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.width = value;
+                    }
+                    {
+                        let value = 36.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.splash_damage_radius = value;
+                    }
+                    {
+                        let value = 750.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.splash_damage = value;
+                    }
+                    {
+                        let value = 10.0 * 8.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.range_change = value;
+                    }
+                    {
+                        let value = 0.8;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.reload_multiplier = value;
+                    }
+                    {
+                        let value = true;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.scaled_splash_damage = value;
+                    }
+                    {
+                        let value = Color::rgba8888(0xab8ec5ff);
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.back_color = value;
+                    }
+                    {
+                        let value = Color::rgba8888(0xab8ec5ff);
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_color = value;
+                    }
+                    {
+                        let value = Color::rgba8888(0xab8ec5ff);
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_color = value;
+                    }
+                    {
+                        let value = Color::WHITE;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.front_color = value;
+                    }
+                    {
+                        let value = 1.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.ammo_multiplier = value;
+                    }
+                    {
+                        let value = "explosionTitan".into();
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_sound = value;
+                    }
+                    {
+                        let value = StatusEffects::BLASTED;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.status = value;
+                    }
+                    {
+                        let value = 32;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_length = value;
+                    }
+                    {
+                        let value = 3.35;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_width = value;
+                    }
+                    {
+                        let value = 2.5;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_sin_scl = value;
+                    }
+                    {
+                        let value = 0.5;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_sin_mag = value;
+                    }
+                    {
+                        let value = "disperseTrail".into();
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_effect = value;
+                    }
+                    {
+                        let value = 2.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_interval = value;
+                    }
+                    {
+                        let value = 7.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.despawn_shake = value;
+                    }
+                    {
+                        let value = "shootTitan".into();
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.shoot_effect = value;
+                    }
+                    {
+                        let value = "shootSmokeTitan".into();
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.smoke_effect = value;
+                    }
+                    {
+                        let value = true;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_rotation = value;
+                    }
+                    {
+                        let value = |v| crate::arc::math::Mathf::slope(v).max(0.8);
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_interp = value;
+                    }
+                    {
+                        let value = 0.2;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.shrink_x = value;
+                    }
+                    {
+                        let value = 0.1;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.shrink_y = value;
+                    }
+                    {
+                        let value = 0.2;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.building_damage_multiplier = value;
+                    }
+                    {
+                        let value = 1.5;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.frag_life_min = value;
+                    }
+                    {
+                        let value = crate::entities::unit_sorts::UnitSort::Strongest;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.unit_sort = value;
+                    }
+                    {
+                        let value = 12;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.frag_bullets = value;
+                    }
+                    {
+                        let value = Some({
+                            let bullet_id = combat.allocate_definition(
+                                (ArtilleryBulletType::with_sprite(0.5, 50.0, "shell")).into(),
+                            );
+                            {
+                                let value = "block-effect-80ee6bccc005b067".into();
+                                let BulletDefinition::Artillery(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.hit_effect = value;
+                            }
+                            {
+                                let value = "hitBulletColor".into();
+                                let BulletDefinition::Artillery(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.despawn_effect = value;
+                            }
+                            {
+                                let value = 8.0;
+                                let BulletDefinition::Artillery(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.width = value;
+                            }
+                            {
+                                let value = 12.0;
+                                let BulletDefinition::Artillery(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.height = value;
+                            }
+                            {
+                                let value = 50.0;
+                                let BulletDefinition::Artillery(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.lifetime = value;
+                            }
+                            {
+                                let value = 0.5;
+                                let BulletDefinition::Artillery(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.knockback = value;
+                            }
+                            {
+                                let value = 22.0;
+                                let BulletDefinition::Artillery(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.splash_damage_radius = value;
+                            }
+                            {
+                                let value = 50.0;
+                                let BulletDefinition::Artillery(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.splash_damage = value;
+                            }
+                            {
+                                let value = true;
+                                let BulletDefinition::Artillery(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.scaled_splash_damage = value;
+                            }
+                            {
+                                let value = true;
+                                let BulletDefinition::Artillery(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.pierce_armor = value;
+                            }
+                            {
+                                let value = Color::rgba8888(0xab8ec5ff);
+                                let BulletDefinition::Artillery(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.back_color = value;
+                            }
+                            {
+                                let value = Color::rgba8888(0xab8ec5ff);
+                                let BulletDefinition::Artillery(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.front_color = value;
+                            }
+                            {
+                                let value = Color::rgba8888(0xab8ec5ff);
+                                let BulletDefinition::Artillery(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.hit_color = value;
+                            }
+                            {
+                                let value = Color::WHITE;
+                                let BulletDefinition::Artillery(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.front_color = value;
+                            }
+                            {
+                                let value = 0.25;
+                                let BulletDefinition::Artillery(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.building_damage_multiplier = value;
+                            }
+                            {
+                                let value = 0.3;
+                                let BulletDefinition::Artillery(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.shrink_y = value;
+                            }
+                            bullet_id
+                        });
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.frag_bullet = value;
+                    }
+                    bullet_id
+                }),
+                (Items::OXIDE, {
+                    let bullet_id = combat.allocate_definition(
+                        (ArtilleryBulletType::with_sprite(2.5, 300.0, "shell")).into(),
+                    );
+                    {
+                        let value = "block-effect-bf285b65b8066c69".into();
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_effect = value;
+                    }
+                    {
+                        let value = "none".into();
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.despawn_effect = value;
+                    }
+                    {
+                        let value = 2.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.knockback = value;
+                    }
+                    {
+                        let value = 190.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.lifetime = value;
+                    }
+                    {
+                        let value = 19.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.height = value;
+                    }
+                    {
+                        let value = 17.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.width = value;
+                    }
+                    {
+                        let value = 0.7;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.reload_multiplier = value;
+                    }
+                    {
+                        let value = 110.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.splash_damage_radius = value;
+                    }
+                    {
+                        let value = 8.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.range_change = value;
+                    }
+                    {
+                        let value = 180.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.splash_damage = value;
+                    }
+                    {
+                        let value = true;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.scaled_splash_damage = value;
+                    }
+                    {
+                        let value = Color::rgba8888(0xa0b380ff);
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_color = value;
+                    }
+                    {
+                        let value = Color::rgba8888(0xa0b380ff);
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.back_color = value;
+                    }
+                    {
+                        let value = Color::rgba8888(0xa0b380ff);
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_color = value;
+                    }
+                    {
+                        let value = Color::rgba8888(0xe4ffd6ff);
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.front_color = value;
+                    }
+                    {
+                        let value = 1.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.ammo_multiplier = value;
+                    }
+                    {
+                        let value = "explosionTitan".into();
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_sound = value;
+                    }
+                    {
+                        let value = 32;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_length = value;
+                    }
+                    {
+                        let value = 3.35;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_width = value;
+                    }
+                    {
+                        let value = 2.5;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_sin_scl = value;
+                    }
+                    {
+                        let value = 0.5;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_sin_mag = value;
+                    }
+                    {
+                        let value = "vapor".into();
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_effect = value;
+                    }
+                    {
+                        let value = 3.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_interval = value;
+                    }
+                    {
+                        let value = 7.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.despawn_shake = value;
+                    }
+                    {
+                        let value = "shootTitan".into();
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.shoot_effect = value;
+                    }
+                    {
+                        let value = "shootSmokeTitan".into();
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.smoke_effect = value;
+                    }
+                    {
+                        let value = |v| crate::arc::math::Mathf::slope(v).max(0.8);
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_interp = value;
+                    }
+                    {
+                        let value = 0.2;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.shrink_x = value;
+                    }
+                    {
+                        let value = 0.1;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.shrink_y = value;
+                    }
+                    {
+                        let value = 0.25;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.building_damage_multiplier = value;
+                    }
+                    {
+                        let value = StatusEffects::CORRODED;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.status = value;
+                    }
+                    {
+                        let value = 60.0 * 8.0;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.status_duration = value;
+                    }
+                    {
+                        let value = 1;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.frag_bullets = value;
+                    }
+                    {
+                        let value = Some({
+                            let bullet_id =
+                                combat.allocate_definition((EmptyBulletType::default()).into());
+                            {
+                                let value = 0.0;
+                                let BulletDefinition::Empty(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.damage = value;
+                            }
+                            {
+                                let value = 60.0 * 2.5;
+                                let BulletDefinition::Empty(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.lifetime = value;
+                            }
+                            {
+                                let value = 20.0;
+                                let BulletDefinition::Empty(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.bullet_interval = value;
+                            }
+                            {
+                                let value = "none".into();
+                                let BulletDefinition::Empty(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.hit_effect = value;
+                            }
+                            {
+                                let value = "none".into();
+                                let BulletDefinition::Empty(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.despawn_effect = value;
+                            }
+                            {
+                                let value = Some({
+                                    let bullet_id = combat
+                                        .allocate_definition((EmptyBulletType::default()).into());
+                                    {
+                                        let value = 15.0;
+                                        let BulletDefinition::Empty(bullet) =
+                                            &mut combat.bullet_types[bullet_id as usize]
+                                        else {
+                                            unreachable!()
+                                        };
+                                        bullet.splash_damage = value;
+                                    }
+                                    {
+                                        let value = true;
+                                        let BulletDefinition::Empty(bullet) =
+                                            &mut combat.bullet_types[bullet_id as usize]
+                                        else {
+                                            unreachable!()
+                                        };
+                                        bullet.collides_ground = value;
+                                    }
+                                    {
+                                        let value = false;
+                                        let BulletDefinition::Empty(bullet) =
+                                            &mut combat.bullet_types[bullet_id as usize]
+                                        else {
+                                            unreachable!()
+                                        };
+                                        bullet.collides_air = value;
+                                    }
+                                    {
+                                        let value = false;
+                                        let BulletDefinition::Empty(bullet) =
+                                            &mut combat.bullet_types[bullet_id as usize]
+                                        else {
+                                            unreachable!()
+                                        };
+                                        bullet.collides = value;
+                                    }
+                                    {
+                                        let value = "none".into();
+                                        let BulletDefinition::Empty(bullet) =
+                                            &mut combat.bullet_types[bullet_id as usize]
+                                        else {
+                                            unreachable!()
+                                        };
+                                        bullet.hit_effect = value;
+                                    }
+                                    {
+                                        let value = "none".into();
+                                        let BulletDefinition::Empty(bullet) =
+                                            &mut combat.bullet_types[bullet_id as usize]
+                                        else {
+                                            unreachable!()
+                                        };
+                                        bullet.despawn_effect = value;
+                                    }
+                                    {
+                                        let value = true;
+                                        let BulletDefinition::Empty(bullet) =
+                                            &mut combat.bullet_types[bullet_id as usize]
+                                        else {
+                                            unreachable!()
+                                        };
+                                        bullet.pierce = value;
+                                    }
+                                    {
+                                        let value = true;
+                                        let BulletDefinition::Empty(bullet) =
+                                            &mut combat.bullet_types[bullet_id as usize]
+                                        else {
+                                            unreachable!()
+                                        };
+                                        bullet.instant_disappear = value;
+                                    }
+                                    {
+                                        let value = 90.0;
+                                        let BulletDefinition::Empty(bullet) =
+                                            &mut combat.bullet_types[bullet_id as usize]
+                                        else {
+                                            unreachable!()
+                                        };
+                                        bullet.splash_damage_radius = value;
+                                    }
+                                    {
+                                        let value = 0.0;
+                                        let BulletDefinition::Empty(bullet) =
+                                            &mut combat.bullet_types[bullet_id as usize]
+                                        else {
+                                            unreachable!()
+                                        };
+                                        bullet.building_damage_multiplier = value;
+                                    }
+                                    bullet_id
+                                });
+                                let BulletDefinition::Empty(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.interval_bullet = value;
+                            }
+                            bullet_id
+                        });
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.frag_bullet = value;
+                    }
+                    {
+                        let value = crate::entities::unit_sorts::UnitSort::GROUPED;
+                        let BulletDefinition::Artillery(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.unit_sort = value;
+                    }
+                    bullet_id
+                }),
+            ];
+            config.shoot_sound = "shootTank".into();
+            config.ammo_per_shot = 4;
+            config.max_ammo = config.ammo_per_shot * 3;
+            config.target_air = false;
+            config.shake = 4.0;
+            config.recoil = 1.0;
+            config.reload = 60.0 * 2.3;
+            config.shoot_y = 7.0;
+            config.rotate_speed = 1.4;
+            config.min_warmup = 0.85;
+            config.new_target_interval = 40.0;
+            config.shoot_warmup_speed = 0.07;
+            config.warmup_maintain_time = 120.0;
+            {
+                let mut coolant = ConsumeLiquid::new(Liquids::WATER, 30.0 / 60.0);
+                coolant.base.optional = true;
+                coolant.base.booster = true;
+                coolant.base.update = false;
+                config.coolant = Some(TurretCoolant::Liquid(coolant.clone()));
+                config.block.add_consumer(Consumer::Liquid(coolant));
             }
+            config.coolant_multiplier = 3.75;
+            config.drawer = crate::content::turret_drawers::drawer(id).unwrap();
+            config.shoot_warmup_speed = 0.08;
+            config.range = 390.0;
             config.init(&combat.bullet_types);
             initialize(&mut config.block, &world.items, &world.liquids);
             world.blocks[id as usize] = config.block.clone();
@@ -15433,148 +23232,1076 @@ impl Blocks {
             let constructor_timers = config.block.timers;
             config.block = world.blocks[id as usize].clone();
             config.block.timers = constructor_timers;
-            let bullet_start = combat.bullet_types.len();
             config.ammo_types = vec![
                 (Items::TUNGSTEN, {
-                    let mut bullet = BasicBulletType::default();
-                    bullet.damage = 65.0;
-                    bullet.speed = 8.5;
-                    bullet.width = 16.0;
-                    bullet.height = 16.0;
-                    bullet.shrink_y = 0.3;
-                    bullet.back_sprite = Some("large-bomb-back".into());
-                    bullet.sprite = "mine-bullet".into();
-                    bullet.collides_ground = false;
-                    bullet.collides_tiles = false;
-                    bullet.shoot_effect = "shootBig2".into();
-                    bullet.smoke_effect = "shootSmokeDisperse".into();
-                    bullet.front_color = Color::WHITE;
-                    bullet.back_color = Color::SKY;
-                    bullet.trail_color = Color::SKY;
-                    bullet.hit_color = Color::SKY;
-                    bullet.trail_chance = 0.44;
-                    bullet.ammo_multiplier = 3.0;
-                    bullet.lifetime = 34.0;
-                    bullet.rotation_offset = 90.0;
-                    bullet.trail_rotation = true;
-                    bullet.trail_effect = "disperseTrail".into();
-                    bullet.hit_effect = "hitBulletColor".into();
-                    bullet.despawn_effect = "hitBulletColor".into();
-                    combat.register_definition(bullet.into())
+                    let bullet_id = combat.allocate_definition((BasicBulletType::default()).into());
+                    {
+                        let value = 65.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.damage = value;
+                    }
+                    {
+                        let value = 8.5;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.speed = value;
+                    }
+                    {
+                        let value = 16.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.width = value;
+                    }
+                    {
+                        let value = 16.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.height = value;
+                    }
+                    {
+                        let value = 0.3;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.shrink_y = value;
+                    }
+                    {
+                        let value = Some("large-bomb-back".into());
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.back_sprite = value;
+                    }
+                    {
+                        let value = "mine-bullet".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.sprite = value;
+                    }
+                    config.velocity_rnd = 0.11;
+                    {
+                        let value = false;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.collides_ground = value;
+                    }
+                    {
+                        let value = false;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.collides_tiles = value;
+                    }
+                    {
+                        let value = "shootBig2".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.shoot_effect = value;
+                    }
+                    {
+                        let value = "shootSmokeDisperse".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.smoke_effect = value;
+                    }
+                    {
+                        let value = Color::WHITE;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.front_color = value;
+                    }
+                    {
+                        let value = Color::SKY;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.back_color = value;
+                    }
+                    {
+                        let value = Color::SKY;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_color = value;
+                    }
+                    {
+                        let value = Color::SKY;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_color = value;
+                    }
+                    {
+                        let value = 0.44;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_chance = value;
+                    }
+                    {
+                        let value = 3.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.ammo_multiplier = value;
+                    }
+                    {
+                        let value = 34.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.lifetime = value;
+                    }
+                    {
+                        let value = 90.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.rotation_offset = value;
+                    }
+                    {
+                        let value = true;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_rotation = value;
+                    }
+                    {
+                        let value = "disperseTrail".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_effect = value;
+                    }
+                    {
+                        let value = "hitBulletColor".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_effect = value;
+                    }
+                    {
+                        let value = "hitBulletColor".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.despawn_effect = value;
+                    }
+                    bullet_id
                 }),
                 (Items::THORIUM, {
-                    let mut bullet = BasicBulletType::default();
-                    bullet.damage = 90.0;
-                    bullet.reload_multiplier = 0.85;
-                    bullet.range_change = -120.0;
-                    bullet.speed = 9.5;
-                    bullet.width = 16.0;
-                    bullet.height = 16.0;
-                    bullet.pierce_cap = 2;
-                    bullet.shrink_y = 0.3;
-                    bullet.back_sprite = Some("large-bomb-back".into());
-                    bullet.sprite = "mine-bullet".into();
-                    bullet.collides_ground = false;
-                    bullet.collides_tiles = false;
-                    bullet.shoot_effect = "shootBig2".into();
-                    bullet.smoke_effect = "shootSmokeDisperse".into();
-                    bullet.front_color = Color::WHITE;
-                    bullet.back_color = Color::rgba8888(0xe89dbdff);
-                    bullet.trail_color = Color::rgba8888(0xe89dbdff);
-                    bullet.hit_color = Color::rgba8888(0xe89dbdff);
-                    bullet.trail_chance = 0.44;
-                    bullet.ammo_multiplier = 1.0;
-                    bullet.lifetime = 34.0;
-                    bullet.extra_range_margin = 32.0;
-                    bullet.rotation_offset = 90.0;
-                    bullet.trail_rotation = true;
-                    bullet.trail_effect = "disperseTrail".into();
-                    bullet.hit_effect = "hitBulletColor".into();
-                    bullet.despawn_effect = "hitBulletColor".into();
-                    combat.register_definition(bullet.into())
+                    let bullet_id = combat.allocate_definition((BasicBulletType::default()).into());
+                    {
+                        let value = 90.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.damage = value;
+                    }
+                    {
+                        let value = 0.85;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.reload_multiplier = value;
+                    }
+                    {
+                        let value = -120.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.range_change = value;
+                    }
+                    {
+                        let value = 9.5;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.speed = value;
+                    }
+                    {
+                        let value = 16.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.width = value;
+                    }
+                    {
+                        let value = 16.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.height = value;
+                    }
+                    {
+                        let value = 2;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.pierce_cap = value;
+                    }
+                    {
+                        let value = 0.3;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.shrink_y = value;
+                    }
+                    {
+                        let value = Some("large-bomb-back".into());
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.back_sprite = value;
+                    }
+                    {
+                        let value = "mine-bullet".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.sprite = value;
+                    }
+                    config.velocity_rnd = 0.5;
+                    {
+                        let value = false;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.collides_ground = value;
+                    }
+                    {
+                        let value = false;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.collides_tiles = value;
+                    }
+                    {
+                        let value = "shootBig2".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.shoot_effect = value;
+                    }
+                    {
+                        let value = "shootSmokeDisperse".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.smoke_effect = value;
+                    }
+                    {
+                        let value = Color::WHITE;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.front_color = value;
+                    }
+                    {
+                        let value = Color::rgba8888(0xe89dbdff);
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.back_color = value;
+                    }
+                    {
+                        let value = Color::rgba8888(0xe89dbdff);
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_color = value;
+                    }
+                    {
+                        let value = Color::rgba8888(0xe89dbdff);
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_color = value;
+                    }
+                    {
+                        let value = 0.44;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_chance = value;
+                    }
+                    {
+                        let value = 1.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.ammo_multiplier = value;
+                    }
+                    {
+                        let value = 34.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.lifetime = value;
+                    }
+                    {
+                        let value = 32.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.extra_range_margin = value;
+                    }
+                    {
+                        let value = 90.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.rotation_offset = value;
+                    }
+                    {
+                        let value = true;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_rotation = value;
+                    }
+                    {
+                        let value = "disperseTrail".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_effect = value;
+                    }
+                    {
+                        let value = "hitBulletColor".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_effect = value;
+                    }
+                    {
+                        let value = "hitBulletColor".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.despawn_effect = value;
+                    }
+                    bullet_id
                 }),
                 (Items::SILICON, {
-                    let mut bullet = BasicBulletType::default();
-                    bullet.damage = 37.0;
-                    bullet.homing_power = 0.045;
-                    bullet.speed = 9.0;
-                    bullet.width = 16.0;
-                    bullet.height = 16.0;
-                    bullet.shrink_y = 0.3;
-                    bullet.back_sprite = Some("large-bomb-back".into());
-                    bullet.sprite = "mine-bullet".into();
-                    bullet.collides_ground = false;
-                    bullet.collides_tiles = false;
-                    bullet.shoot_effect = "shootBig2".into();
-                    bullet.smoke_effect = "shootSmokeDisperse".into();
-                    bullet.front_color = Color::rgba8888(0xdae1eeff);
-                    bullet.back_color = Pal::SILICON_AMMO_BACK;
-                    bullet.trail_color = Pal::SILICON_AMMO_BACK;
-                    bullet.hit_color = Pal::SILICON_AMMO_BACK;
-                    bullet.ammo_multiplier = 4.0;
-                    bullet.lifetime = 34.0;
-                    bullet.rotation_offset = 90.0;
-                    bullet.trail_length = 7;
-                    bullet.extra_range_margin = 32.0;
-                    bullet.hit_effect = "hitBulletColor".into();
-                    bullet.despawn_effect = "hitBulletColor".into();
-                    combat.register_definition(bullet.into())
+                    let bullet_id = combat.allocate_definition((BasicBulletType::default()).into());
+                    {
+                        let value = 37.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.damage = value;
+                    }
+                    {
+                        let value = 0.045;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.homing_power = value;
+                    }
+                    {
+                        let value = 9.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.speed = value;
+                    }
+                    {
+                        let value = 16.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.width = value;
+                    }
+                    {
+                        let value = 16.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.height = value;
+                    }
+                    {
+                        let value = 0.3;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.shrink_y = value;
+                    }
+                    {
+                        let value = Some("large-bomb-back".into());
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.back_sprite = value;
+                    }
+                    {
+                        let value = "mine-bullet".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.sprite = value;
+                    }
+                    config.velocity_rnd = 0.11;
+                    {
+                        let value = false;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.collides_ground = value;
+                    }
+                    {
+                        let value = false;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.collides_tiles = value;
+                    }
+                    {
+                        let value = "shootBig2".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.shoot_effect = value;
+                    }
+                    {
+                        let value = "shootSmokeDisperse".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.smoke_effect = value;
+                    }
+                    {
+                        let value = Color::rgba8888(0xdae1eeff);
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.front_color = value;
+                    }
+                    {
+                        let value = Pal::SILICON_AMMO_BACK;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.back_color = value;
+                    }
+                    {
+                        let value = Pal::SILICON_AMMO_BACK;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_color = value;
+                    }
+                    {
+                        let value = Pal::SILICON_AMMO_BACK;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_color = value;
+                    }
+                    {
+                        let value = 4.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.ammo_multiplier = value;
+                    }
+                    {
+                        let value = 34.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.lifetime = value;
+                    }
+                    {
+                        let value = 90.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.rotation_offset = value;
+                    }
+                    {
+                        let value = 7;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_length = value;
+                    }
+                    {
+                        let value = 32.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.extra_range_margin = value;
+                    }
+                    {
+                        let value = "hitBulletColor".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_effect = value;
+                    }
+                    {
+                        let value = "hitBulletColor".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.despawn_effect = value;
+                    }
+                    bullet_id
                 }),
                 (Items::SURGE_ALLOY, {
-                    let mut bullet = BasicBulletType::default();
-                    bullet.reload_multiplier = 0.75;
-                    bullet.damage = 65.0;
-                    bullet.range_change = 8.0 * 3.0;
-                    bullet.lightning = 3;
-                    bullet.lightning_length = 4;
-                    bullet.lightning_damage = 18.0;
-                    bullet.lightning_length_rand = 3;
-                    bullet.speed = 6.0;
-                    bullet.width = 16.0;
-                    bullet.height = 16.0;
-                    bullet.shrink_y = 0.3;
-                    bullet.back_sprite = Some("large-bomb-back".into());
-                    bullet.sprite = "mine-bullet".into();
-                    bullet.collides_ground = false;
-                    bullet.collides_tiles = false;
-                    bullet.shoot_effect = "shootBig2".into();
-                    bullet.smoke_effect = "shootSmokeDisperse".into();
-                    bullet.front_color = Color::WHITE;
-                    bullet.back_color = Pal::SURGE;
-                    bullet.trail_color = Pal::SURGE;
-                    bullet.hit_color = Pal::SURGE;
-                    bullet.trail_chance = 0.44;
-                    bullet.ammo_multiplier = 3.0;
-                    bullet.lifetime = 34.0;
-                    bullet.rotation_offset = 90.0;
-                    bullet.trail_rotation = true;
-                    bullet.trail_effect = "disperseTrail".into();
-                    bullet.hit_effect = "hitBulletColor".into();
-                    bullet.despawn_effect = "hitBulletColor".into();
-                    bullet.bullet_interval = 4.0;
-                    bullet.interval_bullet = Some({
-                        let mut bullet = BulletType::default();
-                        bullet.collides_ground = false;
-                        bullet.collides_tiles = false;
-                        bullet.lightning_length_rand = 4;
-                        bullet.lightning_length = 2;
-                        bullet.lightning_cone = 30.0;
-                        bullet.lightning_damage = 20.0;
-                        bullet.lightning = 1;
-                        bullet.hittable = false;
-                        bullet.collides = false;
-                        bullet.instant_disappear = true;
-                        bullet.hit_effect = "none".into();
-                        bullet.despawn_effect = "none".into();
-                        combat.register_definition(bullet.into())
-                    });
-                    combat.register_definition(bullet.into())
+                    let bullet_id = combat.allocate_definition((BasicBulletType::default()).into());
+                    {
+                        let value = 0.75;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.reload_multiplier = value;
+                    }
+                    {
+                        let value = 65.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.damage = value;
+                    }
+                    {
+                        let value = 8.0 * 3.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.range_change = value;
+                    }
+                    {
+                        let value = 3;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.lightning = value;
+                    }
+                    {
+                        let value = 4;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.lightning_length = value;
+                    }
+                    {
+                        let value = 18.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.lightning_damage = value;
+                    }
+                    {
+                        let value = 3;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.lightning_length_rand = value;
+                    }
+                    {
+                        let value = 6.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.speed = value;
+                    }
+                    {
+                        let value = 16.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.width = value;
+                    }
+                    {
+                        let value = 16.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.height = value;
+                    }
+                    {
+                        let value = 0.3;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.shrink_y = value;
+                    }
+                    {
+                        let value = Some("large-bomb-back".into());
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.back_sprite = value;
+                    }
+                    {
+                        let value = "mine-bullet".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.sprite = value;
+                    }
+                    config.velocity_rnd = 0.11;
+                    {
+                        let value = false;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.collides_ground = value;
+                    }
+                    {
+                        let value = false;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.collides_tiles = value;
+                    }
+                    {
+                        let value = "shootBig2".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.shoot_effect = value;
+                    }
+                    {
+                        let value = "shootSmokeDisperse".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.smoke_effect = value;
+                    }
+                    {
+                        let value = Color::WHITE;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.front_color = value;
+                    }
+                    {
+                        let value = Pal::SURGE;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.back_color = value;
+                    }
+                    {
+                        let value = Pal::SURGE;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_color = value;
+                    }
+                    {
+                        let value = Pal::SURGE;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_color = value;
+                    }
+                    {
+                        let value = 0.44;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_chance = value;
+                    }
+                    {
+                        let value = 3.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.ammo_multiplier = value;
+                    }
+                    {
+                        let value = 34.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.lifetime = value;
+                    }
+                    {
+                        let value = 90.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.rotation_offset = value;
+                    }
+                    {
+                        let value = true;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_rotation = value;
+                    }
+                    {
+                        let value = "disperseTrail".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.trail_effect = value;
+                    }
+                    {
+                        let value = "hitBulletColor".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_effect = value;
+                    }
+                    {
+                        let value = "hitBulletColor".into();
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.despawn_effect = value;
+                    }
+                    {
+                        let value = 4.0;
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.bullet_interval = value;
+                    }
+                    {
+                        let value = Some({
+                            let bullet_id =
+                                combat.allocate_definition((BulletType::default()).into());
+                            {
+                                let value = false;
+                                let BulletDefinition::Base(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.collides_ground = value;
+                            }
+                            {
+                                let value = false;
+                                let BulletDefinition::Base(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.collides_tiles = value;
+                            }
+                            {
+                                let value = 4;
+                                let BulletDefinition::Base(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.lightning_length_rand = value;
+                            }
+                            {
+                                let value = 2;
+                                let BulletDefinition::Base(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.lightning_length = value;
+                            }
+                            {
+                                let value = 30.0;
+                                let BulletDefinition::Base(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.lightning_cone = value;
+                            }
+                            {
+                                let value = 20.0;
+                                let BulletDefinition::Base(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.lightning_damage = value;
+                            }
+                            {
+                                let value = 1;
+                                let BulletDefinition::Base(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.lightning = value;
+                            }
+                            {
+                                let value = false;
+                                let BulletDefinition::Base(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.hittable = value;
+                            }
+                            {
+                                let value = false;
+                                let BulletDefinition::Base(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.collides = value;
+                            }
+                            {
+                                let value = true;
+                                let BulletDefinition::Base(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.instant_disappear = value;
+                            }
+                            {
+                                let value = "none".into();
+                                let BulletDefinition::Base(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.hit_effect = value;
+                            }
+                            {
+                                let value = "none".into();
+                                let BulletDefinition::Base(bullet) =
+                                    &mut combat.bullet_types[bullet_id as usize]
+                                else {
+                                    unreachable!()
+                                };
+                                bullet.despawn_effect = value;
+                            }
+                            bullet_id
+                        });
+                        let BulletDefinition::Basic(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.interval_bullet = value;
+                    }
+                    bullet_id
                 }),
             ];
-            config.velocity_rnd = 0.11;
-            config.velocity_rnd = 0.5;
-            config.velocity_rnd = 0.11;
-            config.velocity_rnd = 0.11;
             config.reload = 9.0;
             config.shoot_y = 15.0;
             config.rotate_speed = 5.0;
@@ -15645,9 +24372,6 @@ impl Blocks {
             }
             config.coolant_multiplier = 6.25;
             config.limit_range(&mut combat.bullet_types, 16.0);
-            for bullet in &mut combat.bullet_types[bullet_start..] {
-                bullet.initialize();
-            }
             config.init(&combat.bullet_types);
             initialize(&mut config.block, &world.items, &world.liquids);
             world.blocks[id as usize] = config.block.clone();
@@ -15656,6 +24380,1950 @@ impl Blocks {
                 .turrets
                 .register(TurretDefinition::Item(config));
         }
+        {
+            let id = Self::AFFLICT;
+            let mut config = PowerTurret::new(id, "afflict");
+            let constructor_timers = config.block.timers;
+            config.block = world.blocks[id as usize].clone();
+            config.block.timers = constructor_timers;
+            config.shoot_type = {
+                let bullet_id = combat.allocate_definition((BasicBulletType::default()).into());
+                {
+                    let value = "block-effect-a0653db1fec18011".into();
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.shoot_effect = value;
+                }
+                {
+                    let value = "shootSmokeTitan".into();
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.smoke_effect = value;
+                }
+                {
+                    let value = Pal::SURGE;
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.hit_color = value;
+                }
+                {
+                    let value = "large-orb".into();
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.sprite = value;
+                }
+                {
+                    let value = "missileTrail".into();
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.trail_effect = value;
+                }
+                {
+                    let value = 3.0;
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.trail_interval = value;
+                }
+                {
+                    let value = 4.0;
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.trail_param = value;
+                }
+                {
+                    let value = 2;
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.pierce_cap = value;
+                }
+                {
+                    let value = 0.5;
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.building_damage_multiplier = value;
+                }
+                {
+                    let value = false;
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.frag_on_hit = value;
+                }
+                {
+                    let value = 5.0;
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.speed = value;
+                }
+                {
+                    let value = 180.0;
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.damage = value;
+                }
+                {
+                    let value = 80.0;
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.lifetime = value;
+                }
+                {
+                    let value = 16.0;
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.width = value;
+                }
+                {
+                    let value = 16.0;
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.height = value;
+                }
+                {
+                    let value = Pal::SURGE;
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.back_color = value;
+                }
+                {
+                    let value = Color::WHITE;
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.front_color = value;
+                }
+                {
+                    let value = 0.0;
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.shrink_x = value;
+                }
+                {
+                    let value = 0.0;
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.shrink_y = value;
+                }
+                {
+                    let value = Pal::SURGE;
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.trail_color = value;
+                }
+                {
+                    let value = 12;
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.trail_length = value;
+                }
+                {
+                    let value = 2.2;
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.trail_width = value;
+                }
+                {
+                    let value = "block-effect-68c6da159280e943".into();
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.despawn_effect = value;
+                }
+                {
+                    let value = "block-effect-68c6da159280e943".into();
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.hit_effect = value;
+                }
+                {
+                    let value = "explosionAfflict".into();
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.despawn_sound = value;
+                }
+                {
+                    let value = "shootAfflict".into();
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.shoot_sound = value;
+                }
+                {
+                    let value = Some({
+                        let bullet_id =
+                            combat.allocate_definition((BasicBulletType::new(3.0, 35.0)).into());
+                        {
+                            let value = 9.0;
+                            let BulletDefinition::Basic(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.width = value;
+                        }
+                        {
+                            let value = 5.0;
+                            let BulletDefinition::Basic(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.hit_size = value;
+                        }
+                        {
+                            let value = 15.0;
+                            let BulletDefinition::Basic(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.height = value;
+                        }
+                        {
+                            let value = 3;
+                            let BulletDefinition::Basic(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.pierce_cap = value;
+                        }
+                        {
+                            let value = 28.0;
+                            let BulletDefinition::Basic(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.lifetime = value;
+                        }
+                        {
+                            let value = true;
+                            let BulletDefinition::Basic(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.pierce_building = value;
+                        }
+                        {
+                            let value = Pal::SURGE;
+                            let BulletDefinition::Basic(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.hit_color = value;
+                        }
+                        {
+                            let value = Pal::SURGE;
+                            let BulletDefinition::Basic(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.back_color = value;
+                        }
+                        {
+                            let value = Pal::SURGE;
+                            let BulletDefinition::Basic(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.trail_color = value;
+                        }
+                        {
+                            let value = Color::WHITE;
+                            let BulletDefinition::Basic(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.front_color = value;
+                        }
+                        {
+                            let value = 2.1;
+                            let BulletDefinition::Basic(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.trail_width = value;
+                        }
+                        {
+                            let value = 5;
+                            let BulletDefinition::Basic(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.trail_length = value;
+                        }
+                        {
+                            let value = "block-effect-cc1f6602ac9534b1".into();
+                            let BulletDefinition::Basic(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.hit_effect = value;
+                        }
+                        {
+                            let value = "block-effect-cc1f6602ac9534b1".into();
+                            let BulletDefinition::Basic(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.despawn_effect = value;
+                        }
+                        {
+                            let value = 0.3;
+                            let BulletDefinition::Basic(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.building_damage_multiplier = value;
+                        }
+                        {
+                            let value = 0.1;
+                            let BulletDefinition::Basic(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.homing_power = value;
+                        }
+                        bullet_id
+                    });
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.frag_bullet = value;
+                }
+                {
+                    let value = Some({
+                        let bullet_id =
+                            combat.allocate_definition((BasicBulletType::new(3.0, 35.0)).into());
+                        {
+                            let value = 9.0;
+                            let BulletDefinition::Basic(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.width = value;
+                        }
+                        {
+                            let value = 5.0;
+                            let BulletDefinition::Basic(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.hit_size = value;
+                        }
+                        {
+                            let value = 15.0;
+                            let BulletDefinition::Basic(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.height = value;
+                        }
+                        {
+                            let value = 3;
+                            let BulletDefinition::Basic(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.pierce_cap = value;
+                        }
+                        {
+                            let value = 28.0;
+                            let BulletDefinition::Basic(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.lifetime = value;
+                        }
+                        {
+                            let value = true;
+                            let BulletDefinition::Basic(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.pierce_building = value;
+                        }
+                        {
+                            let value = Pal::SURGE;
+                            let BulletDefinition::Basic(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.hit_color = value;
+                        }
+                        {
+                            let value = Pal::SURGE;
+                            let BulletDefinition::Basic(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.back_color = value;
+                        }
+                        {
+                            let value = Pal::SURGE;
+                            let BulletDefinition::Basic(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.trail_color = value;
+                        }
+                        {
+                            let value = Color::WHITE;
+                            let BulletDefinition::Basic(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.front_color = value;
+                        }
+                        {
+                            let value = 2.1;
+                            let BulletDefinition::Basic(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.trail_width = value;
+                        }
+                        {
+                            let value = 5;
+                            let BulletDefinition::Basic(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.trail_length = value;
+                        }
+                        {
+                            let value = "block-effect-cc1f6602ac9534b1".into();
+                            let BulletDefinition::Basic(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.hit_effect = value;
+                        }
+                        {
+                            let value = "block-effect-cc1f6602ac9534b1".into();
+                            let BulletDefinition::Basic(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.despawn_effect = value;
+                        }
+                        {
+                            let value = 0.3;
+                            let BulletDefinition::Basic(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.building_damage_multiplier = value;
+                        }
+                        {
+                            let value = 0.1;
+                            let BulletDefinition::Basic(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.homing_power = value;
+                        }
+                        bullet_id
+                    });
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.interval_bullet = value;
+                }
+                {
+                    let value = 3.0;
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.bullet_interval = value;
+                }
+                {
+                    let value = 20.0;
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.interval_random_spread = value;
+                }
+                {
+                    let value = 2;
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.interval_bullets = value;
+                }
+                {
+                    let value = 180.0;
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.interval_angle = value;
+                }
+                {
+                    let value = 300.0;
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.interval_spread = value;
+                }
+                {
+                    let value = 20;
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.frag_bullets = value;
+                }
+                {
+                    let value = 0.5;
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.frag_velocity_min = value;
+                }
+                {
+                    let value = 1.2;
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.frag_velocity_max = value;
+                }
+                {
+                    let value = 0.5;
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.frag_life_min = value;
+                }
+                bullet_id
+            };
+            config.drawer = crate::content::turret_drawers::drawer(id).unwrap();
+            config.heat_requirement = 20.0;
+            config.max_heat_efficiency = 1.0;
+            config.new_target_interval = 40.0;
+            config.inaccuracy = 1.0;
+            config.shake = 2.0;
+            config.shoot_y = 4.0;
+            config.reload = 50.0;
+            config.cooldown_time = 100.0;
+            config.recoil = 3.0;
+            config.range = 368.0;
+            config.shoot_cone = 20.0;
+            config.rotate_speed = 1.5;
+            config.limit_range(&mut combat.bullet_types, -55.0);
+            config.init(&combat.bullet_types);
+            initialize(&mut config.block, &world.items, &world.liquids);
+            world.blocks[id as usize] = config.block.clone();
+            world
+                .defense
+                .turrets
+                .register(TurretDefinition::Power(config));
+        }
+        {
+            let id = Self::LUSTRE;
+            let mut config = ContinuousTurret::new(id, "lustre");
+            let constructor_timers = config.block.timers;
+            config.block = world.blocks[id as usize].clone();
+            config.block.timers = constructor_timers;
+            config.shoot_type = {
+                let bullet_id =
+                    combat.allocate_definition((PointLaserBulletType::default()).into());
+                {
+                    let value = 210.0;
+                    let BulletDefinition::PointLaser(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.damage = value;
+                }
+                {
+                    let value = 0.3;
+                    let BulletDefinition::PointLaser(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.building_damage_multiplier = value;
+                }
+                {
+                    let value = Color::rgba8888(0xfda981ff);
+                    let BulletDefinition::PointLaser(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.hit_color = value;
+                }
+                bullet_id
+            };
+            config.drawer = crate::content::turret_drawers::drawer(id).unwrap();
+            config.scale_damage_efficiency = true;
+            config.shoot_sound = "none".into();
+            config.loop_sound_volume = 1.0;
+            config.loop_sound = "beamLustre".into();
+            config.shoot_warmup_speed = 0.08;
+            config.shoot_cone = 360.0;
+            config.aim_change_speed = 0.9;
+            config.rotate_speed = 0.9;
+            config.shoot_y = 0.5;
+            config.range = 250.0;
+            config.unit_sort = crate::entities::unit_sorts::UnitSort::Strongest;
+            config.init(&combat.bullet_types);
+            initialize(&mut config.block, &world.items, &world.liquids);
+            world.blocks[id as usize] = config.block.clone();
+            world
+                .defense
+                .turrets
+                .register(TurretDefinition::Continuous(config));
+        }
+        {
+            let id = Self::SCATHE;
+            let mut config = ItemTurret::new(id, "scathe");
+            let constructor_timers = config.block.timers;
+            config.block = world.blocks[id as usize].clone();
+            config.block.timers = constructor_timers;
+            config.predict_target = false;
+            config.ammo_types = vec![
+                (Items::CARBIDE, {
+                    let bullet_id = combat.allocate_definition((BulletType::new(0.0, 0.0)).into());
+                    {
+                        let value = "shootBig".into();
+                        let BulletDefinition::Base(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.shoot_effect = value;
+                    }
+                    {
+                        let value = "shootSmokeMissileColor".into();
+                        let BulletDefinition::Base(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.smoke_effect = value;
+                    }
+                    {
+                        let value = Pal::RED_LIGHT;
+                        let BulletDefinition::Base(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_color = value;
+                    }
+                    {
+                        let value = 1.0;
+                        let BulletDefinition::Base(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.ammo_multiplier = value;
+                    }
+                    {
+                        let value = Some({
+                            let unit = crate::content::block_missiles::load_scathe_missile(
+                                &missile_ids,
+                                combat,
+                                registry,
+                            );
+                            units.unit_types.insert(unit.id, std::sync::Arc::new(unit));
+                            missile_ids.scathe_missile
+                        });
+                        let BulletDefinition::Base(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.spawn_unit = value;
+                    }
+                    bullet_id
+                }),
+                (Items::PHASE_FABRIC, {
+                    let bullet_id = combat.allocate_definition((BulletType::new(0.0, 0.0)).into());
+                    {
+                        let value = "shootBig".into();
+                        let BulletDefinition::Base(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.shoot_effect = value;
+                    }
+                    {
+                        let value = "shootSmokeMissileColor".into();
+                        let BulletDefinition::Base(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.smoke_effect = value;
+                    }
+                    {
+                        let value = Color::rgba8888(0xffd37fff);
+                        let BulletDefinition::Base(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_color = value;
+                    }
+                    {
+                        let value = 5.0;
+                        let BulletDefinition::Base(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.ammo_multiplier = value;
+                    }
+                    {
+                        let value = 0.8;
+                        let BulletDefinition::Base(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.reload_multiplier = value;
+                    }
+                    {
+                        let value = Some({
+                            let unit = crate::content::block_missiles::load_scathe_missile_phase(
+                                &missile_ids,
+                                combat,
+                                registry,
+                            );
+                            units.unit_types.insert(unit.id, std::sync::Arc::new(unit));
+                            missile_ids.scathe_missile_phase
+                        });
+                        let BulletDefinition::Base(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.spawn_unit = value;
+                    }
+                    bullet_id
+                }),
+                (Items::SURGE_ALLOY, {
+                    let bullet_id = combat.allocate_definition((BulletType::new(0.0, 0.0)).into());
+                    {
+                        let value = "shootBig".into();
+                        let BulletDefinition::Base(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.shoot_effect = value;
+                    }
+                    {
+                        let value = "shootSmokeMissileColor".into();
+                        let BulletDefinition::Base(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.smoke_effect = value;
+                    }
+                    {
+                        let value = Color::rgba8888(0xf7e97eff);
+                        let BulletDefinition::Base(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.hit_color = value;
+                    }
+                    {
+                        let value = 1.0;
+                        let BulletDefinition::Base(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.ammo_multiplier = value;
+                    }
+                    {
+                        let value = 0.9;
+                        let BulletDefinition::Base(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.reload_multiplier = value;
+                    }
+                    {
+                        let value = Some({
+                            for unit in crate::content::block_missiles::load_scathe_missile_surge(
+                                &missile_ids,
+                                combat,
+                                registry,
+                            ) {
+                                units.unit_types.insert(unit.id, std::sync::Arc::new(unit));
+                            }
+                            missile_ids.scathe_missile_surge
+                        });
+                        let BulletDefinition::Base(bullet) =
+                            &mut combat.bullet_types[bullet_id as usize]
+                        else {
+                            unreachable!()
+                        };
+                        bullet.spawn_unit = value;
+                    }
+                    bullet_id
+                }),
+            ];
+            config.drawer = crate::content::turret_drawers::drawer(id).unwrap();
+            config.recoil = 0.5;
+            config.fog_radius_multiplier = 0.4;
+            config.coolant_multiplier = 15.0;
+            config.shoot_sound = "shootScathe".into();
+            config.min_warmup = 0.94;
+            config.new_target_interval = 40.0;
+            config.unit_sort = crate::entities::unit_sorts::UnitSort::Strongest;
+            config.shoot_warmup_speed = 0.03;
+            config.target_air = false;
+            config.target_under_blocks = false;
+            config.shake = 6.0;
+            config.ammo_per_shot = 15;
+            config.max_ammo = 45;
+            config.shoot_y = -1.0;
+            config.reload = 600.0;
+            config.range = 1350.0;
+            config.shoot_cone = 1.0;
+            config.rotate_speed = 0.9;
+            {
+                let mut coolant = ConsumeLiquid::new(Liquids::WATER, 15.0 / 60.0);
+                coolant.base.optional = true;
+                coolant.base.booster = true;
+                coolant.base.update = false;
+                config.coolant = Some(TurretCoolant::Liquid(coolant.clone()));
+                config.block.add_consumer(Consumer::Liquid(coolant));
+            }
+            config.limit_range(&mut combat.bullet_types, 9.0);
+            config.init(&combat.bullet_types);
+            initialize(&mut config.block, &world.items, &world.liquids);
+            world.blocks[id as usize] = config.block.clone();
+            world
+                .defense
+                .turrets
+                .register(TurretDefinition::Item(config));
+        }
+        {
+            let id = Self::SMITE;
+            let mut config = ItemTurret::new(id, "smite");
+            let constructor_timers = config.block.timers;
+            config.block = world.blocks[id as usize].clone();
+            config.block.timers = constructor_timers;
+            config.ammo_types = vec![(Items::SURGE_ALLOY, {
+                let bullet_id =
+                    combat.allocate_definition((BasicBulletType::new(7.0, 250.0)).into());
+                {
+                    let value = "large-orb".into();
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.sprite = value;
+                }
+                {
+                    let value = 17.0;
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.width = value;
+                }
+                {
+                    let value = 21.0;
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.height = value;
+                }
+                {
+                    let value = 8.0;
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.hit_size = value;
+                }
+                {
+                    let value = "block-effect-fbfa3ccf7411af89".into();
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.shoot_effect = value;
+                }
+                {
+                    let value = "shootSmokeSmite".into();
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.smoke_effect = value;
+                }
+                {
+                    let value = 1.0;
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.ammo_multiplier = value;
+                }
+                {
+                    let value = 4;
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.pierce_cap = value;
+                }
+                {
+                    let value = true;
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.pierce = value;
+                }
+                {
+                    let value = true;
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.pierce_building = value;
+                }
+                {
+                    let value = Pal::ACCENT;
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.hit_color = value;
+                }
+                {
+                    let value = Pal::ACCENT;
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.back_color = value;
+                }
+                {
+                    let value = Pal::ACCENT;
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.trail_color = value;
+                }
+                {
+                    let value = Color::WHITE;
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.front_color = value;
+                }
+                {
+                    let value = 2.8;
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.trail_width = value;
+                }
+                {
+                    let value = 9;
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.trail_length = value;
+                }
+                {
+                    let value = "hitBulletColor".into();
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.hit_effect = value;
+                }
+                {
+                    let value = 0.3;
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.building_damage_multiplier = value;
+                }
+                {
+                    let value = "block-effect-9ddd1154c8eb3ed2".into();
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.despawn_effect = value;
+                }
+                {
+                    let value = true;
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.trail_rotation = value;
+                }
+                {
+                    let value = "disperseTrail".into();
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.trail_effect = value;
+                }
+                {
+                    let value = 3.0;
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.trail_interval = value;
+                }
+                {
+                    let value = Some({
+                        let bullet_id =
+                            combat.allocate_definition((LightningBulletType::default()).into());
+                        {
+                            let value = 30.0;
+                            let BulletDefinition::Lightning(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.damage = value;
+                        }
+                        {
+                            let value = false;
+                            let BulletDefinition::Lightning(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.collides_air = value;
+                        }
+                        {
+                            let value = 1.0;
+                            let BulletDefinition::Lightning(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.ammo_multiplier = value;
+                        }
+                        {
+                            let value = Pal::ACCENT;
+                            let BulletDefinition::Lightning(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.lightning_color = value;
+                        }
+                        {
+                            let value = 5;
+                            let BulletDefinition::Lightning(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.lightning_length = value;
+                        }
+                        {
+                            let value = 10;
+                            let BulletDefinition::Lightning(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.lightning_length_rand = value;
+                        }
+                        {
+                            let value = 0.25;
+                            let BulletDefinition::Lightning(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.building_damage_multiplier = value;
+                        }
+                        {
+                            let value = Some({
+                                let bullet_id = combat
+                                    .allocate_definition((BulletType::new(0.0001, 0.0)).into());
+                                {
+                                    let value = 10.0;
+                                    let BulletDefinition::Base(bullet) =
+                                        &mut combat.bullet_types[bullet_id as usize]
+                                    else {
+                                        unreachable!()
+                                    };
+                                    bullet.lifetime = value;
+                                }
+                                {
+                                    let value = "hitLancer".into();
+                                    let BulletDefinition::Base(bullet) =
+                                        &mut combat.bullet_types[bullet_id as usize]
+                                    else {
+                                        unreachable!()
+                                    };
+                                    bullet.hit_effect = value;
+                                }
+                                {
+                                    let value = "none".into();
+                                    let BulletDefinition::Base(bullet) =
+                                        &mut combat.bullet_types[bullet_id as usize]
+                                    else {
+                                        unreachable!()
+                                    };
+                                    bullet.despawn_effect = value;
+                                }
+                                {
+                                    let value = StatusEffects::SHOCKED;
+                                    let BulletDefinition::Base(bullet) =
+                                        &mut combat.bullet_types[bullet_id as usize]
+                                    else {
+                                        unreachable!()
+                                    };
+                                    bullet.status = value;
+                                }
+                                {
+                                    let value = false;
+                                    let BulletDefinition::Base(bullet) =
+                                        &mut combat.bullet_types[bullet_id as usize]
+                                    else {
+                                        unreachable!()
+                                    };
+                                    bullet.hittable = value;
+                                }
+                                {
+                                    let value = Color::WHITE;
+                                    let BulletDefinition::Base(bullet) =
+                                        &mut combat.bullet_types[bullet_id as usize]
+                                    else {
+                                        unreachable!()
+                                    };
+                                    bullet.light_color = value;
+                                }
+                                {
+                                    let value = 0.25;
+                                    let BulletDefinition::Base(bullet) =
+                                        &mut combat.bullet_types[bullet_id as usize]
+                                    else {
+                                        unreachable!()
+                                    };
+                                    bullet.building_damage_multiplier = value;
+                                }
+                                bullet_id
+                            });
+                            let BulletDefinition::Lightning(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.lightning_type = value;
+                        }
+                        bullet_id
+                    });
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.interval_bullet = value;
+                }
+                {
+                    let value = 3.0;
+                    let BulletDefinition::Basic(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.bullet_interval = value;
+                }
+                bullet_id
+            })];
+            config.shoot = {
+                let mut shoot = ShootMulti::new(
+                    {
+                        let mut shoot = ShootAlternate::default();
+                        shoot.spread = 3.3 * 1.9;
+                        shoot.base.shots = 5;
+                        shoot.barrels = 5;
+                        Pattern::Alternate(shoot)
+                    },
+                    vec![{
+                        let mut shoot = ShootHelix::default();
+                        shoot.scl = 4.0;
+                        shoot.mag = 3.0;
+                        Pattern::Helix(shoot)
+                    }],
+                );
+                Pattern::Multi(shoot)
+            };
+            config.shoot_sound = "shootSmite".into();
+            config.min_warmup = 0.99;
+            config.coolant_multiplier = 15.0;
+            let halo_progress: PartProgress = PartProgress::Warmup.delay(0.5);
+            let halo_y: f32 = -15.0;
+            let halo_rot_speed: f32 = 1.0;
+            config.shake = 2.0;
+            config.ammo_per_shot = 2;
+            config.drawer = crate::content::turret_drawers::drawer(id).unwrap();
+            config.shoot_warmup_speed = 0.04;
+            config.shoot_y = 15.0;
+            config.warmup_maintain_time = 120.0;
+            config.reload = 100.0;
+            config.recoil = 2.0;
+            config.range = 300.0;
+            config.tracking_range = config.range * 1.4;
+            config.shoot_cone = 30.0;
+            config.rotate_speed = 1.5;
+            {
+                let mut coolant = ConsumeLiquid::new(Liquids::WATER, 15.0 / 60.0);
+                coolant.base.optional = true;
+                coolant.base.booster = true;
+                coolant.base.update = false;
+                config.coolant = Some(TurretCoolant::Liquid(coolant.clone()));
+                config.block.add_consumer(Consumer::Liquid(coolant));
+            }
+            config.loop_sound = "loopGlow".into();
+            config.loop_sound_volume = 0.8;
+            config.limit_range(&mut combat.bullet_types, 9.0);
+            config.init(&combat.bullet_types);
+            initialize(&mut config.block, &world.items, &world.liquids);
+            world.blocks[id as usize] = config.block.clone();
+            world
+                .defense
+                .turrets
+                .register(TurretDefinition::Item(config));
+        }
+        {
+            let id = Self::MALIGN;
+            let mut config = PowerTurret::new(id, "malign");
+            let constructor_timers = config.block.timers;
+            config.block = world.blocks[id as usize].clone();
+            config.block.timers = constructor_timers;
+            let halo_progress: PartProgress = PartProgress::Warmup;
+            let halo_color: Color = Color::rgba8888(0xd370d3ff);
+            let heat_col: Color = Color::PURPLE;
+            let halo_y: f32 = -15.0;
+            let halo_rot_speed: f32 = 1.5;
+            let circle_progress: PartProgress = PartProgress::Warmup.delay(0.9);
+            let circle_color: Color = halo_color;
+            let circle_y: f32 = 25.0;
+            let circle_rad: f32 = 11.0;
+            let circle_rot_speed: f32 = 3.5;
+            let circle_stroke: f32 = 1.6;
+            config.shoot_sound = "shootMalign".into();
+            config.loop_sound = "loopMalign".into();
+            config.loop_sound_volume = 1.3;
+            config.shoot_type = {
+                let bullet_id = combat.allocate_definition((FlakBulletType::new(8.0, 70.0)).into());
+                {
+                    let value = "missile-large".into();
+                    let BulletDefinition::Flak(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.sprite = value;
+                }
+                {
+                    let value = 40.0;
+                    let BulletDefinition::Flak(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.lifetime = value;
+                }
+                {
+                    let value = 12.0;
+                    let BulletDefinition::Flak(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.width = value;
+                }
+                {
+                    let value = 22.0;
+                    let BulletDefinition::Flak(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.height = value;
+                }
+                {
+                    let value = 7.0;
+                    let BulletDefinition::Flak(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.hit_size = value;
+                }
+                {
+                    let value = "shootSmokeSquareBig".into();
+                    let BulletDefinition::Flak(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.shoot_effect = value;
+                }
+                {
+                    let value = "shootSmokeDisperse".into();
+                    let BulletDefinition::Flak(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.smoke_effect = value;
+                }
+                {
+                    let value = 1.0;
+                    let BulletDefinition::Flak(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.ammo_multiplier = value;
+                }
+                {
+                    let value = circle_color;
+                    let BulletDefinition::Flak(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.hit_color = value;
+                }
+                {
+                    let value = circle_color;
+                    let BulletDefinition::Flak(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.back_color = value;
+                }
+                {
+                    let value = circle_color;
+                    let BulletDefinition::Flak(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.trail_color = value;
+                }
+                {
+                    let value = circle_color;
+                    let BulletDefinition::Flak(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.lightning_color = value;
+                }
+                {
+                    let value = Color::WHITE;
+                    let BulletDefinition::Flak(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.front_color = value;
+                }
+                {
+                    let value = 3.0;
+                    let BulletDefinition::Flak(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.trail_width = value;
+                }
+                {
+                    let value = 12;
+                    let BulletDefinition::Flak(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.trail_length = value;
+                }
+                {
+                    let value = "hitBulletColor".into();
+                    let BulletDefinition::Flak(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.hit_effect = value;
+                }
+                {
+                    let value = "hitBulletColor".into();
+                    let BulletDefinition::Flak(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.despawn_effect = value;
+                }
+                {
+                    let value = 0.3;
+                    let BulletDefinition::Flak(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.building_damage_multiplier = value;
+                }
+                {
+                    let value = "colorSpark".into();
+                    let BulletDefinition::Flak(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.trail_effect = value;
+                }
+                {
+                    let value = true;
+                    let BulletDefinition::Flak(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.trail_rotation = value;
+                }
+                {
+                    let value = 3.0;
+                    let BulletDefinition::Flak(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.trail_interval = value;
+                }
+                {
+                    let value = 0.17;
+                    let BulletDefinition::Flak(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.homing_power = value;
+                }
+                {
+                    let value = 19.0;
+                    let BulletDefinition::Flak(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.homing_delay = value;
+                }
+                {
+                    let value = 160.0;
+                    let BulletDefinition::Flak(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.homing_range = value;
+                }
+                {
+                    let value = 100.0;
+                    let BulletDefinition::Flak(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.explode_range = value;
+                }
+                {
+                    let value = 0.0;
+                    let BulletDefinition::Flak(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.explode_delay = value;
+                }
+                {
+                    let value = 20.0;
+                    let BulletDefinition::Flak(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.flak_interval = value;
+                }
+                {
+                    let value = 3.0;
+                    let BulletDefinition::Flak(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.despawn_shake = value;
+                }
+                {
+                    let value = Some({
+                        let bullet_id =
+                            combat.allocate_definition((LightningBulletType::default()).into());
+                        {
+                            let value = circle_color;
+                            let BulletDefinition::Lightning(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.lightning_color = value;
+                        }
+                        {
+                            let value = 15.0;
+                            let BulletDefinition::Lightning(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.lightning_cone = value;
+                        }
+                        {
+                            let value = 35;
+                            let BulletDefinition::Lightning(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.lightning_length = value;
+                        }
+                        {
+                            let value = 5;
+                            let BulletDefinition::Lightning(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.lightning_length_rand = value;
+                        }
+                        {
+                            let value = 18.0;
+                            let BulletDefinition::Lightning(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.damage = value;
+                        }
+                        bullet_id
+                    });
+                    let BulletDefinition::Flak(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.interval_bullet = value;
+                }
+                {
+                    let value = Some({
+                        let bullet_id =
+                            combat.allocate_definition((LaserBulletType::new(65.0)).into());
+                        {
+                            let value = vec![
+                                {
+                                    let mut color = halo_color;
+                                    color.a(0.4);
+                                    color
+                                },
+                                halo_color,
+                                Color::WHITE,
+                            ];
+                            let BulletDefinition::Laser(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.colors = value;
+                        }
+                        {
+                            let value = 0.25;
+                            let BulletDefinition::Laser(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.building_damage_multiplier = value;
+                        }
+                        {
+                            let value = 19.0;
+                            let BulletDefinition::Laser(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.width = value;
+                        }
+                        {
+                            let value = "hitLancer".into();
+                            let BulletDefinition::Laser(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.hit_effect = value;
+                        }
+                        {
+                            let value = 175.0;
+                            let BulletDefinition::Laser(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.side_angle = value;
+                        }
+                        {
+                            let value = 1.0;
+                            let BulletDefinition::Laser(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.side_width = value;
+                        }
+                        {
+                            let value = 40.0;
+                            let BulletDefinition::Laser(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.side_length = value;
+                        }
+                        {
+                            let value = 22.0;
+                            let BulletDefinition::Laser(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.lifetime = value;
+                        }
+                        {
+                            let value = 400.0;
+                            let BulletDefinition::Laser(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.draw_size = value;
+                        }
+                        {
+                            let value = 120.0;
+                            let BulletDefinition::Laser(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.length = value;
+                        }
+                        {
+                            let value = 2;
+                            let BulletDefinition::Laser(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.pierce_cap = value;
+                        }
+                        {
+                            let value = 1.0;
+                            let BulletDefinition::Laser(bullet) =
+                                &mut combat.bullet_types[bullet_id as usize]
+                            else {
+                                unreachable!()
+                            };
+                            bullet.optimal_life_fract = value;
+                        }
+                        bullet_id
+                    });
+                    let BulletDefinition::Flak(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.frag_bullet = value;
+                }
+                {
+                    let value = 1;
+                    let BulletDefinition::Flak(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.interval_bullets = value;
+                }
+                {
+                    let value = 0.0;
+                    let BulletDefinition::Flak(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.frag_spread = value;
+                }
+                {
+                    let value = 0.0;
+                    let BulletDefinition::Flak(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.frag_random_spread = value;
+                }
+                {
+                    let value = 0.0;
+                    let BulletDefinition::Flak(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.interval_random_spread = value;
+                }
+                {
+                    let value = 20.0;
+                    let BulletDefinition::Flak(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.bullet_interval = value;
+                }
+                {
+                    let value = 0.0;
+                    let BulletDefinition::Flak(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.splash_damage = value;
+                }
+                {
+                    let value = "hitSquaresColor".into();
+                    let BulletDefinition::Flak(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.hit_effect = value;
+                }
+                {
+                    let value = true;
+                    let BulletDefinition::Flak(bullet) =
+                        &mut combat.bullet_types[bullet_id as usize]
+                    else {
+                        unreachable!()
+                    };
+                    bullet.collides_ground = value;
+                }
+                bullet_id
+            };
+            config.drawer = crate::content::turret_drawers::drawer(id).unwrap();
+            config.velocity_rnd = 0.15;
+            config.heat_requirement = 144.0;
+            config.max_heat_efficiency = 1.0;
+            config.warmup_maintain_time = 120.0;
+            config.unit_sort = crate::entities::unit_sorts::UnitSort::Strongest;
+            config.shoot = {
+                let mut shoot = ShootSummon::new(0.0, 0.0, circle_rad, 20.0);
+                Pattern::Summon(shoot)
+            };
+            config.min_warmup = 0.96;
+            config.shoot_warmup_speed = 0.08;
+            config.shoot_y = circle_y - 5.0;
+            config.reload = 3.5;
+            config.range = 410.0;
+            config.tracking_range = config.range * 1.4;
+            config.shoot_cone = 100.0;
+            config.rotate_speed = 2.6;
+            config.recoil = 0.5;
+            config.recoil_time = 30.0;
+            config.shake = 3.0;
+            config.init(&combat.bullet_types);
+            initialize(&mut config.block, &world.items, &world.liquids);
+            world.blocks[id as usize] = config.block.clone();
+            world
+                .defense
+                .turrets
+                .register(TurretDefinition::Power(config));
+        }
+        Ok(())
     }
 }
 fn pattern_base_mut(pattern: &mut Pattern) -> &mut ShootPattern {
@@ -15672,7 +26340,7 @@ fn pattern_base_mut(pattern: &mut Pattern) -> &mut ShootPattern {
 }
 impl Blocks {
     /// Loads anonymous source effects after the referenced builtin Fx definitions.
-    pub fn load_effects(effects: &mut crate::entities::effect::EffectSystem) {
+    pub fn load_effects(effects: &mut crate::entities::effect::EffectSystem, liquids: &[Liquid]) {
         {
             let child0 = effects
                 .find("lancerLaserCharge")
@@ -15697,6 +26365,39 @@ impl Blocks {
         }
         {
             let child0 = effects
+                .find("flakExplosion")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            let child1 = effects
+                .find("shockwaveSmaller")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            effects.register_multi("block-effect-c710035fa089db4b", vec![child0, child1]);
+        }
+        {
+            let child0 = effects
+                .find("blastExplosion")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            let child1 = effects
+                .find("shockwave")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            effects.register_multi("block-effect-a6255d0d3a472199", vec![child0, child1]);
+        }
+        {
+            let child0 = effects
+                .find("plasticExplosion")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            let child1 = effects
+                .find("shockwave")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            effects.register_multi("block-effect-438fa9fd8ffcc288", vec![child0, child1]);
+        }
+        {
+            let child0 = effects
                 .find("hitBulletSmall")
                 .expect("Builtin and earlier compound effects load first")
                 .id;
@@ -15706,5 +26407,272 @@ impl Blocks {
                 .id;
             effects.register_multi("block-effect-59b4bee5b26d169d", vec![child0, child1]);
         }
+        {
+            let child0 = effects
+                .find("shootBigColor")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            let child1 = effects
+                .find("colorSparkBig")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            effects.register_multi("block-effect-dc2a5141bfa998e8", vec![child0, child1]);
+        }
+        {
+            let child0 = effects
+                .find("titanExplosion")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            let child1 = effects
+                .find("titanSmoke")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            effects.register_multi("block-effect-90335a0364f40013", vec![child0, child1]);
+        }
+        {
+            let child0 = effects
+                .find("titanExplosionSmall")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            let child1 = effects
+                .find("titanSmokeSmall")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            effects.register_multi("block-effect-5a08d965dff91e6f", vec![child0, child1]);
+        }
+        {
+            let mut effect = crate::entities::effect::WaveEffect::new();
+            effect.lifetime = 8.0;
+            effect.stroke_from = 1.0;
+            effect.size_to = 8.0;
+            effect.register(effects, "block-effect-b20428b823f95c2d");
+        }
+        {
+            let child0 = effects
+                .find("titanExplosionFrag")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            let child1 = effects
+                .find("titanLightSmall")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            let child2 = effects
+                .find("block-effect-b20428b823f95c2d")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            effects.register_multi(
+                "block-effect-80ee6bccc005b067",
+                vec![child0, child1, child2],
+            );
+        }
+        {
+            let child0 = effects
+                .find("titanExplosionLarge")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            let child1 = effects
+                .find("titanSmokeLarge")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            let child2 = effects
+                .find("smokeAoeCloud")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            effects.register_multi(
+                "block-effect-bf285b65b8066c69",
+                vec![child0, child1, child2],
+            );
+        }
+        {
+            let mut effect = crate::entities::effect::WaveEffect::new();
+            effect.color_to = Pal::SURGE;
+            effect.size_to = 26.0;
+            effect.lifetime = 14.0;
+            effect.stroke_from = 4.0;
+            effect.register(effects, "block-effect-2709beacd82cb4c2");
+        }
+        {
+            let child0 = effects
+                .find("shootTitan")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            let child1 = effects
+                .find("block-effect-2709beacd82cb4c2")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            effects.register_multi("block-effect-a0653db1fec18011", vec![child0, child1]);
+        }
+        {
+            let mut effect = crate::entities::effect::ExplosionEffect::new();
+            effect.wave_color = Pal::SURGE;
+            effect.smoke_color = Color::GRAY;
+            effect.spark_color = Pal::SURGE;
+            effect.wave_stroke = 4.0;
+            effect.wave_rad = 40.0;
+            effect.register(effects, "block-effect-68c6da159280e943");
+        }
+        {
+            let mut effect = crate::entities::effect::WaveEffect::new();
+            effect.color_from = Pal::SURGE;
+            effect.color_to = Pal::SURGE;
+            effect.size_to = 4.0;
+            effect.stroke_from = 4.0;
+            effect.lifetime = 10.0;
+            effect.register(effects, "block-effect-cc1f6602ac9534b1");
+        }
+        {
+            let mut effect = crate::entities::effect::WaveEffect::new();
+            effect.color_from = Pal::ACCENT;
+            effect.color_to = Pal::ACCENT;
+            effect.lifetime = 12.0;
+            effect.size_to = 20.0;
+            effect.stroke_from = 3.0;
+            effect.stroke_to = 0.3;
+            effect.register(effects, "block-effect-3eb278ef40b64045");
+        }
+        {
+            let child0 = effects
+                .find("shootTitan")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            let child1 = effects
+                .find("colorSparkBig")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            let child2 = effects
+                .find("block-effect-3eb278ef40b64045")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            effects.register_multi(
+                "block-effect-fbfa3ccf7411af89",
+                vec![child0, child1, child2],
+            );
+        }
+        {
+            let mut effect = crate::entities::effect::WaveEffect::new();
+            effect.size_to = 30.0;
+            effect.color_from = Pal::ACCENT;
+            effect.color_to = Pal::ACCENT;
+            effect.lifetime = 12.0;
+            effect.register(effects, "block-effect-c6b3bc2629b2d82b");
+        }
+        {
+            let child0 = effects
+                .find("hitBulletColor")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            let child1 = effects
+                .find("block-effect-c6b3bc2629b2d82b")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            effects.register_multi("block-effect-9ddd1154c8eb3ed2", vec![child0, child1]);
+        }
+        {
+            let child0 = effects
+                .find("surgeCruciSmoke")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            effects.register_radial(
+                "block-effect-4e03d7783ad581a4",
+                child0,
+                4,
+                90.0,
+                0.0,
+                5.0,
+                0.0,
+            );
+        }
+        {
+            let child0 = effects
+                .find("heatReactorSmoke")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            effects.register_radial(
+                "block-effect-92d9c8b88fe3cf9a",
+                child0,
+                4,
+                90.0,
+                0.0,
+                7.0,
+                0.0,
+            );
+        }
+        {
+            let child0 = effects
+                .find("mineImpactWave")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            effects.register_wrap(
+                "block-effect-72ad888a5f494c2c",
+                child0,
+                Pal::RED_LIGHT,
+                40.0,
+            );
+        }
+        {
+            let child0 = effects
+                .find("mineImpact")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            let child1 = effects
+                .find("drillSteam")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            let child2 = effects
+                .find("block-effect-72ad888a5f494c2c")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            effects.register_multi(
+                "block-effect-0631bc4e2b1b99ee",
+                vec![child0, child1, child2],
+            );
+        }
+        {
+            let child0 = effects
+                .find("dynamicSpikes")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            effects.register_wrap(
+                "block-effect-f2be9bef32d18c25",
+                child0,
+                liquids[Liquids::HYDROGEN as usize].color,
+                30.0,
+            );
+        }
+        {
+            let child0 = effects
+                .find("mineImpactWave")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            effects.register_wrap(
+                "block-effect-38326fd88fdeabb9",
+                child0,
+                liquids[Liquids::HYDROGEN as usize].color,
+                45.0,
+            );
+        }
+        {
+            let child0 = effects
+                .find("mineImpact")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            let child1 = effects
+                .find("drillSteam")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            let child2 = effects
+                .find("block-effect-f2be9bef32d18c25")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            let child3 = effects
+                .find("block-effect-38326fd88fdeabb9")
+                .expect("Builtin and earlier compound effects load first")
+                .id;
+            effects.register_multi(
+                "block-effect-f757f19fd565a9eb",
+                vec![child0, child1, child2, child3],
+            );
+        }
+        crate::content::block_missiles::load_effects(effects);
     }
 }

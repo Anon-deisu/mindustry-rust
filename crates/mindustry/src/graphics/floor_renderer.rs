@@ -178,8 +178,10 @@ impl FloorRenderer {
                     let tile = world.raw_tile(x, y);
                     let block = world.block(tile.block);
                     let floor = &world.floors[&tile.floor];
-                    let darkened = block.solid
-                        && ((!block.synthetic() && block.fills_tile) || block.force_dark);
+                    let darkened = world.environment.is_darkened(tile).unwrap_or_else(|| {
+                        block.solid
+                            && ((!block.synthetic() && block.fills_tile) || block.force_dark)
+                    });
                     if block.cache_layer == layer
                         && layer == CacheLayer::WALLS
                         && !(darkened && tile.data >= 5)
@@ -216,6 +218,17 @@ impl FloorRenderer {
         {
             return;
         }
+        Self::draw_base_inherited(world, floor, tile, regions, draw);
+    }
+    /// Floor.drawBase body without virtual redispatch, for original subclass
+    /// super.drawBase calls such as ColoredFloor.
+    pub fn draw_base_inherited(
+        world: &World,
+        floor: &Floor,
+        tile: &Tile,
+        regions: &impl RegionSource,
+        draw: &mut DrawList,
+    ) {
         if floor.block.id == 0 {
             return;
         }
@@ -233,6 +246,13 @@ impl FloorRenderer {
         if floor.draw_edge_in {
             Self::draw_edges(world, floor, tile, regions, draw);
         }
+        // ColoredFloor.drawOverlay resets tint before the inherited overlay pass.
+        if matches!(
+            world.environment.definitions.get(&floor.block.id),
+            Some(crate::world::blocks::environment::EnvironmentBlock::ColoredFloor(_))
+        ) {
+            draw.color = crate::arc::graphics::Color::WHITE;
+        }
         if tile.overlay != 0 && tile.overlay != floor.block.id {
             Self::draw_base(world, &world.floors[&tile.overlay], tile, regions, draw);
         }
@@ -249,6 +269,12 @@ impl FloorRenderer {
         regions: &impl RegionSource,
         draw: &mut DrawList,
     ) {
+        if world
+            .environment
+            .draw_floor_main(world, floor, tile, regions, draw)
+        {
+            return;
+        }
         let x = tile.x as i32;
         let y = tile.y as i32;
         let name = &floor.block.name;
@@ -274,15 +300,22 @@ impl FloorRenderer {
             let region_name = if floor.autotile {
                 let mut bits = 0;
                 for (i, [dx, dy]) in D8.into_iter().enumerate() {
-                    if let Some(other) = world.tile(x + dx, y + dy) {
-                        let id = if floor.block.id == tile.floor {
-                            other.floor
-                        } else {
-                            other.overlay
-                        };
-                        if world.floors[&id].blend_group == floor.blend_group {
-                            bits |= 1 << i;
-                        }
+                    let other = world.tile(x + dx, y + dy);
+                    let same = world
+                        .environment
+                        .check_floor_autotile_same(world, floor, tile, other)
+                        .unwrap_or_else(|| {
+                            other.is_some_and(|other| {
+                                let id = if floor.block.id == tile.floor {
+                                    other.floor
+                                } else {
+                                    other.overlay
+                                };
+                                world.floors[&id].blend_group == floor.blend_group
+                            })
+                        });
+                    if same {
+                        bits |= 1 << i;
                     }
                 }
                 let bit = TileBitmask::VALUES[bits];

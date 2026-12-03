@@ -1,14 +1,14 @@
 // Source: core/src/mindustry/entities/comp/PlayerComp.java
 use crate::{
     ContentId, EntityId, TeamId,
+    ai::types::{ControllerState, command_ai::CommandError},
     arc::graphics::Color,
     core::World,
     entities::{
         UnitWorld,
-        units::{
-            BuildPlan,
-            unit_controller::{UnitControllerKind, assign_kind},
-        },
+        comp::unit_comp::Unit,
+        unit_ref::UnitRef,
+        units::{BuildPlan, unit_controller::UnitControllerKind},
     },
     game::{GameState, Rules, Team, team::SHARDED},
     world::Building,
@@ -18,16 +18,17 @@ use crate::{
 pub enum PlayerEvent {
     UnitChanged {
         player: EntityId,
-        unit: Option<EntityId>,
+        unit: Option<UnitRef>,
     },
 }
 
 /// The player owns a reference to a canonical live unit, never a second unit.
 pub struct Player {
     pub id: EntityId,
+    pub reference: crate::entities::entity_pool::EntityHandle,
     pub x: f32,
     pub y: f32,
-    pub unit: Option<EntityId>,
+    pub unit: Option<UnitRef>,
     pub team: TeamId,
     pub typing: bool,
     pub shooting: bool,
@@ -38,7 +39,7 @@ pub struct Player {
     pub mouse_y: f32,
     pub last_command: Option<ContentId>,
     pub admin: bool,
-    pub name: String,
+    pub name: Option<String>,
     pub color: Color,
     pub locale: String,
     pub death_timer: f32,
@@ -58,8 +59,16 @@ pub struct Player {
     pub preview_plans_assembling: Vec<BuildPlan>,
     pub preview_plans_dirty: bool,
     pub events: Vec<PlayerEvent>,
-    just_switch_from: Option<EntityId>,
-    just_switch_to: Option<EntityId>,
+    pub(crate) last_updated: i64,
+    pub(crate) update_spacing: i64,
+    pub(crate) x_last: f32,
+    pub(crate) x_target: f32,
+    pub(crate) y_last: f32,
+    pub(crate) y_target: f32,
+    last_read_unit: Option<UnitRef>,
+    wrong_read_units: i32,
+    just_switch_from: Option<UnitRef>,
+    just_switch_to: Option<UnitRef>,
 }
 impl Player {
     pub const DEATH_DELAY: f32 = 60.0;
@@ -67,6 +76,7 @@ impl Player {
     pub fn new(id: EntityId) -> Self {
         Self {
             id,
+            reference: crate::entities::entity_pool::EntityHandle::new(id),
             x: 0.0,
             y: 0.0,
             unit: None,
@@ -80,7 +90,7 @@ impl Player {
             mouse_y: 0.0,
             last_command: None,
             admin: false,
-            name: "frog".into(),
+            name: Some("frog".into()),
             color: Color::new(0.0, 0.0, 0.0, 0.0),
             locale: "en".into(),
             death_timer: 0.0,
@@ -100,40 +110,84 @@ impl Player {
             preview_plans_assembling: Vec::new(),
             preview_plans_dirty: false,
             events: Vec::new(),
+            last_updated: 0,
+            update_spacing: 0,
+            x_last: 0.0,
+            x_target: 0.0,
+            y_last: 0.0,
+            y_target: 0.0,
+            last_read_unit: None,
+            wrong_read_units: 0,
             just_switch_from: None,
             just_switch_to: None,
         }
     }
-    pub fn dead(&self, units: &UnitWorld) -> bool {
+    pub fn unit_id(&self) -> Option<EntityId> {
+        self.unit.as_ref().map(UnitRef::id)
+    }
+    pub fn set_id(&mut self, id: EntityId) {
+        self.id = id;
+        self.reference.set_id(id);
+    }
+    pub fn mark_unit_switch(&mut self, target: Option<UnitRef>) {
+        self.just_switch_from = self.unit.clone();
+        self.just_switch_to = target;
+    }
+    pub fn just_switched_from_current_unit(&self) -> bool {
+        self.just_switch_from == self.unit
+    }
+    pub fn unit<'a>(&self, world: &'a World, units: &'a UnitWorld) -> Option<&'a Unit> {
         self.unit
-            .and_then(|id| units.units.get(&id))
-            .is_none_or(|unit| !unit.is_valid())
+            .as_ref()
+            .map(|reference| units.resolve_ref(world, reference, None))
     }
-    pub fn is_builder(&self, units: &UnitWorld) -> bool {
+    pub fn unit_mut<'a>(
+        &self,
+        world: &'a mut World,
+        units: &'a mut UnitWorld,
+    ) -> Option<&'a mut Unit> {
         self.unit
-            .and_then(|id| units.units.get(&id))
-            .is_some_and(|unit| {
-                units.unit_type(unit.type_id).build_speed > 0.0 && unit.build_speed_multiplier > 0.0
-            })
+            .as_ref()
+            .map(|reference| units.resolve_ref_mut(world, reference, None))
     }
-    pub fn core<'a>(&self, state: &GameState, world: &'a World) -> Option<&'a Building> {
-        Team::get(self.team.into()).core(&state.teams, world)
+    pub fn dead(&self, world: &World, units: &UnitWorld) -> bool {
+        self.unit(world, units).is_none_or(|unit| !unit.is_valid())
     }
-    pub fn closest_core<'a>(&self, state: &GameState, world: &'a World) -> Option<&'a Building> {
-        state.teams.closest_core(self.x, self.y, self.team, world)
+    pub fn is_builder(&self, world: &World, units: &UnitWorld) -> bool {
+        self.unit(world, units).is_some_and(|unit| {
+            units.unit_type(unit.type_id).build_speed > 0.0 && unit.build_speed_multiplier > 0.0
+        })
+    }
+    pub fn core<'a>(
+        &self,
+        state: &GameState,
+        world: &'a World,
+        units: &'a UnitWorld,
+    ) -> Option<&'a Building> {
+        Team::get(self.team.into()).core(&state.teams, world, units)
+    }
+    pub fn closest_core<'a>(
+        &self,
+        state: &GameState,
+        world: &'a World,
+        units: &'a UnitWorld,
+    ) -> Option<&'a Building> {
+        state
+            .teams
+            .closest_core(self.x, self.y, self.team, world, units)
     }
     pub fn best_core(
         &self,
         state: &GameState,
         world: &World,
         units: &UnitWorld,
-    ) -> Option<crate::TilePosition> {
+    ) -> Option<crate::world::BuildingRef> {
         use crate::world::blocks::distribution::runtime::LogisticsBlock;
         let cores = state.teams.cores(self.team);
         cores
             .iter()
-            .filter_map(|position| {
-                let building = world.build_at(*position)?;
+            .filter_map(|reference| {
+                let building = world.resolve_building_ref(units, reference, None);
                 let Some(LogisticsBlock::Core(core)) =
                     world.logistics.definitions.get(&building.block)
                 else {
@@ -147,7 +201,7 @@ impl Player {
                     return None;
                 }
                 Some((
-                    *position,
+                    reference.clone(),
                     world.block(building.block).size,
                     (building.x - self.x).powi(2) + (building.y - self.y).powi(2),
                 ))
@@ -156,27 +210,31 @@ impl Player {
             .map(|entry| entry.0)
     }
     pub fn update(
-        &mut self,
         world: &mut World,
         units: &mut UnitWorld,
-        state: &GameState,
+        combat: &mut crate::entities::CombatWorld,
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+        handle: &crate::entities::entity_pool::EntityHandle,
         delta: f32,
-    ) {
-        if self.unit.is_some() && self.dead(units) {
-            self.set_unit(None, units, &state.rules);
+    ) -> std::io::Result<()> {
+        let player = frame.players.resolve_handle(handle);
+        if player.unit.is_some() && player.dead(world, units) {
+            frame.set_player_unit(world, units, handle, None)?;
         }
-        if let Some(id) = self.unit {
-            let unit = &units.units[&id];
+        let player = frame.players.resolve_handle_mut(handle);
+        if !player.dead(world, units) {
+            let reference = player.unit.as_ref().unwrap();
+            let unit = units.resolve_ref(world, reference, None);
             let definition = units.unit_type_ref(unit.type_id);
             let should_boost = definition.can_boost
                 && (unit.on_solid(&definition, world)
-                    || self.boosting
+                    || player.boosting
                     || unit.is_flying() && !unit.can_land(&definition, world, units));
-            let unit = units.units.get_mut(&id).unwrap();
-            self.x = unit.x;
-            self.y = unit.y;
-            unit.team = self.team;
-            self.death_timer = 0.0;
+            let unit = units.resolve_ref_mut(world, reference, None);
+            player.x = unit.x;
+            player.y = unit.y;
+            unit.team = player.team;
+            player.death_timer = 0.0;
             if definition.can_boost {
                 unit.elevation = crate::arc::math::Mathf::approach_delta(
                     unit.elevation,
@@ -189,74 +247,141 @@ impl Player {
                     delta,
                 );
             }
-        } else if let Some(core) = self.best_core(state, world, units) {
-            self.death_timer += delta;
-            if self.death_timer >= Self::DEATH_DELAY {
+        } else if let Some(core) = player.best_core(frame.state, world, units) {
+            player.death_timer += delta;
+            if player.death_timer >= Self::DEATH_DELAY {
                 crate::world::blocks::storage::CoreBlock::request_spawn(
-                    world,
-                    core,
-                    units,
-                    self,
-                    &state.rules,
-                    state.rules.sector.is_some(),
-                );
-                self.death_timer = 0.0;
+                    world, units, combat, frame, &core, handle,
+                )?;
+                frame.players.resolve_handle_mut(handle).death_timer = 0.0;
             }
         }
-        self.text_fade_time -= delta / (60.0 * 5.0);
+        let player = frame.players.resolve_handle_mut(handle);
+        player.text_fade_time -= delta / (60.0 * 5.0);
+        if units.network_client && !player.local {
+            crate::io::player_serialization::interpolate_player(
+                player,
+                crate::arc::util::Time::millis(),
+            );
+        }
+        Ok(())
     }
-    pub fn set_team(&mut self, team: TeamId, units: &mut UnitWorld) {
+    pub fn set_team(&mut self, team: TeamId, world: &mut World, units: &mut UnitWorld) {
         self.team = team;
-        if let Some(unit) = self.unit.and_then(|id| units.units.get_mut(&id)) {
+        if let Some(unit) = self.unit_mut(world, units) {
             unit.team = team;
         }
     }
-    pub fn removed(&mut self, units: &mut UnitWorld, rules: &Rules) {
+    pub fn removed(
+        &mut self,
+        world: &mut World,
+        units: &mut UnitWorld,
+        rules: &Rules,
+    ) -> Result<(), CommandError> {
         if self.unit.is_some() {
-            self.set_unit(None, units, rules);
+            self.set_unit(None, world, units, rules)?;
         }
+        self.last_read_unit = None;
         self.just_switch_from = None;
         self.just_switch_to = None;
+        Ok(())
     }
-    /// UnitChangeEvent is retained for the input/render/network listeners.
-    pub fn set_unit(&mut self, next: Option<EntityId>, units: &mut UnitWorld, rules: &Rules) {
+    pub fn after_sync(
+        &mut self,
+        world: &mut World,
+        units: &mut UnitWorld,
+        rules: &Rules,
+    ) -> Result<(), CommandError> {
+        if self.local
+            && self.unit == self.just_switch_from
+            && self.just_switch_from.is_some()
+            && self.just_switch_to.is_some()
+        {
+            self.unit = self.just_switch_to.clone();
+            self.wrong_read_units = self.wrong_read_units.wrapping_add(1);
+            if self.wrong_read_units >= 2 {
+                self.just_switch_from = None;
+                self.wrong_read_units = 0;
+            }
+        } else {
+            self.just_switch_from = None;
+            self.just_switch_to = None;
+            self.wrong_read_units = 0;
+        }
+
+        let next = self.unit.clone();
+        self.unit = self.last_read_unit.clone();
+        self.set_unit(next, world, units, rules)?;
+        self.last_read_unit = self.unit.clone();
+        if let Some(reference) = &self.unit {
+            let definition = units.unit_type_ref(units.resolve_ref(world, reference, None).type_id);
+            drop(units.take_controller_ref(world, reference));
+            let unit = units.resolve_ref_mut(world, reference, None);
+            unit.aim(self.mouse_x, self.mouse_y, &definition, true);
+            unit.control_weapons(self.shooting, self.shooting, &definition);
+            unit.controller = UnitControllerKind::Player(self.id);
+        }
+        Ok(())
+    }
+    pub fn set_unit(
+        &mut self,
+        next: Option<UnitRef>,
+        world: &mut World,
+        units: &mut UnitWorld,
+        rules: &Rules,
+    ) -> Result<bool, CommandError> {
         if self.local
             && next == self.just_switch_from
             && self.just_switch_from.is_some()
             && self.just_switch_to.is_some()
         {
-            return;
+            return Ok(false);
         }
         if self.unit == next {
-            return;
+            return Ok(false);
         }
-        if let Some(old) = self.unit {
-            if let Some(unit) = units.units.get(&old) {
-                let kind = assign_kind(units.unit_type(unit.type_id), unit.team, rules);
-                units.units.get_mut(&old).unwrap().controller = kind;
+        if let Some(reference) = &next {
+            if let Some(ControllerState::Command(controller)) =
+                units.controller_ref(world, reference)
+            {
+                self.last_command = controller.command;
+            }
+        }
+        if let Some(reference) = &self.unit {
+            units.reset_controller_ref(world, reference, rules)?;
+            if let Some(command) = self.last_command {
+                let mut controller = units.take_controller_ref(world, reference).unwrap();
+                if let ControllerState::Command(controller) = controller.as_mut() {
+                    let definition =
+                        units.unit_type_ref(units.resolve_ref(world, reference, None).type_id);
+                    controller.command(
+                        command,
+                        units.resolve_ref_mut(world, reference, None),
+                        &definition,
+                    );
+                }
+                units.put_controller_ref(world, reference, controller);
             }
         }
         self.unit = next;
-        if let Some(id) = next {
-            let unit = units
-                .units
-                .get_mut(&id)
-                .expect("The controlled unit belongs to UnitWorld");
+        if let Some(reference) = &self.unit {
+            drop(units.take_controller_ref(world, reference));
+            let unit = units.resolve_ref_mut(world, reference, None);
             unit.team = self.team;
             unit.controller = UnitControllerKind::Player(self.id);
             unit.local = self.local;
-            self.x = unit.x;
-            self.y = unit.y;
             if self.local {
                 self.selected_block = None;
             }
         }
-        self.events.push(PlayerEvent::UnitChanged {
-            player: self.id,
-            unit: next,
-        });
+        Ok(true)
     }
-    pub fn reset(&mut self, units: &mut UnitWorld, rules: &Rules) {
+    pub fn reset(
+        &mut self,
+        world: &mut World,
+        units: &mut UnitWorld,
+        rules: &Rules,
+    ) -> Result<(), CommandError> {
         self.team = rules.default_team;
         self.admin = false;
         self.typing = false;
@@ -270,9 +395,11 @@ impl Player {
         self.preview_plans_assembling.clear();
         self.receiving_new_plan_group = false;
         self.preview_plans_dirty = false;
-        if !self.dead(units) {
-            self.set_unit(None, units, rules);
+        if !self.dead(world, units) {
+            units.reset_controller_ref(world, self.unit.as_ref().unwrap(), rules)?;
+            self.unit = None;
         }
+        Ok(())
     }
     pub fn handle_preview_plans(
         &mut self,
@@ -305,9 +432,14 @@ impl Player {
         &self.preview_plans_current
     }
     pub fn plain_name(&self) -> String {
-        crate::arc::util::strings::strip_colors(&self.name)
+        crate::arc::util::strings::strip_colors(self.name.as_deref().unwrap())
     }
     pub fn colored_name(&self) -> String {
-        format!("[#{}]{}", self.color.to_string().to_uppercase(), self.name)
+        // Java string concatenation prints a null reference as "null".
+        format!(
+            "[#{}]{}",
+            self.color.to_string().to_uppercase(),
+            self.name.as_deref().unwrap_or("null")
+        )
     }
 }

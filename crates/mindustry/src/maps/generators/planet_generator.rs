@@ -108,6 +108,13 @@ impl PlanetGenerator {
                     .iter()
                     .any(|neighbor| planet.sectors[neighbor.id as usize].has_base(state)))
     }
+    pub fn get_locked_text(output: &mut String, mut bundle: impl FnMut(&str) -> String) {
+        output.push_str("[gray]");
+        output.push(crate::ui::fonts::icon_code("lock").unwrap());
+        output.push(' ');
+        output.push_str(&bundle("locked"));
+    }
+
     pub fn allow_accelerator_landing(planet: &Planet) -> bool {
         planet.allow_launch_to_numbered
     }

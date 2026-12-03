@@ -1,16 +1,37 @@
 // Source: core/src/mindustry/core/Renderer.java
+// Source: Arc/arc-core/src/arc/graphics/g2d/Batch.java
+// Source: Arc/arc-core/src/arc/graphics/g2d/ScissorStack.java
+// Source: core/src/mindustry/world/blocks/logic/LogicDisplay.java
+// Source: core/src/mindustry/world/blocks/logic/CanvasBlock.java
+// Source: core/src/mindustry/mod/DataImagePacker.java
+// Source: Arc/arc-core/src/arc/graphics/g2d/PixmapPacker.java
+// Source: core/src/mindustry/ui/dialogs/ColorPicker.java
+// Source: core/src/mindustry/ui/Fonts.java
+// Source: tools/src/mindustry/tools/Generators.java
+// Source: Arc/arc-core/src/arc/graphics/g2d/TextureAtlas.java
+// Source: Arc/arc-core/src/arc/graphics/Texture.java
+// Source: Arc/arc-core/src/arc/graphics/GLTexture.java
+// Source: Arc/arc-core/src/arc/graphics/g2d/GlyphLayout.java
+// Source: Arc/arc-core/src/arc/graphics/Colors.java
 //! Native OpenGL submission backend for the ported Arc draw command stream.
-use crate::font::Fonts;
+#[path = "logic_gpu.rs"]
+mod logic_gpu;
+#[path = "schematic_gpu.rs"]
+mod schematic_gpu;
+#[path = "minimap_gpu.rs"]
+mod minimap_gpu;
+#[path = "effect_assets.rs"]
+mod effect_assets;
+use crate::font::{Fonts, font_size};
 use glow::HasContext;
 use mindustry::{
-    arc::graphics::Color,
+    arc::{graphics::Color, math::Mat},
     graphics::{
         atlas::{TextureAtlas, index_loose_sprites},
         draw::{
-            BlendMode, DrawCommand, DrawList, FontKind, Primitive, RegionSource, TextureRegion,
+            BlendMode, DrawCommand, DrawList, FontKind, Primitive, RegionIdentity, RegionSource, TextureRegion,
             align,
         },
-        pal::Pal,
     },
 };
 use std::{
@@ -24,9 +45,11 @@ struct Texture {
     id: glow::Texture,
     width: u32,
     height: u32,
+    fixed_linear: Option<bool>,
 }
 #[derive(Clone)]
 struct Region {
+    identity: RegionIdentity,
     image: PathBuf,
     uv: [f32; 4],
     width: f32,
@@ -34,7 +57,59 @@ struct Region {
     original: [f32; 2],
     offset: [f32; 2],
     splits: Option<[f32; 4]>,
+    pads: Option<[f32; 4]>,
     raw_nine: bool,
+}
+
+/// Opaque restoration capability. The renderer retains the original region,
+/// CPU source and GPU allocation until this capability is restored.
+pub struct PatchRegionSnapshot {
+    generation: u64,
+}
+
+struct PatchRegionState {
+    generation: u64,
+    region: Option<Region>,
+    source_image: Option<mindustry::graphics::unit_icons::RgbaImage>,
+    generated_texture: Option<Texture>,
+    owned_texture: Option<PathBuf>,
+}
+
+/// CPU output of one original PixmapPacker page, before GPU publication.
+pub struct PatchAtlasPage {
+    pub image: mindustry::graphics::unit_icons::RgbaImage,
+    pub regions: Vec<PatchAtlasRegion>,
+}
+
+#[derive(Clone)]
+pub struct PatchAtlasRegion {
+    pub name: String,
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+    pub original: [u32; 2],
+    pub offset: [i32; 2],
+    pub splits: Option<[i32; 4]>,
+    pub pads: Option<[i32; 4]>,
+}
+
+pub struct PatchAtlasSnapshot {
+    generation: u64,
+}
+
+#[derive(Default)]
+struct PatchAtlasState {
+    pages: Vec<PathBuf>,
+    regions: HashMap<String, PatchRegionSnapshot>,
+    environment: Option<PatchEnvironmentState>,
+}
+
+struct PatchEnvironmentState {
+    image: PathBuf,
+    position: [u32; 2],
+    pixels: mindustry::graphics::unit_icons::RgbaImage,
+    source_image: Option<mindustry::graphics::unit_icons::RgbaImage>,
 }
 #[derive(Clone, Copy)]
 struct Glyph {
@@ -55,28 +130,154 @@ pub struct Renderer {
     white: Texture,
     textures: HashMap<PathBuf, Texture>,
     regions: HashMap<String, Region>,
+    error_region: Option<(String, Region)>,
     source_images: HashMap<String, mindustry::graphics::unit_icons::RgbaImage>,
-    glyphs: HashMap<(u8, char, u32), Glyph>,
+    packed_atlas: bool,
+    patch_regions: HashMap<String, PatchRegionState>,
+    patch_atlases: HashMap<u64, PatchAtlasState>,
+    stream_textures: HashMap<usize, HashMap<String, PathBuf>>,
+    next_patch_generation: u64,
+    glyphs: HashMap<(u8, char), Glyph>,
     fonts: Fonts,
     clips: Vec<[f32; 4]>,
     linear: bool,
     fog: crate::fog_gpu::FogGpu,
-    displays: HashMap<mindustry::EntityId, (glow::Framebuffer, Texture)>,
+    logic_gpu: logic_gpu::LogicGpu,
     light: crate::light_gpu::LightGpu,
     light_ambient: Option<Color>,
     construction: crate::construct_gpu::ConstructGpu,
+    effect_bubbles: Vec<TextureRegion>,
+    effect_fire_regions: Option<Vec<TextureRegion>>,
+    effect_draw_scale: f32,
+    planets: crate::planet_gpu::PlanetGpu,
+    schematics: schematic_gpu::SchematicGpu,
+    pub minimap: mindustry::graphics::minimap_renderer::MinimapRenderer,
+    save_previews: HashMap<PathBuf, TextureRegion>,
+}
+
+/// Borrowed view of the one atlas; no texture or region registry is copied.
+pub struct RuntimeRegionView<'a> {
+    regions: &'a HashMap<String, Region>,
+    error_region: &'a Option<(String, Region)>,
+}
+impl RegionSource for RuntimeRegionView<'_> {
+    fn region(&self, name: &str) -> TextureRegion {
+        let (name, region) = match self.regions.get(name) {
+            Some(region) => (name, region),
+            None => { let (name, region) = self.error_region.as_ref().expect("Atlas has an error region"); (name.as_str(), region) },
+        };
+        TextureRegion::with_identity(name, region.width, region.height, region.identity)
+    }
+    fn has_region(&self, name: &str) -> bool { self.regions.contains_key(name) }
+    fn is_found(&self, region: &TextureRegion) -> bool {
+        self.error_region.as_ref().is_none_or(|(_, error)| region.identity != error.identity)
+    }
 }
 
 impl Renderer {
+    pub fn runtime_region_parts(&mut self) -> (RuntimeRegionView<'_>, &mut mindustry::graphics::minimap_renderer::MinimapRenderer) {
+        (RuntimeRegionView { regions: &self.regions, error_region: &self.error_region }, &mut self.minimap)
+    }
     pub fn font_metrics(&self) -> &Fonts {
         &self.fonts
     }
+    /// Fonts.loadDefaultFont/loadFonts/loadExtraFonts with the existing Scl and locale.
+    pub fn load_fonts(&mut self, assets: &Path, ui_scale: f32, locale: &str) -> Result<(), Box<dyn Error>> {
+        let fonts = Fonts::load_scaled(assets, ui_scale, locale)?;
+        for glyph in self.glyphs.drain().map(|(_, glyph)| glyph) {
+            if let Some(texture) = glyph.texture {
+                unsafe { self.gl.delete_texture(texture.id); }
+            }
+        }
+        self.fonts = fonts;
+        Ok(())
+    }
+    pub fn prepare_large_icons(&mut self, names: &[&str]) -> Result<(), Box<dyn Error>> {
+        for name in names {
+            if self.fonts.has_large_icon(name) {
+                continue;
+            }
+            let region = if let Some(glyph) = self.fonts.large_icon_glyph(name)? {
+                let region_name = format!("font-icon-large-{name}");
+                self.register_linear_rgba(&region_name, glyph.width, glyph.height, &glyph.pixels)?;
+                RegionSource::region(self, &region_name)
+            } else {
+                // Fonts.getLargeIcon uses the atlas only when iconLarge has no glyph.
+                RegionSource::region(self, name)
+            };
+            self.fonts.cache_large_icon(name, region);
+        }
+        Ok(())
+    }
+    pub fn large_icon_region(&self, name: &str) -> TextureRegion {
+        self.fonts.large_icon_region(name).clone()
+    }
+    /// AssetsProcess's generated Icon.load uses Fonts.icon, not iconLarge.
+    pub fn prepare_icons(&mut self, names: &[&str]) -> Result<(), Box<dyn Error>> {
+        for name in names {
+            if self.fonts.has_icon(name) {
+                continue;
+            }
+            let glyph = self.fonts.icon_glyph(name)?;
+            let region_name = format!("font-icon-{name}");
+            self.register_linear_rgba(&region_name, glyph.width, glyph.height, &glyph.pixels)?;
+            let region = RegionSource::region(self, &region_name);
+            self.fonts.cache_icon(name, region);
+        }
+        Ok(())
+    }
+    pub fn icon_region(&self, name: &str) -> TextureRegion {
+        self.fonts.icon_region(name).clone()
+    }
+    pub fn glyph_min_size(&self, character: char, font: FontKind) -> f32 {
+        self.fonts.glyph_min_size(character, font)
+    }
+    pub fn content_icons(&self) -> &mindustry::ui::fonts::ContentIcons {
+        self.fonts.content_icons()
+    }
+    /// Fonts.loadContentIcons runs after the generated UI regions are published.
+    pub fn load_content_icons(&mut self, assets: &Path) -> Result<(), Box<dyn Error>> {
+        let source = std::fs::read_to_string(assets.join("icons/icons.properties"))?;
+        let packed = assets.join("sprites/sprites.aatls").exists();
+        let ui_image = &self.regions["logo"].image;
+        let raw_ui = assets.join("sprites-raw/ui");
+        let staged_ui = assets.join("sprites/ui");
+        let icons = mindustry::ui::fonts::ContentIcons::load_rendered(&source, |name| {
+            let region = RegionSource::region(self, name);
+            let native = &self.regions[&region.name];
+            let on_ui_page = if packed {
+                &native.image == ui_image
+            } else {
+                // Generators writes these exact content families to ../ui/.
+                // Loose sprites keep that directory; generated textures retain
+                // the same canonical names before there is a packed UI page.
+                let generated_ui = native.image.to_string_lossy().starts_with("generated:")
+                    && ((name.ends_with("-ui")
+                        && ["block-", "unit-", "item-", "liquid-", "status-"]
+                            .iter()
+                            .any(|prefix| name.starts_with(*prefix)))
+                        || name.starts_with("team-"));
+                native.image.starts_with(&raw_ui)
+                    || native.image.starts_with(&staged_ui)
+                    || generated_ui
+            };
+            Ok((region, on_ui_page))
+        })?;
+        for team in mindustry::game::Team::base_teams() {
+            team.set_emoji(icons.unicode_str(&team.name).to_owned());
+        }
+        self.fonts.set_content_icons(icons);
+        Ok(())
+    }
     pub fn new(gl: glow::Context, assets: &Path) -> Result<Self, Box<dyn Error>> {
         let fonts = Fonts::load(assets)?;
+        let schematics = schematic_gpu::SchematicGpu::new(&gl, 64)?;
         let regions = load_regions(assets)?;
+        let error_region = regions.get("error").cloned().map(|region| ("error".into(), region));
         let fog = crate::fog_gpu::FogGpu::new(&gl)?;
         let light = crate::light_gpu::LightGpu::new(&gl)?;
         let construction = crate::construct_gpu::ConstructGpu::new(&gl)?;
+        let planets = crate::planet_gpu::PlanetGpu::new(&gl, assets)?;
         let (program, vao, buffer, viewport, mix_uniform, transform_uniform, white) = unsafe {
             let program = gl.create_program()?;
             let vertex = shader(
@@ -159,17 +360,123 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             white,
             textures: HashMap::new(),
             regions,
+            error_region,
             source_images: HashMap::new(),
+            packed_atlas: assets.join("sprites/sprites.aatls").is_file(),
+            patch_regions: HashMap::new(),
+            patch_atlases: HashMap::new(),
+            stream_textures: HashMap::new(),
+            next_patch_generation: 0,
             glyphs: HashMap::new(),
             fonts,
+            schematics,
+            minimap: mindustry::graphics::minimap_renderer::MinimapRenderer::new(),
+            save_previews: HashMap::new(),
             clips: Vec::new(),
             linear: true,
             fog,
-            displays: HashMap::new(),
+            logic_gpu: logic_gpu::LogicGpu::default(),
             light,
             light_ambient: None,
             construction,
+            effect_bubbles: Vec::new(),
+            effect_fire_regions: None,
+            effect_draw_scale: 1.0,
+            planets,
         })
+    }
+
+    pub fn sync_planet_meshes(
+        &mut self,
+        renderer: &mut mindustry::graphics::g3d::PlanetRenderer,
+    ) -> Result<(), Box<dyn Error>> {
+        self.planets.sync_meshes(&self.gl, renderer)?;
+        unsafe {
+            self.gl.use_program(Some(self.program));
+            self.gl.bind_vertex_array(Some(self.vao));
+        }
+        Ok(())
+    }
+
+    /// Renderer.load's standalone clouds texture is not packed into the atlas.
+    /// Core/Accelerator use scrolling UVs beyond [0,1], with fixed linear repeat.
+    pub fn register_launch_clouds(&mut self, assets: &Path) -> Result<(), Box<dyn Error>> {
+        let path = assets.join("sprites/clouds.png");
+        let image = image::open(&path)?.into_rgba8();
+        let mut texture = unsafe { upload(&self.gl, image.width(), image.height(), image.as_raw())? };
+        texture.fixed_linear = Some(true);
+        self.filter(texture);
+        unsafe {
+            self.gl.bind_texture(glow::TEXTURE_2D, Some(texture.id));
+            self.gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_S, glow::REPEAT as i32);
+            self.gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_T, glow::REPEAT as i32);
+        }
+        self.textures.insert(path.clone(), texture);
+        self.regions.insert("sprites/clouds.png".into(), Region {
+            identity: RegionIdentity::fresh(), image: path, uv: [0.0,0.0,1.0,1.0],
+            width: image.width() as f32, height: image.height() as f32,
+            original: [image.width() as f32,image.height() as f32], offset: [0.0;2],
+            splits: None, pads: None, raw_nine: false,
+        });
+        Ok(())
+    }
+
+    pub fn render_planet_scene(
+        &mut self,
+        renderer: &mindustry::graphics::g3d::PlanetRenderer,
+        scene: &mindustry::graphics::g3d::PlanetScene,
+    ) -> Result<(), Box<dyn Error>> {
+        self.planets.render(&self.gl, renderer, scene)?;
+        unsafe {
+            self.gl.use_program(Some(self.program));
+            self.gl.bind_vertex_array(Some(self.vao));
+        }
+        Ok(())
+    }
+
+    /// Source PlanetRenderer.renderProjections: existing atlas and generated
+    /// large-icon regions, submitted as perspective-correct 3D plane vertices.
+    pub fn render_planet_projections(
+        &mut self,
+        scene: &mindustry::graphics::g3d::PlanetScene,
+    ) -> Result<(), Box<dyn Error>> {
+        for projection in &scene.projections {
+            let (region, texture) = self.region(&projection.region)?;
+            self.planets.projection_quad(&self.gl, scene, texture.id, region.uv, projection.points, projection.color);
+        }
+        unsafe {
+            self.gl.use_program(Some(self.program));
+            self.gl.bind_vertex_array(Some(self.vao));
+        }
+        Ok(())
+    }
+
+    /// PlanetRenderer.renderProjections and the dialog's 2D controls share the
+    /// existing Arc command consumer without clearing the completed 3D scene.
+    pub fn draw_planet_overlay(
+        &mut self,
+        list: &mut DrawList,
+        width: u32,
+        height: u32,
+    ) -> Result<(), Box<dyn Error>> {
+        unsafe {
+            self.gl.viewport(0, 0, width as i32, height as i32);
+            self.gl.disable(glow::SCISSOR_TEST);
+            self.gl.disable(glow::DEPTH_TEST);
+            self.gl.disable(glow::CULL_FACE);
+            self.gl.enable(glow::BLEND);
+            self.gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
+            self.gl.use_program(Some(self.program));
+            self.gl.bind_vertex_array(Some(self.vao));
+            self.gl.uniform_2_f32(Some(&self.viewport), width as f32, height as f32);
+            self.gl.uniform_matrix_3_f32_slice(Some(&self.transform_uniform), false, &Mat::new().val);
+        }
+        self.clips.clear();
+        list.commands.sort_by(|a, b| a.z.total_cmp(&b.z));
+        for command in &list.commands {
+            self.command(command)?;
+        }
+        Ok(())
     }
 
     pub fn draw(
@@ -285,228 +592,6 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
         Ok(())
     }
 
-    pub fn process_displays(
-        &mut self,
-        world: &mut mindustry::core::World,
-        screen_width: u32,
-        screen_height: u32,
-    ) -> Result<(), Box<dyn Error>> {
-        let ids = world.processors.displays.clone();
-        let removed: Vec<_> = self
-            .displays
-            .keys()
-            .filter(|id| !world.buildings.contains_key(id))
-            .copied()
-            .collect();
-        for id in removed {
-            let (buffer, texture) = self.displays.remove(&id).unwrap();
-            unsafe {
-                self.gl.delete_framebuffer(buffer);
-                self.gl.delete_texture(texture.id);
-            }
-            self.regions.remove(&format!("display-{id}"));
-            self.textures
-                .remove(&PathBuf::from(format!("display://{id}")));
-        }
-        let mut processing = std::collections::HashSet::new();
-        let mut done = std::collections::HashSet::new();
-        for id in ids {
-            self.process_display(id, world, &mut processing, &mut done)?;
-        }
-        unsafe {
-            self.gl.bind_framebuffer(glow::FRAMEBUFFER, None);
-            self.gl
-                .viewport(0, 0, screen_width as i32, screen_height as i32);
-            self.gl.uniform_matrix_3_f32_slice(
-                Some(&self.transform_uniform),
-                false,
-                &mindustry::arc::math::Mat::new().val,
-            );
-        }
-        Ok(())
-    }
-    fn process_display(
-        &mut self,
-        id: mindustry::EntityId,
-        world: &mut mindustry::core::World,
-        processing: &mut std::collections::HashSet<mindustry::EntityId>,
-        done: &mut std::collections::HashSet<mindustry::EntityId>,
-    ) -> Result<(), Box<dyn Error>> {
-        use mindustry::world::blocks::logic::{
-            logic_display::{DisplayImage, DisplayRenderOp},
-            runtime::{LogicDefinition, LogicState},
-        };
-        if done.contains(&id) || !processing.insert(id) {
-            return Ok(());
-        }
-        let LogicState::Display(state) = &world.processors.states[&id] else {
-            return Ok(());
-        };
-        let dependencies = state.image_dependencies();
-        for index in dependencies {
-            if let Some(dependency) = world.processors.displays.get(index as usize).copied() {
-                self.process_display(dependency, world, processing, done)?;
-            }
-        }
-        let block_id = world.buildings[&id].block;
-        let LogicDefinition::Display(definition) = &world.processors.definitions[&block_id] else {
-            unreachable!()
-        };
-        let definition = definition.clone();
-        if !self.displays.contains_key(&id) {
-            let n = definition.display_size as u32;
-            let texture = unsafe { upload(&self.gl, n, n, &vec![0; (n * n * 4) as usize])? };
-            let framebuffer = unsafe {
-                let buffer = self.gl.create_framebuffer()?;
-                self.gl.bind_framebuffer(glow::FRAMEBUFFER, Some(buffer));
-                self.gl.framebuffer_texture_2d(
-                    glow::FRAMEBUFFER,
-                    glow::COLOR_ATTACHMENT0,
-                    glow::TEXTURE_2D,
-                    Some(texture.id),
-                    0,
-                );
-                if self.gl.check_framebuffer_status(glow::FRAMEBUFFER) != glow::FRAMEBUFFER_COMPLETE
-                {
-                    return Err("Logic display framebuffer incomplete".into());
-                }
-                self.gl.clear_color(
-                    definition.background_color.r,
-                    definition.background_color.g,
-                    definition.background_color.b,
-                    definition.background_color.a,
-                );
-                self.gl.clear(glow::COLOR_BUFFER_BIT);
-                buffer
-            };
-            self.displays.insert(id, (framebuffer, texture));
-            let path = PathBuf::from(format!("display://{id}"));
-            self.textures.insert(path.clone(), texture);
-            self.regions.insert(
-                format!("display-{id}"),
-                Region {
-                    image: path,
-                    uv: [0.0, 1.0, 1.0, 0.0],
-                    width: n as f32,
-                    height: n as f32,
-                    original: [n as f32, n as f32],
-                    offset: [0.0; 2],
-                    splits: None,
-                    raw_nine: false,
-                },
-            );
-        }
-        let (framebuffer, texture) = self.displays[&id];
-        unsafe {
-            self.gl
-                .bind_framebuffer(glow::FRAMEBUFFER, Some(framebuffer));
-            self.gl
-                .viewport(0, 0, texture.width as i32, texture.height as i32);
-            self.gl.disable(glow::SCISSOR_TEST);
-            self.gl.use_program(Some(self.program));
-            self.gl.bind_vertex_array(Some(self.vao));
-            self.gl.uniform_2_f32(
-                Some(&self.viewport),
-                texture.width as f32,
-                texture.height as f32,
-            );
-        }
-        let LogicState::Display(state) = world.processors.states.get_mut(&id).unwrap() else {
-            unreachable!()
-        };
-        for operation in state.process_commands(&definition) {
-            match operation {
-                DisplayRenderOp::Clear(color) => unsafe {
-                    self.gl.clear_color(color.r, color.g, color.b, color.a);
-                    self.gl.clear(glow::COLOR_BUFFER_BIT);
-                },
-                DisplayRenderOp::Draw { list, transform } => {
-                    self.set_transform(transform.as_ref());
-                    for command in &list.commands {
-                        self.command(command)?;
-                    }
-                }
-                DisplayRenderOp::Image {
-                    source,
-                    position,
-                    size,
-                    rotation,
-                    color,
-                    transform,
-                } => {
-                    let name = match source {
-                        DisplayImage::Display(index) => world
-                            .processors
-                            .displays
-                            .get(index as usize)
-                            .map(|id| format!("display-{id}")),
-                        DisplayImage::Content { kind, id } => {
-                            let kind = mindustry::ctype::ContentType::from_ordinal(kind);
-                            kind.and_then(|kind| {
-                                world.processors.registry.name(kind, id as i16).map(|name| {
-                                    let type_name = kind.name();
-                                    let candidates = [
-                                        format!("{type_name}-{name}-full"),
-                                        format!("{name}-full"),
-                                        format!("{type_name}-{name}"),
-                                        name.into(),
-                                    ];
-                                    candidates
-                                        .into_iter()
-                                        .find(|name| self.has_region(name))
-                                        .unwrap_or_else(|| "error".into())
-                                })
-                            })
-                        }
-                    };
-                    if let Some(name) = name {
-                        let metadata = RegionSource::region(self, &name);
-                        let mut list = DrawList::new();
-                        list.color = color;
-                        list.sprite(
-                            name,
-                            position[0],
-                            position[1],
-                            size,
-                            size * metadata.height / metadata.width,
-                            rotation,
-                        );
-                        self.set_transform(transform.as_ref());
-                        for command in &list.commands {
-                            self.command(command)?;
-                        }
-                    }
-                }
-                DisplayRenderOp::Glyph {
-                    character,
-                    position,
-                    color,
-                    transform,
-                } => {
-                    if let Some(ch) = char::from_u32(character as u32) {
-                        let glyph = self.glyph(FontKind::Logic, ch, 16.0)?;
-                        if let Some(texture) = glyph.texture {
-                            self.set_transform(transform.as_ref());
-                            unsafe {
-                                self.gl
-                                    .uniform_4_f32(Some(&self.mix_uniform), 0.0, 0.0, 0.0, 0.0);
-                            }
-                            let points = rect(
-                                position[0] + glyph.offset[0],
-                                position[1] - glyph.offset[1] - glyph.size[1],
-                                glyph.size[0],
-                                glyph.size[1],
-                            );
-                            self.quad(points, [0.0, 0.0, 1.0, 1.0], texture, color);
-                        }
-                    }
-                }
-            }
-        }
-        processing.remove(&id);
-        done.insert(id);
-        Ok(())
-    }
     fn set_transform(&self, matrix: Option<&mindustry::arc::math::Mat>) {
         unsafe {
             self.gl.uniform_matrix_3_f32_slice(
@@ -518,34 +603,95 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             );
         }
     }
-    pub fn draw_displays(&self, world: &mindustry::core::World, draw: &mut DrawList) {
-        use mindustry::world::blocks::logic::runtime::{LogicDefinition, LogicState};
-        draw.z = mindustry::graphics::Layer::BLOCK_OVER;
-        draw.color = Color::WHITE;
-        draw.blend = BlendMode::Disabled;
-        for (&id, (_, texture)) in &self.displays {
-            let building = &world.buildings[&id];
-            let LogicDefinition::Display(def) = &world.processors.definitions[&building.block]
-            else {
-                continue;
-            };
-            let LogicState::Display(state) = &world.processors.states[&id] else {
-                continue;
-            };
-            if state.root != id {
-                continue;
+    // Source: core/src/mindustry/world/blocks/logic/CanvasBlock.java
+    pub(crate) fn upload_logic_pixels(
+        &mut self,
+        name: &str,
+        image: &mindustry::graphics::unit_icons::RgbaImage,
+    ) -> Result<(), Box<dyn Error>> {
+        self.upload_logic_rgba(name, image.width, image.height, &image.pixels)
+    }
+
+    fn upload_logic_rgba(
+        &mut self,
+        name: &str,
+        width: u32,
+        height: u32,
+        pixels: &[u8],
+    ) -> Result<(), Box<dyn Error>> {
+        let path = PathBuf::from(format!("logic-pixels://{name}"));
+        let mut texture = if let Some(texture) = self.textures.get(&path).copied() {
+            unsafe {
+                self.gl.bind_texture(glow::TEXTURE_2D, Some(texture.id));
+                if texture.width == width && texture.height == height {
+                    self.gl.tex_sub_image_2d(
+                        glow::TEXTURE_2D,
+                        0,
+                        0,
+                        0,
+                        width as i32,
+                        height as i32,
+                        glow::RGBA,
+                        glow::UNSIGNED_BYTE,
+                        glow::PixelUnpackData::Slice(Some(pixels)),
+                    );
+                } else {
+                    self.gl.tex_image_2d(
+                        glow::TEXTURE_2D,
+                        0,
+                        glow::RGBA8 as i32,
+                        width as i32,
+                        height as i32,
+                        0,
+                        glow::RGBA,
+                        glow::UNSIGNED_BYTE,
+                        glow::PixelUnpackData::Slice(Some(pixels)),
+                    );
+                }
             }
-            draw.sprite(
-                format!("display-{id}"),
-                building.x,
-                building.y,
-                texture.width as f32 * def.scale_factor * 0.25,
-                texture.height as f32 * def.scale_factor * 0.25,
-                0.0,
-            );
+            Texture {
+                width,
+                height,
+                ..texture
+            }
+        } else {
+            unsafe { upload(&self.gl, width, height, pixels)? }
+        };
+        texture.fixed_linear = Some(false);
+        self.filter(texture);
+        self.textures.insert(path.clone(), texture);
+        let identity = self
+            .regions
+            .get(name)
+            .map(|region| region.identity)
+            .unwrap_or_else(RegionIdentity::fresh);
+        self.regions.insert(
+            name.into(),
+            Region {
+                identity,
+                image: path,
+                uv: [0.0, 0.0, 1.0, 1.0],
+                width: width as f32,
+                height: height as f32,
+                original: [width as f32, height as f32],
+                offset: [0.0; 2],
+                splits: None,
+                pads: None,
+                raw_nine: false,
+            },
+        );
+        Ok(())
+    }
+
+    pub(crate) fn remove_logic_pixels(&mut self, name: &str) {
+        let texture = self
+            .textures
+            .remove(&PathBuf::from(format!("logic-pixels://{name}")))
+            .unwrap();
+        self.regions.remove(name);
+        unsafe {
+            self.gl.delete_texture(texture.id);
         }
-        draw.blend = BlendMode::Normal;
-        draw.reset();
     }
 
     pub fn capture(&self, path: &Path, width: u32, height: u32) -> Result<(), Box<dyn Error>> {
@@ -581,7 +727,31 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
         height: u32,
         pixels: &[u8],
     ) -> Result<(), Box<dyn Error>> {
-        let texture = unsafe { upload(&self.gl, width, height, pixels)? };
+        self.register_filtered_rgba(name, width, height, pixels, None)
+    }
+
+    /// UI ColorPicker's hue texture is always linear, even when world sprites
+    /// switch to nearest filtering. The sampler policy stays with the texture.
+    pub fn register_linear_rgba(
+        &mut self,
+        name: &str,
+        width: u32,
+        height: u32,
+        pixels: &[u8],
+    ) -> Result<(), Box<dyn Error>> {
+        self.register_filtered_rgba(name, width, height, pixels, Some(true))
+    }
+
+    fn register_filtered_rgba(
+        &mut self,
+        name: &str,
+        width: u32,
+        height: u32,
+        pixels: &[u8],
+        fixed_linear: Option<bool>,
+    ) -> Result<(), Box<dyn Error>> {
+        let mut texture = unsafe { upload(&self.gl, width, height, pixels)? };
+        texture.fixed_linear = fixed_linear;
         self.filter(texture);
         let path = PathBuf::from(format!("generated://{name}"));
         if let Some(old) = self.textures.insert(path.clone(), texture) {
@@ -592,6 +762,7 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
         self.regions.insert(
             name.into(),
             Region {
+                identity: RegionIdentity::fresh(),
                 image: path,
                 uv: [0.0, 0.0, 1.0, 1.0],
                 width: width as f32,
@@ -599,10 +770,313 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
                 original: [width as f32, height as f32],
                 offset: [0.0; 2],
                 splits: None,
+                pads: None,
                 raw_nine: false,
             },
         );
         Ok(())
+    }
+
+    /// Repeated writes replace only the patch allocation; the first write owns
+    /// the original region's complete atlas metadata and generated GPU texture.
+    pub fn replace_patch_region(
+        &mut self,
+        name: &str,
+        image: &mindustry::graphics::unit_icons::RgbaImage,
+    ) -> Result<PatchRegionSnapshot, Box<dyn Error>> {
+        let texture = unsafe { upload(&self.gl, image.width, image.height, &image.pixels)? };
+        self.filter(texture);
+        let snapshot = self.snapshot_patch_region(name);
+        let path = PathBuf::from(format!("patch://{name}"));
+        self.discard_owned_patch_texture(name);
+        self.textures.insert(path.clone(), texture);
+        self.patch_regions.get_mut(name).unwrap().owned_texture = Some(path.clone());
+        self.regions.insert(
+            name.into(),
+            Region {
+                identity: RegionIdentity::fresh(),
+                image: path,
+                uv: [0.0, 0.0, 1.0, 1.0],
+                width: image.width as f32,
+                height: image.height as f32,
+                original: [image.width as f32, image.height as f32],
+                offset: [0.0; 2],
+                splits: None,
+                pads: None,
+                raw_nine: false,
+            },
+        );
+        self.source_images.insert(name.into(), image.clone());
+        Ok(snapshot)
+    }
+
+    fn snapshot_patch_region(&mut self, name: &str) -> PatchRegionSnapshot {
+        let generation = if let Some(state) = self.patch_regions.get(name) {
+            state.generation
+        } else {
+            let region = self.regions.remove(name);
+            // Atlas pages remain shared by their other regions. Generated
+            // textures have one region and move into the retained snapshot.
+            let generated_texture = region.as_ref().and_then(|region| {
+                region
+                    .image
+                    .to_string_lossy()
+                    .starts_with("generated://")
+                    .then(|| self.textures.remove(&region.image))
+                    .flatten()
+            });
+            let generation = self.next_patch_generation;
+            self.next_patch_generation += 1;
+            self.patch_regions.insert(
+                name.into(),
+                PatchRegionState {
+                    generation,
+                    region,
+                    source_image: self.source_images.remove(name),
+                    generated_texture,
+                    owned_texture: None,
+                },
+            );
+            generation
+        };
+        PatchRegionSnapshot { generation }
+    }
+
+    fn discard_owned_patch_texture(&mut self, name: &str) {
+        if let Some(path) = self.patch_regions.get_mut(name).unwrap().owned_texture.take() {
+            let texture = self.textures.remove(&path).unwrap();
+            unsafe { self.gl.delete_texture(texture.id) };
+        }
+    }
+
+    pub fn restore_patch_region(
+        &mut self,
+        name: &str,
+        snapshot: PatchRegionSnapshot,
+    ) -> Result<(), Box<dyn Error>> {
+        let state = self.patch_regions.remove(name).unwrap();
+        assert_eq!(state.generation, snapshot.generation);
+        if let Some(path) = state.owned_texture {
+            let texture = self.textures.remove(&path).unwrap();
+            unsafe { self.gl.delete_texture(texture.id) };
+        }
+        self.regions.remove(name);
+        if let Some(region) = state.region {
+            if let Some(texture) = state.generated_texture {
+                self.filter(texture);
+                if let Some(replaced) = self.textures.insert(region.image.clone(), texture) {
+                    unsafe { self.gl.delete_texture(replaced.id) };
+                }
+            }
+            self.regions.insert(name.into(), region);
+        }
+        self.source_images.remove(name);
+        if let Some(image) = state.source_image {
+            self.source_images.insert(name.into(), image);
+        }
+        Ok(())
+    }
+
+    pub fn maximum_texture_size(&self) -> i32 {
+        unsafe { self.gl.get_parameter_i32(glow::MAX_TEXTURE_SIZE) }
+    }
+
+    /// DataImagePacker.addTexture publishes an independent net-prefixed atlas
+    /// region. Its ordinary Texture sampler is nearest, not the patch filter.
+    pub fn install_stream_texture(
+        &mut self,
+        owner: usize,
+        name: &str,
+        image: mindustry::graphics::unit_icons::RgbaImage,
+    ) -> Result<String, Box<dyn Error>> {
+        self.remove_stream_texture(owner, name);
+        let mut texture = unsafe { upload(&self.gl, image.width, image.height, &image.pixels)? };
+        texture.fixed_linear = Some(false);
+        self.filter(texture);
+        let path = PathBuf::from(format!("stream-texture://{owner}/{name}"));
+        let region_name = format!("net-{name}");
+        self.textures.insert(path.clone(), texture);
+        self.stream_textures.entry(owner).or_default().insert(name.into(), path.clone());
+        self.regions.insert(region_name.clone(), Region {
+            identity: RegionIdentity::fresh(),
+            image: path,
+            uv: [0.0, 0.0, 1.0, 1.0],
+            width: image.width as f32,
+            height: image.height as f32,
+            original: [image.width as f32, image.height as f32],
+            offset: [0.0; 2],
+            splits: None,
+            pads: None,
+            raw_nine: false,
+        });
+        self.source_images.insert(region_name.clone(), image);
+        Ok(region_name)
+    }
+
+    pub fn remove_stream_texture(&mut self, owner: usize, name: &str) {
+        if let Some(path) = self.stream_textures.get_mut(&owner).and_then(|images| images.remove(name)) {
+            self.regions.remove(&format!("net-{name}"));
+            self.source_images.remove(&format!("net-{name}"));
+            let texture = self.textures.remove(&path).unwrap();
+            unsafe { self.gl.delete_texture(texture.id) };
+        }
+    }
+
+    pub fn clear_stream_textures(&mut self, owner: usize) {
+        let Some(images) = self.stream_textures.remove(&owner) else {
+            return;
+        };
+        for (name, path) in images {
+            self.regions.remove(&format!("net-{name}"));
+            self.source_images.remove(&format!("net-{name}"));
+            let texture = self.textures.remove(&path).unwrap();
+            unsafe { self.gl.delete_texture(texture.id) };
+        }
+    }
+
+    pub fn has_stream_textures(&self, owner: usize) -> bool {
+        self.stream_textures.get(&owner).is_some_and(|images| !images.is_empty())
+    }
+
+    pub fn patch_environment_size(&self) -> Result<[u32; 2], String> {
+        let region = self.regions.get("data-patch-reserved-env")
+            .ok_or("Missing atlas region: data-patch-reserved-env")?;
+        Ok([region.width as u32, region.height as u32])
+    }
+
+    /// Allocate the undo owner before uploading the first page, so a partially
+    /// installed atlas still has the same real unload path as a complete one.
+    pub fn begin_patch_atlas(&mut self) -> PatchAtlasSnapshot {
+        let generation = self.next_patch_generation;
+        self.next_patch_generation += 1;
+        self.patch_atlases.insert(generation, PatchAtlasState::default());
+        PatchAtlasSnapshot { generation }
+    }
+
+    pub fn install_patch_page(
+        &mut self,
+        snapshot: &PatchAtlasSnapshot,
+        page: &PatchAtlasPage,
+    ) -> Result<(), Box<dyn Error>> {
+        let texture = unsafe {
+            upload(&self.gl, page.image.width, page.image.height, &page.image.pixels)?
+        };
+        self.filter(texture);
+        let state = self.patch_atlases.get_mut(&snapshot.generation).unwrap();
+        let path = PathBuf::from(format!("patch://atlas/{}/{}", snapshot.generation, state.pages.len()));
+        state.pages.push(path.clone());
+        self.textures.insert(path.clone(), texture);
+        self.install_patch_page_regions(snapshot, page, &path, texture, [0, 0]);
+        Ok(())
+    }
+
+    pub fn install_patch_environment(
+        &mut self,
+        snapshot: &PatchAtlasSnapshot,
+        page: &PatchAtlasPage,
+    ) -> Result<(), Box<dyn Error>> {
+        let (reserved, texture) = self.region("data-patch-reserved-env")?;
+        let position = [
+            (reserved.uv[0] * texture.width as f32).round() as u32,
+            (reserved.uv[1] * texture.height as f32).round() as u32,
+        ];
+        // Read the actual original GPU texels, not a disk image or regenerated
+        // approximation: other users continue sharing this exact atlas texture.
+        let mut original = mindustry::graphics::unit_icons::RgbaImage::new(texture.width, texture.height);
+        unsafe {
+            self.gl.bind_texture(glow::TEXTURE_2D, Some(texture.id));
+            self.gl.get_tex_image(glow::TEXTURE_2D, 0, glow::RGBA, glow::UNSIGNED_BYTE,
+                glow::PixelPackData::Slice(Some(&mut original.pixels)));
+        }
+        let mut pixels = mindustry::graphics::unit_icons::RgbaImage::new(page.image.width, page.image.height);
+        pixels.draw_region(&original, position[0] as i32, position[1] as i32,
+            page.image.width as i32, page.image.height as i32, 0, 0, false);
+        let source_image = self.source_images.insert("data-patch-reserved-env".into(), page.image.clone());
+        self.patch_atlases.get_mut(&snapshot.generation).unwrap().environment = Some(PatchEnvironmentState {
+            image: reserved.image.clone(), position, pixels, source_image,
+        });
+        self.write_patch_texture(texture, position, &page.image);
+        self.install_patch_page_regions(snapshot, page, &reserved.image, texture, position);
+        Ok(())
+    }
+
+    fn write_patch_texture(
+        &self,
+        texture: Texture,
+        position: [u32; 2],
+        image: &mindustry::graphics::unit_icons::RgbaImage,
+    ) {
+        unsafe {
+            self.gl.bind_texture(glow::TEXTURE_2D, Some(texture.id));
+            self.gl.tex_sub_image_2d(glow::TEXTURE_2D, 0, position[0] as i32, position[1] as i32,
+                image.width as i32, image.height as i32, glow::RGBA, glow::UNSIGNED_BYTE,
+                glow::PixelUnpackData::Slice(Some(&image.pixels)));
+        }
+    }
+
+    fn install_patch_page_regions(
+        &mut self,
+        atlas: &PatchAtlasSnapshot,
+        page: &PatchAtlasPage,
+        path: &Path,
+        texture: Texture,
+        origin: [u32; 2],
+    ) {
+        for rect in &page.regions {
+            let previous = self.snapshot_patch_region(&rect.name);
+            self.discard_owned_patch_texture(&rect.name);
+            self.patch_atlases.get_mut(&atlas.generation).unwrap().regions
+                .entry(rect.name.clone()).or_insert(previous);
+            let x = origin[0] + rect.x;
+            let y = origin[1] + rect.y;
+            self.regions.insert(rect.name.clone(), Region {
+                identity: RegionIdentity::fresh(),
+                image: path.to_path_buf(),
+                uv: [x as f32 / texture.width as f32, y as f32 / texture.height as f32,
+                    (x + rect.width) as f32 / texture.width as f32,
+                    (y + rect.height) as f32 / texture.height as f32],
+                width: rect.width as f32, height: rect.height as f32,
+                original: rect.original.map(|value| value as f32),
+                offset: [rect.offset[0] as f32, rect.original[1] as f32 - rect.height as f32 - rect.offset[1] as f32],
+                splits: rect.splits.map(|values| values.map(|value| value as f32)),
+                pads: rect.splits.and(rect.pads).map(|values| values.map(|value| value as f32)),
+                raw_nine: false,
+            });
+            let mut image = mindustry::graphics::unit_icons::RgbaImage::new(rect.width, rect.height);
+            image.draw_region(&page.image, rect.x as i32, rect.y as i32,
+                rect.width as i32, rect.height as i32, 0, 0, false);
+            self.source_images.insert(rect.name.clone(), image);
+        }
+    }
+
+    pub fn restore_patch_atlas(&mut self, snapshot: PatchAtlasSnapshot) -> Result<(), Box<dyn Error>> {
+        let atlas = self.patch_atlases.remove(&snapshot.generation).unwrap();
+        for (name, previous) in atlas.regions {
+            self.restore_patch_region(&name, previous)?;
+        }
+        if let Some(environment) = atlas.environment {
+            let texture = self.textures[&environment.image];
+            self.write_patch_texture(texture, environment.position, &environment.pixels);
+            self.source_images.remove("data-patch-reserved-env");
+            if let Some(image) = environment.source_image {
+                self.source_images.insert("data-patch-reserved-env".into(), image);
+            }
+        }
+        for page in atlas.pages {
+            let texture = self.textures.remove(&page).unwrap();
+            unsafe { self.gl.delete_texture(texture.id) };
+        }
+        Ok(())
+    }
+
+    /// TextureAtlas.setErrorRegion initializes an unset error object once.
+    /// The reference survives replacement of its old name in the atlas map.
+    pub fn set_error_region(&mut self, name: &str) -> bool {
+        if self.error_region.is_some() || !self.regions.contains_key(name) {
+            return false;
+        }
+        self.error_region = Some((name.into(), self.regions[name].clone()));
+        true
     }
     pub fn prepare_units(
         &mut self,
@@ -612,8 +1086,12 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
         >,
     ) -> Result<(), Box<dyn Error>> {
         use mindustry::graphics::unit_icons::{self, RgbaImage};
-        let mut images = HashMap::new();
+        let mut images = self.source_images.clone();
         for (name, region) in &self.regions {
+            if self.patch_regions.contains_key(name) || region.image.to_string_lossy().starts_with("stream-texture:") {
+                images.insert(name.clone(), self.source_images[name].clone());
+                continue;
+            }
             if region.image.to_string_lossy().starts_with("generated:") {
                 continue;
             }
@@ -638,7 +1116,7 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             );
         }
         let mut generated = Vec::new();
-        for unit in units.values() {
+        for unit in units.values().filter(|_| !self.packed_atlas) {
             generated.extend(unit_icons::generate(
                 unit,
                 |name| images.get(name).cloned(),
@@ -657,15 +1135,31 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
         }
         Ok(())
     }
+    pub fn prepare_content_icons(&mut self, world:&mindustry::core::World, statuses:&[mindustry::type_::StatusEffect]) -> Result<(),Box<dyn Error>> {
+        if self.packed_atlas { return Ok(()); }
+        let images=mindustry::graphics::content_icons::generate(&world.items,&world.liquids,statuses,mindustry::game::Team::all(),|name|self.source_images.get(name).cloned())?;
+        for (name,image) in images { self.register_rgba(&name,image.width,image.height,&image.pixels)?; }
+        Ok(())
+    }
     pub fn prepare_blocks(
         &mut self,
         world: &mut mindustry::core::World,
+        assets: &Path,
     ) -> Result<Vec<mindustry::graphics::block_icons::MissingIconRegion>, Box<dyn Error>> {
+        let mut missing = Vec::new();
+        if !self.packed_atlas {
         for (name, image) in mindustry::graphics::crack_generator::generate_cracks() {
             self.register_rgba(&name, image.width, image.height, &image.pixels)?;
         }
+        let source_images = mindustry::world::blocks::environment::runtime::EnvironmentRuntime::generate_source_images(
+            world, |name| self.source_images.get(name).cloned(),
+        )?;
+          for (name, image) in source_images.images {
+            self.register_rgba(&name, image.width, image.height, &image.pixels)?;
+            self.source_images.insert(name, image);
+        }
         let mut generated = Vec::new();
-        let mut missing = Vec::new();
+          let mut colors = Vec::new();
         for block in &world.blocks {
             if !block.generate_icons {
                 continue;
@@ -678,21 +1172,36 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
                 &icons,
                 &[],
                 &outlines,
+                  world.floors.get(&block.id),
+                  source_images.gens.get(&block.id),
+                  self,
                 |name| self.source_images.get(name).cloned(),
             ) {
-                Ok(images) => generated.extend(images),
+                  Ok(result) => {
+                      generated.extend(result.images);
+                      if let Some(color)=result.map_color {colors.push((block.id,color.rgba()));}
+                  },
                 Err(error) => missing.push(error),
             }
         }
         for (name, image) in generated {
             self.register_rgba(&name, image.width, image.height, &image.pixels)?;
         }
+          for (id,color) in colors { mindustry::core::ContentLoader::load_block_color(world,id,color); }
+          }else{
+              let colors=image::open(assets.join("sprites/block_colors.png"))?.into_rgba8();
+              for x in 0..colors.width() {
+                  if (x as usize)<world.blocks.len() {
+                      mindustry::core::ContentLoader::load_block_color(world,x as mindustry::ContentId,u32::from_be_bytes(colors.get_pixel(x,0).0));
+                  }
+              }
+        }
         for block in &mut world.blocks {
             block.load_icon(self);
         }
         // Original drawer load resolves newly packed outline/name regions.
         mindustry::world::blocks::production::runtime::ProductionRuntime::load(world, self);
-        mindustry::world::blocks::defense::turrets::runtime::TurretRuntime::load_drawers(
+        mindustry::world::blocks::defense::runtime::DefenseRuntime::load_drawers(
             world, self,
         );
         Ok(missing)
@@ -701,7 +1210,7 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
         let glyphs = (0u16..=u16::MAX)
             .filter(|code| {
                 char::from_u32(*code as u32)
-                    .is_some_and(|ch| self.fonts.glyph_id(FontKind::Logic, ch).0 != 0)
+                    .is_some_and(|ch| self.fonts.has_glyph(FontKind::Logic, ch))
             })
             .collect();
         (
@@ -713,7 +1222,7 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
     fn filter(&self, texture: Texture) {
         unsafe {
             self.gl.bind_texture(glow::TEXTURE_2D, Some(texture.id));
-            let filter = if self.linear {
+            let filter = if texture.fixed_linear.unwrap_or(self.linear) {
                 glow::LINEAR
             } else {
                 glow::NEAREST
@@ -740,47 +1249,44 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             } else {
                 name.clone()
             };
-            let icon = self.regions.get(&icon).or_else(|| self.regions.get(name));
-            let Some(icon) = icon else {
+            let icon = if self.regions.contains_key(&icon) {
+                icon
+            } else if self.regions.contains_key(name) {
+                name.clone()
+            } else {
                 continue;
             };
             let stencil_name = format!("{name}-edge-stencil");
-            let stencil = self
-                .regions
-                .get(&stencil_name)
-                .unwrap_or(&self.regions["edge-stencil"]);
-            let base = image::open(&icon.image)?.into_rgba8();
-            let stencil = image::open(&stencil.image)?.into_rgba8();
+            let stencil = if self.regions.contains_key(&stencil_name) { &stencil_name } else { "edge-stencil" };
+            let base = &self.source_images[&icon];
+            let stencil = &self.source_images[stencil];
             let pixels = mindustry::graphics::floor_renderer::FloorRenderer::create_edge_pixels(
-                base.as_raw(),
-                base.width(),
-                base.height(),
-                stencil.as_raw(),
-                stencil.width(),
-                stencil.height(),
+                &base.pixels,
+                base.width,
+                base.height,
+                &stencil.pixels,
+                stencil.width,
+                stencil.height,
             );
-            let texture = unsafe { upload(&self.gl, stencil.width(), stencil.height(), &pixels)? };
-            self.filter(texture);
-            let path = PathBuf::from(format!("generated://{edge_name}"));
-            self.textures.insert(path.clone(), texture);
-            self.regions.insert(
-                edge_name,
-                Region {
-                    image: path,
-                    uv: [0.0, 0.0, 1.0, 1.0],
-                    width: stencil.width() as f32,
-                    height: stencil.height() as f32,
-                    original: [stencil.width() as f32, stencil.height() as f32],
-                    offset: [0.0; 2],
-                    splits: None,
-                    raw_nine: false,
-                },
-            );
+            self.register_rgba(&edge_name, stencil.width, stencil.height, &pixels)?;
         }
         Ok(())
     }
 
     fn command(&mut self, command: &DrawCommand) -> Result<(), Box<dyn Error>> {
+        self.command_with_transform(command, None)
+    }
+
+    fn command_with_transform(
+        &mut self,
+        command: &DrawCommand,
+        outer: Option<&Mat>,
+    ) -> Result<(), Box<dyn Error>> {
+        let mut transform = command.transform;
+        if let Some(outer) = outer {
+            transform.mul_left(outer);
+        }
+        self.set_transform(Some(&transform));
         unsafe {
             self.gl.uniform_4_f32(
                 Some(&self.mix_uniform),
@@ -840,7 +1346,91 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
                         alpha: *alpha,
                     },
                     [viewport[2] as f32, viewport[3] as f32],
-                    &mindustry::arc::math::Mat::new(),
+                    &transform,
+                );
+                unsafe {
+                    self.gl.use_program(Some(self.program));
+                    self.gl.bind_vertex_array(Some(self.vao));
+                }
+            }
+            Primitive::UnitBuild {
+                region,
+                center,
+                size,
+                rotation,
+                progress,
+                time,
+                color,
+            } => {
+                let (metadata, texture) = self.region(region)?;
+                let sx = size[0] / metadata.original[0];
+                let sy = size[1] / metadata.original[1];
+                let mut points = rect(
+                    center[0] - size[0] * 0.5 + metadata.offset[0] * sx,
+                    center[1] - size[1] * 0.5 + metadata.offset[1] * sy,
+                    metadata.width * sx,
+                    metadata.height * sy,
+                );
+                rotate(&mut points, *center, *rotation);
+                let mut viewport = [0i32; 4];
+                unsafe {
+                    self.gl
+                        .get_parameter_i32_slice(glow::VIEWPORT, &mut viewport);
+                }
+                self.construction.draw_unit(
+                    &self.gl,
+                    &crate::construct_gpu::UnitBuildDraw {
+                        texture: texture.id,
+                        uv: metadata.uv,
+                        points,
+                        color: command.color,
+                        build_color: *color,
+                        progress: *progress,
+                        time: *time,
+                    },
+                    [viewport[2] as f32, viewport[3] as f32],
+                    &transform,
+                );
+                unsafe {
+                    self.gl.use_program(Some(self.program));
+                    self.gl.bind_vertex_array(Some(self.vao));
+                }
+            }
+            Primitive::UnitArmor {
+                region,
+                center,
+                size,
+                rotation,
+                progress,
+                time,
+            } => {
+                let (metadata, texture) = self.region(region)?;
+                let sx = size[0] / metadata.original[0];
+                let sy = size[1] / metadata.original[1];
+                let mut points = rect(
+                    center[0] - size[0] * 0.5 + metadata.offset[0] * sx,
+                    center[1] - size[1] * 0.5 + metadata.offset[1] * sy,
+                    metadata.width * sx,
+                    metadata.height * sy,
+                );
+                rotate(&mut points, *center, *rotation);
+                let mut viewport = [0i32; 4];
+                unsafe {
+                    self.gl
+                        .get_parameter_i32_slice(glow::VIEWPORT, &mut viewport);
+                }
+                self.construction.draw_armor(
+                    &self.gl,
+                    &crate::construct_gpu::UnitArmorDraw {
+                        texture: texture.id,
+                        uv: metadata.uv,
+                        points,
+                        color: command.color,
+                        progress: *progress,
+                        time: *time,
+                    },
+                    [viewport[2] as f32, viewport[3] as f32],
+                    &transform,
                 );
                 unsafe {
                     self.gl.use_program(Some(self.program));
@@ -967,6 +1557,9 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
                 rotation,
                 align,
                 font,
+                integer_positions,
+                markup,
+                rotation_alignment,
             } => self.text(
                 text,
                 *position,
@@ -975,7 +1568,13 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
                 *align,
                 *font,
                 command.color,
+                *integer_positions,
+                *markup,
+                *rotation_alignment,
             )?,
+            Primitive::GlyphDrawable { character, font, bounds } => {
+                self.glyph_drawable(*character, *font, *bounds, command.color)?;
+            }
             Primitive::TextWrapped {
                 text,
                 position,
@@ -983,6 +1582,8 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
                 scale,
                 align,
                 font,
+                integer_positions,
+                markup,
             } => self.text_wrapped(
                 text,
                 *position,
@@ -991,9 +1592,11 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
                 *align,
                 *font,
                 command.color,
+                *integer_positions,
+                *markup,
             )?,
             Primitive::PushClip(bounds) => {
-                let mut clip = *bounds;
+                let mut clip = transformed_clip(*bounds, &transform);
                 if let Some(parent) = self.clips.last() {
                     let x = clip[0].max(parent[0]);
                     let y = clip[1].max(parent[1]);
@@ -1127,24 +1730,52 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
     }
 
     fn glyph(&mut self, kind: FontKind, ch: char, size: f32) -> Result<Glyph, Box<dyn Error>> {
-        let key = (font_index(kind), ch, size.to_bits());
-        if let Some(glyph) = self.glyphs.get(&key) {
-            return Ok(*glyph);
+        let key = (font_index(kind), ch);
+        if !self.glyphs.contains_key(&key) {
+            let raster = self.fonts.rasterize(kind, ch)?;
+            let texture = if raster.width == 0 || raster.height == 0 {
+                None
+            } else {
+                Some(unsafe { upload(&self.gl, raster.width, raster.height, &raster.pixels)? })
+            };
+            self.glyphs.insert(key, Glyph {
+                texture,
+                size: [raster.width as f32, raster.height as f32],
+                offset: raster.offset,
+                advance: raster.advance,
+            });
         }
-        let raster = self.fonts.rasterize(kind, ch, size);
-        let texture = if raster.width == 0 || raster.height == 0 {
-            None
-        } else {
-            Some(unsafe { upload(&self.gl, raster.width, raster.height, &raster.pixels)? })
-        };
-        let glyph = Glyph {
-            texture,
-            size: [raster.width as f32, raster.height as f32],
-            offset: raster.offset,
-            advance: raster.advance,
-        };
-        self.glyphs.insert(key, glyph);
+        let mut glyph = self.glyphs[&key];
+        let scale = self.fonts.glyph_scale(kind, size);
+        glyph.size = glyph.size.map(|value| value * scale);
+        glyph.offset = glyph.offset.map(|value| value * scale);
+        glyph.advance *= scale;
         Ok(glyph)
+    }
+
+    /// Fonts.getGlyph's TextureRegionDrawable uses the natural glyph bitmap,
+    /// centered in its layout bounds, with Java's truncating integer positions.
+    fn glyph_drawable(
+        &mut self,
+        character: char,
+        font: FontKind,
+        bounds: [f32; 4],
+        color: Color,
+    ) -> Result<(), Box<dyn Error>> {
+        let (texture, uv, width, height) = if let Some(glyph) = self.fonts.content_glyph(font, character) {
+            let name = glyph.region.name.clone();
+            let (width, height) = (glyph.width as f32, glyph.height as f32);
+            let (region, texture) = self.region(&name)?;
+            (texture, region.uv, width, height)
+        } else {
+            let glyph = self.glyph(font, character, self.fonts.native_size(font))?;
+            let Some(texture) = glyph.texture else { return Ok(()) };
+            (texture, [0.0, 0.0, 1.0, 1.0], glyph.size[0], glyph.size[1])
+        };
+        let x = (bounds[0] + bounds[2] / 2.0 - width / 2.0) as i32 as f32;
+        let y = (bounds[1] + bounds[3] / 2.0 - height / 2.0) as i32 as f32;
+        self.quad(rect(x, y, width, height), uv, texture, color);
+        Ok(())
     }
 
     fn text(
@@ -1156,14 +1787,19 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
         alignment: i32,
         kind: FontKind,
         color: Color,
+        integer_positions: bool,
+        markup: bool,
+        rotation_alignment: Option<i32>,
     ) -> Result<(), Box<dyn Error>> {
         self.text_glyphs(
-            &markup(text, color),
+            &self.fonts.characters(text, kind, color, markup),
             position,
             scale,
             rotation,
             alignment,
             kind,
+            integer_positions,
+            rotation_alignment,
         )
     }
     fn text_wrapped(
@@ -1175,48 +1811,12 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
         alignment: i32,
         kind: FontKind,
         color: Color,
+        integer_positions: bool,
+        markup: bool,
     ) -> Result<(), Box<dyn Error>> {
-        let size = match kind {
-            FontKind::Icon => 30.0,
-            FontKind::Monospace | FontKind::Logic => 16.0,
-            _ => 18.0,
-        } * scale;
-        let characters = markup(text, color);
-        let mut wrapped: Vec<(char, Color)> = Vec::new();
-        let mut line_start = 0;
-        let mut line_width = 0.0;
-        let mut last_space: Option<usize> = None;
-        for (ch, tint) in characters {
-            if ch == '\n' {
-                wrapped.push((ch, tint));
-                line_start = wrapped.len();
-                line_width = 0.0;
-                last_space = None;
-                continue;
-            }
-            let advance = self.fonts.advance(kind, ch, size);
-            if line_width + advance > width && wrapped.len() > line_start {
-                if let Some(space) = last_space {
-                    wrapped[space].0 = '\n';
-                    line_start = space + 1;
-                    line_width = wrapped[line_start..]
-                        .iter()
-                        .map(|(ch, _)| self.fonts.advance(kind, *ch, size))
-                        .sum();
-                } else {
-                    wrapped.push(('\n', tint));
-                    line_start = wrapped.len();
-                    line_width = 0.0;
-                }
-                last_space = None;
-            }
-            if ch.is_whitespace() {
-                last_space = Some(wrapped.len());
-            }
-            wrapped.push((ch, tint));
-            line_width += advance;
-        }
-        self.text_glyphs(&wrapped, position, scale, 0.0, alignment, kind)
+        let size = font_size(kind) * scale;
+        let wrapped = self.fonts.wrap_text(text, kind, size, width, color, markup);
+        self.text_glyphs(&wrapped, position, scale, 0.0, alignment, kind, integer_positions, None)
     }
     fn text_glyphs(
         &mut self,
@@ -1226,16 +1826,26 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
         rotation: f32,
         alignment: i32,
         kind: FontKind,
+        integer_positions: bool,
+        rotation_alignment: Option<i32>,
     ) -> Result<(), Box<dyn Error>> {
-        let base = match kind {
-            FontKind::Icon => 30.0,
-            FontKind::Monospace | FontKind::Logic => 16.0,
-            _ => 18.0,
-        };
-        let size = base * scale;
-        let line_height = self.fonts.line_height(kind, size);
+        let size = font_size(kind) * scale;
+        let line_height = self.fonts.line_advance(kind, size);
+        let glyph_scale = self.fonts.glyph_scale(kind, size);
         let lines: Vec<_> = glyphs.split(|(ch, _)| *ch == '\n').collect();
-        let height = line_height * lines.len() as f32;
+        let height = self.fonts.layout_height(kind, size, lines.len());
+        let rotation_pivot = if let Some(alignment) = rotation_alignment {
+            let vertical_fraction = if alignment & align::BOTTOM != 0 {
+                1.0
+            } else if alignment & align::TOP != 0 {
+                0.0
+            } else {
+                0.5
+            };
+            [position[0], position[1] - height * vertical_fraction]
+        } else {
+            position
+        };
         let top = if alignment & align::TOP != 0 {
             position[1]
         } else if alignment & align::BOTTOM != 0 {
@@ -1244,18 +1854,7 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             position[1] + height * 0.5
         };
         for (line_number, line) in lines.iter().enumerate() {
-            let width = line
-                .iter()
-                .enumerate()
-                .map(|(index, (ch, _))| {
-                    self.fonts.advance(kind, *ch, size)
-                        + if index == 0 {
-                            0.0
-                        } else {
-                            self.fonts.kern(kind, line[index - 1].0, *ch, size)
-                        }
-                })
-                .sum::<f32>();
+            let width = self.fonts.line_width(line, kind, size);
             let mut x = if alignment & align::LEFT != 0 {
                 position[0]
             } else if alignment & align::RIGHT != 0 {
@@ -1263,40 +1862,42 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             } else {
                 position[0] - width * 0.5
             };
-            let baseline = top - line_number as f32 * line_height - self.fonts.ascent(kind, size);
+            if let Some((ch, _)) = line.first() {
+                x += self.fonts.first_offset(kind, *ch, size);
+            }
+            let baseline = top - line_number as f32 * line_height - self.fonts.cap_height(kind, size);
             for (index, (ch, tint)) in line.iter().enumerate() {
                 if index > 0 {
                     x += self.fonts.kern(kind, line[index - 1].0, *ch, size);
                 }
+                if let Some(glyph) = self.fonts.content_glyph(kind, *ch) {
+                    let name = glyph.region.name.clone();
+                    let advance = glyph.x_advance as f32 * glyph_scale;
+                    let mut points = glyph_rect(
+                        x + glyph.x_offset as f32 * glyph_scale,
+                        baseline + self.fonts.ascent(kind, size) + glyph.y_offset as f32 * glyph_scale,
+                        glyph.width as f32 * glyph_scale,
+                        glyph.height as f32 * glyph_scale,
+                        integer_positions,
+                    );
+                    rotate(&mut points, rotation_pivot, rotation);
+                    let (region, texture) = self.region(&name)?;
+                    // registerIcon installs atlas glyphs as-is in both fonts:
+                    // outline text does not stroke or shadow the content image.
+                    self.quad(points, region.uv, texture, *tint);
+                    x += advance;
+                    continue;
+                }
                 let glyph = self.glyph(kind, *ch, size)?;
                 if let Some(texture) = glyph.texture {
-                    let mut points = rect(
+                    let mut points = glyph_rect(
                         x + glyph.offset[0],
                         baseline - glyph.offset[1] - glyph.size[1],
                         glyph.size[0],
                         glyph.size[1],
+                        integer_positions,
                     );
-                    rotate(&mut points, position, rotation);
-                    if kind == FontKind::Outline {
-                        for (dx, dy) in [(-scale, 0.0), (scale, 0.0), (0.0, -scale), (0.0, scale)] {
-                            let mut outline = points;
-                            for p in &mut outline {
-                                p[0] += dx;
-                                p[1] += dy;
-                            }
-                            self.quad(
-                                outline,
-                                [0.0, 0.0, 1.0, 1.0],
-                                texture,
-                                Color {
-                                    r: 0.25,
-                                    g: 0.25,
-                                    b: 0.25,
-                                    a: tint.a,
-                                },
-                            );
-                        }
-                    }
+                    rotate(&mut points, rotation_pivot, rotation);
                     self.quad(points, [0.0, 0.0, 1.0, 1.0], texture, *tint);
                 }
                 x += glyph.advance;
@@ -1337,39 +1938,59 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
 
 impl RegionSource for Renderer {
     fn region(&self, name: &str) -> TextureRegion {
-        let region = self
-            .regions
-            .get(name)
-            .or_else(|| self.regions.get("error"))
-            .expect("Official assets contain the error region");
-        TextureRegion::new(
-            if self.regions.contains_key(name) {
-                name
-            } else {
-                "error"
-            },
+        let (name, region) = if let Some(region) = self.regions.get(name) {
+            (name, region)
+        } else {
+            let (name, region) = self.error_region.as_ref().expect("Atlas has an error region");
+            (name.as_str(), region)
+        };
+        TextureRegion::with_identity(
+            name,
             region.width,
             region.height,
+            region.identity,
         )
     }
     fn has_region(&self, name: &str) -> bool {
         self.regions.contains_key(name)
     }
+    fn is_found(&self, region: &TextureRegion) -> bool {
+        self.error_region.as_ref().is_none_or(|(_, error)| region.identity != error.identity)
+    }
+}
+
+impl mindustry::ui::menu_builder::MenuAssetSource for Renderer {
+    fn drawable_padding(&self, name: &str) -> [f32; 4] {
+        let region = self.regions.get(name).unwrap_or_else(|| &self.error_region.as_ref().expect("Atlas has an error region").1);
+        match region.splits {
+            Some(splits) => match region.pads {
+                Some(pads) => std::array::from_fn(|index| if pads[index] == -1.0 { splits[index] } else { pads[index] }),
+                None => splits,
+            },
+            None => [0.0; 4],
+        }
+    }
+    fn glyph_min_size(&self, character: char, font: FontKind) -> f32 {
+        self.fonts.glyph_min_size(character, font)
+    }
 }
 
 impl Drop for Renderer {
     fn drop(&mut self) {
+        self.schematics.dispose(&self.gl);
         self.fog.dispose(&self.gl);
         self.light.dispose(&self.gl);
         self.construction.dispose(&self.gl);
-        for (framebuffer, _) in self.displays.values() {
-            unsafe {
-                self.gl.delete_framebuffer(*framebuffer);
-            }
-        }
+        self.planets.dispose(&self.gl);
+        self.logic_gpu.dispose(&self.gl);
         unsafe {
             for texture in self.textures.values() {
                 self.gl.delete_texture(texture.id);
+            }
+            for state in self.patch_regions.values() {
+                if let Some(texture) = state.generated_texture {
+                    self.gl.delete_texture(texture.id);
+                }
             }
             for glyph in self.glyphs.values() {
                 if let Some(texture) = glyph.texture {
@@ -1439,7 +2060,7 @@ unsafe fn upload(
             glow::UNSIGNED_BYTE,
             glow::PixelUnpackData::Slice(Some(pixels)),
         );
-        Ok(Texture { id, width, height })
+        Ok(Texture { id, width, height, fixed_linear: None })
     }
 }
 fn vertex(vertices: &mut Vec<f32>, point: [f32; 2], uv: [f32; 2], color: Color) {
@@ -1454,6 +2075,22 @@ fn rect(x: f32, y: f32, width: f32, height: f32) -> [[f32; 2]; 4] {
         [x + width, y + height],
         [x, y + height],
     ]
+}
+fn transformed_clip(bounds: [f32; 4], transform: &Mat) -> [f32; 4] {
+    let m = &transform.val;
+    let points = rect(bounds[0], bounds[1], bounds[2], bounds[3]).map(|[x, y]| {
+        [m[0] * x + m[3] * y + m[6], m[1] * x + m[4] * y + m[7]]
+    });
+    let [mut left, mut bottom] = points[0];
+    let [mut right, mut top] = points[0];
+    for [x, y] in points {
+        left = left.min(x);
+        bottom = bottom.min(y);
+        right = right.max(x);
+        top = top.max(y);
+    }
+    // ScissorStack.fix rounds window-space bounds before intersecting them.
+    [left, bottom, right - left, top - bottom].map(|value| (value + 0.5).floor())
 }
 fn rotate(points: &mut [[f32; 2]; 4], pivot: [f32; 2], degrees: f32) {
     let (s, c) = degrees.to_radians().sin_cos();
@@ -1474,6 +2111,15 @@ fn font_index(kind: FontKind) -> u8 {
     }
 }
 
+fn glyph_rect(x: f32, y: f32, width: f32, height: f32, integer: bool) -> [[f32; 2]; 4] {
+    let [x, y, width, height] = if integer {
+        [x, y, width, height].map(|value| (value + 0.5).floor())
+    } else {
+        [x, y, width, height]
+    };
+    rect(x, y, width, height)
+}
+
 fn load_regions(assets: &Path) -> Result<HashMap<String, Region>, Box<dyn Error>> {
     let mut result = HashMap::new();
     let packed = assets.join("sprites/sprites.aatls");
@@ -1484,6 +2130,7 @@ fn load_regions(assets: &Path) -> Result<HashMap<String, Region>, Box<dyn Error>
             result.insert(
                 region.name.clone(),
                 Region {
+                    identity: region.identity,
                     image: assets.join("sprites").join(&page.image),
                     uv: region.uv(page),
                     width: region.width as f32,
@@ -1491,6 +2138,7 @@ fn load_regions(assets: &Path) -> Result<HashMap<String, Region>, Box<dyn Error>
                     original: [region.original_width as f32, region.original_height as f32],
                     offset: [region.offset_x as f32, region.offset_y as f32],
                     splits: region.splits.map(|s| s.map(|x| x as f32)),
+                    pads: region.pads.map(|s| s.map(|x| x as f32)),
                     raw_nine: false,
                 },
             );
@@ -1501,6 +2149,7 @@ fn load_regions(assets: &Path) -> Result<HashMap<String, Region>, Box<dyn Error>
                 result.insert(
                     sprite.name,
                     Region {
+                        identity: RegionIdentity::fresh(),
                         image: sprite.path,
                         uv: [0.0, 0.0, 1.0, 1.0],
                         width: sprite.width as f32,
@@ -1508,17 +2157,41 @@ fn load_regions(assets: &Path) -> Result<HashMap<String, Region>, Box<dyn Error>
                         original: [sprite.width as f32, sprite.height as f32],
                         offset: [0.0; 2],
                         splits: None,
+                        pads: None,
                         raw_nine: sprite.nine_patch,
                     },
                 );
             }
         }
     }
+    for name in ["serpulo", "erekir"] {
+        let image = assets.join("sprites/planets").join(format!("{name}.png"));
+        let (width,height) = image::image_dimensions(&image)?;
+        result.insert(format!("planets/{name}"),Region {
+            identity: RegionIdentity::fresh(),
+            image, uv:[0.0,0.0,1.0,1.0], width:width as f32, height:height as f32,
+            original:[width as f32,height as f32], offset:[0.0;2], splits:None, pads:None, raw_nine:false,
+        });
+    }
+    for region in result.values_mut().filter(|region| region.raw_nine) {
+        let rgba = image::open(&region.image)?.into_rgba8();
+        let (width,height) = rgba.dimensions();
+        let image = mindustry::graphics::unit_icons::RgbaImage { width,height,pixels:rgba.into_raw() };
+        let splits = crate::asset_runtime::nine_splits(&image);
+        region.splits = splits.map(|values| values.map(|value| value as f32));
+        region.pads = crate::asset_runtime::nine_pads(&image,splits).map(|values| values.map(|value|value as f32));
+        region.width=(width-2) as f32;
+        region.height=(height-2) as f32;
+        region.original=[region.width,region.height];
+        region.uv=[1.0/width as f32,1.0/height as f32,(width-1) as f32/width as f32,(height-1) as f32/height as f32];
+        region.raw_nine=false;
+    }
     Ok(result)
 }
 
-pub(crate) fn markup(text: &str, base: Color) -> Vec<(char, Color)> {
+pub(crate) fn markup_runs(text: &str, base: Color) -> (Vec<(char, Color)>, Vec<usize>) {
     let mut output = Vec::new();
+    let mut runs = vec![0];
     let mut colors = vec![base];
     let chars: Vec<_> = text.chars().collect();
     let mut index = 0;
@@ -1539,11 +2212,13 @@ pub(crate) fn markup(text: &str, base: Color) -> Vec<(char, Color)> {
                     if colors.len() > 1 {
                         colors.pop();
                     }
+                    runs.push(output.len());
                     index = end + 1;
                     continue;
                 }
                 if let Some(color) = markup_color(&tag, base.a) {
                     colors.push(color);
+                    runs.push(output.len());
                     index = end + 1;
                     continue;
                 }
@@ -1552,50 +2227,24 @@ pub(crate) fn markup(text: &str, base: Color) -> Vec<(char, Color)> {
         output.push((chars[index], *colors.last().unwrap()));
         index += 1;
     }
-    output
+    runs.dedup();
+    (output, runs)
 }
 fn markup_color(tag: &str, alpha: f32) -> Option<Color> {
-    let rgb = match tag {
-        "accent" | "stat" => 0xffd37f,
-        "white" => 0xffffff,
-        "lightgray" => 0xbfbfbf,
-        "gray" => 0x7f7f7f,
-        "darkgray" => 0x3f3f3f,
-        "scarlet" => 0xff341c,
-        "red" => 0xff0000,
-        "green" => 0x00ff00,
-        "yellow" => 0xffff00,
-        "orange" => 0xffa500,
-        "blue" => 0x0000ff,
-        "black" => 0x000000,
-        "cyan" => 0x00ffff,
-        "pink" => 0xff69b4,
-        "coral" => 0xff7f50,
-        "royal" => 0x4169e1,
-        "lime" => 0x32cd32,
-        "purple" => 0xa020f0,
-        "health" => return Some(Pal::HEALTH),
-        _ => {
-            let hex = tag.strip_prefix('#')?;
-            let value = u32::from_str_radix(hex, 16).ok()?;
-            if hex.len() == 8 {
-                return Some(Color {
-                    r: (value >> 24) as u8 as f32 / 255.0,
-                    g: (value >> 16) as u8 as f32 / 255.0,
-                    b: (value >> 8) as u8 as f32 / 255.0,
-                    a: value as u8 as f32 / 255.0 * alpha,
-                });
-            }
-            if hex.len() != 6 {
-                return None;
-            }
-            value
+    let mut color = if let Some(hex) = tag.strip_prefix('#') {
+        if !hex.bytes().all(|digit| digit.is_ascii_hexdigit()) {
+            return None;
         }
+        let value = u32::from_str_radix(hex, 16).ok()?;
+        let rgba = match hex.len() {
+            1..=6 => (value << ((8 - hex.len()) * 4)) | 0xff,
+            8 => value,
+            _ => return None,
+        };
+        Color::rgba8888(rgba)
+    } else {
+        mindustry::arc::graphics::Colors::get(tag)?
     };
-    Some(Color {
-        r: (rgb >> 16) as u8 as f32 / 255.0,
-        g: (rgb >> 8) as u8 as f32 / 255.0,
-        b: rgb as u8 as f32 / 255.0,
-        a: alpha,
-    })
+    color.a *= alpha;
+    Some(color)
 }

@@ -1,5 +1,8 @@
 pub mod battery;
+pub mod light_block;
+pub use light_block::{LightBlock, LightBuild};
 pub mod consume_generator;
+pub mod payload;
 pub mod power_block;
 pub mod power_diode;
 pub mod power_distributor;
@@ -8,7 +11,6 @@ pub mod power_graph;
 pub mod power_node;
 pub mod render;
 pub mod runtime;
-pub mod payload;
 pub mod solar_generator;
 pub mod thermal_generator;
 pub use battery::Battery;
@@ -21,3 +23,15 @@ pub use thermal_generator::{ThermalGenerator, ThermalGeneratorBuild};
 
 pub use power_diode::PowerDiode;
 pub use power_graph::{PowerGraph, PowerWorld};
+
+pub mod generator_explosion;
+pub mod impact_reactor;
+pub mod nuclear_reactor;
+pub use impact_reactor::{ImpactReactor, ImpactReactorBuild};
+pub use nuclear_reactor::{NuclearReactor, NuclearReactorBuild};
+
+pub mod reactor_runtime;
+
+pub mod consume_runtime;
+
+pub mod team_change;

@@ -1,0 +1,616 @@
+// Source: core/src/mindustry/ui/dialogs/LaunchLoadoutDialog.java
+use super::{
+    loadout_dialog::{LoadoutAction, LoadoutDialog},
+    research_dialog::CampaignView,
+    schematic_preview::SchematicImage,
+};
+use crate::{
+    ContentId,
+    arc::settings::{SettingValue, Settings},
+    content::{ContentRegistry, Loadouts},
+    game::{Schematic, SchematicHandle, SchematicsLibrary, Universe},
+    graphics::draw::{DrawList, FontKind, align},
+    type_::{ItemSeq, ItemStack, SectorId},
+    ui::{
+        Styles, UiInput,
+        element::{Bounds, WHITE, rgba},
+    },
+    world::meta::BlockFlag,
+};
+use std::{io, rc::Rc};
+
+pub struct LaunchLoadoutServices<'a> {
+    pub universe: &'a mut Universe,
+    pub settings: &'a mut Settings,
+    pub registry: &'a ContentRegistry,
+    pub schematics: &'a SchematicsLibrary,
+    pub loadouts: &'a Loadouts,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub enum LaunchLoadoutCommand {
+    Closed,
+    InvalidAmount(i32),
+    /// Selected schematic and launch resources are already persisted in the one Universe.
+    Launch {
+        from: SectorId,
+        to: SectorId,
+        core: ContentId,
+    },
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Hit {
+    Back,
+    Max,
+    Resources,
+    Launch,
+    Schematic(usize),
+}
+
+pub struct LaunchLoadoutDialog {
+    pub shown: bool,
+    pub mobile: bool,
+    pub loadout: LoadoutDialog,
+    pub total: ItemSeq,
+    pub selected: Option<SchematicHandle>,
+    pub valid: bool,
+    pub last_capacity: i32,
+    pub from: Option<SectorId>,
+    pub destination: Option<SectorId>,
+    pub core: Option<ContentId>,
+    choices: Vec<SchematicHandle>,
+    available: ItemSeq,
+    resources: ItemSeq,
+    schematic_items: ItemSeq,
+    forced_resources: Option<ItemSeq>,
+    editing: Vec<ItemStack>,
+    editing_available: ItemSeq,
+    viewport: [f32; 2],
+    scale: f32,
+    pointer: [f32; 2],
+    pressed: Option<Hit>,
+    scroll: f32,
+}
+impl Default for LaunchLoadoutDialog {
+    fn default() -> Self {
+        Self {
+            shown: false,
+            mobile: false,
+            loadout: Default::default(),
+            total: ItemSeq::new(0),
+            selected: None,
+            valid: false,
+            last_capacity: 0,
+            from: None,
+            destination: None,
+            core: None,
+            choices: Vec::new(),
+            available: ItemSeq::new(0),
+            resources: ItemSeq::new(0),
+            schematic_items: ItemSeq::new(0),
+            forced_resources: None,
+            editing: Vec::new(),
+            editing_available: ItemSeq::new(0),
+            viewport: [0.0; 2],
+            scale: 1.0,
+            pointer: [0.0; 2],
+            pressed: None,
+            scroll: 0.0,
+        }
+    }
+}
+impl LaunchLoadoutDialog {
+    pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
+        self.viewport = [width, height];
+        self.scale = scale;
+        self.loadout.resize(width, height, scale);
+    }
+    fn allow_resources(&self, view: &CampaignView<'_>) -> bool {
+        let sector = view.sector(self.destination.unwrap());
+        sector.allow_launch_loadout(
+            &view.planets.all[sector.planet as usize],
+            sector.preset.map(|id| &view.presets.all[id as usize]),
+        )
+    }
+    fn allow_schematics(&self, view: &CampaignView<'_>) -> bool {
+        let sector = view.sector(self.destination.unwrap());
+        sector.allow_launch_schematics(
+            &view.planets.all[sector.planet as usize],
+            sector.preset.map(|id| &view.presets.all[id as usize]),
+        )
+    }
+    pub fn show(
+        &mut self,
+        core: ContentId,
+        from: SectorId,
+        to: SectorId,
+        view: &CampaignView<'_>,
+        services: &mut LaunchLoadoutServices<'_>,
+        forced_resources: Option<&ItemSeq>,
+    ) -> io::Result<()> {
+        self.from = Some(from);
+        self.destination = Some(to);
+        self.core = Some(core);
+        self.scroll = 0.0;
+        self.loadout.shown = false;
+        let source = view.sector(from);
+        let planet = &view.planets.all[from.planet as usize];
+        self.available = view.sector_items(source);
+        let mut resources = services
+            .universe
+            .get_launch_resources(services.settings, services.registry)
+            .map_err(io::Error::other)?
+            .copy();
+        if planet.allow_launch_loadout {
+            for item in &view.logic.world.items {
+                if !item.is_on_planet(Some(planet.id), crate::content::Planets::SUN) {
+                    resources.set(item.id, 0);
+                }
+            }
+            services.universe.update_launch_resources(
+                resources,
+                services.settings,
+                services.registry,
+            )?;
+        }
+        let block = &view.logic.world.blocks[core as usize];
+        self.selected = Some(
+            services
+                .universe
+                .get_loadout(
+                    &block.name,
+                    services.settings,
+                    services.schematics.loadouts().get(&core).map(Vec::as_slice),
+                    Rc::clone(&services.loadouts.basic_shard),
+                )
+                .unwrap_or_else(|| {
+                    Rc::clone(
+                        &services.schematics.loadouts()[&crate::content::Blocks::CORE_SHARD][0],
+                    )
+                }),
+        );
+        self.choices.clear();
+        if self.allow_schematics(view) {
+            let mut cores: Vec<_> = services.schematics.loadouts().keys().copied().collect();
+            cores.sort_unstable();
+            for candidate in cores {
+                if view.logic.world.blocks[candidate as usize].size > block.size {
+                    continue;
+                }
+                for schematic in &services.schematics.loadouts()[&candidate] {
+                    if schematic.borrow().tiles.iter().all(|tile| {
+                        let block = &view.logic.world.blocks[tile.block as usize];
+                        block.supports_env(planet.default_env)
+                            && block.is_on_planet(Some(planet.id), crate::content::Planets::SUN)
+                    }) {
+                        self.choices.push(Rc::clone(schematic));
+                    }
+                }
+            }
+        }
+        self.forced_resources = forced_resources.cloned();
+        self.update(view, services)?;
+        self.shown = true;
+        Ok(())
+    }
+    pub fn update(
+        &mut self,
+        view: &CampaignView<'_>,
+        services: &mut LaunchLoadoutServices<'_>,
+    ) -> io::Result<()> {
+        let selected = self.selected.as_ref().unwrap().borrow();
+        let core = selected
+            .find_core(|id| {
+                view.logic.world.blocks[id as usize]
+                    .flags
+                    .contains(&BlockFlag::Core)
+            })
+            .map_err(io::Error::other)?;
+        self.last_capacity =
+            (view.planets.all[self.from.unwrap().planet as usize].launch_capacity_multiplier
+                * view.logic.world.blocks[core as usize].item_capacity as f32) as i32;
+        self.schematic_items =
+            selected.requirements(&view.logic.world.blocks, view.logic.world.item_count);
+        let mut resources = services
+            .universe
+            .get_launch_resources(services.settings, services.registry)
+            .map_err(io::Error::other)?
+            .copy();
+        resources.min(self.last_capacity);
+        if !self.allow_resources(view) {
+            resources.clear();
+            if view.sector(self.destination.unwrap()).preset.is_some() {
+                resources.add_seq(
+                    self.forced_resources
+                        .as_ref()
+                        .expect("Preset launch resources are prepared from its real map rules"),
+                );
+            }
+        } else if services.settings.get_bool_or("maxresources", true) {
+            for item in &view.logic.world.items {
+                resources.set(
+                    item.id,
+                    (self.available.get(item.id) - self.schematic_items.get(item.id))
+                        .clamp(0, self.last_capacity),
+                );
+            }
+        }
+        self.resources = resources.copy();
+        services.universe.update_launch_resources(
+            resources,
+            services.settings,
+            services.registry,
+        )?;
+        self.total = self.schematic_items.copy();
+        self.total.add_seq(&self.resources);
+        self.valid = self.available.has_seq(&self.total);
+        Ok(())
+    }
+    pub fn launch_completed(&mut self) {
+        self.shown = false;
+    }
+    fn rows(&self) -> bool {
+        self.mobile && self.viewport[1] > self.viewport[0]
+    }
+    fn columns(&self) -> usize {
+        ((self.viewport[0] / (230.0 * self.scale)) as usize).max(1)
+    }
+    fn pane(&self) -> Bounds {
+        Bounds::new(
+            8.0 * self.scale,
+            245.0 * self.scale,
+            self.viewport[0] - 16.0 * self.scale,
+            self.viewport[1] - 355.0 * self.scale,
+        )
+    }
+    fn card(&self, index: usize) -> Bounds {
+        let p = self.pane();
+        let columns = self.columns();
+        let width = columns as f32 * 208.0 * self.scale;
+        Bounds::new(
+            (self.viewport[0] - width) / 2.0 + (index % columns) as f32 * 208.0 * self.scale,
+            p.y + p.height - (index / columns + 1) as f32 * 208.0 * self.scale + self.scroll,
+            200.0 * self.scale,
+            200.0 * self.scale,
+        )
+    }
+    fn footer(&self, hit: Hit, allow_resources: bool) -> Bounds {
+        let count = if allow_resources { 4 } else { 2 };
+        let index = match hit {
+            Hit::Back => 0,
+            Hit::Max => 1,
+            Hit::Resources => 2,
+            Hit::Launch => count - 1,
+            _ => unreachable!(),
+        };
+        if self.rows() && hit == Hit::Launch {
+            Bounds::new(
+                self.viewport[0] / 2.0 - 162.0 * self.scale,
+                8.0 * self.scale,
+                324.0 * self.scale,
+                64.0 * self.scale,
+            )
+        } else {
+            Bounds::new(
+                self.viewport[0] / 2.0 - count as f32 * 82.0 * self.scale
+                    + index as f32 * 164.0 * self.scale,
+                if self.rows() {
+                    76.0 * self.scale
+                } else {
+                    8.0 * self.scale
+                },
+                160.0 * self.scale,
+                64.0 * self.scale,
+            )
+        }
+    }
+    fn hit(&self, view: &CampaignView<'_>, settings: &Settings) -> Option<Hit> {
+        let [x, y] = self.pointer;
+        let allow = self.allow_resources(view);
+        for hit in [Hit::Back, Hit::Max, Hit::Resources, Hit::Launch] {
+            if !allow && matches!(hit, Hit::Max | Hit::Resources) {
+                continue;
+            }
+            if hit == Hit::Launch && !self.valid {
+                continue;
+            }
+            if hit == Hit::Resources && settings.get_bool_or("maxresources", true) {
+                continue;
+            }
+            if self.footer(hit, allow).contains(x, y) {
+                return Some(hit);
+            }
+        }
+        if self.allow_schematics(view) && self.pane().contains(x, y) {
+            return self
+                .choices
+                .iter()
+                .enumerate()
+                .find(|(i, _)| self.card(*i).contains(x, y))
+                .map(|(i, _)| Hit::Schematic(i));
+        }
+        None
+    }
+    pub fn input(
+        &mut self,
+        event: UiInput,
+        view: &CampaignView<'_>,
+        services: &mut LaunchLoadoutServices<'_>,
+    ) -> io::Result<Option<LaunchLoadoutCommand>> {
+        if self.loadout.shown {
+            let action =
+                self.loadout
+                    .input(event, &mut self.editing, Some(&self.editing_available));
+            match action {
+                Some(LoadoutAction::Hidden) => {
+                    services.universe.update_launch_resources(
+                        ItemSeq::from_stacks(view.logic.world.item_count, &self.editing),
+                        services.settings,
+                        services.registry,
+                    )?;
+                    self.update(view, services)?;
+                }
+                Some(LoadoutAction::Reset) => {
+                    self.editing.clear();
+                    let planet = self.from.unwrap().planet;
+                    self.loadout
+                        .reseed(&self.editing, &view.logic.world.items, |item| {
+                            view.unlocked(item.key())
+                                && item.is_on_planet(Some(planet), crate::content::Planets::SUN)
+                        });
+                }
+                Some(LoadoutAction::InvalidAmount(amount)) => {
+                    return Ok(Some(LaunchLoadoutCommand::InvalidAmount(amount)));
+                }
+                _ => {}
+            }
+            return Ok(None);
+        }
+        match event {
+            UiInput::PointerMoved { x, y } => self.pointer = [x, y],
+            UiInput::PointerDown => self.pressed = self.hit(view, services.settings),
+            UiInput::PointerUp => {
+                let hit = self.hit(view, services.settings);
+                if self.pressed.take() == hit {
+                    match hit {
+                        Some(Hit::Back) => {
+                            self.shown = false;
+                            return Ok(Some(LaunchLoadoutCommand::Closed));
+                        }
+                        Some(Hit::Max) => {
+                            let max = !services.settings.get_bool_or("maxresources", true);
+                            services
+                                .settings
+                                .put("maxresources", SettingValue::Bool(max));
+                            self.update(view, services)?;
+                        }
+                        Some(Hit::Resources) => {
+                            self.editing = self.resources.to_seq();
+                            self.editing_available = self.available.copy();
+                            for stack in &self.schematic_items {
+                                self.editing_available.remove(stack.item, stack.amount);
+                            }
+                            let planet = self.from.unwrap().planet;
+                            self.loadout.mobile = self.mobile;
+                            self.loadout.show(
+                                self.last_capacity,
+                                &self.editing,
+                                &view.logic.world.items,
+                                |item| {
+                                    view.unlocked(item.key())
+                                        && item.is_on_planet(
+                                            Some(planet),
+                                            crate::content::Planets::SUN,
+                                        )
+                                },
+                            );
+                        }
+                        Some(Hit::Schematic(index)) => {
+                            self.selected = Some(Rc::clone(&self.choices[index]));
+                            self.update(view, services)?;
+                        }
+                        Some(Hit::Launch) => {
+                            let core = self.core.unwrap();
+                            services.universe.update_loadout(
+                                &view.logic.world.blocks[core as usize].name,
+                                Rc::clone(self.selected.as_ref().unwrap()),
+                                services.settings,
+                            );
+                            return Ok(Some(LaunchLoadoutCommand::Launch {
+                                from: self.from.unwrap(),
+                                to: self.destination.unwrap(),
+                                core,
+                            }));
+                        }
+                        None => {}
+                    }
+                }
+            }
+            UiInput::KeyEscape => {
+                self.shown = false;
+                return Ok(Some(LaunchLoadoutCommand::Closed));
+            }
+            UiInput::Scroll { amount } => {
+                let h = self.choices.len().div_ceil(self.columns()) as f32 * 208.0 * self.scale;
+                self.scroll = (self.scroll + amount * 40.0 * self.scale)
+                    .clamp(0.0, (h - self.pane().height).max(0.0));
+            }
+            _ => {}
+        }
+        Ok(None)
+    }
+    pub fn draw(
+        &self,
+        list: &mut DrawList,
+        view: &CampaignView<'_>,
+        settings: &Settings,
+        styles: &Styles,
+        render_preview: &mut impl FnMut(&Schematic, &mut DrawList, Bounds),
+    ) {
+        if !self.shown {
+            return;
+        }
+        styles.drawables["black9"].draw(
+            list,
+            Bounds::new(0.0, 0.0, self.viewport[0], self.viewport[1]),
+            self.scale,
+            1.0,
+        );
+        list.color = WHITE;
+        list.text(
+            view.bundle.resolve("@configure"),
+            [self.viewport[0] / 2.0, self.viewport[1] - 32.0 * self.scale],
+            self.scale,
+            0.0,
+            align::CENTER,
+            FontKind::Default,
+        );
+        let source = view.sector(self.from.unwrap());
+        let name = source.name(
+            &view.planets.all[source.planet as usize],
+            source.preset.map(|id| &view.presets.all[id as usize]),
+        );
+        list.text(
+            view.bundle.format("launch.from", &[&name]),
+            [self.viewport[0] / 2.0, self.viewport[1] - 82.0 * self.scale],
+            self.scale,
+            0.0,
+            align::CENTER,
+            FontKind::Default,
+        );
+        if self.allow_schematics(view) {
+            list.push_clip(self.pane().rect());
+            for (index, schematic) in self.choices.iter().enumerate() {
+                let b = self.card(index);
+                let selected = Rc::ptr_eq(self.selected.as_ref().unwrap(), schematic);
+                styles
+                    .get("togglet")
+                    .drawable(if selected { "checked" } else { "up" })
+                    .unwrap()
+                    .draw(list, b, self.scale, 1.0);
+                SchematicImage::default().draw(
+                    list,
+                    &schematic.borrow(),
+                    b,
+                    self.scale,
+                    b.contains(self.pointer[0], self.pointer[1]),
+                    render_preview,
+                );
+            }
+            list.pop_clip();
+            list.color = WHITE;
+            list.text(
+                view.bundle
+                    .format("launch.capacity", &[&self.last_capacity.to_string()]),
+                [self.viewport[0] / 2.0, 226.0 * self.scale],
+                self.scale,
+                0.0,
+                align::CENTER,
+                FontKind::Default,
+            );
+        } else if let Some(description) = view
+            .sector(self.destination.unwrap())
+            .preset
+            .and_then(|id| view.presets.all[id as usize].description.as_deref())
+        {
+            let p = self.pane();
+            list.color = WHITE;
+            list.text_wrapped(
+                description,
+                [self.viewport[0] / 2.0, p.y + p.height],
+                p.width - 20.0 * self.scale,
+                self.scale,
+                align::TOP | align::CENTER,
+                FontKind::Default,
+            );
+        }
+        let allow = self.allow_resources(view);
+        let values = self.total.to_seq();
+        for (index, stack) in values.iter().enumerate() {
+            let x = self.viewport[0] / 2.0 - 310.0 * self.scale
+                + (index % 4) as f32 * 155.0 * self.scale;
+            let y = 198.0 * self.scale - (index / 4) as f32 * 30.0 * self.scale;
+            let item = &view.logic.world.items[stack.item as usize];
+            if let Some(icon) = &item.ui_icon {
+                list.color = WHITE;
+                list.sprite(&icon.name, x, y, 24.0 * self.scale, 24.0 * self.scale, 0.0);
+            }
+            let total = if allow {
+                format!(
+                    "{}[gray] ({} + {})",
+                    stack.amount,
+                    self.resources.get(stack.item),
+                    self.schematic_items.get(stack.item)
+                )
+            } else {
+                stack.amount.to_string()
+            };
+            let text = if self.available.has_amount(stack.item, stack.amount) {
+                total
+            } else {
+                format!(
+                    "[scarlet]{}[lightgray]/{total}",
+                    self.available.get(stack.item).min(stack.amount)
+                )
+            };
+            list.color = WHITE;
+            list.text(
+                text,
+                [x + 17.0 * self.scale, y],
+                self.scale,
+                0.0,
+                align::LEFT,
+                FontKind::Default,
+            );
+        }
+        if !self.valid {
+            list.color = rgba(0xff341cff);
+            list.text(
+                view.bundle.resolve("@sector.missingresources"),
+                [
+                    self.viewport[0] / 2.0,
+                    if self.rows() { 154.0 } else { 98.0 } * self.scale,
+                ],
+                self.scale,
+                0.0,
+                align::CENTER,
+                FontKind::Default,
+            );
+        }
+        for (hit, key) in [
+            (Hit::Back, "@back"),
+            (Hit::Max, "@resources.max"),
+            (Hit::Resources, "@resources"),
+            (Hit::Launch, "@launch.text"),
+        ] {
+            if !allow && matches!(hit, Hit::Max | Hit::Resources) {
+                continue;
+            }
+            let b = self.footer(hit, allow);
+            let checked = hit == Hit::Max && settings.get_bool_or("maxresources", true);
+            styles
+                .get("togglet")
+                .drawable(if checked { "checked" } else { "up" })
+                .unwrap()
+                .draw(list, b, self.scale, 1.0);
+            list.color = if (hit == Hit::Launch && !self.valid)
+                || (hit == Hit::Resources && settings.get_bool_or("maxresources", true))
+            {
+                rgba(0x888888ff)
+            } else {
+                WHITE
+            };
+            list.text(
+                view.bundle.resolve(key),
+                [b.x + b.width / 2.0, b.y + b.height / 2.0],
+                self.scale,
+                0.0,
+                align::CENTER,
+                FontKind::Default,
+            );
+        }
+        if self.loadout.shown {
+            self.loadout
+                .draw(list, &view.logic.world.items, view.bundle, styles);
+        }
+    }
+}

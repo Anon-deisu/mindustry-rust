@@ -1,0 +1,353 @@
+// Source: core/src/mindustry/world/blocks/units/Reconstructor.java
+use super::unit_block::{UnitBlock, UnitBuild};
+use crate::{
+    ContentId, TeamId,
+    ai::UnitCommand,
+    arc::math::Vec2,
+    core::World,
+    entities::unit_world::UnitWorld,
+    game::{GameState, Rules, Team},
+    world::{
+        Block, Building,
+        blocks::payloads::{Payload, UnitPayload},
+        consumers::{ConsumeMultiplier, Consumer},
+    },
+};
+use std::io::{self, Read, Write};
+
+#[derive(Clone, Debug)]
+pub struct Reconstructor {
+    pub unit: UnitBlock,
+    pub construct_time: f32,
+    pub upgrades: Vec<[ContentId; 2]>,
+    pub capacities: Vec<i32>,
+    pub create_sound: String,
+    pub create_sound_volume: f32,
+    pub show_all_commands: bool,
+}
+impl Reconstructor {
+    pub fn new(id: ContentId, name: impl Into<String>) -> Self {
+        let mut unit = UnitBlock::new(id, name);
+        let block = &mut unit.payload.block;
+        block.region_rotated1 = 1;
+        block.region_rotated2 = 2;
+        block.commandable = true;
+        block.ambient_sound = "loopUnitBuilding".into();
+        block.configurable = true;
+        Self {
+            unit,
+            construct_time: 120.0,
+            upgrades: Vec::new(),
+            capacities: Vec::new(),
+            create_sound: "unitCreate".into(),
+            create_sound_volume: 1.0,
+            show_all_commands: true,
+        }
+    }
+    pub fn init_capacities(&mut self, item_count: usize) {
+        self.capacities = vec![0; item_count];
+        let block = &mut self.unit.payload.block;
+        block.item_capacity = 10;
+        if let Some(Consumer::Items(consumer)) = block
+            .consumers
+            .iter()
+            .find(|consumer| matches!(consumer, Consumer::Items(_)))
+        {
+            for stack in &consumer.items {
+                self.capacities[stack.item as usize] =
+                    self.capacities[stack.item as usize].max(stack.amount * 2);
+                block.item_capacity = block.item_capacity.max(stack.amount * 2);
+            }
+        }
+    }
+    pub fn check_content_array_capacity(&mut self, items: usize) {
+        self.capacities.resize(items, 0);
+    }
+    pub fn add_upgrade(&mut self, from: ContentId, to: ContentId) {
+        self.upgrades.push([from, to]);
+    }
+    pub fn upgrade(&self, unit: ContentId) -> Option<ContentId> {
+        self.upgrades
+            .iter()
+            .find(|upgrade| upgrade[0] == unit)
+            .map(|upgrade| upgrade[1])
+    }
+    pub fn consumption_block(&self, rules: &Rules, team: TeamId) -> Block {
+        let mut block = self.unit.payload.block.clone();
+        for consumer in &mut block.consumers {
+            consumer.base_mut().multiplier = ConsumeMultiplier::Constant(rules.unit_cost(team));
+        }
+        block
+    }
+    pub fn maximum_accepted(&self, item: ContentId, team: TeamId, rules: &Rules) -> i32 {
+        (self.capacities[item as usize] as f32 * rules.unit_cost(team) + 0.5).floor() as i32
+    }
+    pub fn accept_item(&self, building: &Building, item: ContentId, rules: &Rules) -> bool {
+        self.unit.payload.block.consumes_item(item)
+            && building.items.as_ref().unwrap().get(item)
+                < self.maximum_accepted(item, building.team, rules)
+    }
+    pub fn has_upgrade(
+        &self,
+        unit: ContentId,
+        team: TeamId,
+        units: &UnitWorld,
+        game: &GameState,
+    ) -> bool {
+        self.upgrade(unit).is_some_and(|upgrade| {
+            (unlocked_host(upgrade, units, game)
+                || Team::get(team.into()).is_ai(&game.rules, game.is_campaign()))
+                && !game.rules.is_unit_banned(unit)
+        })
+    }
+    pub fn needs_upgrade_warning(
+        upgrade: ContentId,
+        team: TeamId,
+        units: &UnitWorld,
+        game: &GameState,
+    ) -> bool {
+        !unlocked_host(upgrade, units, game)
+            && !Team::get(team.into()).is_ai(&game.rules, game.is_campaign())
+    }
+    pub fn can_accept_target(
+        upgrade: ContentId,
+        team: TeamId,
+        units: &UnitWorld,
+        game: &GameState,
+    ) -> bool {
+        (Team::get(team.into()).is_ai(&game.rules, game.is_campaign())
+            || unlocked_host(upgrade, units, game))
+            && !game.rules.is_unit_banned(upgrade)
+    }
+    pub fn can_accept_upgrade(
+        &self,
+        unit: ContentId,
+        team: TeamId,
+        units: &UnitWorld,
+        game: &GameState,
+    ) -> bool {
+        self.upgrade(unit)
+            .is_some_and(|upgrade| Self::can_accept_target(upgrade, team, units, game))
+    }
+    pub fn accept_unit_payload(
+        &self,
+        unit: ContentId,
+        team: TeamId,
+        units: &UnitWorld,
+        game: &GameState,
+    ) -> bool {
+        self.has_upgrade(unit, team, units, game)
+            && !game.rules.is_unit_banned(self.upgrade(unit).unwrap())
+    }
+}
+
+#[derive(Default)]
+pub struct ReconstructorBuild {
+    pub unit: UnitBuild,
+    pub command_position: Option<Vec2>,
+    pub command: Option<ContentId>,
+    pub constructing: bool,
+}
+impl ReconstructorBuild {
+    pub const VERSION: u8 = 3;
+    pub fn fraction(&self, config: &Reconstructor) -> f32 {
+        self.unit.progress / config.construct_time
+    }
+    pub fn output_unit(
+        &self,
+        config: &Reconstructor,
+        team: TeamId,
+        units: &UnitWorld,
+        game: &GameState,
+    ) -> Option<ContentId> {
+        let Payload::Unit(payload) = self.unit.payload.payload.as_ref()? else {
+            unreachable!("Reconstructor accepts UnitPayload only");
+        };
+        config.upgrade(payload.unit.type_id).filter(|&unit| {
+            unlocked_host(unit, units, game)
+                || Team::get(team.into()).is_ai(&game.rules, game.is_campaign())
+        })
+    }
+    pub fn can_set_command(
+        &self,
+        config: &Reconstructor,
+        team: TeamId,
+        units: &UnitWorld,
+        game: &GameState,
+    ) -> bool {
+        let output = self.output_unit(config, team, units, game);
+        if config.show_all_commands {
+            output.is_none_or(|unit| units.unit_type(unit).allow_change_commands)
+        } else {
+            output.is_some_and(|unit| units.unit_type(unit).commands.len() > 1)
+        }
+    }
+    pub fn on_command(
+        &mut self,
+        world: &World,
+        building: &Building,
+        commands: &[UnitCommand],
+        target: Vec2,
+    ) {
+        self.command_position = Some(target);
+        if self
+            .command
+            .is_some_and(|command| commands[command as usize].snap_to_building)
+        {
+            if let Some(other) = world.build_world(target.x, target.y) {
+                if other.team == building.team {
+                    self.command_position = Some(Vec2::new(other.x, other.y));
+                }
+            }
+        }
+    }
+    pub fn is_constructing(
+        &self,
+        config: &Reconstructor,
+        team: TeamId,
+        units: &UnitWorld,
+        game: &GameState,
+    ) -> bool {
+        self.unit.payload.payload.as_ref().is_some_and(|payload| {
+            let Payload::Unit(payload) = payload else {
+                unreachable!("Reconstructor accepts UnitPayload only");
+            };
+            config.has_upgrade(payload.unit.type_id, team, units, game)
+        })
+    }
+    pub fn should_consume(&self, building: &Building, rules: &Rules, tick: f64) -> bool {
+        self.constructing
+            && building.enabled
+            && tick >= f64::from(rules.unit_activation_delay(building.team))
+    }
+    /// AcceptPayload changes the incoming UnitPayload overlay immediately.
+    /// The event callback is the original Trigger.cannotUpgrade, not a replacement store.
+    pub fn accept_payload(
+        &self,
+        config: &Reconstructor,
+        building: &Building,
+        source: &Building,
+        payload: &mut UnitPayload,
+        units: &UnitWorld,
+        game: &GameState,
+        mut cannot_upgrade: impl FnMut(),
+    ) -> bool {
+        let mut overlay = None;
+        let mut warning = false;
+        let accepted = self.check_payload_accept(
+            config,
+            building,
+            source,
+            payload,
+            units,
+            game,
+            |region| overlay = Some(region),
+            || warning = true,
+        );
+        if let Some(region) = overlay {
+            payload.show_overlay(region);
+        }
+        if warning {
+            cannot_upgrade();
+        }
+        accepted
+    }
+    pub fn check_payload_accept(
+        &self,
+        config: &Reconstructor,
+        building: &Building,
+        source: &Building,
+        payload: &UnitPayload,
+        units: &UnitWorld,
+        game: &GameState,
+        mut show_overlay: impl FnMut(&'static str),
+        mut cannot_upgrade: impl FnMut(),
+    ) -> bool {
+        let relative = crate::world::Tile::relative(
+            building.tile_x(),
+            building.tile_y(),
+            source.tile_x(),
+            source.tile_y(),
+        ) as i32;
+        if self.unit.payload.payload.is_some()
+            || (!building.enabled && source.reference != building.reference)
+            || relative == building.rotation
+        {
+            return false;
+        }
+        let upgrade = config.upgrade(payload.unit.type_id);
+        if let Some(upgrade) = upgrade {
+            let ai = Team::get(building.team.into()).is_ai(&game.rules, game.is_campaign());
+            if !unlocked_host(upgrade, units, game) && !ai {
+                show_overlay("tree");
+                cannot_upgrade();
+                // World resumes the ban check and admission after the synchronous trigger.
+                return false;
+            }
+            if game.rules.is_unit_banned(upgrade) {
+                show_overlay("cancel");
+            }
+            (ai || unlocked_host(upgrade, units, game)) && !game.rules.is_unit_banned(upgrade)
+        } else {
+            false
+        }
+    }
+    pub fn overwrote(&self, building: &mut Building, previous: &[Building]) {
+        if previous[0].block == building.block {
+            building
+                .items
+                .as_mut()
+                .unwrap()
+                .add_module(previous[0].items.as_ref().unwrap());
+        }
+    }
+    pub fn write_extra(&self, output: &mut dyn Write) -> io::Result<()> {
+        output.write_all(&self.unit.progress.to_be_bytes())?;
+        let position = self
+            .command_position
+            .unwrap_or(Vec2::new(f32::NAN, f32::NAN));
+        output.write_all(&position.x.to_be_bytes())?;
+        output.write_all(&position.y.to_be_bytes())?;
+        output.write_all(&[self.command.map_or(255, |command| command as u8)])
+    }
+    pub fn read_extra(
+        &mut self,
+        input: &mut dyn Read,
+        revision: u8,
+        map_command: &mut dyn FnMut(ContentId) -> Option<ContentId>,
+    ) -> io::Result<()> {
+        let mut number = [0; 4];
+        if revision >= 1 {
+            input.read_exact(&mut number)?;
+            self.unit.progress = f32::from_be_bytes(number);
+        }
+        if revision >= 2 {
+            input.read_exact(&mut number)?;
+            let x = f32::from_be_bytes(number);
+            input.read_exact(&mut number)?;
+            let y = f32::from_be_bytes(number);
+            self.command_position = if x.is_nan() || y.is_nan() {
+                None
+            } else {
+                Some(Vec2::new(x, y))
+            };
+        }
+        if revision >= 3 {
+            let mut command = [0];
+            input.read_exact(&mut command)?;
+            self.command = if command[0] == 255 {
+                None
+            } else {
+                map_command(command[0] as ContentId)
+            };
+        }
+        Ok(())
+    }
+}
+fn unlocked_host(unit: ContentId, units: &UnitWorld, game: &GameState) -> bool {
+    units.unit_type(unit).unlockable.unlocked_now_host_rules(
+        game.is_campaign(),
+        units.network_client,
+        &game.rules.researched,
+    )
+}

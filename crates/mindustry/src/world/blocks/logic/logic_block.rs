@@ -438,6 +438,9 @@ impl LogicBuild {
                 .min((definition.max_instruction_scale * self.ipt) as f32);
             while self.accumulator >= 1.0 {
                 self.executor.run_once(host, delta)?;
+                if let Some(rate) = self.executor.rate_change.take() {
+                    self.ipt = rate;
+                }
                 if self.executor.yield_now {
                     self.executor.yield_now = false;
                     break;
@@ -628,7 +631,7 @@ impl LogicBuild {
         rules: &Rules,
         globals: &GlobalVars,
         content: &impl Fn(crate::ctype::ContentType, i16) -> Option<i16>,
-        unit_exists: &impl Fn(EntityId) -> bool,
+        unit_exists: &impl Fn(EntityId) -> Option<crate::entities::unit_ref::UnitRef>,
     ) -> Result<(), AssembleError> {
         let Some(pending) = self.pending_load.take() else {
             return Ok(());

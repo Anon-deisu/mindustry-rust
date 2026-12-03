@@ -78,7 +78,9 @@ impl PrebuildAI {
     fn find_next_plan(&self, unit: &Unit, context: &AiContext<'_>) -> Option<BlockPlanRef> {
         let world = context.world;
         let data = context.state.teams.get(unit.team).unwrap();
-        let core = data.core().and_then(|position| world.build_at(position));
+        let core = data
+            .core()
+            .map(|reference| world.resolve_building_ref(context.units, reference, None));
         if !world.block_indexer.has_building_tree(unit.team) || core.is_none() {
             return None;
         }
@@ -212,9 +214,11 @@ impl PrebuildAI {
                     true,
                     true,
                 ) {
-                    let core = world
-                        .build_at(context.state.teams.get(unit.team).unwrap().core().unwrap())
-                        .unwrap();
+                    let core = world.resolve_building_ref(
+                        context.units,
+                        context.state.teams.get(unit.team).unwrap().core().unwrap(),
+                        None,
+                    );
                     if !Self::can_build(unit, core, plan.block, world, &context.state.rules) {
                         self.collecting_items = true;
                         self.collect_block = Some(plan.block);
@@ -264,11 +268,15 @@ impl PrebuildAI {
         &mut self,
         unit: &Unit,
         context: &AiContext<'_>,
-        building: crate::EntityId,
+        building: &crate::world::BuildingRef,
     ) {
         if Self::can_build(
             unit,
-            &context.world.buildings[&building],
+            context
+                .world
+                .resolve_building_ref_with_detached(
+                    context.units, building, &[], &[unit], &[],
+                ),
             self.collect_block.unwrap(),
             context.world,
             &context.state.rules,
@@ -283,10 +291,11 @@ impl PrebuildAI {
         context: &AiContext<'_>,
     ) -> Option<MinerTransfer> {
         let world = context.world;
-        let core = context
-            .state
-            .teams
-            .closest_core(unit.x, unit.y, unit.team, world);
+        let core =
+            context
+                .state
+                .teams
+                .closest_core(unit.x, unit.y, unit.team, world, context.units);
         if !unit.can_mine_any(definition, &context.state.rules)
             || core.is_none()
             || self.collect_block.is_none()
@@ -328,8 +337,18 @@ impl PrebuildAI {
                     return None;
                 }
             }
-            if item.is_some_and(|item| world.accept_stack(core.tile, item, 1, Some(unit.team)) == 0)
-            {
+            if item.is_some_and(|item| {
+                crate::entities::comp::miner_comp::core_accept_stack(
+                    world,
+                    context.units,
+                    &context.state.rules,
+                    core,
+                    item,
+                    1,
+                    unit.team,
+                    Some(unit),
+                ) == 0
+            }) {
                 unit.clear_item();
                 unit.mine_tile = None;
                 return None;
@@ -389,15 +408,19 @@ impl PrebuildAI {
                 return None;
             }
             if unit.within(core.x, core.y, definition.range) {
-                if world.accept_stack(
-                    core.tile,
+                if crate::entities::comp::miner_comp::core_accept_stack(
+                    world,
+                    context.units,
+                    &context.state.rules,
+                    core,
                     unit.stack.item,
                     unit.stack.amount,
-                    Some(unit.team),
+                    unit.team,
+                    Some(unit),
                 ) > 0
                 {
                     transfer = Some(MinerTransfer {
-                        building: core.id,
+                        building: core.object_ref(),
                         item: unit.stack.item,
                         amount: unit.stack.amount,
                         x: unit.x,

@@ -6,6 +6,7 @@ use crate::{EntityId, TeamId};
 pub struct WallBulletRef<'a> {
     pub bullet: &'a mut Bullet,
     pub definition: &'a BulletType,
+    pub owner_building: crate::world::BuildingRef,
 }
 impl WallBullet for WallBulletRef<'_> {
     fn position(&self) -> (f32, f32) {
@@ -33,6 +34,8 @@ impl WallBullet for WallBulletRef<'_> {
     }
     fn set_owner(&mut self, owner: EntityId) {
         self.bullet.owner = Some(owner);
+        self.bullet.owner_unit = None;
+        self.bullet.owner_building = Some(self.owner_building.clone());
     }
     fn set_team(&mut self, team: TeamId) {
         self.bullet.team = team;
@@ -63,7 +66,7 @@ impl<C: BulletContext> ShieldBullet for ShieldBulletRef<'_, C> {
     fn shield_damage(&self) -> f32 {
         self.definition.shield_damage(self.bullet)
     }
-    fn absorb(&mut self) {
-        self.bullet.absorb(self.definition, self.context);
+    fn absorb(&mut self) -> std::io::Result<()> {
+        self.bullet.absorb(self.definition, self.context)
     }
 }

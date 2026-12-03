@@ -45,6 +45,7 @@ impl Default for MoveEffectAbility {
             base: AbilityData {
                 display: false,
                 data: 0.0,
+                ..AbilityData::default()
             },
             min_velocity: 0.08,
             interval: 3.0,

@@ -1,0 +1,66 @@
+{
+  "repository": "https://github.com/openjdk/jdk17u",
+  "tag": "jdk-17+35",
+  "tag_object": "f5ef0f1eedfcc8e8f4a5eb37291d6a4bd1d4564b",
+  "commit": "dfacda488bfbe2e11e8d607a6d08527710286982",
+  "files": {
+    "src/java.base/share/classes/jdk/internal/math/FloatingDecimal.java": {
+      "git_blob_sha1": "95ecb299fe9c3c0089a6a337c7337f0b5d498e7c",
+      "sha256": "3bdf29124dd5f43fa01ea82a552d2ff9db1fc39bbc1e929888bb664fe4bf8d8b",
+      "bytes": 111430
+    },
+    "src/java.base/share/classes/jdk/internal/math/FDBigInteger.java": {
+      "git_blob_sha1": "f6d868dfcc2810e9bcf74872b31ea018c24c4f07",
+      "sha256": "0f24de911fd5b635826b702455040570aa9f172028844ecd7d88ed4f5763a8f0",
+      "bytes": 55882
+    },
+    "src/java.base/share/classes/jdk/internal/math/DoubleConsts.java": {
+      "git_blob_sha1": "1c773b35743d70770185efdf65586a4f77f0ec4c",
+      "sha256": "5c1967466c55f0531e644eb7ddaff2cd99ce93e719805b13b1023e9bf37a8434",
+      "bytes": 2961
+    },
+    "src/java.base/share/classes/jdk/internal/math/FloatConsts.java": {
+      "git_blob_sha1": "05e1ca9e7a62f2542f5c858a3a4b25e153501f87",
+      "sha256": "c6cbbb8e899cb5e9a0eff4d3016b26cb6c2b939b77f14bf492aa531b39421dd0",
+      "bytes": 2918
+    },
+    "src/java.base/share/classes/java/lang/Double.java": {
+      "git_blob_sha1": "9d57960d0c7c6618458f0d8afd87da0942e346c8",
+      "sha256": "5db931464cde092ba06d8dd11fcb61b5177a64169a9f2b55f27aaa2442b098be",
+      "bytes": 49193
+    },
+    "src/java.base/share/classes/java/lang/Float.java": {
+      "git_blob_sha1": "eef80b1c46dd5b4677240f0f6bb1f695c111635f",
+      "sha256": "db1a98b7ee5635a46d333b6ea1ac6664a14cdf64a3f2a2516cd9866781b12781",
+      "bytes": 40472
+    },
+    "LICENSE": {
+      "git_blob_sha1": "8b400c7ab81b7b18baff3f81d597f5e511883134",
+      "sha256": "4b9abebc4338048a7c2dc184e9f800deb349366bdf28eb23c2677a77b4c87726",
+      "bytes": 19274
+    },
+    "ASSEMBLY_EXCEPTION": {
+      "git_blob_sha1": "065b8d90239f30b7de3eba350f6446a932d4d131",
+      "sha256": "a44eb7b5caf5534c6ef536b21edb40b4d6babf91bf97d9d45596868618b2c6fb",
+      "bytes": 1522
+    },
+    "src/java.base/share/classes/java/lang/Math.java": {
+      "git_blob_sha1": "361c6cf94c9ddab16de73ca136efe92727d14e78",
+      "sha256": "ca85b54e20ee35896b675fef59f201dbc2c56c263f9c2a89cfa10285090bb1d1",
+      "bytes": 111150
+    }
+  },
+  "purpose": "Selected Java 17 numeric-format compatibility baseline for this Rust port; not an exact JDK patch dependency pinned by Mindustry.",
+  "rust_implementations": {
+    "src/java.base/share/classes/jdk/internal/math/FloatingDecimal.java": {
+      "path": "crates/mindustry/src/arc/util/floating_decimal.rs",
+      "scope": "Binary-to-ASCII compatible mode used by Double.toString and Float.toString only; no ASCII-to-binary parser or FormattedFloatingDecimal modes.",
+      "status": "partial"
+    },
+    "src/java.base/share/classes/jdk/internal/math/FDBigInteger.java": {
+      "path": "crates/mindustry/src/arc/util/fd_big_integer.rs",
+      "scope": "Exact integer operations and powers-of-five cache required by binary-to-ASCII conversion; no full Java BigInteger API or decimal parser.",
+      "status": "partial"
+    }
+  }
+}

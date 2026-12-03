@@ -1,4 +1,6 @@
 // Source: core/src/mindustry/world/blocks/distribution/Router.java
+use super::ItemWorldView;
+use crate::world::ItemContext;
 
 use super::{ItemWorld, TransportKind};
 use crate::{ContentId, TilePosition};
@@ -22,6 +24,7 @@ pub struct RouterControl {
 
 #[derive(Debug, Clone)]
 pub struct RouterBuild {
+    pub control_unit_id: Option<crate::EntityId>,
     pub cycles: Vec<i8>,
     pub last_item: Option<ContentId>,
     pub last_input: Option<TilePosition>,
@@ -31,6 +34,7 @@ pub struct RouterBuild {
 impl RouterBuild {
     pub fn new(item_count: usize) -> Self {
         Self {
+            control_unit_id: None,
             cycles: vec![0; item_count],
             last_item: None,
             last_input: None,
@@ -38,11 +42,11 @@ impl RouterBuild {
         }
     }
 
-    pub fn accept_item(
+    pub fn accept_item<K: Copy + Eq>(
         &self,
-        world: &impl ItemWorld,
-        position: TilePosition,
-        source: TilePosition,
+        world: &impl ItemWorldView<K>,
+        position: K,
+        source: K,
     ) -> bool {
         let b = world.building(position);
         b.team == world.building(source).team
@@ -50,22 +54,26 @@ impl RouterBuild {
             && b.items.as_ref().unwrap().total() == 0
     }
 
-    pub fn handle_item(
+    pub fn handle_item<K: Copy + Eq>(
         &mut self,
-        world: &mut impl ItemWorld,
-        position: TilePosition,
-        source: TilePosition,
+        world: &mut impl ItemWorld<K>,
+        position: K,
+        source: K,
         item: ContentId,
     ) {
-        world
-            .building_mut(position)
-            .items
-            .as_mut()
-            .unwrap()
-            .add(item, 1);
+        let source_tile = world.building(source).tile;
+        self.handle_item_building(world.building_mut(position), source_tile, item);
+    }
+    pub fn handle_item_building(
+        &mut self,
+        building: &mut crate::world::Building,
+        source_tile: TilePosition,
+        item: ContentId,
+    ) {
+        building.items.as_mut().unwrap().add(item, 1);
         self.last_item = Some(item);
         self.time = 0.0;
-        self.last_input = Some(source);
+        self.last_input = Some(source_tile);
     }
 
     pub fn remove_stack(
@@ -75,7 +83,15 @@ impl RouterBuild {
         item: ContentId,
         amount: i32,
     ) -> i32 {
-        let items = world.building_mut(position).items.as_mut().unwrap();
+        self.remove_stack_from_building(world.building_mut(position), item, amount)
+    }
+    pub fn remove_stack_from_building(
+        &mut self,
+        building: &mut crate::world::Building,
+        item: ContentId,
+        amount: i32,
+    ) -> i32 {
+        let items = building.items.as_mut().unwrap();
         let removed = items.get(item).min(amount);
         items.remove(item, removed);
         if removed != 0 && self.last_item == Some(item) {
@@ -91,20 +107,17 @@ impl RouterBuild {
         item: ContentId,
         set: bool,
         control: Option<RouterControl>,
+        item_context: ItemContext<'_>,
     ) -> Option<TilePosition> {
         if let Some(control) = control {
             let b = world.building(position);
-            let mut angle = (control.aim_y - b.y)
-                .atan2(control.aim_x - b.x)
-                .to_degrees();
-            if angle < 0.0 {
-                angle += 360.0;
-            }
+            let angle =
+                crate::arc::math::Angles::angle_between(b.x, b.y, control.aim_x, control.aim_y);
             let direction = (((angle + 45.0) / 90.0) as i32).rem_euclid(4);
             return if control.shooting {
                 world
                     .nearby(position, direction)
-                    .filter(|&other| world.accept_item(other, position, item))
+                    .filter(|&other| world.accept_item(other, position, item, item_context))
             } else {
                 None
             };
@@ -120,7 +133,7 @@ impl RouterBuild {
             if self.last_input == Some(other) && world.kind(other) == TransportKind::OverflowGate {
                 continue;
             }
-            if world.accept_item(other, position, item) {
+            if world.accept_item(other, position, item, item_context) {
                 return Some(other);
             }
         }
@@ -134,6 +147,7 @@ impl RouterBuild {
         position: TilePosition,
         delta: f32,
         control: Option<RouterControl>,
+        item_context: ItemContext<'_>,
     ) {
         if self.last_item.is_none() {
             let items = world.building(position).items.as_ref().unwrap();
@@ -143,13 +157,15 @@ impl RouterBuild {
         }
         if let Some(item) = self.last_item {
             self.time += 1.0 / block.speed * world.building(position).delta(delta);
-            if let Some(target) = self.tile_target(world, position, item, false, control) {
+            if let Some(target) =
+                self.tile_target(world, position, item, false, control, item_context)
+            {
                 if self.time >= 1.0
                     || !(world.kind(target) == TransportKind::Router
                         || world.block(world.building(target).block).instant_transfer)
                 {
-                    self.tile_target(world, position, item, true, control);
-                    world.handle_item(target, position, item);
+                    self.tile_target(world, position, item, true, control, item_context);
+                    world.handle_item(target, position, item, item_context);
                     world
                         .building_mut(position)
                         .items

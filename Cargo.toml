@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/mindustry", "crates/desktop"]
+members = ["crates/mindustry", "crates/desktop", "crates/server", "crates/android", "crates/ios", "crates/native/freetype-sys"]
 resolver = "3"
 
 [workspace.package]
@@ -18,7 +18,7 @@ glutin = "=0.32.3"
 glutin-winit = "=0.5.0"
 glow = "=0.17.0"
 raw-window-handle = "=0.6.2"
-image = { version = "=0.25.9", default-features = false, features = ["png"] }
+image = { version = "=0.25.9", default-features = false, features = ["png", "jpeg"] }
 ab_glyph = "=0.2.32"
 flate2 = "=1.1.9"
 base64 = "=0.22.1"
@@ -29,6 +29,21 @@ rodio = "=0.20.1"
 arboard = { version = "=3.6.1", default-features = false }
 zip = { version = "=2.4.2", default-features = false, features = ["deflate"] }
 rfd = "=0.15.4"
+socket2 = "=0.6.1"
+regex = "=1.12.2"
+boa_engine = { version = "=0.20.0", default-features = false, features = ["annex-b"] }
+chrono = "=0.4.42"
+uuid = { version = "=1.18.1", features = ["v4"] }
+ureq = { version = "=3.1.4", default-features = false, features = ["rustls"] }
+freetype-rs = { version = "=0.38.0", features = ["bundled"] }
+icu_datetime = { version = "=2.1.1", default-features = false, features = ["compiled_data"] }
+icu_calendar = { version = "=2.1.1", default-features = false, features = ["compiled_data"] }
+icu_locale = { version = "=2.1.1", default-features = false, features = ["compiled_data"] }
+writeable = "=0.6.2"
+jiff = "=0.2.15"
+
+[patch.crates-io]
+freetype-sys = { path = "crates/native/freetype-sys" }
 
 [workspace.metadata.upstream]
 repository = "https://github.com/Anuken/Mindustry"

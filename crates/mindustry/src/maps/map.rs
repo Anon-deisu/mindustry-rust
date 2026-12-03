@@ -77,12 +77,17 @@ impl Map {
         super::maps::read_filters(serialized, world, registry)
     }
 
-    pub fn apply_filters(&self, world: &mut crate::core::World, registry: &ContentRegistry,
-        default_team: crate::TeamId, wave_team: crate::TeamId,
-        mut run_logic: impl FnMut(&super::filters::LogicFilter, &mut crate::core::World) -> Result<(), String>) -> Result<(), String> {
+    pub fn apply_filters(&self, world: &mut crate::core::World,
+        combat: &mut crate::entities::CombatWorld,
+        access: &mut crate::entities::UnitCombatAccess<'_>,
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+        registry: &ContentRegistry, default_team: crate::TeamId, wave_team: crate::TeamId,
+        mut run_logic: impl FnMut(&super::filters::LogicFilter, &mut crate::core::World,
+            &mut crate::entities::CombatWorld, &mut crate::entities::UnitCombatAccess<'_>,
+            &mut crate::core::runtime_context::UnitFrameContext<'_, '_>) -> Result<(), String>) -> Result<(), String> {
         for mut filter in self.filters(world, registry)? {
             filter.randomize(&mut world.rng);
-            filter.apply(world, default_team, wave_team, &mut run_logic)?;
+            filter.apply(world, combat, access, frame, default_team, wave_team, &mut run_logic)?;
         }
         Ok(())
     }

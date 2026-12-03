@@ -1,0 +1,321 @@
+// Source: core/src/mindustry/mod/ContentParser.java (readBlockConsumers)
+//! Typed consumer parsing. The DataPatcher caller owns snapshots and the
+//! subclass reinitializeConsumers dispatch after these source-order edits.
+use super::patch_fields::{Field, PatchObject, number, string};
+use crate::{
+    ContentId,
+    content::ContentRegistry,
+    core::World,
+    ctype::ContentType,
+    io::json_reader::Jval,
+    world::{Block, consumers::*},
+};
+
+#[derive(Clone)]
+pub(crate) struct Snapshot {
+    consumers: Vec<Consumer>,
+    has_items: bool,
+    has_liquids: bool,
+    has_power: bool,
+    accepts_items: bool,
+}
+
+pub(crate) fn snapshot(world: &World, id: ContentId) -> Snapshot {
+    let block = world
+        .floors
+        .get(&id)
+        .map_or(&world.blocks[id as usize], |floor| &floor.block);
+    Snapshot {
+        consumers: block.consumers.clone(),
+        has_items: block.has_items,
+        has_liquids: block.has_liquids,
+        has_power: block.has_power,
+        accepts_items: block.accepts_items,
+    }
+}
+pub(crate) fn restore(world: &mut World, id: ContentId, snapshot: Snapshot) {
+    let block = if let Some(floor) = world.floors.get_mut(&id) {
+        &mut floor.block
+    } else {
+        &mut world.blocks[id as usize]
+    };
+    block.consumers = snapshot.consumers;
+    block.reinitialize_consumers(&world.items, &world.liquids);
+    block.has_items = snapshot.has_items;
+    block.has_liquids = snapshot.has_liquids;
+    block.has_power = snapshot.has_power;
+    block.accepts_items = snapshot.accepts_items;
+    refresh(world, id);
+}
+pub(crate) fn apply(
+    world: &mut World,
+    id: ContentId,
+    value: &Jval,
+    registry: &ContentRegistry,
+) -> Result<(), String> {
+    let previous = snapshot(world, id);
+    let block = if let Some(floor) = world.floors.get_mut(&id) {
+        &mut floor.block
+    } else {
+        &mut world.blocks[id as usize]
+    };
+    // DataPatcher's special consumes branch resets only this capability before
+    // parsing. Consumer.apply or outputsPower restore it in reinitialization.
+    block.has_power = false;
+    if let Err(error) = read(block, value, registry) {
+        // This restoration is the original DataPatcher resetCons exception path.
+        restore(world, id, previous);
+        return Err(error);
+    }
+    block.reinitialize_consumers(&world.items, &world.liquids);
+    refresh(world, id);
+    Ok(())
+}
+fn refresh(world: &mut World, id: ContentId) {
+    if let Some(floor) = world.floors.get(&id) {
+        world.blocks[id as usize] = floor.block.clone();
+    }
+    super::data_patcher::refresh_block_views(world, id);
+}
+
+pub(crate) fn read(
+    block: &mut Block,
+    value: &Jval,
+    registry: &ContentRegistry,
+) -> Result<(), String> {
+    let Jval::Object(entries) = value else {
+        return Err("consumes must be an object".into());
+    };
+    for (name, value) in entries {
+        if name == "remove" {
+            let kinds: Vec<String> = match value {
+                Jval::Array(values) => values.iter().map(string).collect::<Result<_, _>>()?,
+                value => vec![string(value)?],
+            };
+            for kind in kinds {
+                // Validate the class even when there are no current consumers.
+                let family = remove_family(&kind)?;
+                block.consumers.retain(|consumer| !family(consumer));
+            }
+            continue;
+        }
+        let mut consumer = match name.as_str() {
+            "power" if matches!(value, Jval::Number(_)) => {
+                Consumer::Power(ConsumePower::new(number(value)? as f32, 0.0, false))
+            }
+            "powerBuffered" => Consumer::Power(ConsumePower::new(0.0, number(value)? as f32, true)),
+            "power" => {
+                let mut value_out = Consumer::Power(ConsumePower::new(0.0, 0.0, false));
+                fields(&mut value_out, value, registry)?;
+                value_out
+            }
+            "items" | "itemsBoost" => {
+                let mut out = Consumer::Items(ConsumeItems::new(Vec::new()));
+                if matches!(value, Jval::Array(_)) {
+                    let Consumer::Items(items) = &mut out else {
+                        unreachable!()
+                    };
+                    Field::ItemStacks(&mut items.items).assign(value, registry)?;
+                } else if name == "items" && matches!(value, Jval::String(_)) {
+                    let Consumer::Items(items) = &mut out else {
+                        unreachable!()
+                    };
+                    Field::ItemStacks(&mut items.items)
+                        .assign(&Jval::Array(vec![value.clone()]), registry)?;
+                } else {
+                    fields(&mut out, value, registry)?;
+                }
+                out
+            }
+            "liquid" => {
+                let mut stack = None;
+                if matches!(value, Jval::String(_)) {
+                    Field::OptionalLiquidStack(&mut stack).assign(value, registry)?;
+                    let stack = stack.unwrap();
+                    Consumer::Liquid(ConsumeLiquid::new(stack.liquid, stack.amount))
+                } else {
+                    let mut out = Consumer::Liquid(ConsumeLiquid::new(-1, 0.0));
+                    fields(&mut out, value, registry)?;
+                    let Consumer::Liquid(liquid) = &out else {
+                        unreachable!()
+                    };
+                    if liquid.liquid < 0 {
+                        return Err("ConsumeLiquid.liquid is required".into());
+                    }
+                    out
+                }
+            }
+            "liquids" | "liquidsBoost" => {
+                let mut out = Consumer::Liquids(ConsumeLiquids::new(Vec::new()));
+                if matches!(value, Jval::Array(_)) {
+                    let mut stacks = None;
+                    Field::OptionalLiquidStacks(&mut stacks).assign(value, registry)?;
+                    let Consumer::Liquids(liquids) = &mut out else {
+                        unreachable!()
+                    };
+                    liquids.liquids = stacks.unwrap();
+                } else {
+                    fields(&mut out, value, registry)?;
+                }
+                out
+            }
+            "coolant" => {
+                let mut out = Consumer::Coolant(ConsumeCoolant::default());
+                fields(&mut out, value, registry)?;
+                out
+            }
+            "liquidFlammable" => {
+                let mut out = Consumer::LiquidFlammable(ConsumeLiquidFlammable::default());
+                fields(&mut out, value, registry)?;
+                out
+            }
+            "itemFlammable" => {
+                let mut out = Consumer::ItemFlammable(ConsumeItemFlammable::default());
+                fields(&mut out, value, registry)?;
+                out
+            }
+            "itemExplosive" => {
+                let mut out = Consumer::ItemExplosive(ConsumeItemExplosive::default());
+                fields(&mut out, value, registry)?;
+                out
+            }
+            "itemRadioactive" => {
+                let mut out = Consumer::ItemRadioactive(ConsumeItemRadioactive::default());
+                fields(&mut out, value, registry)?;
+                out
+            }
+            "itemCharged" | "itemExplode" | "itemList" => {
+                return Err(format!("Consume '{name}' constructor is not implemented"));
+            }
+            name => return Err(format!("Unknown consumption type '{name}'")),
+        };
+        if name == "itemsBoost" || name == "liquidsBoost" {
+            consumer.base_mut().optional = true;
+            consumer.base_mut().booster = true;
+        }
+        block.add_consumer(consumer);
+    }
+    Ok(())
+}
+
+fn remove_family(name: &str) -> Result<fn(&Consumer) -> bool, String> {
+    Ok(match name {
+        "all" => |_| true,
+        "power" => |value| matches!(value, Consumer::Power(_)),
+        "items" => |value| matches!(value, Consumer::Items(_)),
+        "liquid" => |value| matches!(value, Consumer::Liquid(_) | Consumer::LandingPadLiquid(_)),
+        "liquids" => |value| matches!(value, Consumer::Liquids(_)),
+        "itemFilter" => |value| {
+            matches!(
+                value,
+                Consumer::ItemFilter(_)
+                    | Consumer::ItemEfficiency(_)
+                    | Consumer::ItemFlammable(_)
+                    | Consumer::ItemExplosive(_)
+                    | Consumer::ItemRadioactive(_)
+            )
+        },
+        "itemEfficiency" => |value| {
+            matches!(
+                value,
+                Consumer::ItemEfficiency(_)
+                    | Consumer::ItemFlammable(_)
+                    | Consumer::ItemExplosive(_)
+                    | Consumer::ItemRadioactive(_)
+            )
+        },
+        "itemFlammable" => |value| matches!(value, Consumer::ItemFlammable(_)),
+        "itemExplosive" => |value| matches!(value, Consumer::ItemExplosive(_)),
+        "itemRadioactive" => |value| matches!(value, Consumer::ItemRadioactive(_)),
+        "liquidBase" => |value| {
+            matches!(
+                value,
+                Consumer::Liquid(_)
+                    | Consumer::LandingPadLiquid(_)
+                    | Consumer::LiquidFilter(_)
+                    | Consumer::LiquidFlammable(_)
+                    | Consumer::Coolant(_)
+            )
+        },
+        "liquidFilter" => |value| {
+            matches!(
+                value,
+                Consumer::LiquidFilter(_) | Consumer::LiquidFlammable(_) | Consumer::Coolant(_)
+            )
+        },
+        "liquidFlammable" => |value| matches!(value, Consumer::LiquidFlammable(_)),
+        "coolant" => |value| matches!(value, Consumer::Coolant(_)),
+        name => {
+            return Err(format!(
+                "Consume class '{name}' typed removal is not implemented"
+            ));
+        }
+    })
+}
+
+fn fields(consumer: &mut Consumer, value: &Jval, registry: &ContentRegistry) -> Result<(), String> {
+    let Jval::Object(fields) = value else {
+        return Err("Consumer constructor requires an object".into());
+    };
+    for (name, value) in fields {
+        let mut target = Field::Object(consumer);
+        for part in name.split('.') {
+            target = target.child(part, registry)?;
+        }
+        target.assign(value, registry)?;
+    }
+    Ok(())
+}
+
+impl PatchObject for Consumer {
+    fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
+        if matches!(name, "optional" | "booster" | "update") {
+            let base = self.base_mut();
+            return Ok(match name {
+                "optional" => Field::Bool(&mut base.optional),
+                "booster" => Field::Bool(&mut base.booster),
+                "update" => Field::Bool(&mut base.update),
+                _ => unreachable!(),
+            });
+        }
+        Ok(match (self, name) {
+            (Self::Power(value), "usage") => Field::F32(&mut value.usage),
+            (Self::Power(value), "capacity") => Field::F32(&mut value.capacity),
+            (Self::Power(value), "buffered") => Field::Bool(&mut value.buffered),
+            (Self::Items(value), "items") => Field::ItemStacks(&mut value.items),
+            (Self::Liquids(value), "liquids") => Field::LiquidStacks(&mut value.liquids),
+            (Self::Liquid(value), "liquid") => {
+                Field::Content(&mut value.liquid, ContentType::Liquid)
+            }
+            (Self::Liquid(value), "amount") => Field::F32(&mut value.amount),
+            (Self::LandingPadLiquid(value), "liquid") => {
+                Field::Content(&mut value.liquid.liquid, ContentType::Liquid)
+            }
+            (Self::LandingPadLiquid(value), "amount") => Field::F32(&mut value.liquid.amount),
+            (Self::LiquidFilter(value), "amount") => Field::F32(&mut value.amount),
+            (Self::LiquidFlammable(value), "amount") => Field::F32(&mut value.amount),
+            (Self::LiquidFlammable(value), "minFlammability") => {
+                Field::F32(&mut value.min_flammability)
+            }
+            (Self::Coolant(value), "amount") => Field::F32(&mut value.amount),
+            (Self::Coolant(value), "maxTemp") => Field::F32(&mut value.max_temp),
+            (Self::Coolant(value), "maxFlammability") => Field::F32(&mut value.max_flammability),
+            (Self::Coolant(value), "allowLiquid") => Field::Bool(&mut value.allow_liquid),
+            (Self::Coolant(value), "allowGas") => Field::Bool(&mut value.allow_gas),
+            (Self::ItemFlammable(value), "minFlammability") => {
+                Field::F32(&mut value.min_flammability)
+            }
+            (Self::ItemExplosive(value), "minExplosiveness") => {
+                Field::F32(&mut value.min_explosiveness)
+            }
+            (Self::ItemRadioactive(value), "minRadioactivity") => {
+                Field::F32(&mut value.min_radioactivity)
+            }
+            (_, name) => {
+                return Err(format!(
+                    "Consumer field '{name}' typed parser is not implemented"
+                ));
+            }
+        })
+    }
+}

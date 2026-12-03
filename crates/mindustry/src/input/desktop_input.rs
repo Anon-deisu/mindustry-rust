@@ -1,20 +1,23 @@
-// Source: core/src/mindustry/input/DesktopInput.java
+// Source: reference/Mindustry/core/src/mindustry/input/DesktopInput.java
+// Source: reference/Mindustry/core/src/mindustry/input/InputHandler.java
 use super::{
     Binding, BindingValue, InputState, KeyBindings, PlaceMode, input_handler::InputHandler,
 };
 use crate::{
-    EntityId, TilePosition,
+    ContentId, EntityId, TilePosition,
     arc::math::{Angles, Vec2},
-    core::World,
-    entities::{UnitWorld, comp::Player},
-    game::Teams,
-    world::build::BuildEnvironment,
+    core::{World, runtime_context::UnitFrameContext},
+    ctype::{ContentKey, RuntimeUnlockContext, UnlockContext},
+    entities::{CombatWorld, UnitWorld, comp::Player, entity_pool::EntityHandle, units::BuildPlanRef},
+    game::{Schematic, Teams},
+    ui::fragments::block_config_fragment::{BlockConfigFragment, BuildingConfigContext},
+    world::{TILE_SIZE, build::BuildEnvironment, meta::VisibilityContext},
 };
+use std::io;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub enum DesktopInputEvent {
-    ConfigureBuilding(EntityId),
-    HideConfiguration,
+    TappedBuilding(crate::world::BuildingRef),
     ShowInventory(EntityId),
     HideInventory,
     LineConfirmed,
@@ -25,8 +28,15 @@ pub struct DesktopInput {
     pub mode: PlaceMode,
     pub cursor_x: i32,
     pub cursor_y: i32,
+    pub raw_cursor_world: Vec2,
     pub select_x: i32,
     pub select_y: i32,
+    pub schem_x: i32,
+    pub schem_y: i32,
+    pub schematic_x: i32,
+    pub schematic_y: i32,
+    pub last_schematic: Option<Schematic>,
+    pub selected_plan: Option<BuildPlanRef>,
     pub conveyor_pathfinding: bool,
     pub double_tap_mine: bool,
     pub detached_camera: bool,
@@ -35,6 +45,9 @@ pub struct DesktopInput {
     last_line_y: i32,
     previous_selected: Option<TilePosition>,
     select_millis: i64,
+    build_plan_mouse_offset: Vec2,
+    moved_plan: bool,
+    deleting: bool,
 }
 impl Default for DesktopInput {
     fn default() -> Self {
@@ -43,8 +56,15 @@ impl Default for DesktopInput {
             mode: PlaceMode::None,
             cursor_x: 0,
             cursor_y: 0,
+            raw_cursor_world: Vec2::new(0.0, 0.0),
             select_x: -1,
             select_y: -1,
+            schem_x: -1,
+            schem_y: -1,
+            schematic_x: 0,
+            schematic_y: 0,
+            last_schematic: None,
+            selected_plan: None,
             conveyor_pathfinding: true,
             double_tap_mine: false,
             detached_camera: false,
@@ -53,6 +73,9 @@ impl Default for DesktopInput {
             last_line_y: -1,
             previous_selected: None,
             select_millis: 0,
+            build_plan_mouse_offset: Vec2::new(0.0, 0.0),
+            moved_plan: false,
+            deleting: false,
         }
     }
 }
@@ -80,12 +103,37 @@ impl DesktopInput {
         mouse_captured: bool,
         keyboard_captured: bool,
         delta: f32,
-        player: &mut Player,
+        player_handle: &EntityHandle,
         world: &mut World,
         units: &mut UnitWorld,
-        environment: &BuildEnvironment<'_>,
-    ) -> Vec<DesktopInputEvent> {
+        combat: &mut CombatWorld,
+        frame: &mut UnitFrameContext<'_, '_>,
+        visibility: &VisibilityContext,
+        advanced_launch_pad_unlocked: bool,
+        sun_id: ContentId,
+        config: &mut BlockConfigFragment,
+        unlocked_event: impl FnMut(ContentKey),
+    ) -> io::Result<Vec<DesktopInputEvent>> {
+        let player = frame.players.resolve_handle_mut(player_handle);
+        // Placement and unlock queries borrow the canonical Frame only until
+        // the synchronous inventory-transfer phase below.
+        let build_environment = BuildEnvironment {
+            state: frame.state,
+            fog: frame.fog,
+            visibility,
+            advanced_launch_pad_unlocked,
+            sun_id,
+        };
+        let environment = &build_environment;
+        let unlock_context = RuntimeUnlockContext {
+            state: frame.state,
+            network_client: units.network_client,
+            settings: frame.services.settings,
+            unlocked_event,
+        };
+        let unlocks = &unlock_context;
         let mut events = Vec::new();
+        self.raw_cursor_world = cursor_world;
         (self.cursor_x, self.cursor_y) = self.handler.tile_position(
             world,
             cursor_world.x,
@@ -93,9 +141,75 @@ impl DesktopInput {
             self.mode == PlaceMode::Breaking,
         );
         self.handler.item_deposit_cooldown -= delta / 60.0;
-        if !player.is_builder(units) {
+        if !player.is_builder(world, units) {
             self.handler.line_plans.clear();
             self.mode = PlaceMode::None;
+        }
+        if !keyboard_captured {
+            self.move_schematic(cursor_world);
+            if (input.tap(bindings, Binding::SchematicSelect)
+                || input.tap(bindings, Binding::RebuildSelect))
+                && self.mode != PlaceMode::Breaking
+            {
+                self.schem_x = World::to_tile(cursor_world.x);
+                self.schem_y = World::to_tile(cursor_world.y);
+            }
+            if input.tap(bindings, Binding::ClearBuilding) || self.handler.is_placing() {
+                self.clear_schematic();
+            }
+            if self.select_x == -1
+                && self.select_y == -1
+                && self.schem_x != -1
+                && self.schem_y != -1
+            {
+                if Self::release(input, bindings, Binding::SchematicSelect) {
+                    let schematic =
+                        self.capture_schematic(cursor_world, player, world, environment)?;
+                    self.use_schematic(
+                        &schematic,
+                        cursor_world,
+                        world,
+                        environment,
+                        unlocks.is_client(),
+                        true,
+                    );
+                    self.last_schematic =
+                        (!self.handler.select_plans.is_empty()).then_some(schematic);
+                    if !input.down(bindings, Binding::RebuildSelect) {
+                        self.schem_x = -1;
+                        self.schem_y = -1;
+                    }
+                } else if Self::release(input, bindings, Binding::RebuildSelect) {
+                    self.rebuild_selection(
+                        cursor_world,
+                        player,
+                        world,
+                        units,
+                        environment,
+                        unlocks.is_client(),
+                    )?;
+                    if !input.down(bindings, Binding::SchematicSelect) {
+                        self.schem_x = -1;
+                        self.schem_y = -1;
+                    }
+                }
+            }
+            if input.tap(bindings, Binding::SchematicFlipX) {
+                self.flip_schematic(world, true)?;
+            }
+            if input.tap(bindings, Binding::SchematicFlipY) {
+                self.flip_schematic(world, false)?;
+            }
+            if let Some(plan) = &self.selected_plan {
+                let mut plan = plan.borrow_mut();
+                let x = World::to_tile(cursor_world.x + self.build_plan_mouse_offset.x);
+                let y = World::to_tile(cursor_world.y + self.build_plan_mouse_offset.y);
+                if plan.x != x || plan.y != y {
+                    plan.x = x;
+                    plan.y = y;
+                    self.moved_plan = true;
+                }
+            }
         }
         if !keyboard_captured && input.tap(bindings, Binding::PauseBuilding) {
             self.handler.is_building = !self.handler.is_building;
@@ -108,32 +222,48 @@ impl DesktopInput {
         let mut deselected = false;
         if !keyboard_captured {
             let rotation = Self::axis_tap(input, bindings, Binding::Rotate) as i32;
-            if self.handler.is_placing() {
+            if rotation != 0 && !input.down(bindings, Binding::DiagonalPlacement) {
                 self.handler.rotation = (self.handler.rotation + rotation).rem_euclid(4);
+                if let Some(plan) = &self.selected_plan {
+                    let mut plan = plan.borrow_mut();
+                    plan.rotation = (plan.rotation + rotation).rem_euclid(4);
+                }
+                if !self.handler.select_plans.is_empty() {
+                    self.rotate_schematic(world, rotation.signum())?;
+                }
+                if self.mode == PlaceMode::Placing && self.handler.is_placing() {
+                    self.update_line(world, input, bindings);
+                }
             }
             if input.tap(bindings, Binding::Deselect) && self.handler.is_placing() {
                 self.handler.select_block(None);
                 self.mode = PlaceMode::None;
                 deselected = true;
+            } else if input.tap(bindings, Binding::Deselect)
+                && !self.handler.select_plans.is_empty()
+            {
+                self.clear_schematic();
+                deselected = true;
             }
             if input.tap(bindings, Binding::Deselect)
                 && !deselected
                 && !self.handler.command_mode
-                && !player.dead(units)
+                && !player.dead(world, units)
             {
-                let unit = units.unit_mut(player.unit.unwrap()).unwrap();
+                let unit = player.unit_mut(world, units).unwrap();
                 if unit.plans.is_empty() {
                     unit.mine_tile = None;
                 }
             }
-            if input.tap(bindings, Binding::ClearBuilding) && !player.dead(units) {
-                units
-                    .unit_mut(player.unit.unwrap())
-                    .unwrap()
-                    .clear_building();
+            if input.tap(bindings, Binding::ClearBuilding) && !player.dead(world, units) {
+                player.unit_mut(world, units).unwrap().clear_building();
             }
         }
         if !mouse_captured && !keyboard_captured && input.tap(bindings, Binding::Select) {
+            let plan = self
+                .handler
+                .plan_at(player, units, world, self.cursor_x, self.cursor_y, 1)
+                .cloned();
             let selected = world
                 .tile_world(cursor_world.x, cursor_world.y)
                 .map(|tile| tile.pos());
@@ -143,59 +273,64 @@ impl DesktopInput {
                 .as_millis() as i64;
             if input.down(bindings, Binding::BreakBlock) {
                 self.mode = PlaceMode::None;
-            } else if self.handler.is_placing() && player.is_builder(units) {
+            } else if !self.handler.select_plans.is_empty() {
+                self.handler.flush_plans(
+                    &self.handler.select_plans,
+                    false,
+                    player,
+                    world,
+                    units,
+                    environment,
+                );
+                self.moved_plan = true;
+            } else if self.handler.is_placing() && player.is_builder(world, units) {
                 self.select_x = self.cursor_x;
                 self.select_y = self.cursor_y;
                 self.mode = PlaceMode::Placing;
                 self.update_line(world, input, bindings);
-            } else if !self.handler.command_mode
-                && !self
-                    .handler
-                    .try_tap_player(cursor_world.x, cursor_world.y, player, units)
+            } else if plan.as_ref().is_some_and(|plan| {
+                let plan = plan.borrow();
+                !plan.breaking && !plan.initialized && plan.progress <= 0.0
+            }) && self.mode == PlaceMode::None
             {
-                if let Some(building) = world.build_world(cursor_world.x, cursor_world.y) {
-                    let block = world.block(building.block);
-                    let interactable = Teams::can_interact(player.team, building.team);
-                    if world.block(building.block).configurable && interactable {
-                        events.push(DesktopInputEvent::ConfigureBuilding(building.id));
-                        if block.allow_config_inventory
-                            && building
-                                .items
-                                .as_ref()
-                                .is_some_and(|items| items.total() > 0)
-                        {
-                            events.push(DesktopInputEvent::ShowInventory(building.id));
-                        } else {
-                            events.push(DesktopInputEvent::HideInventory);
-                        }
-                    } else {
-                        events.push(DesktopInputEvent::HideConfiguration);
-                        if interactable
-                            && block.synthetic()
-                            && block.has_items
-                            && building
-                                .items
-                                .as_ref()
-                                .is_some_and(|items| items.total() > 0)
-                        {
-                            events.push(DesktopInputEvent::ShowInventory(building.id));
-                        } else {
-                            events.push(DesktopInputEvent::HideInventory);
-                            if !block.consumes_tap || !interactable {
-                                self.shoot_or_mine(
-                                    selected,
-                                    now_millis,
-                                    player,
-                                    world,
-                                    units,
-                                    environment,
-                                );
-                            }
-                        }
-                    }
-                } else {
-                    events.push(DesktopInputEvent::HideConfiguration);
-                    events.push(DesktopInputEvent::HideInventory);
+                let plan = plan.unwrap();
+                self.moved_plan = false;
+                self.build_plan_mouse_offset = Vec2::new(
+                    plan.borrow().x as f32 * TILE_SIZE - cursor_world.x,
+                    plan.borrow().y as f32 * TILE_SIZE - cursor_world.y,
+                );
+                self.selected_plan = Some(plan);
+            } else if plan.as_ref().is_some_and(|plan| plan.borrow().breaking) {
+                self.deleting = true;
+            } else if !self.handler.command_mode
+                && !self.handler.try_tap_player(
+                    cursor_world.x,
+                    cursor_world.y,
+                    player,
+                    world,
+                    units,
+                )
+            {
+                let building = world
+                    .build_world(cursor_world.x, cursor_world.y)
+                    .map(|build| build.id);
+                if !self.tile_tapped(
+                    building,
+                    player,
+                    world,
+                    config,
+                    unlocks,
+                    &BuildingConfigContext {
+                        units,
+                        game: environment.state,
+                        visibility: environment.visibility,
+                        advanced_launch_pad_unlocked: environment.advanced_launch_pad_unlocked,
+                        planet: environment.state.get_planet(),
+                        sun: environment.sun_id,
+                    },
+                    input.pointer,
+                    &mut events,
+                ) {
                     self.shoot_or_mine(selected, now_millis, player, world, units, environment);
                 }
             }
@@ -206,15 +341,39 @@ impl DesktopInput {
             && !keyboard_captured
             && !deselected
             && input.tap(bindings, Binding::BreakBlock)
-            && player.is_builder(units)
+            && player.is_builder(world, units)
             && !self.handler.command_mode
             && !self.handler.is_placing()
         {
             self.mode = PlaceMode::Breaking;
+            self.deleting = false;
             (self.select_x, self.select_y) = (
                 World::to_tile(cursor_world.x),
                 World::to_tile(cursor_world.y),
             );
+            self.schem_x = World::to_tile(cursor_world.x);
+            self.schem_y = World::to_tile(cursor_world.y);
+        }
+        if input.down(bindings, Binding::Select)
+            && self.mode == PlaceMode::None
+            && !self.handler.is_placing()
+            && self.deleting
+        {
+            if let Some(plan) = self
+                .handler
+                .plan_at(player, units, world, self.cursor_x, self.cursor_y, 1)
+                .cloned()
+            {
+                if plan.borrow().breaking {
+                    player
+                        .unit_mut(world, units)
+                        .unwrap()
+                        .plans
+                        .retain(|other| !other.ptr_eq(&plan));
+                }
+            }
+        } else {
+            self.deleting = false;
         }
         if self.mode == PlaceMode::Placing
             && self.handler.is_placing()
@@ -228,6 +387,15 @@ impl DesktopInput {
         if Self::release(input, bindings, Binding::Select)
             || Self::release(input, bindings, Binding::BreakBlock)
         {
+            if Self::release(input, bindings, Binding::BreakBlock)
+                && input.down(bindings, Binding::SchematicSelect)
+                && self.mode == PlaceMode::Breaking
+            {
+                self.last_schematic =
+                    Some(self.capture_schematic(cursor_world, player, world, environment)?);
+                self.schem_x = -1;
+                self.schem_y = -1;
+            }
             match self.mode {
                 PlaceMode::Placing => {
                     self.handler.flush_plans(
@@ -242,7 +410,7 @@ impl DesktopInput {
                     events.push(DesktopInputEvent::LineConfirmed);
                 }
                 PlaceMode::Breaking => {
-                    self.handler.remove_selection(
+                    self.handler.remove_selection_with_max(
                         self.select_x,
                         self.select_y,
                         self.cursor_x,
@@ -251,7 +419,22 @@ impl DesktopInput {
                         world,
                         units,
                         environment,
+                        if input.down(bindings, Binding::SchematicSelect) {
+                            Self::MAX_SCHEMATIC_SIZE
+                        } else {
+                            InputHandler::MAX_LENGTH
+                        },
                     );
+                    if let Some(schematic) = self.last_schematic.take() {
+                        self.use_schematic(
+                            &schematic,
+                            cursor_world,
+                            world,
+                            environment,
+                            unlocks.is_client(),
+                            true,
+                        );
+                    }
                 }
                 _ => {}
             }
@@ -262,24 +445,78 @@ impl DesktopInput {
             let building = world
                 .build_world(cursor_world.x, cursor_world.y)
                 .map(|building| building.id);
+            let paused = environment.state.is_paused();
+            // No query view survives while transfer handlers synchronously
+            // dispatch events that can mutate GameState or Settings.
+            drop(unlock_context);
+            drop(build_environment);
             self.handler.try_drop_items(
                 building,
                 cursor_world.x,
                 cursor_world.y,
-                player,
+                player_handle,
                 world,
                 units,
-                &environment.state.rules,
-                environment.state.is_paused(),
-            );
+                combat,
+                frame,
+                paused,
+            )?;
+            let player = frame.players.resolve_handle_mut(player_handle);
+            if Self::release(input, bindings, Binding::Select)
+                && !mouse_captured
+                && !self.moved_plan
+            {
+                if let Some(plan) = self
+                    .handler
+                    .plan_at(player, units, world, self.cursor_x, self.cursor_y, 1)
+                    .cloned()
+                {
+                    if let Some(unit) = player.unit_mut(world, units) {
+                        if let Some(index) = unit.plans.iter().position(|other| other.ptr_eq(&plan))
+                        {
+                            let plan = unit.plans.remove(index).unwrap();
+                            unit.plans.push_front(plan);
+                        }
+                    }
+                }
+            }
+            if let Some(plan) = self.selected_plan.take() {
+                let overlaps = {
+                    let plan_value = plan.borrow();
+                    let bounds = plan_value.bounds(world);
+                    player
+                        .unit(world, units)
+                        .unwrap()
+                        .plans
+                        .iter()
+                        .any(|other| {
+                            !other.ptr_eq(&plan)
+                                && other.borrow().tile(world).is_some()
+                                && other.borrow().bounds(world).overlaps(bounds)
+                        })
+                        || self.handler.select_plans.iter().any(|other| {
+                            !other.ptr_eq(&plan)
+                                && other.borrow().tile(world).is_some()
+                                && other.borrow().bounds(world).overlaps(bounds)
+                        })
+                };
+                if overlaps {
+                    player
+                        .unit_mut(world, units)
+                        .unwrap()
+                        .plans
+                        .retain(|other| !other.ptr_eq(&plan));
+                }
+            }
         }
+        let player = frame.players.resolve_handle_mut(player_handle);
         if self.handler.block.is_none() {
             self.handler.line_plans.clear();
         }
-        if let Some(id) = player.unit {
-            if let Some(unit) = units.units.get(&id) {
-                let definition = units.unit_type_ref(unit.type_id);
-                let unit = units.units.get_mut(&id).unwrap();
+        if !player.dead(world, units) {
+            let reference = player.unit.clone().unwrap();
+            let definition = units.unit_type_ref(player.unit(world, units).unwrap().type_id);
+            units.with_unit_ref_mut(world, &reference, |unit, world| {
                 unit.update_building = self.handler.is_building;
                 player.selected_block = self.handler.block;
                 player.selected_rotation = self.handler.rotation;
@@ -337,16 +574,79 @@ impl DesktopInput {
                     player.mouse_x = unit.aim_x;
                     player.mouse_y = unit.aim_y;
                 }
-            }
+            });
         }
-        events
+        self.handler
+            .update_controlled_type(player, world, units, delta);
+        Ok(events)
+    }
+    /// InputHandler.tileTapped: selected building arbitration precedes opening
+    /// another actor, inventory selection, mining, and shooting.
+    fn tile_tapped(
+        &mut self,
+        building: Option<EntityId>,
+        player: &Player,
+        world: &World,
+        config: &mut BlockConfigFragment,
+        unlocks: &impl UnlockContext,
+        context: &BuildingConfigContext<'_>,
+        pointer: [f32; 2],
+        events: &mut Vec<DesktopInputEvent>,
+    ) -> bool {
+        let Some(id) = building else {
+            events.push(DesktopInputEvent::HideInventory);
+            config.hide_config();
+            self.handler.command_buildings.clear();
+            return false;
+        };
+        let building = &world.buildings[&id];
+        let block = world.block(building.block);
+        let interactable = Teams::can_interact(player.team, building.team);
+        let mut consumed = false;
+        if block.configurable && interactable {
+            consumed = true;
+            if !config.is_shown() || config.on_configure_build_tapped(world, id, context) {
+                config.show_config(world, id, unlocks, context);
+            }
+        } else if !config.has_config_mouse(pointer) {
+            if config.is_shown() && config.on_configure_build_tapped(world, id, context) {
+                consumed = true;
+                config.hide_config();
+            }
+            consumed |= config.is_shown();
+        }
+        if !consumed && interactable {
+            events.push(DesktopInputEvent::TappedBuilding(
+                building.reference.clone(),
+            ));
+        }
+        let mut showed_inventory = false;
+        if interactable && block.consumes_tap {
+            consumed = true;
+        } else if interactable
+            && block.synthetic()
+            && (!consumed || block.allow_config_inventory)
+            && block.has_items
+            && building
+                .items
+                .as_ref()
+                .is_some_and(|items| items.total() > 0)
+        {
+            events.push(DesktopInputEvent::ShowInventory(id));
+            consumed = true;
+            showed_inventory = true;
+        }
+        if !showed_inventory {
+            events.push(DesktopInputEvent::HideInventory);
+        }
+        consumed
     }
     fn shoot_or_mine(
         &mut self,
         selected: Option<TilePosition>,
         now_millis: i64,
         player: &mut Player,
-        world: &World,
+        world: &mut World,
         units: &mut UnitWorld,
         environment: &BuildEnvironment<'_>,
     ) {
@@ -354,20 +654,19 @@ impl DesktopInput {
             player.shooting = true;
             return;
         }
-        let building = player
-            .unit
-            .and_then(|id| units.unit(id))
-            .is_some_and(|unit| {
-                unit.actively_building(
-                    units.unit_type(unit.type_id),
-                    world,
-                    &environment.state.rules,
-                    environment.state.is_editor(),
-                )
-            });
+        let building = player.unit(world, units).is_some_and(|unit| {
+            unit.actively_building(
+                units.unit_type(unit.type_id),
+                world,
+                &environment.state.rules,
+                environment.state.is_editor(),
+            )
+        });
         if !building
             && !self.handler.dropping_item
-            && !(self.handler.try_stop_mine_at(selected, player, units)
+            && !(self
+                .handler
+                .try_stop_mine_at(selected, player, world, units)
                 || (!self.double_tap_mine
                     || (selected == self.previous_selected
                         && now_millis - self.select_millis < 500))

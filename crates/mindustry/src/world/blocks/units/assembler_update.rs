@@ -1,0 +1,156 @@
+// Source: core/src/mindustry/world/blocks/units/UnitAssembler.java
+// Source: core/src/mindustry/world/blocks/units/UnitAssemblerModule.java
+use super::{UnitDefinition, UnitProductionEvent, UnitState, unit_assembler::payload_key};
+use crate::{
+    EntityId,
+    arc::math::{Angles, Vec2},
+    core::World,
+    ctype::ContentKey,
+    entities::unit_world::UnitWorld,
+    world::blocks::payloads::{
+        Payload, PayloadDefinition, PayloadRuntimeError, PayloadState, update::PayloadEvent,
+    },
+};
+#[derive(Clone, Debug)]
+pub enum UnitAuxEvent {
+    AssemblerDroneSpawned {
+        building: EntityId,
+        unit: EntityId,
+        x: f32,
+        y: f32,
+    },
+    PayloadDeposited {
+        building: EntityId,
+        content: ContentKey,
+        x: f32,
+        y: f32,
+        rotation: f32,
+        target: Vec2,
+        pitch: f32,
+        sound_x: f32,
+        sound_y: f32,
+    },
+}
+impl UnitDefinition {
+    pub fn assembler_unit_spawned(
+        world: &mut World,
+        units: &mut UnitWorld,
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+        tile: Option<crate::TilePosition>,
+    ) -> Result<Option<UnitProductionEvent>, PayloadRuntimeError> {
+        let Some(building) = tile.and_then(|tile| world.build_at(tile)) else {
+            return Ok(None);
+        };
+        if !matches!(
+            world.payloads.definitions.get(&building.block),
+            Some(PayloadDefinition::Units(Self::Assembler(_)))
+        ) {
+            return Ok(None);
+        }
+        let receiver = building.object_ref();
+        super::update_ref::spawn_assembler_ref(world, units, frame, &receiver, None).map(Some)
+    }
+    pub fn assembler_drone_spawned(
+        world: &mut World,
+        tile: Option<crate::TilePosition>,
+        drone: EntityId,
+        network_client: bool,
+    ) {
+        let Some(building) = tile.and_then(|tile| world.build_at(tile)) else {
+            return;
+        };
+        let (id, x, y) = (building.id, building.x, building.y);
+        let Some(PayloadState::Units(UnitState::Assembler(state))) =
+            world.payloads.states.get_mut(&id)
+        else {
+            return;
+        };
+        state.drone_spawned(drone, network_client);
+        world
+            .payloads
+            .events
+            .push(PayloadEvent::UnitAux(UnitAuxEvent::AssemblerDroneSpawned {
+                building: id,
+                unit: drone,
+                x,
+                y,
+            }));
+    }
+    pub fn unit_block_spawned(
+        world: &mut World,
+        units: &mut UnitWorld,
+        tile: Option<crate::TilePosition>,
+    ) {
+        let Some(id) = tile
+            .and_then(|tile| world.build_at(tile))
+            .map(|building| building.id)
+        else {
+            return;
+        };
+        let Some(PayloadState::Units(
+            state @ (UnitState::Factory(_) | UnitState::Reconstructor(_)),
+        )) = world.payloads.states.get_mut(&id)
+        else {
+            return;
+        };
+        let payload = state.base_mut().payload.take();
+        state.spawned();
+        if let Some(payload) = payload {
+            units.retire_payload(world, payload);
+        }
+    }
+}
+pub(super) fn add_assembled(
+    world: &mut World,
+    units: &mut UnitWorld,
+    frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+    payload: Payload,
+) -> std::io::Result<()> {
+    if frame.services.net.client() {
+        units.retire_payload(world, payload);
+        return Ok(());
+    }
+    let Payload::Unit(mut payload) = payload else {
+        unreachable!("assembler produces a unit");
+    };
+    let reference = payload.unit.unit_ref();
+    let controller = payload.controller_state.take();
+    units.add(
+        *payload.unit,
+        controller,
+        &mut crate::entities::unit_creation::UnitCreateContext { world, frame },
+    )?;
+    if frame.services.net.server() {
+        crate::net::call::unit_spawn_parts(
+            frame.services.net,
+            world,
+            units,
+            frame.state.rules.fog,
+            &reference,
+            frame.services.registry,
+        )?;
+    }
+    Ok(())
+}
+pub(super) fn record_deposit(
+    world: &mut World,
+    building: EntityId,
+    payload: &Payload,
+    target: Vec2,
+    sound_position: Vec2,
+) {
+    world
+        .payloads
+        .events
+        .push(PayloadEvent::UnitAux(UnitAuxEvent::PayloadDeposited {
+            building,
+            content: payload_key(payload),
+            x: payload.x(),
+            y: payload.y(),
+            rotation: Angles::angle(target.x - payload.x(), target.y - payload.y()),
+            target,
+            pitch: 1.0 + world.rng.range(0.1),
+            sound_x: sound_position.x,
+            sound_y: sound_position.y,
+        }));
+}

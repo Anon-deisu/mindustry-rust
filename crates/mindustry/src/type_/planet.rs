@@ -325,7 +325,9 @@ impl Planet {
     }
     /// Source PlanetGenerator.getSectorSize, including the concrete generators' overrides.
     pub fn sector_size(&self, sector: &Sector) -> i32 {
-        let Some(generator) = &self.generator else { return 1; };
+        let Some(generator) = &self.generator else {
+            return 1;
+        };
         let scale = match generator {
             PlanetGeneratorKind::Serpulo => 3200.0,
             PlanetGeneratorKind::Erekir => 2000.0 * 1.07 * 6.0 / 5.0,
@@ -400,15 +402,19 @@ impl Planet {
         is_game: bool,
         reset_controllers: impl FnMut(TeamId),
     ) {
+        self.apply_custom_rules(rules);
+        if !custom_game {
+            self.campaign_rules
+                .apply(self.show_rts_ai_rule, rules, is_game, reset_controllers);
+        }
+    }
+    /// The source's customGame branch does not apply campaign rules or reset controllers.
+    pub fn apply_custom_rules(&self, rules: &mut Rules) {
         (self.rule_setter)(rules);
         rules.attributes.clear();
         rules.attributes.add(&self.default_attributes);
         rules.env = self.default_env;
         rules.planet = self.id;
-        if !custom_game {
-            self.campaign_rules
-                .apply(self.show_rts_ai_rule, rules, is_game, reset_controllers);
-        }
     }
     pub fn apply_default_rules(&self, rules: &mut CampaignRules) {
         *rules = self.campaign_rule_defaults.clone();
@@ -443,18 +449,49 @@ impl Planet {
         }
         Ok(())
     }
-    /// The persistent-data portion of Planet.init. Technology bindings are resolved by the shared TechTree owner.
-    pub fn initialize_progression(&mut self, settings: &Settings, registry: &ContentRegistry,
-        state: &GameState, presets: &[SectorPreset]) -> io::Result<()> {
+    /// Planet.init before technology-root resolution and automatic database/planet association.
+    pub fn initialize_rules_and_stats(
+        &mut self,
+        settings: &Settings,
+        registry: &ContentRegistry,
+    ) -> io::Result<()> {
         self.campaign_rules = self.campaign_rule_defaults.clone();
         self.load_rules(settings);
         self.load_stats(settings, registry)?;
-        let name = self.name.clone();
-        for sector in &mut self.sectors { sector.load_info(&name, settings, registry)?; }
-        // All four built-in generator classes inherit PlanetGenerator.generateSector's empty hook.
-        if self.generator.is_some() { self.update_base_coverage(state, presets); }
-        self.clip_radius = self.clip_radius.max(self.radius + self.atmosphere_rad_out + 0.5);
         Ok(())
+    }
+    /// Planet.init after the shared TechTree owner has resolved this planet's root.
+    pub fn initialize_sector_progression(
+        &mut self,
+        settings: &Settings,
+        registry: &ContentRegistry,
+        state: &GameState,
+        presets: &[SectorPreset],
+    ) -> io::Result<()> {
+        let name = self.name.clone();
+        for sector in &mut self.sectors {
+            sector.load_info(&name, settings, registry)?;
+        }
+        // All four built-in generator classes inherit PlanetGenerator.generateSector's empty hook.
+        if self.generator.is_some() {
+            self.update_base_coverage(state, presets);
+        }
+        self.clip_radius = self
+            .clip_radius
+            .max(self.radius + self.atmosphere_rad_out + 0.5);
+        Ok(())
+    }
+    /// Reloads persistence independently of the technology graph. Full content initialization uses
+    /// the two stages above with TechTree::initialize_planet between them.
+    pub fn initialize_progression(
+        &mut self,
+        settings: &Settings,
+        registry: &ContentRegistry,
+        state: &GameState,
+        presets: &[SectorPreset],
+    ) -> io::Result<()> {
+        self.initialize_rules_and_stats(settings, registry)?;
+        self.initialize_sector_progression(settings, registry, state, presets)
     }
     pub fn save_stats(
         &self,

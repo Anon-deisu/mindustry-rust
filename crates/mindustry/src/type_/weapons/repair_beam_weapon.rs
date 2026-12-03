@@ -5,7 +5,7 @@ use crate::{
         graphics::Color,
         math::{Angles, Mathf, Rand, Vec2},
     },
-    core::World,
+    core::{World, runtime_context::UnitFrameContext},
     entities::{
         CombatWorld, UnitCombatAccess,
         comp::unit_comp::Unit,
@@ -17,6 +17,7 @@ use crate::{
     },
     type_::Weapon,
 };
+use std::io;
 
 #[derive(Clone, Debug)]
 pub struct RepairBeamWeapon {
@@ -189,10 +190,11 @@ impl RepairBeamWeapon {
         unit: &Unit,
         mount: &mut WeaponMount,
         world: &mut World,
-        combat: &CombatWorld,
+        combat: &mut CombatWorld,
         units: &mut UnitCombatAccess<'_>,
         delta: f32,
-    ) {
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) -> io::Result<()> {
         let rotation = unit.rotation - 90.0;
         let wx = unit.x + Angles::trnsx_xy(rotation, base.x, base.y);
         let wy = unit.y + Angles::trnsy_xy(rotation, base.x, base.y);
@@ -249,10 +251,10 @@ impl RepairBeamWeapon {
             0.2,
             delta,
         );
-        if can_shoot {
+        let heal_result = if can_shoot {
             match mount.target {
                 Some(WeaponTargetId::Building(id)) => {
-                    if let Some(build) = world.buildings.get_mut(&id) {
+                    if let Some(build) = world.buildings.get(&id) {
                         if build.damaged() {
                             heal.effect_timer += delta;
                             if heal.effect_timer >= base.reload {
@@ -275,7 +277,12 @@ impl RepairBeamWeapon {
                         } else {
                             1.0
                         };
-                        build.heal(multiplier * amount);
+                        let reference = build.object_ref();
+                        crate::world::blocks::defense::block_unit_world::heal_building_ref(
+                            world, combat, units, frame, &reference, multiplier * amount, None, None,
+                        )
+                    } else {
+                        Ok(())
                     }
                 }
                 Some(WeaponTargetId::Unit(id)) => {
@@ -289,11 +296,15 @@ impl RepairBeamWeapon {
                                     / 100.0,
                         );
                     }
+                    Ok(())
                 }
-                _ => {}
+                _ => Ok(()),
             }
-        }
+        } else {
+            Ok(())
+        };
         mount.heal = Some(heal);
+        heal_result
     }
     /// Called after the ordinary weapon sprite/parts draw, exactly as super.draw precedes the beam.
     pub fn draw(

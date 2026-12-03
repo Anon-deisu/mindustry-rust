@@ -79,26 +79,54 @@ impl DirectionLiquidBridge {
         source: TilePosition,
         liquid: ContentId,
     ) -> bool {
-        let link = self.bridge.find_link(world, position);
+        self.accept_liquid_buildings(
+            state,
+            world,
+            world.build_at(position).unwrap(),
+            world.build_at(source).unwrap(),
+            DirectionBridge::definition(world, source),
+            liquid,
+        )
+    }
+    pub fn accept_liquid_buildings(
+        &self,
+        state: &DirectionBridgeBuild,
+        world: &World,
+        b: &crate::world::Building,
+        source: &crate::world::Building,
+        source_config: Option<&DirectionBridge>,
+        liquid: ContentId,
+    ) -> bool {
+        let link = self.bridge.find_link_building(world, b);
         if link.is_none()
-            && !DirectionBridge::definition(world, source)
-                .is_some_and(|config| config.find_link(world, source) == Some(position))
+            && !source_config.is_some_and(|config| {
+                config
+                    .find_link_building(world, source)
+                    .is_some_and(|tile| world.build_at(tile).unwrap().reference == b.reference)
+            })
         {
             return false;
         }
-        let incoming = ItemWorld::facing_direction(world, source, position);
+        let incoming = crate::world::edges::get_facing_edge(
+            &world.tiles,
+            world.block(source.block).size,
+            source.tile_x(),
+            source.tile_y(),
+            b.tile_x(),
+            b.tile_y(),
+        )
+        .map_or(-1, |tile| tile.relative_to(b.tile_x(), b.tile_y()) as i32);
         let relative = if incoming == -1 {
             -1
         } else {
             (incoming + 2) % 4
         };
-        let b = world.build_at(position).unwrap();
         let fluids = b.liquids.as_ref().unwrap();
         world.block(b.block).has_liquids
-            && b.team == world.build_at(source).unwrap().team
+            && b.team == source.team
             && (fluids.current() == liquid || fluids.current_amount() < 0.2)
             && relative != b.rotation
             && (state.occupied[((relative + 2) % 4) as usize].is_none()
-                || state.occupied[((relative + 2) % 4) as usize] == Some(source))
+                || state.occupied[((relative + 2) % 4) as usize] == Some(source.tile))
     }
 }

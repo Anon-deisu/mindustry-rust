@@ -1,16 +1,16 @@
 // Source: core/src/mindustry/world/Tiles.java
 use super::Tile;
-use crate::{EntityId, TilePosition};
+use crate::{TilePosition, entities::entity_pool::EntityHandle};
 
 #[derive(Clone, Debug)]
 pub struct Tiles {
     pub width: i32,
     pub height: i32,
     pub array: Vec<Tile>,
-    puddles: Vec<Option<EntityId>>,
-    fires: Vec<Option<EntityId>>,
-    tmp_floor_state: Option<Vec<i64>>,
-    tmp_block_state: Option<Vec<i64>>,
+    puddles: Vec<Option<EntityHandle>>,
+    fires: Vec<Option<EntityHandle>>,
+    tmp_floor_state: std::cell::RefCell<Option<Vec<i64>>>,
+    tmp_block_state: std::cell::RefCell<Option<Vec<i64>>>,
 }
 impl Tiles {
     /// Rust initializes the array at construction, equivalent to Java new Tiles(...).fill().
@@ -24,8 +24,8 @@ impl Tiles {
                 .collect(),
             puddles: vec![None; count],
             fires: vec![None; count],
-            tmp_floor_state: None,
-            tmp_block_state: None,
+            tmp_floor_state: std::cell::RefCell::new(None),
+            tmp_block_state: std::cell::RefCell::new(None),
         }
     }
     pub fn fill(&mut self) {
@@ -92,31 +92,35 @@ impl Tiles {
             }
         }
     }
-    pub fn get_puddle(&self, pos: usize) -> Option<EntityId> {
-        self.puddles[pos]
+    pub fn get_puddle(&self, pos: usize) -> Option<EntityHandle> {
+        self.puddles[pos].clone()
     }
-    pub fn set_puddle(&mut self, pos: usize, entity: Option<EntityId>) {
+    pub fn set_puddle(&mut self, pos: usize, entity: Option<EntityHandle>) {
         self.puddles[pos] = entity;
     }
-    pub fn get_fire(&self, pos: usize) -> Option<EntityId> {
-        self.fires[pos]
+    pub fn get_fire(&self, pos: usize) -> Option<EntityHandle> {
+        self.fires[pos].clone()
     }
-    pub fn set_fire(&mut self, pos: usize, entity: Option<EntityId>) {
+    pub fn set_fire(&mut self, pos: usize, entity: Option<EntityHandle>) {
         self.fires[pos] = entity;
     }
     pub fn get_tmp_floor_state(&self, pos: usize) -> i64 {
-        self.tmp_floor_state.as_ref().map_or(0, |a| a[pos])
+        self.tmp_floor_state.borrow().as_ref().map_or(0, |a| a[pos])
     }
     pub fn get_tmp_block_state(&self, pos: usize) -> i64 {
-        self.tmp_block_state.as_ref().map_or(0, |a| a[pos])
+        self.tmp_block_state.borrow().as_ref().map_or(0, |a| a[pos])
     }
-    pub fn set_tmp_floor_state(&mut self, pos: usize, value: i64) {
+    pub fn set_tmp_floor_state(&self, pos: usize, value: i64) {
         let len = self.array.len();
-        self.tmp_floor_state.get_or_insert_with(|| vec![0; len])[pos] = value;
+        self.tmp_floor_state
+            .borrow_mut()
+            .get_or_insert_with(|| vec![0; len])[pos] = value;
     }
-    pub fn set_tmp_block_state(&mut self, pos: usize, value: i64) {
+    pub fn set_tmp_block_state(&self, pos: usize, value: i64) {
         let len = self.array.len();
-        self.tmp_block_state.get_or_insert_with(|| vec![0; len])[pos] = value;
+        self.tmp_block_state
+            .borrow_mut()
+            .get_or_insert_with(|| vec![0; len])[pos] = value;
     }
 }
 impl<'a> IntoIterator for &'a Tiles {

@@ -139,15 +139,7 @@ impl SaveSlot {
         } else {
             self.meta.as_ref().unwrap().time_played
         };
-        let seconds = millis.wrapping_abs() / 1000;
-        let minutes = seconds / 60;
-        let hours = minutes / 60;
-        format!(
-            "{}{hours}:{:02}:{:02}",
-            if millis < 0 { "-" } else { "" },
-            minutes % 60,
-            seconds % 60
-        )
+        crate::arc::util::strings::format_millis(millis)
     }
 }
 
@@ -163,6 +155,28 @@ pub struct SaveFrame {
     pub is_paused: bool,
     pub game_over: bool,
     pub is_campaign: bool,
+}
+#[derive(Clone, Debug)]
+pub struct SaveLoadRequest {
+    pub id: i32,
+    pub file: PathBuf,
+}
+#[derive(Clone, Debug)]
+pub struct SaveWriteRequest {
+    pub id: i32,
+    pub file: PathBuf,
+    previous_playtime: i64,
+}
+#[derive(Clone, Debug)]
+pub enum SaveExportRequest {
+    Copy {
+        source: PathBuf,
+        target: PathBuf,
+    },
+    Write {
+        target: PathBuf,
+        options: SaveOptions,
+    },
 }
 impl From<&GameState> for SaveFrame {
     fn from(state: &GameState) -> Self {
@@ -291,6 +305,7 @@ impl Saves {
                     .unwrap()
                     .to_string_lossy()
                     .contains("backup")
+                    && save_io::is_save_valid(file, registry, maps)
             })
             .collect();
         // Original loading uses the shared executor. Scoped workers read independent files.
@@ -470,13 +485,24 @@ impl Saves {
         Ok(report)
     }
     pub fn load_slot(&mut self, id: i32, backend: &mut impl SaveBackend) -> io::Result<()> {
-        let file = self.slot(id).file.clone();
-        let meta = backend.load(&file)?;
-        self.total_playtime = meta.time_played;
+        let request = self.prepare_slot_load(id);
+        let meta = backend.load(&request.file)?;
+        self.commit_slot_loaded(request.id, meta);
+        Ok(())
+    }
+    pub fn prepare_slot_load(&self, id: i32) -> SaveLoadRequest {
+        SaveLoadRequest {
+            id,
+            file: self.slot(id).file.clone(),
+        }
+    }
+    /// The backend has finished its synchronous Reset/StateChange/SaveLoad events.
+    pub fn commit_slot_loaded(&mut self, id: i32, meta: SaveMeta) {
+        let playtime = meta.time_played;
         self.slot_mut(id).meta = Some(meta);
         self.current = Some(id);
+        self.total_playtime = playtime;
         self.preview_queue.push(id);
-        Ok(())
     }
     pub fn save_slot(
         &mut self,
@@ -484,15 +510,26 @@ impl Saves {
         is_game: bool,
         backend: &mut impl SaveBackend,
     ) -> io::Result<()> {
-        let previous = self.total_playtime;
-        let file = self.slot(id).file.clone();
-        self.slot_mut(id).meta = Some(backend.save(&file, &SaveOptions::default())?);
-        if is_game {
-            self.current = Some(id);
-        }
-        self.total_playtime = previous;
-        self.preview_queue.push(id);
+        let request = self.prepare_slot_save(id);
+        let meta = backend.save(&request.file, &SaveOptions::default())?;
+        self.commit_slot_saved(request, meta, is_game);
         Ok(())
+    }
+    pub fn prepare_slot_save(&self, id: i32) -> SaveWriteRequest {
+        SaveWriteRequest {
+            id,
+            file: self.slot(id).file.clone(),
+            previous_playtime: self.total_playtime,
+        }
+    }
+    /// `is_game` is read after backend events, not from the pre-save frame snapshot.
+    pub fn commit_slot_saved(&mut self, request: SaveWriteRequest, meta: SaveMeta, is_game: bool) {
+        self.slot_mut(request.id).meta = Some(meta);
+        if is_game {
+            self.current = Some(request.id);
+        }
+        self.total_playtime = request.previous_playtime;
+        self.preview_queue.push(request.id);
     }
     pub fn save_sector(
         &mut self,
@@ -502,6 +539,18 @@ impl Saves {
         backend: &mut impl SaveBackend,
         registry: &ContentRegistry,
     ) -> io::Result<()> {
+        let id = self.prepare_sector_save(sector, settings, registry);
+        self.save_slot(id, is_game, backend)?;
+        self.commit_sector_save(id, settings);
+        Ok(())
+    }
+    /// Allocation/name/autosave happen before SaveSlot.save in the source.
+    pub fn prepare_sector_save(
+        &mut self,
+        sector: &mut Sector,
+        settings: &mut Settings,
+        registry: &ContentRegistry,
+    ) -> i32 {
         let id = match sector.save {
             Some(id) => id,
             None => {
@@ -513,13 +562,15 @@ impl Saves {
             }
         };
         self.slot(id).set_autosave(true, settings);
-        self.save_slot(id, is_game, backend)?;
+        id
+    }
+    /// Called only after save_slot succeeds and its backend borrow has ended.
+    pub fn commit_sector_save(&mut self, id: i32, settings: &mut Settings) {
         self.last_sector_save = Some(id);
         settings.put(
             "last-sector-save",
             SettingValue::String(self.slot(id).name(settings).to_owned()),
         );
-        Ok(())
     }
     pub fn add_save(
         &mut self,
@@ -528,10 +579,15 @@ impl Saves {
         settings: &mut Settings,
         backend: &mut impl SaveBackend,
     ) -> io::Result<i32> {
-        let id = self.allocate(self.get_next_slot_file());
-        self.slot(id).set_name(name, settings);
+        let id = self.prepare_add_save(name, settings);
         self.save_slot(id, is_game, backend)?;
         Ok(id)
+    }
+    /// The source retains the newly registered slot if its following save fails.
+    pub fn prepare_add_save(&mut self, name: String, settings: &mut Settings) -> i32 {
+        let id = self.allocate(self.get_next_slot_file());
+        self.slot(id).set_name(name, settings);
+        id
     }
     pub fn import_save(
         &mut self,
@@ -545,8 +601,9 @@ impl Saves {
         fs::copy(from, &target)?;
         let preview = slot.preview_file(&self.preview_directory);
         if preview.exists() {
-            fs::remove_file(preview)?;
             slot.requested_preview = false;
+            // Fi.delete returns a boolean; importFile does not branch on it.
+            let _ = fs::remove_file(preview);
         }
         slot.set_name(
             from.file_stem().unwrap().to_string_lossy().into_owned(),
@@ -565,35 +622,45 @@ impl Saves {
         target: &Path,
         backend: &mut impl SaveBackend,
     ) -> io::Result<()> {
+        match self.prepare_export(id, target) {
+            SaveExportRequest::Write { target, options } => backend.write(&target, &options),
+            SaveExportRequest::Copy { source, target } => fs::copy(source, target).map(|_| ()),
+        }
+    }
+    pub fn prepare_export(&self, id: i32, target: &Path) -> SaveExportRequest {
         let slot = self.slot(id);
         if self.current == Some(id) && slot.has_external_assets() {
-            backend.write(
-                target,
-                &SaveOptions {
+            SaveExportRequest::Write {
+                target: target.to_owned(),
+                options: SaveOptions {
                     embed_assets: true,
                     ..SaveOptions::default()
                 },
-            )
+            }
         } else {
-            fs::copy(&slot.file, target).map(|_| ())
+            SaveExportRequest::Copy {
+                source: slot.file.clone(),
+                target: target.to_owned(),
+            }
         }
     }
     pub fn delete(&mut self, id: i32, previews: &mut impl SavePreviewBackend) -> io::Result<()> {
         let slot = self.slot(id);
         let backup = save_io::backup_file_for(&slot.file);
         if backup.exists() {
-            fs::remove_file(backup)?;
+            // SaveSlot.delete ignores Fi.delete's boolean, then detaches the slot.
+            let _ = fs::remove_file(backup);
         }
-        fs::remove_file(&slot.file)?;
+        let _ = fs::remove_file(&slot.file);
         let asset = slot.load_preview_file(&self.preview_directory);
-        if previews.loaded(&asset) {
-            previews.unload(&asset);
-        }
         let index = self.saves.iter().position(|slot| slot.id == id).unwrap();
         let slot = self.saves.remove(index);
         self.detached_slots.insert(id, slot);
         if self.current == Some(id) {
             self.current = None;
+        }
+        if previews.loaded(&asset) {
+            previews.unload(&asset);
         }
         Ok(())
     }
@@ -631,17 +698,14 @@ impl Saves {
             None => Ok(()),
         }
     }
-    /// The returned playtime delta is added to the currently active planet's CampaignStats.
-    pub fn update(
+    /// The first Saves.update phase. Apply its returned delta to the canonical
+    /// planet's CampaignStats before constructing the backend for autosaving.
+    pub fn update_playtime(
         &mut self,
-        delta: f32,
         now_ms: i64,
         state: SaveFrame,
         scene_has_dialog: bool,
-        settings: &Settings,
-        disable_save: bool,
-        backend: &mut impl SaveBackend,
-    ) -> io::Result<i64> {
+    ) -> i64 {
         for &deadline in &self.saving_deadlines {
             if now_ms >= deadline {
                 self.saving = false;
@@ -656,25 +720,86 @@ impl Saves {
             }
             self.last_timestamp = now_ms;
         }
-        let eligible = state.is_game
-            && !state.game_over
-            && self
-                .current
-                .is_some_and(|id| self.slot(id).is_autosave(settings));
+        if state.is_campaign { change } else { 0 }
+    }
+    /// The second Saves.update phase. The source logs an autosave failure and
+    /// still schedules the saving indicator to clear; it does not abort the frame.
+    pub fn update_autosave(
+        &mut self,
+        delta: f32,
+        now_ms: i64,
+        state: SaveFrame,
+        settings: &Settings,
+        disable_save: bool,
+        backend: &mut impl SaveBackend,
+    ) -> Option<io::Error> {
+        let autosave = self
+            .current
+            .is_some_and(|id| self.slot(id).is_autosave(settings));
+        self.update_autosave_values(
+            delta,
+            now_ms,
+            state,
+            autosave,
+            settings.get_int("saveinterval"),
+            disable_save,
+            backend,
+        )
+    }
+    /// Settings values are read before borrowing a backend whose real hooks use Settings.
+    pub fn update_autosave_values(
+        &mut self,
+        delta: f32,
+        now_ms: i64,
+        state: SaveFrame,
+        autosave: bool,
+        save_interval: i32,
+        disable_save: bool,
+        backend: &mut impl SaveBackend,
+    ) -> Option<io::Error> {
+        let request = self.begin_autosave(delta, state, autosave, save_interval, disable_save)?;
+        let result = backend.save(&request.file, &SaveOptions::default());
+        self.finish_autosave(request, result, state.is_game, now_ms)
+    }
+    /// Releases Saves before the actual backend can synchronously dispatch Reset/StateChange.
+    pub fn begin_autosave(
+        &mut self,
+        delta: f32,
+        state: SaveFrame,
+        autosave: bool,
+        save_interval: i32,
+        disable_save: bool,
+    ) -> Option<SaveWriteRequest> {
+        let eligible = state.is_game && !state.game_over && self.current.is_some() && autosave;
         if eligible {
             self.time += delta;
-            if self.time > settings.get_int("saveinterval") as f32 * 60.0 && !disable_save {
+            if self.time > save_interval.wrapping_mul(60) as f32 && !disable_save {
                 self.saving = true;
-                let result = self.save_slot(self.current.unwrap(), state.is_game, backend);
-                // Time.runTask's tick argument is converted to wall-clock seconds by Arc Timer.
-                self.saving_deadlines.push(now_ms.wrapping_add(50));
-                self.time = 0.0;
-                result?;
+                return Some(self.prepare_slot_save(self.current.unwrap()));
             }
         } else {
             self.time = 0.0;
         }
-        Ok(if state.is_campaign { change } else { 0 })
+        None
+    }
+    /// `now_ms` is the post-save timestamp: the source schedules Time.runTask after IO.
+    pub fn finish_autosave(
+        &mut self,
+        request: SaveWriteRequest,
+        result: io::Result<SaveMeta>,
+        is_game: bool,
+        now_ms: i64,
+    ) -> Option<io::Error> {
+        let error = match result {
+            Ok(meta) => {
+                self.commit_slot_saved(request, meta, is_game);
+                None
+            }
+            Err(error) => Some(error),
+        };
+        self.saving_deadlines.push(now_ms.wrapping_add(50));
+        self.time = 0.0;
+        error
     }
 }
 fn walk(directory: &Path, files: &mut Vec<PathBuf>) -> io::Result<()> {

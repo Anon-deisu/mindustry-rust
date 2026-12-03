@@ -1,5 +1,7 @@
 // Source: core/src/mindustry/world/blocks/distribution/Duct.java
 use super::ItemWorld;
+use super::ItemWorldView;
+use crate::world::ItemContext;
 use crate::{
     ContentId, TilePosition,
     graphics::building_cache_layer::BuildingCacheLayer,
@@ -66,14 +68,15 @@ impl DuctBuild {
         world: &mut impl ItemWorld,
         position: TilePosition,
         delta: f32,
+        item_context: ItemContext<'_>,
     ) {
         self.progress += world.building(position).edelta(delta) / config.speed * 2.0;
         if let (Some(item), Some(next)) = (self.current, self.next) {
             if self.progress >= 1.0 - 1.0 / config.speed
                 && world.building(next).team == world.building(position).team
-                && world.accept_item(next, position, item)
+                && world.accept_item(next, position, item, item_context)
             {
-                world.handle_item(next, position, item);
+                world.handle_item(next, position, item, item_context);
                 world
                     .building_mut(position)
                     .items
@@ -90,12 +93,12 @@ impl DuctBuild {
             self.current = world.building(position).items.as_ref().unwrap().first();
         }
     }
-    pub fn accept_item(
+    pub fn accept_item<K: Copy + Eq>(
         &self,
         config: &Duct,
-        world: &impl ItemWorld,
-        position: TilePosition,
-        source: TilePosition,
+        world: &impl ItemWorldView<K>,
+        position: K,
+        source: K,
     ) -> bool {
         let build = world.building(position);
         let from = world.building(source);
@@ -110,22 +113,31 @@ impl DuctBuild {
                     && block.is_duct)
                     || facing == build.rotation
             } else {
-                !(block.rotate && self.next == Some(source))
+                !(block.rotate && self.next.is_some_and(|tile| world.same_at(source, tile)))
                     && facing != -1
                     && (facing - build.rotation).abs() != 2
             }
     }
-    pub fn handle_item(
+    pub fn handle_item<K: Copy + Eq>(
         &mut self,
-        world: &mut impl ItemWorld,
-        position: TilePosition,
-        source: TilePosition,
+        world: &mut impl ItemWorld<K>,
+        position: K,
+        source: K,
+        item: ContentId,
+    ) {
+        let facing = world.facing_direction(source, position);
+        self.handle_item_building(world.building_mut(position), facing, item);
+    }
+    pub fn handle_item_building(
+        &mut self,
+        building: &mut crate::world::Building,
+        facing: i32,
         item: ContentId,
     ) {
         self.current = Some(item);
         self.progress = -1.0;
-        self.received_direction = (world.facing_direction(source, position) + 2) % 4;
-        let build = world.building_mut(position);
+        self.received_direction = (facing + 2) % 4;
+        let build = building;
         build.items.as_mut().unwrap().add(item, 1);
         build.no_sleep();
     }
@@ -146,7 +158,15 @@ impl DuctBuild {
         item: ContentId,
         amount: i32,
     ) -> i32 {
-        let removed = world.building_mut(position).remove_stack(item, amount);
+        self.remove_stack_from_building(world.building_mut(position), item, amount)
+    }
+    pub fn remove_stack_from_building(
+        &mut self,
+        building: &mut crate::world::Building,
+        item: ContentId,
+        amount: i32,
+    ) -> i32 {
+        let removed = building.remove_stack(item, amount);
         if self.current == Some(item) {
             self.current = None;
         }
@@ -154,7 +174,7 @@ impl DuctBuild {
     }
     pub fn on_proximity_update(
         &mut self,
-        world: &impl ItemWorld,
+        world: &impl super::TransportWorldView,
         position: TilePosition,
         bits: [i32; 5],
     ) {

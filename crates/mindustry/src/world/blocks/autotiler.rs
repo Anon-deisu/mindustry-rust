@@ -73,11 +73,17 @@ pub fn build_blending(world: &World, position: TilePosition, rotation: i32) -> [
     }
     bits
 }
-pub fn rotated_output(world: &World, block: &Block) -> bool {
+pub fn rotated_output(world: &World, block: &Block, x: i32, y: i32) -> bool {
+    if let Some(rotated) = world.defense.rotated_output(block.id, x, y) {
+        return rotated;
+    }
     if let Some(PayloadDefinition::Unloader(config)) = world.payloads.definitions.get(&block.id) {
         return config.rotated_output(0, 0);
     }
     match world.logistics.definitions.get(&block.id) {
+        Some(LogisticsBlock::StackConveyor(config)) => {
+            config.rotated_output(world, ((x as i16 as i32) << 16) | y as i16 as u16 as i32)
+        }
         Some(
             LogisticsBlock::DuctRouter(_)
             | LogisticsBlock::StackRouter(_)
@@ -86,8 +92,35 @@ pub fn rotated_output(world: &World, block: &Block) -> bool {
         _ => block.rotate,
     }
 }
+pub fn rotated_output_to(
+    world: &World,
+    block: &Block,
+    x: i32,
+    y: i32,
+    destination: &crate::world::Tile,
+) -> bool {
+    if let Some(rotated) =
+        crate::world::blocks::production::runtime::ProductionRuntime::rotated_output_to(
+            world,
+            block,
+            x,
+            y,
+            destination,
+        )
+    {
+        return rotated;
+    }
+    rotated_output(world, block, x, y)
+}
 pub fn outputs_items(world: &World, block: &Block) -> bool {
+    if let Some(outputs) = world.production.outputs_items(block.id) {
+        return outputs;
+    }
+    if let Some(outputs) = world.defense.outputs_items(block.id) {
+        return outputs;
+    }
     match world.payloads.definitions.get(&block.id) {
+        Some(PayloadDefinition::Units(config)) => return config.outputs_items(),
         Some(PayloadDefinition::Loader(config)) => return config.outputs_items(),
         Some(PayloadDefinition::Unloader(config)) => return config.outputs_items(),
         _ => {}
@@ -95,6 +128,7 @@ pub fn outputs_items(world: &World, block: &Block) -> bool {
     match world.logistics.definitions.get(&block.id) {
         Some(
             LogisticsBlock::Storage(_)
+            | LogisticsBlock::LaunchPad(_)
             | LogisticsBlock::Core(_)
             | LogisticsBlock::SolarGenerator(_)
             | LogisticsBlock::ThermalGenerator(_)
@@ -140,14 +174,19 @@ pub fn looking_at_either(
         rotation,
         other.tile_x(),
         other.tile_y(),
-    ) || !rotated_output(world, world.block(other.block))
-        || facing(
-            other.tile_x(),
-            other.tile_y(),
-            other.rotation,
-            source.tile_x(),
-            source.tile_y(),
-        )
+    ) || !rotated_output_to(
+        world,
+        world.block(other.block),
+        other.tile_x(),
+        other.tile_y(),
+        world.tile_at(source.tile).unwrap(),
+    ) || facing(
+        other.tile_x(),
+        other.tile_y(),
+        other.rotation,
+        source.tile_x(),
+        source.tile_y(),
+    )
 }
 pub fn blends_armored(
     world: &World,
@@ -156,7 +195,13 @@ pub fn blends_armored(
     other: &Building,
     rotated_kind: bool,
 ) -> bool {
-    let rotated = rotated_output(world, world.block(other.block));
+    let rotated = rotated_output_to(
+        world,
+        world.block(other.block),
+        other.tile_x(),
+        other.tile_y(),
+        world.tile_at(source.tile).unwrap(),
+    );
     facing(
         source.tile_x(),
         source.tile_y(),
@@ -187,6 +232,14 @@ pub fn blends(world: &World, source: &Building, rotation: i32, other: &Building)
     let block = world.block(other.block);
     let other_definition = world.logistics.definitions.get(&other.block);
     match world.logistics.definitions.get(&source.block) {
+        Some(LogisticsBlock::StackConveyor(config)) => {
+            let super::distribution::runtime::LogisticsState::StackConveyor(state) =
+                &world.logistics.states[&source.tile]
+            else {
+                unreachable!("StackConveyor owns StackConveyorBuild");
+            };
+            config.blends(world, source, rotation, other, state.state)
+        }
         Some(LogisticsBlock::Conveyor(_)) => {
             (outputs_items(world, block)
                 || (looking_at(world, source, rotation, other) && block.has_items))

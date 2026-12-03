@@ -6,10 +6,15 @@ use super::{
 };
 use crate::{ContentId, EntityId, TeamId, TilePosition};
 use std::io::{self, Read, Write};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static NEXT_BUILDING_OBJECT: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Debug)]
 pub struct Building {
     pub id: EntityId,
+    pub object_id: u64,
+    pub reference: super::building_ref::BuildingRef,
     pub tile: TilePosition,
     pub block: ContentId,
     pub team: TeamId,
@@ -23,6 +28,7 @@ pub struct Building {
     pub rotation: i32,
     pub enabled: bool,
     pub last_disabler: Option<TilePosition>,
+    pub last_accessed: Option<String>,
     pub visual_liquid: f32,
     pub visible_flags: i64,
     pub was_visible: bool,
@@ -36,6 +42,7 @@ pub struct Building {
     pub time_scale: f32,
     pub time_scale_duration: f32,
     pub heal_suppression_time: f32,
+    pub suppress_color: crate::arc::graphics::Color,
     pub last_heal_time: f32,
     pub last_damage_time: f32,
     pub sleeping: bool,
@@ -51,8 +58,11 @@ impl Building {
     }
 
     pub fn new(block: &Block, team: TeamId, content_counts: (usize, usize), graph_id: i32) -> Self {
+        let object_id = NEXT_BUILDING_OBJECT.fetch_add(1, Ordering::Relaxed);
         Self {
             id: 0,
+            object_id,
+            reference: super::building_ref::BuildingRef::new(object_id, 0),
             tile: 0,
             block: block.id,
             team,
@@ -66,6 +76,7 @@ impl Building {
             rotation: 0,
             enabled: true,
             last_disabler: None,
+            last_accessed: None,
             visual_liquid: 0.0,
             visible_flags: 0,
             was_visible: false,
@@ -81,6 +92,7 @@ impl Building {
             time_scale: 1.0,
             time_scale_duration: 0.0,
             heal_suppression_time: -1.0,
+            suppress_color: crate::graphics::Pal::SAP_BULLET,
             last_heal_time: -1200.0,
             last_damage_time: -300.0,
             sleeping: false,
@@ -89,6 +101,16 @@ impl Building {
             dump_accum: 0.0,
             timers: vec![0.0; block.timers as usize],
         }
+    }
+    pub fn object_ref(&self) -> super::building_ref::BuildingRef {
+        self.reference.clone()
+    }
+    pub fn update_last_access(&mut self, player: &crate::entities::comp::player_comp::Player) {
+        self.last_accessed = Some(player.colored_name());
+    }
+    pub fn set_id(&mut self, id: EntityId) {
+        self.id = id;
+        self.reference.set_id(id);
     }
     pub fn set_tile(&mut self, tile: &Tile, block: &Block, rotation: i32) {
         self.tile = tile.pos();
@@ -153,7 +175,16 @@ impl Building {
         }
     }
     pub fn apply_heal_suppression(&mut self, amount: f32, time: f32) {
+        self.apply_heal_suppression_color(amount, time, crate::graphics::Pal::SAP_BULLET);
+    }
+    pub fn apply_heal_suppression_color(
+        &mut self,
+        amount: f32,
+        time: f32,
+        color: crate::arc::graphics::Color,
+    ) {
         self.heal_suppression_time = self.heal_suppression_time.max(time + amount);
+        self.suppress_color = color;
     }
     pub fn is_heal_suppressed(&self, suppressable: bool, time: f32) -> bool {
         suppressable && time <= self.heal_suppression_time

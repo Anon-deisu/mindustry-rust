@@ -103,7 +103,11 @@ impl<T> DelayQueue<T> {
             run_value.finish = None;
         }
         state.removal.push(Rc::clone(&run));
-        state.pool.push(run);
+        // Pools.obtain creates the DelayRun class pool with its default max=5000.
+        // Pool.free resets every object, including one discarded at the limit.
+        if state.pool.len() < 5000 {
+            state.pool.push(run);
+        }
     }
     pub fn finish_update(&self) {
         let mut state = self.state.borrow_mut();
@@ -159,6 +163,16 @@ impl Default for Time {
     }
 }
 impl Time {
+    pub fn millis() -> i64 {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        match SystemTime::now().duration_since(UNIX_EPOCH) {
+            Ok(duration) => duration.as_millis() as i64,
+            Err(error) => {
+                let nanos = error.duration().as_nanos();
+                -(((nanos + 999_999) / 1_000_000) as i64)
+            }
+        }
+    }
     pub fn update_global(&mut self, graphics_delta_seconds: f32, delta: f32) {
         self.global_time_raw += (graphics_delta_seconds * 60.0) as f64;
         self.delta = delta;

@@ -1,6 +1,11 @@
 // Source: core/src/mindustry/entities/Damage.java
-use crate::{EntityId, TeamId, arc::math::Mathf};
-use std::collections::BTreeMap;
+use crate::{
+    EntityId, TeamId,
+    arc::{
+        math::{Mathf, Point2},
+        structs::IntFloatMap,
+    },
+};
 
 pub fn apply_armor(damage: f32, armor: f32) -> f32 {
     let reduced = damage - armor;
@@ -35,22 +40,23 @@ pub trait TileDamageWorld {
     fn damage_building(
         &mut self,
         building: EntityId,
-        source: Option<EntityId>,
+        source: Option<crate::entities::entity_pool::EntityHandle>,
         team: Option<TeamId>,
         damage: f32,
-    );
+    ) -> std::io::Result<()>;
 }
 
 /// Executes the callback that Java queues with Time.run(0): the caller schedules it after this tick.
 pub fn tile_damage(
     world: &mut impl TileDamageWorld,
+    damages: &mut IntFloatMap,
     team: Option<TeamId>,
     tx: i32,
     ty: i32,
     base_radius: f32,
     damage: f32,
-    source: Option<EntityId>,
-) {
+    source: Option<crate::entities::entity_pool::EntityHandle>,
+) -> std::io::Result<()> {
     let x = tx.clamp(-100, world.width() + 100);
     let y = ty.clamp(-100, world.height() + 100);
     if let Some(building) = world.building_at(x, y) {
@@ -60,15 +66,15 @@ pub fn tile_damage(
                 source,
                 team,
                 damage * (building.size as f32).min(base_radius * 0.4),
-            );
-            return;
+            )?;
+            return Ok(());
         }
     }
     let radius = base_radius.min(100.0);
     let radius_squared = radius * radius;
     let rays = Mathf::ceil(radius * 2.0 * Mathf::PI);
     let spacing = std::f64::consts::PI * 2.0 / rays as f64;
-    let mut damages = BTreeMap::<(i32, i32), f32>::new();
+    damages.clear();
     for ray in 0..=rays {
         let mut dealt = 0.0;
         let (mut start_x, mut start_y) = (x, y);
@@ -88,8 +94,14 @@ pub fn tile_damage(
                         + 0.6)
                         / 1.6;
                     let next = damage * mult - dealt;
-                    let previous = damages.entry((start_x, start_y)).or_insert(0.0);
-                    *previous = previous.max(next);
+                    let position = Point2::pack(start_x, start_y);
+                    let previous = damages.get(position);
+                    let amount = if previous.is_nan() || next.is_nan() {
+                        f32::NAN
+                    } else {
+                        previous.max(next)
+                    };
+                    damages.put(position, amount);
                     dealt += building.health;
                     if next - dealt <= 0.0 {
                         break;
@@ -105,11 +117,14 @@ pub fn tile_damage(
             }
         }
     }
-    for ((x, y), damage) in damages {
+    for entry in damages.entries() {
+        let x = Point2::x(entry.key) as i32;
+        let y = Point2::y(entry.key) as i32;
         if let Some(building) = world.building_at(x, y) {
-            world.damage_building(building.id, source, team, damage);
+            world.damage_building(building.id, source.clone(), team, entry.value)?;
         }
     }
+    Ok(())
 }
 
 pub fn complete_damage(
@@ -119,7 +134,7 @@ pub fn complete_damage(
     y: f32,
     radius: f32,
     damage: f32,
-) {
+) -> std::io::Result<()> {
     let radius_tiles = (radius / 8.0) as i32;
     let tile_x = (x / 8.0 + 0.5).floor() as i32;
     let tile_y = (y / 8.0 + 0.5).floor() as i32;
@@ -129,9 +144,10 @@ pub fn complete_damage(
                 if (team.is_none() || Some(building.team) != team)
                     && dx * dx + dy * dy <= radius_tiles * radius_tiles
                 {
-                    world.damage_building(building.id, None, team, damage);
+                    world.damage_building(building.id, None, team, damage)?;
                 }
             }
         }
     }
+    Ok(())
 }

@@ -10,13 +10,13 @@
 // Source: core/src/mindustry/world/blocks/heat/HeatProducer.java
 use super::{ProductionBlock, ProductionRuntime};
 use crate::{
-    ContentId,
     core::World,
     world::{
-        Block,
         consumers::{Consumer, ConsumerContext},
-        meta::{Stat, StatUnit, StatValue, Stats, stat_values},
+        meta::{stat_values, Stat, StatUnit, StatValue, Stats},
+        Block,
     },
+    ContentId,
 };
 use std::collections::BTreeMap;
 
@@ -308,10 +308,12 @@ fn append_drillables(
             drill_time,
             hardness_multiplier,
             size,
-            multipliers: multipliers
-                .iter()
-                .map(|(&id, &value)| (id, value))
-                .collect(),
+            multipliers: Some(
+                multipliers
+                    .iter()
+                    .map(|(&id, &value)| (id, value))
+                    .collect(),
+            ),
             blocks,
         },
     );

@@ -2,7 +2,7 @@
 use crate::{
     ContentId, EntityId, TeamId,
     arc::graphics::Color,
-    graphics::draw::{BlendMode, DrawList},
+    graphics::draw::{BlendMode, DrawList, RegionSource},
     world::{Block, Building, meta::BlockGroup},
 };
 
@@ -48,6 +48,9 @@ impl Wall {
         }
     }
     pub fn init(&mut self) {
+        if self.block.size == 2 && self.block.destroy_sound == "unset" {
+            self.block.destroy_sound = "blockExplodeWall".into();
+        }
         if !self.flash_hit {
             self.block.draw_dynamic = false;
         }
@@ -81,10 +84,55 @@ pub trait WallContext {
         y: f32,
         rotation: f32,
         length: i32,
-    );
+    ) -> std::io::Result<()>;
     /// Audio consumes the same shared RNG used by Mathf.random(0.9, 1.1).
     fn lightning_sound(&mut self, building: &Building);
     fn deflect_sound(&mut self, building: &Building);
+}
+pub trait WallPostContext {
+    fn building(&self) -> &Building;
+    fn hit(&mut self);
+    fn chance(&mut self, probability: f64) -> bool;
+    fn lightning(&mut self, wall: &Wall, rotation: f32) -> std::io::Result<()>;
+    fn sound(&mut self, name: &str);
+}
+impl Wall {
+    /// Wall.collision after the inherited Building.collision has completed synchronously.
+    pub fn post_collision(
+        &self,
+        bullet: &mut dyn WallBullet,
+        context: &mut impl WallPostContext,
+    ) -> std::io::Result<bool> {
+        context.hit();
+        if self.lightning_chance > 0.0 && context.chance(self.lightning_chance as f64) {
+            context.lightning(self, bullet.rotation() + 180.0)?;
+            context.sound(&self.lightning_sound);
+        }
+        if self.chance_deflect > 0.0 {
+            let (vx, vy) = bullet.velocity();
+            if (vx * vx + vy * vy).sqrt() <= 0.1 || !bullet.reflectable() {
+                return Ok(true);
+            }
+            if !context.chance((self.chance_deflect / bullet.damage()) as f64) {
+                return Ok(true);
+            }
+            context.sound(&self.deflect_sound);
+            let (bx, by) = bullet.position();
+            let (bx, by) = (bx - vx, by - vy);
+            bullet.set_position(bx, by);
+            let building = context.building();
+            if (building.x - bx).abs() > (building.y - by).abs() {
+                bullet.set_velocity(-vx, vy);
+            } else {
+                bullet.set_velocity(vx, -vy);
+            }
+            bullet.set_owner(building.id);
+            bullet.set_team(building.team);
+            bullet.advance_time(1.0);
+            return Ok(false);
+        }
+        Ok(true)
+    }
 }
 
 pub struct WallBuild {
@@ -115,10 +163,18 @@ impl WallBuild {
 
     /// Flash decay occurs during drawing, and deliberately stops while the game is paused.
     pub fn draw_flash_alpha(&mut self, wall: &Wall, delta: f32, paused: bool) -> Option<f32> {
-        if wall.flash_hit && self.hit >= 0.001 {
-            let alpha = self.hit * 0.5;
+        Self::draw_flash_alpha_fields(&mut self.hit, wall, delta, paused)
+    }
+    pub fn draw_flash_alpha_fields(
+        hit: &mut f32,
+        wall: &Wall,
+        delta: f32,
+        paused: bool,
+    ) -> Option<f32> {
+        if wall.flash_hit && *hit >= 0.001 {
+            let alpha = *hit * 0.5;
             if !paused {
-                self.hit = (self.hit - delta / 10.0).clamp(0.0, 1.0);
+                *hit = (*hit - delta / 10.0).clamp(0.0, 1.0);
             }
             Some(alpha)
         } else {
@@ -127,19 +183,51 @@ impl WallBuild {
     }
 
     pub fn draw(&mut self, wall: &Wall, delta: f32, paused: bool, draw: &mut DrawList) {
-        if let Some(alpha) = self.draw_flash_alpha(wall, delta, paused) {
+        Self::draw_fields(&self.base, wall, &mut self.hit, delta, paused, draw);
+    }
+    pub fn draw_fields(
+        building: &Building,
+        wall: &Wall,
+        hit: &mut f32,
+        delta: f32,
+        paused: bool,
+        draw: &mut DrawList,
+    ) {
+        if let Some(alpha) = Self::draw_flash_alpha_fields(hit, wall, delta, paused) {
             draw.color = wall.flash_color;
             draw.color.a = alpha;
             draw.blend = BlendMode::Additive;
             let size = wall.block.size as f32 * 8.0;
-            draw.rect(
-                self.base.x - size / 2.0,
-                self.base.y - size / 2.0,
-                size,
-                size,
-            );
+            draw.rect(building.x - size / 2.0, building.y - size / 2.0, size, size);
             draw.blend = BlendMode::Normal;
             draw.reset();
+        }
+    }
+    /// The required base pass is Building.draw (variants and team-top included).
+    pub fn draw_cached_fields(
+        building: &Building,
+        wall: &Wall,
+        autotile_bits: u8,
+        regions: &dyn RegionSource,
+        draw: &mut DrawList,
+        base_draw: impl FnOnce(&Building, &mut DrawList),
+    ) {
+        if wall.autotile {
+            let region = regions.region(&format!(
+                "{}-{}",
+                wall.block.name,
+                super::super::tile_bitmask::VALUES[autotile_bits as usize]
+            ));
+            draw.sprite(
+                &region.name,
+                building.x,
+                building.y,
+                region.width * region.scale,
+                region.height * region.scale,
+                0.0,
+            );
+        } else {
+            base_draw(building, draw);
         }
     }
 
@@ -149,7 +237,7 @@ impl WallBuild {
         wall: &Wall,
         bullet: &mut dyn WallBullet,
         context: &mut impl WallContext,
-    ) -> bool {
+    ) -> std::io::Result<bool> {
         context.building_collision(&mut self.base, bullet);
         self.hit = 1.0;
         if wall.lightning_chance > 0.0 && context.chance(wall.lightning_chance as f64) {
@@ -161,16 +249,16 @@ impl WallBuild {
                 self.base.y,
                 bullet.rotation() + 180.0,
                 wall.lightning_length,
-            );
+            )?;
             context.lightning_sound(&self.base);
         }
         if wall.chance_deflect > 0.0 {
             let (vx, vy) = bullet.velocity();
             if (vx * vx + vy * vy).sqrt() <= 0.1 || !bullet.reflectable() {
-                return true;
+                return Ok(true);
             }
             if !context.chance((wall.chance_deflect / bullet.damage()) as f64) {
-                return true;
+                return Ok(true);
             }
             context.deflect_sound(&self.base);
             let (bx, by) = bullet.position();
@@ -184,8 +272,8 @@ impl WallBuild {
             bullet.set_owner(self.base.id);
             bullet.set_team(self.base.team);
             bullet.advance_time(1.0);
-            return false;
+            return Ok(false);
         }
-        true
+        Ok(true)
     }
 }

@@ -2,7 +2,6 @@
 // Source: core/src/mindustry/world/blocks/power/ConsumeGenerator.java
 // Source: core/src/mindustry/world/blocks/power/ThermalGenerator.java
 use super::{
-    consume_generator::{ConsumeGenerator, ConsumeGeneratorBuild},
     power_generator::GeneratorBuild,
     power_graph::PowerGraph,
     power_node::PowerNode,
@@ -85,6 +84,26 @@ impl LogisticsRuntime {
 }
 
 impl World {
+    /// Reads the same graph object whether its updater remains in Groups.powerGraph
+    /// or it is retained by a captured/removed Building reference.
+    pub fn power_graph(&self, id: i32) -> &PowerGraph {
+        match self.logistics.graphs.get(&id) {
+            Some(graph) => graph,
+            None => &self.logistics.retired_graphs[&id],
+        }
+    }
+    fn retire_power_graph(&mut self, id: i32) {
+        if let Some(mut graph) = self.logistics.graphs.remove(&id) {
+            graph.updater_active = false;
+            self.logistics.retired_graphs.insert(id, graph);
+        } else {
+            self.logistics
+                .retired_graphs
+                .get_mut(&id)
+                .unwrap()
+                .updater_active = false;
+        }
+    }
     pub fn configure_power_link(&mut self, position: TilePosition, target: TilePosition) -> bool {
         let config = PowerNode::definition(self, position).unwrap().clone();
         let contains = self
@@ -188,7 +207,8 @@ impl World {
         let mut a = self.logistics.graphs.remove(&first).unwrap();
         let mut b = self.logistics.graphs.remove(&second).unwrap();
         let survivor = a.merge(&mut b, self);
-        let graph = if survivor == a.id() { a } else { b };
+        let (graph, retired) = if survivor == a.id() { (a, b) } else { (b, a) };
+        self.logistics.retired_graphs.insert(retired.id(), retired);
         self.logistics.graphs.insert(survivor, graph);
     }
     fn reflow_power_branches(&mut self, starts: &[TilePosition]) {
@@ -211,7 +231,7 @@ impl World {
             self.logistics.graphs.insert(graph.id(), graph);
         }
         for old in old_ids {
-            self.logistics.graphs.remove(&old);
+            self.retire_power_graph(old);
         }
     }
     /// BuildingComp.changeTeam's power branch, after the canonical team changes.
@@ -289,7 +309,7 @@ impl World {
         let mut graph = PowerGraph::new();
         let replaced = graph.reflow(self, position);
         for old in replaced {
-            self.logistics.graphs.remove(&old);
+            self.retire_power_graph(old);
         }
         self.logistics.graphs.insert(graph.id(), graph);
     }
@@ -427,103 +447,6 @@ impl World {
             LiquidWorld::dump_liquid(self, position, output.liquid);
         }
     }
-    pub fn update_consume_generator(
-        &mut self,
-        position: TilePosition,
-        config: &ConsumeGenerator,
-        state: &mut ConsumeGeneratorBuild,
-        delta: f32,
-    ) -> bool {
-        let b = self.build_at(position).unwrap();
-        let block = self.block(b.block).clone();
-        let valid = b.efficiency > 0.0;
-        let local_delta = b.delta(delta);
-        state.warmup += (if valid { 1.0 } else { 0.0 } - state.warmup)
-            * (config.warmup_speed * delta).clamp(0.0, 1.0);
-        state.generator.production_efficiency = b.efficiency * state.efficiency_multiplier;
-        state.total_time += state.warmup * delta;
-        if valid
-            && crate::arc::math::Mathf::chance_delta(
-                &mut self.rng,
-                config.effect_chance as f64,
-                delta,
-            )
-        {
-            self.power_effect(
-                position,
-                &config.generate_effect,
-                config.generate_effect_range,
-            );
-        }
-        if valid && !config.item_duration_multipliers.is_empty() {
-            if let Some(filter) = block.consumers.iter().find(|c| c.is_item_filter()) {
-                if let Some(item) =
-                    filter.consumed_item(self.build_at(position).unwrap(), &self.items)
-                {
-                    state.item_duration_multiplier = config
-                        .item_duration_multipliers
-                        .get(&item)
-                        .copied()
-                        .unwrap_or(1.0);
-                }
-            }
-        }
-        if block.has_items && valid && state.generator.generate_time <= 0.0 {
-            let id = self.build_at(position).unwrap().id;
-            let content = ConsumerContext {
-                items: &self.items,
-                liquids: &self.liquids,
-            };
-            self.buildings
-                .get_mut(&id)
-                .unwrap()
-                .consume(&block, content);
-            self.power_effect(
-                position,
-                &config.consume_effect,
-                config.generate_effect_range,
-            );
-            state.generator.generate_time = 1.0;
-        }
-        let mut explode = false;
-        if let Some(output) = &config.output_liquid {
-            let amount = (state.generator.production_efficiency * local_delta * output.amount).min(
-                block.liquid_capacity
-                    - self
-                        .build_at(position)
-                        .unwrap()
-                        .liquids
-                        .as_ref()
-                        .unwrap()
-                        .get(output.liquid),
-            );
-            self.build_at_mut(position)
-                .unwrap()
-                .liquids
-                .as_mut()
-                .unwrap()
-                .add(output.liquid, amount);
-            LiquidWorld::dump_liquid(self, position, output.liquid);
-            if config.explode_on_full
-                && self
-                    .build_at(position)
-                    .unwrap()
-                    .liquids
-                    .as_ref()
-                    .unwrap()
-                    .get(output.liquid)
-                    >= block.liquid_capacity - 0.01
-            {
-                explode = true;
-                self.logistics
-                    .power_events
-                    .push(PowerEvent::GeneratorPressureExplode { position });
-            }
-        }
-        state.generator.generate_time -=
-            local_delta / (config.item_duration * state.item_duration_multiplier);
-        explode
-    }
     fn power_effect(&mut self, position: TilePosition, name: &str, range: f32) {
         let b = self.build_at(position).unwrap();
         let (x, y) = (b.x, b.y);
@@ -545,6 +468,8 @@ pub fn generator_state(state: &LogisticsState) -> Option<&GeneratorBuild> {
         LogisticsState::SolarGenerator(state) => Some(state),
         LogisticsState::ThermalGenerator(state) => Some(&state.generator),
         LogisticsState::ConsumeGenerator(state) => Some(&state.generator),
+        LogisticsState::NuclearReactor(state) => Some(&state.generator),
+        LogisticsState::ImpactReactor(state) => Some(&state.generator),
         _ => None,
     }
 }
@@ -575,6 +500,16 @@ impl LogisticsState {
                     .power_production(&config.generator, building.enabled),
             ),
             (LogisticsBlock::ConsumeGenerator(config), Self::ConsumeGenerator(state)) => Some(
+                state
+                    .generator
+                    .power_production(&config.generator, building.enabled),
+            ),
+            (LogisticsBlock::NuclearReactor(config), Self::NuclearReactor(state)) => Some(
+                state
+                    .generator
+                    .power_production(&config.generator, building.enabled),
+            ),
+            (LogisticsBlock::ImpactReactor(config), Self::ImpactReactor(state)) => Some(
                 state
                     .generator
                     .power_production(&config.generator, building.enabled),

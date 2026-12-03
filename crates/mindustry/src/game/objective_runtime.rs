@@ -3,7 +3,7 @@
 use super::{GameState, GameStats, MapObjectiveUpdateContext};
 use crate::{
     ContentId, EntityId, TeamId,
-    core::World,
+    core::{World, simulation_events::UnitFrameContext},
     ctype::{ContentKey, ContentType},
     entities::{CombatWorld, UnitWorld},
     logic::{LExecutor, LogicError},
@@ -19,54 +19,50 @@ pub struct ObjectiveRuntimeEvent {
 /// External, read-only frame inputs needed by privileged objective scripts.
 pub struct ObjectiveEnvironment<'a> {
     pub selected_units: &'a [EntityId],
-    pub fog: &'a super::FogControl,
-    pub visibility: &'a crate::world::meta::VisibilityContext,
-    pub advanced_launch_pad_unlocked: bool,
-    pub sun_id: ContentId,
 }
 
 pub fn update_map_objectives(
     world: &mut World,
     units: &mut UnitWorld,
-    combat: &CombatWorld,
-    state: &mut GameState,
+    combat: &mut CombatWorld,
+    frame: &mut UnitFrameContext<'_, '_>,
     environment: &ObjectiveEnvironment<'_>,
-    network_client: bool,
     headless: bool,
     delta: f32,
     additional_unlocked: impl Fn(ContentKey, &GameState) -> bool,
 ) -> Vec<ObjectiveRuntimeEvent> {
-    let mut objectives = std::mem::take(&mut state.rules.objectives);
+    let network_client = frame.services.net.client();
+    let mut objectives = std::mem::take(&mut frame.state.rules.objectives);
     let mut context = RuntimeContext {
         world,
         units,
         combat,
-        state,
+        frame,
         environment,
-        network_client,
         headless,
         delta,
         additional_unlocked,
         events: Vec::new(),
     };
     objectives.update(&mut context, delta, network_client);
-    context.state.rules.objectives = objectives;
+    context.frame.state.rules.objectives = objectives;
     context.events
 }
 
-struct RuntimeContext<'a, F: Fn(ContentKey, &GameState) -> bool> {
+struct RuntimeContext<'a, 'frame, 'services, F: Fn(ContentKey, &GameState) -> bool> {
     world: &'a mut World,
     units: &'a mut UnitWorld,
-    combat: &'a CombatWorld,
-    state: &'a mut GameState,
+    combat: &'a mut CombatWorld,
+    frame: &'a mut UnitFrameContext<'frame, 'services>,
     environment: &'a ObjectiveEnvironment<'a>,
-    network_client: bool,
     headless: bool,
     delta: f32,
     additional_unlocked: F,
     events: Vec<ObjectiveRuntimeEvent>,
 }
-impl<F: Fn(ContentKey, &GameState) -> bool> MapObjectiveUpdateContext for RuntimeContext<'_, F> {
+impl<F: Fn(ContentKey, &GameState) -> bool> MapObjectiveUpdateContext
+    for RuntimeContext<'_, '_, '_, F>
+{
     fn unlocked(&self, key: ContentKey) -> bool {
         let content = match key.content_type {
             ContentType::Item => &self.world.items[key.id as usize].unlockable,
@@ -74,19 +70,22 @@ impl<F: Fn(ContentKey, &GameState) -> bool> MapObjectiveUpdateContext for Runtim
             ContentType::Liquid => &self.world.liquids[key.id as usize].unlockable,
             ContentType::Unit => &self.units.unit_type(key.id).unlockable,
             ContentType::Status => &self.units.status_effects[key.id as usize].unlockable,
-            _ => return (self.additional_unlocked)(key, self.state),
+            _ => return (self.additional_unlocked)(key, self.frame.state),
         };
-        content.unlocked_rules(self.network_client, &self.state.rules.researched)
+        content.unlocked_rules(
+            self.frame.services.net.client(),
+            &self.frame.state.rules.researched,
+        )
     }
     fn core_items(&self, item: ContentId) -> i32 {
-        self.state
+        self.frame
+            .state
             .teams
-            .cores(self.state.rules.default_team)
+            .cores(self.frame.state.rules.default_team)
             .first()
-            .map_or(0, |&position| {
+            .map_or(0, |reference| {
                 self.world
-                    .build_at(position)
-                    .unwrap()
+                    .resolve_building_ref(self.units, reference, None)
                     .items
                     .as_ref()
                     .unwrap()
@@ -94,16 +93,17 @@ impl<F: Fn(ContentKey, &GameState) -> bool> MapObjectiveUpdateContext for Runtim
             })
     }
     fn stats(&self) -> &GameStats {
-        &self.state.stats
+        &self.frame.state.stats
     }
     fn unit_count(&self, unit: ContentId) -> i32 {
-        self.state
+        self.frame
+            .state
             .teams
-            .get(self.state.rules.default_team)
+            .get(self.frame.state.rules.default_team)
             .map_or(0, |team| team.count_type(unit))
     }
     fn timer_multiplier(&self) -> f32 {
-        self.state.rules.objective_timer_multiplier
+        self.frame.state.rules.objective_timer_multiplier
     }
     fn building_at(&self, x: i32, y: i32) -> Option<(TeamId, ContentId)> {
         self.world
@@ -111,7 +111,11 @@ impl<F: Fn(ContentKey, &GameState) -> bool> MapObjectiveUpdateContext for Runtim
             .map(|building| (building.team, building.block))
     }
     fn wave_core_count(&self) -> usize {
-        self.state.teams.cores(self.state.rules.wave_team).len()
+        self.frame
+            .state
+            .teams
+            .cores(self.frame.state.rules.wave_team)
+            .len()
     }
     fn headless(&self) -> bool {
         self.headless
@@ -120,10 +124,10 @@ impl<F: Fn(ContentKey, &GameState) -> bool> MapObjectiveUpdateContext for Runtim
         self.environment.selected_units.iter().any(|id|matches!(self.units.ai.controllers.get(id),Some(crate::ai::types::ControllerState::Command(command))if command.has_command()))
     }
     fn flags(&self) -> &HashSet<String> {
-        &self.state.rules.objective_flags
+        &self.frame.state.rules.objective_flags
     }
     fn flags_mut(&mut self) -> &mut HashSet<String> {
-        &mut self.state.rules.objective_flags
+        &mut self.frame.state.rules.objective_flags
     }
     fn broadcast_completion(&mut self, index: usize) {
         self.events.push(ObjectiveRuntimeEvent {
@@ -137,23 +141,16 @@ impl<F: Fn(ContentKey, &GameState) -> bool> MapObjectiveUpdateContext for Runtim
         };
         let mut runtime = std::mem::take(&mut self.world.processors);
         runtime.globals.update_time(
-            self.state.tick,
-            self.state.wave,
-            self.state.wavetime,
+            self.frame.state.tick,
+            self.frame.state.wave,
+            self.frame.state.wavetime,
             self.world.width(),
             self.world.height(),
         );
-        runtime.rules = self.state.rules.clone();
-        runtime.net_client = self.network_client;
+        runtime.rules = self.frame.state.rules.clone();
+        runtime.net_client = self.frame.services.net.client();
         runtime.delta = self.delta;
         let globals = runtime.globals.clone();
-        let environment = crate::world::build::BuildEnvironment {
-            state: self.state,
-            fog: self.environment.fog,
-            visibility: self.environment.visibility,
-            advanced_launch_pad_unlocked: self.environment.advanced_launch_pad_unlocked,
-            sun_id: self.environment.sun_id,
-        };
         let mut host = crate::world::blocks::logic::runtime::WorldLogicHost {
             world: self.world,
             units: self.units,
@@ -161,7 +158,7 @@ impl<F: Fn(ContentKey, &GameState) -> bool> MapObjectiveUpdateContext for Runtim
             runtime: &mut runtime,
             globals: &globals,
             current: None,
-            environment: &environment,
+            frame: self.frame,
         };
         let result =
             LExecutor::run_logic_script(code, 100_000, false, &globals, &mut host, self.delta);

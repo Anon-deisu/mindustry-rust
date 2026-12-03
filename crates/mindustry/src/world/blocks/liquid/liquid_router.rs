@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/world/blocks/liquid/LiquidRouter.java
+use super::LiquidWorldView;
 
 use super::LiquidWorld;
 
@@ -11,9 +12,9 @@ use crate::{ContentId, TilePosition};
 #[derive(Debug, Clone, Copy, Default)]
 pub struct LiquidRouterBuild;
 impl LiquidRouterBuild {
-    pub fn accept_liquid(
-        world: &impl LiquidWorld,
-        position: TilePosition,
+    pub fn accept_liquid<K: Copy + Eq>(
+        world: &impl LiquidWorldView<K>,
+        position: K,
         liquid: ContentId,
     ) -> bool {
         let liquids = world.building(position).liquids.as_ref().unwrap();

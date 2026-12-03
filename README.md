@@ -1,5 +1,7 @@
 # Mindustry Rust
 
+> **Current source is an unfinished checkpoint, not a runnable release.** diagnostic43 workspace check failed with 13 errors. See [WIP43](docs/WIP43.md) for exact scope and [compiler evidence](docs/snapshots/diagnostic43-check.json). The previously verified executable remains snapshot05a.
+
 以 [Anuken/Mindustry](https://github.com/Anuken/Mindustry) 为基准的逐文件 Rust 移植。目标包含全部游戏功能和前端 UI；当前处于移植阶段，不是已完成的游戏发行版。
 
 远端 `main` 已先单独清空：清理提交 `9807e23be02c947028d2e9ac0ec9e0afd4c2962e` 对应 Git 空树（0 个文件），保留原提交作为历史父节点。此后从零开始的新实现只参考官方 Mindustry 和 Arc，不复用残留实现。清理与后续同步记录见 `docs/REPOSITORY.md`。

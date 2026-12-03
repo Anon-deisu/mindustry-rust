@@ -4,7 +4,7 @@ use crate::{
     core::World,
     world::{
         consumers::{ConsumePower, Consumer},
-        Block, Building,
+        Block, Building, ItemContext,
     },
     ContentId,
 };
@@ -120,6 +120,7 @@ impl PayloadLoader {
         building: &mut Building,
         state: &mut PayloadLoaderState,
         delta: f32,
+        item_context: ItemContext<'_>,
     ) -> Result<(), PayloadRuntimeError> {
         let Payload::Build(payload) = state.base.payload.as_mut().unwrap() else {
             unreachable!("loader accepts building payloads only")
@@ -142,8 +143,8 @@ impl PayloadLoader {
                     for index in 0..building.items.as_ref().unwrap().length() {
                         let item = index as ContentId;
                         if building.items.as_ref().unwrap().get(item) > 0 {
-                            if payload.accept_item(world, item)? {
-                                payload.handle_item(world, item)?;
+                            if payload.accept_item(world, item, item_context)? {
+                                payload.handle_item(world, item, item_context)?;
                                 building.items.as_mut().unwrap().remove(item, 1);
                                 accepted_any = true;
                                 break;

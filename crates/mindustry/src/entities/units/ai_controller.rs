@@ -84,6 +84,7 @@ impl AITargeting for DefaultTargeting {}
 #[derive(Clone, Debug)]
 pub struct AIController {
     pub unit_id: Option<EntityId>,
+    pub bound_object: Option<u64>,
     pub timers: [f32; 4],
     pub no_target_time: f32,
     pub target: Option<WeaponTargetId>,
@@ -94,6 +95,7 @@ impl AIController {
     pub fn new(unit: EntityId, time: f32, random: &mut Rand) -> Self {
         Self {
             unit_id: Some(unit),
+            bound_object: None,
             timers: [
                 time - random.random_max(40.0),
                 time - random.random_max(60.0),
@@ -105,6 +107,15 @@ impl AIController {
             bomber_target: None,
             turning_away: false,
         }
+    }
+    /// AIController.unit compares the Java object, not its mutable network ID.
+    pub fn bind_unit_object(&mut self, unit: &Unit) -> bool {
+        self.unit_id = Some(unit.id);
+        if self.bound_object == Some(unit.object_id) {
+            return false;
+        }
+        self.bound_object = Some(unit.object_id);
+        true
     }
     pub fn keep_state(&self) -> bool {
         false
@@ -282,14 +293,13 @@ impl AIController {
                                 )
                         })
                     {
-                        self.bomber_target = context.find_target(
+                        self.bomber_target = context.find_target_filtered(
                             unit.team,
                             unit.x,
                             unit.y,
                             unit.hit_size,
-                            false,
-                            true,
-                            true,
+                            |candidate, _| !candidate.is_flying(),
+                            |_| true,
                         );
                     }
                     shoot = self.bomber_target.is_some();

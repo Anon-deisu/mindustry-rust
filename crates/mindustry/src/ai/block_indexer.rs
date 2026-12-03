@@ -4,7 +4,7 @@ use crate::{
     arc::math::{Mathf, Rect, geom::QuadTree},
     core::World,
     game::{GameState, TeamBuildingIndices},
-    world::{Building, Tile, meta::BlockFlag},
+    world::{Building, BuildingRef, Tile, meta::BlockFlag},
 };
 use std::{
     cell::RefCell,
@@ -80,14 +80,18 @@ impl BlockIndexer {
                 tile.y as usize / QUADRANT_SIZE as usize,
             );
             if tile.block == crate::content::Blocks::AIR {
-                if let Some(item) = Self::drop(world, tile) {
+                if let Some(item) =
+                    Self::drop(world, tile).filter(|&item| (item as usize) < self.ores.len())
+                {
                     let quadrant = self.ores[item as usize].get_or_insert_with(|| {
                         vec![vec![Vec::new(); self.quad_height]; self.quad_width]
                     });
                     quadrant[qx][qy].push(tile.pos());
                     self.all_ores[item as usize] += 1;
                 }
-            } else if let Some(item) = Self::wall_drop(world, tile) {
+            } else if let Some(item) =
+                Self::wall_drop(world, tile).filter(|&item| (item as usize) < self.wall_ores.len())
+            {
                 let quadrant = self.wall_ores[item as usize].get_or_insert_with(|| {
                     vec![vec![Vec::new(); self.quad_height]; self.quad_width]
                 });
@@ -125,6 +129,28 @@ impl BlockIndexer {
     }
     pub fn has_building_tree(&self, team: TeamId) -> bool {
         self.building_trees.contains_key(&team)
+    }
+    pub fn team_buildings(&self, world: &World, team: TeamId) -> Vec<BuildingRef> {
+        let Some(tree) = self.building_trees.get(&team) else {
+            return Vec::new();
+        };
+        let mut objects = Vec::new();
+        tree.get_objects(&mut objects);
+        objects
+            .into_iter()
+            .map(|id| world.buildings[&id].object_ref())
+            .collect()
+    }
+    pub fn intersect_team_buildings(
+        &self,
+        world: &World,
+        team: TeamId,
+        rect: Rect,
+    ) -> Vec<BuildingRef> {
+        self.query_team(world, team, rect)
+            .into_iter()
+            .map(|id| world.buildings[&id].object_ref())
+            .collect()
     }
     pub fn any_building(&self, world: &World, team: TeamId, rectangle: Rect) -> bool {
         !self.query_team(world, team, rectangle).is_empty()
@@ -201,7 +227,7 @@ impl BlockIndexer {
         );
         let mut changed = false;
         if tile.block == crate::content::Blocks::AIR {
-            if let Some(item) = drop {
+            if let Some(item) = drop.filter(|&item| (item as usize) < self.ores.len()) {
                 let quadrant = self.ores[item as usize].get_or_insert_with(|| {
                     vec![vec![Vec::new(); self.quad_height]; self.quad_width]
                 });
@@ -220,7 +246,7 @@ impl BlockIndexer {
                 }
             }
         } else {
-            if let Some(item) = wall_drop {
+            if let Some(item) = wall_drop.filter(|&item| (item as usize) < self.wall_ores.len()) {
                 let quadrant = self.wall_ores[item as usize].get_or_insert_with(|| {
                     vec![vec![Vec::new(); self.quad_height]; self.quad_width]
                 });
@@ -230,7 +256,7 @@ impl BlockIndexer {
                     self.all_wall_ores[item as usize] += 1;
                 }
             }
-            if let Some(item) = drop {
+            if let Some(item) = drop.filter(|&item| (item as usize) < self.ores.len()) {
                 if let Some(quadrants) = &mut self.ores[item as usize] {
                     if remove_unordered(&mut quadrants[qx][qy], tile.pos()) {
                         changed |= self.all_ores[item as usize] == 1;
@@ -244,8 +270,11 @@ impl BlockIndexer {
         }
     }
     pub fn remove_index(&mut self, world: &World, tile: &Tile) {
+        self.remove_index_with(world, tile, None);
+    }
+    pub fn remove_index_with(&mut self, world: &World, tile: &Tile, detached: Option<&Building>) {
         if let Some(id) = tile.build {
-            let building = &world.buildings[&id];
+            let building = resolve_building(world, id, detached);
             if building.tile != tile.pos() {
                 return;
             }
@@ -263,7 +292,9 @@ impl BlockIndexer {
                     world.block(building.block).unit_cap_modifier,
                 );
             if let Some(tree) = self.building_trees.get_mut(&building.team) {
-                tree.remove(id, &mut |id| building_hitbox(world, &world.buildings[&id]));
+                tree.remove(id, &mut |id| {
+                    building_hitbox(world, resolve_building(world, id, detached))
+                });
             }
             if self.was_damaged.remove(&id) {
                 remove_unordered(&mut self.damaged.get_mut()[building.team as usize], id);
@@ -285,20 +316,8 @@ impl BlockIndexer {
         if world.block(floor).flags.is_empty() || self.floor_flags.is_none() {
             return;
         }
-        if world.block(floor).subclass.as_deref() == Some("SteamVent") {
-            let x = tile.x as i32 + 1;
-            let y = tile.y as i32 + 1;
-            if !world.tile(x, y).is_some_and(|tile| tile.floor == floor)
-                || !crate::world::blocks::environment::SteamVent::OFFSETS
-                    .iter()
-                    .all(|&(dx, dy)| {
-                        world
-                            .tile(x + dx, y + dy)
-                            .is_some_and(|tile| tile.floor == floor)
-                    })
-            {
-                return;
-            }
+        if !world.environment.should_index(world, tile, floor) {
+            return;
         }
         for flag in &world.block(floor).flags {
             self.floor_flags.as_mut().unwrap()[*flag as usize].push(tile.pos());
@@ -451,20 +470,34 @@ impl BlockIndexer {
         range: f32,
         predicate: impl Fn(&Building) -> bool,
     ) -> Vec<EntityId> {
+        self.each_block_with(world, team, x, y, range, None, predicate)
+    }
+    pub fn each_block_with(
+        &self,
+        world: &World,
+        team: Option<TeamId>,
+        x: f32,
+        y: f32,
+        range: f32,
+        detached: Option<&Building>,
+        predicate: impl Fn(&Building) -> bool,
+    ) -> Vec<EntityId> {
         let candidates = if let Some(team) = team {
-            self.query_team(
+            self.query_team_with(
                 world,
                 team,
                 Rect::new(x - range, y - range, range * 2.0, range * 2.0),
+                detached,
             )
         } else {
             self.active_teams
                 .iter()
                 .flat_map(|&team| {
-                    self.query_team(
+                    self.query_team_with(
                         world,
                         team,
                         Rect::new(x - range, y - range, range * 2.0, range * 2.0),
+                        detached,
                     )
                 })
                 .collect()
@@ -472,7 +505,7 @@ impl BlockIndexer {
         candidates
             .into_iter()
             .filter(|id| {
-                let b = &world.buildings[id];
+                let b = resolve_building(world, *id, detached);
                 let block = world.block(b.block);
                 !block.privileged
                     && predicate(b)
@@ -487,10 +520,20 @@ impl BlockIndexer {
         rect: Rect,
         predicate: impl Fn(&Building) -> bool,
     ) -> Vec<EntityId> {
-        self.query_team(world, team, rect)
+        self.each_block_rect_with(world, team, rect, None, predicate)
+    }
+    pub fn each_block_rect_with(
+        &self,
+        world: &World,
+        team: TeamId,
+        rect: Rect,
+        detached: Option<&Building>,
+        predicate: impl Fn(&Building) -> bool,
+    ) -> Vec<EntityId> {
+        self.query_team_with(world, team, rect, detached)
             .into_iter()
             .filter(|id| {
-                let b = &world.buildings[id];
+                let b = resolve_building(world, *id, detached);
                 !world.block(b.block).privileged && predicate(b)
             })
             .collect()
@@ -528,15 +571,40 @@ impl BlockIndexer {
         use_priority: bool,
         source: Option<TeamId>,
     ) -> Option<EntityId> {
+        self.find_tile_with(
+            world,
+            team,
+            x,
+            y,
+            range,
+            predicate,
+            use_priority,
+            source,
+            None,
+        )
+    }
+    pub fn find_tile_with(
+        &self,
+        world: &World,
+        team: TeamId,
+        x: f32,
+        y: f32,
+        range: f32,
+        predicate: impl Fn(&Building) -> bool,
+        use_priority: bool,
+        source: Option<TeamId>,
+        detached: Option<&Building>,
+    ) -> Option<EntityId> {
         let mut result = None;
         let mut distance = 0.0;
         let mut priority = 0.0;
-        for id in self.query_team(
+        for id in self.query_team_with(
             world,
             team,
             Rect::new(x - range, y - range, range * 2.0, range * 2.0),
+            detached,
         ) {
-            let building = &world.buildings[&id];
+            let building = resolve_building(world, id, detached);
             let block = world.block(building.block);
             if !predicate(building) || (Some(building.team) != source && !block.targetable) {
                 continue;
@@ -600,12 +668,32 @@ impl BlockIndexer {
         result
     }
     fn query_team(&self, world: &World, team: TeamId, rect: Rect) -> Vec<EntityId> {
+        self.query_team_with(world, team, rect, None)
+    }
+    fn query_team_with(
+        &self,
+        world: &World,
+        team: TeamId,
+        rect: Rect,
+        detached: Option<&Building>,
+    ) -> Vec<EntityId> {
         match self.building_trees.get(&team) {
             Some(tree) => tree.intersect(rect, &mut |id| {
-                building_hitbox(world, &world.buildings[&id])
+                building_hitbox(world, resolve_building(world, id, detached))
             }),
             None => Vec::new(),
         }
+    }
+}
+fn resolve_building<'a>(
+    world: &'a World,
+    id: EntityId,
+    detached: Option<&'a Building>,
+) -> &'a Building {
+    if let Some(building) = detached.filter(|building| building.id == id) {
+        building
+    } else {
+        &world.buildings[&id]
     }
 }
 fn building_hitbox(world: &World, building: &Building) -> Rect {

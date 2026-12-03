@@ -8,18 +8,16 @@ use super::{
     mend_projector::MendContext,
     overdrive_projector::OverdriveContext,
     turrets::runtime::TurretRuntime,
-    wall::{WallBullet, WallContext},
 };
 use crate::{
     ContentId, EntityId, TeamId,
     arc::{graphics::Color, math::Mathf},
-    core::world::World,
+    core::{runtime_context::UnitFrameContext, world::World},
     entities::{
         CombatWorld, UnitWorld,
         bullet::{Bullet, BulletType, defense_adapter::WallBulletRef},
         damage,
     },
-    game::{FogControl, Rules, Teams},
     graphics::draw::{DrawList, TextureRegion},
     world::{
         Block, Building,
@@ -29,8 +27,30 @@ use crate::{
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 
+/// Restores an executing object to its surviving tile or moves its complete state to retirement.
+pub(crate) fn finish_building_update(world: &mut World, building: Building) {
+    let id = building.id;
+    if world
+        .tile_at(building.tile)
+        .is_some_and(|tile| tile.build == Some(id))
+    {
+        world.buildings.insert(id, building);
+    } else {
+        world.finish_removed_building(building);
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum DefenseBlock {
+    Door(super::door::Door),
+    AutoDoor(super::auto_door::AutoDoor),
+    ShockMine(super::shock_mine::ShockMine),
+    Thruster(super::thruster::Thruster),
+    TargetDummy(super::target_dummy::TargetDummy),
+    Radar(super::radar::Radar),
+    BaseShield(super::base_shield::BaseShield),
+    Regen(super::regen_projector::RegenProjector),
+    Shockwave(super::shockwave_tower::ShockwaveTower),
     Wall(Wall),
     ShieldWall(ShieldWall),
     Mend(MendProjector),
@@ -40,6 +60,15 @@ pub enum DefenseBlock {
 impl DefenseBlock {
     pub fn block(&self) -> &Block {
         match self {
+            Self::Door(v) => &v.wall.block,
+            Self::AutoDoor(v) => &v.wall.block,
+            Self::ShockMine(v) => &v.block,
+            Self::Thruster(v) => &v.wall.block,
+            Self::TargetDummy(v) => &v.block,
+            Self::Radar(v) => &v.block,
+            Self::BaseShield(v) => &v.block,
+            Self::Regen(v) => &v.block,
+            Self::Shockwave(v) => &v.block,
             Self::Wall(v) => &v.block,
             Self::ShieldWall(v) => &v.wall.block,
             Self::Mend(v) => &v.block,
@@ -51,6 +80,14 @@ impl DefenseBlock {
 
 /// Only subclass fields live here; Building remains exclusively in World.buildings.
 pub enum DefenseState {
+    Door(super::door::DoorBuild),
+    AutoDoor(super::auto_door::AutoDoorBuild),
+    ShockMine(super::shock_mine::ShockMineBuild),
+    TargetDummy(super::target_dummy::TargetDummyBuild),
+    Radar(super::radar::RadarBuild),
+    BaseShield(super::base_shield::BaseShieldBuild),
+    Regen(super::regen_projector::RegenProjectorBuild),
+    Shockwave(super::shockwave_tower::ShockwaveTowerBuild),
     Wall {
         bits: u8,
         hit: f32,
@@ -130,10 +167,12 @@ pub enum DefenseEvent {
     },
     ForceProjectorBreak,
     Absorb {
+        name: String,
         x: f32,
         y: f32,
     },
     ForceShrink {
+        name: String,
         x: f32,
         y: f32,
         radius: f32,
@@ -143,6 +182,7 @@ pub enum DefenseEvent {
 
 #[derive(Default)]
 pub struct DefenseRuntime {
+    pub regen_shared: std::rc::Rc<std::cell::RefCell<super::regen_projector::RegenShared>>,
     pub blocks: BTreeMap<ContentId, DefenseBlock>,
     pub states: BTreeMap<EntityId, DefenseState>,
     pub events: Vec<DefenseEvent>,
@@ -152,14 +192,25 @@ pub struct DefensePayloadState {
     pub defense: Option<DefenseState>,
     pub turret: Option<super::turrets::TurretBuild>,
     pub point: Option<super::turrets::PointDefenseBuild>,
+    pub tractor: Option<super::turrets::TractorBeamBuild>,
 }
 impl DefensePayloadState {
+    pub fn filter_damage(&mut self, world: &World, building: &Building, damage: f32) -> f32 {
+        let Some(DefenseBlock::ShieldWall(config)) = world.defense.blocks.get(&building.block)
+        else {
+            return damage;
+        };
+        shield_damage_fields(config, self.defense.as_mut().unwrap(), building, damage)
+    }
     pub fn payload_accept_item(&self, world: &World, building: &Building, item: ContentId) -> bool {
         match world.defense.turrets.blocks.get(&building.block) {
             Some(super::turrets::TurretDefinition::Item(config)) => {
                 config.accept_item(self.turret.as_ref().unwrap(), item)
             }
-            Some(super::turrets::TurretDefinition::Liquid(_)) => false,
+            Some(
+                super::turrets::TurretDefinition::Liquid(_)
+                | super::turrets::TurretDefinition::ContinuousLiquid(_),
+            ) => false,
             _ => building.accept_item(world.block(building.block), item),
         }
     }
@@ -189,48 +240,1036 @@ impl DefensePayloadState {
             Some(super::turrets::TurretDefinition::Liquid(config)) => {
                 config.accept_liquid(building, liquid)
             }
+            Some(super::turrets::TurretDefinition::ContinuousLiquid(config)) => {
+                config.accept_liquid(building, liquid)
+            }
             _ => building.accept_liquid(world.block(building.block), liquid),
         }
     }
     pub fn payload_handle_liquid(
         &mut self,
+        world: &mut World,
         building: &mut Building,
         liquid: ContentId,
         amount: f32,
     ) {
-        building.handle_liquid(liquid, amount);
+        if !world
+            .defense
+            .turrets
+            .handle_liquid(building, liquid, amount)
+        {
+            building.handle_liquid(liquid, amount);
+        }
     }
     pub fn should_consume(&self, world: &World, building: &Building) -> bool {
+        if let Some(DefenseState::Regen(state)) = &self.defense {
+            return state.should_consume();
+        }
+        if let Some(DefenseState::Shockwave(state)) = &self.defense {
+            let DefenseBlock::Shockwave(config) = &world.defense.blocks[&building.block] else {
+                unreachable!()
+            };
+            return state.should_consume(config);
+        }
         if let Some(turret) = &self.turret {
-            return turret.should_consume(&world.defense.turrets.blocks[&building.block]);
+            return turret.should_consume(&world.defense.turrets.blocks[&building.block], building);
         }
         if let Some(point) = &self.point {
             return point.should_consume(building);
+        }
+        if let Some(tractor) = &self.tractor {
+            return tractor.should_consume(building);
         }
         building.enabled
     }
 }
 impl DefenseRuntime {
+    pub fn unit_on(
+        world: &mut World,
+        combat: &mut CombatWorld,
+        units: &mut crate::entities::UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+        reference: &crate::world::BuildingRef,
+        owner: &mut crate::entities::Unit,
+    ) -> std::io::Result<()> {
+        let building =
+            super::block_unit_world::resolve_building(world, units, reference, Some(owner), None);
+        let Some(DefenseBlock::ShockMine(config)) = world.defense.blocks.get(&building.block)
+        else {
+            return Ok(());
+        };
+        let config = config.clone();
+        crate::world::building_ref::with_building_ref_detached(
+            world,
+            units.world,
+            reference,
+            Some(owner),
+            |target, world, units, owner| {
+                let owner = owner.unwrap();
+                let team = owner.team;
+                match target {
+                    crate::world::building_ref::BuildingRefTarget::Live(id) => {
+                        let mut building = world.buildings.remove(&id).unwrap();
+                        let state = world.defense.states.remove(&id).unwrap();
+                        let DefenseState::ShockMine(mine) = &state else {
+                            unreachable!()
+                        };
+                        let result = mine.unit_on(
+                            &mut building,
+                            &config,
+                            team,
+                            &mut super::leaf_context::ShockMineOwnerContext {
+                                world,
+                                combat,
+                                units: &mut crate::entities::UnitCombatAccess::new(units),
+                                frame,
+                                owner,
+                            },
+                        );
+                        world.defense.states.insert(id, state);
+                        finish_building_update(world, building);
+                        result
+                    }
+                    crate::world::building_ref::BuildingRefTarget::Payload(payload) => {
+                        let DefenseState::ShockMine(mine) =
+                            payload.defense.as_ref().unwrap().defense.as_ref().unwrap()
+                        else {
+                            unreachable!()
+                        };
+                        mine.unit_on(
+                            &mut payload.build,
+                            &config,
+                            team,
+                            &mut super::leaf_context::ShockMineOwnerContext {
+                                world,
+                                combat,
+                                units: &mut crate::entities::UnitCombatAccess::new(units),
+                                frame,
+                                owner,
+                            },
+                        )
+                    }
+                }
+            },
+        )
+    }
+    pub fn generated_icons(
+        &self,
+        block: ContentId,
+        regions: &dyn crate::graphics::draw::RegionSource,
+    ) -> Option<Vec<TextureRegion>> {
+        match self.blocks.get(&block)? {
+            DefenseBlock::Thruster(config) => Some(vec![
+                regions.region(&config.wall.block.name),
+                regions.region(&format!("{}-top", config.wall.block.name)),
+            ]),
+            DefenseBlock::Regen(config) => Some(config.icons(regions)),
+            DefenseBlock::Radar(config) => Some(vec![
+                regions.region(&format!("{}-base", config.block.name)),
+                regions.region(&config.block.name),
+            ]),
+            DefenseBlock::TargetDummy(config) => {
+                let preview = format!("{}-preview", config.block.name);
+                Some(vec![regions.region(if regions.has_region(&preview) {
+                    &preview
+                } else {
+                    &config.block.name
+                })])
+            }
+            _ => None,
+        }
+    }
+    pub fn outline_regions(
+        &self,
+        block: ContentId,
+        regions: &dyn crate::graphics::draw::RegionSource,
+    ) -> Option<Vec<TextureRegion>> {
+        match self.blocks.get(&block)? {
+            DefenseBlock::Regen(config) => {
+                Some(config.drawer.outline_regions(&config.block, regions))
+            }
+            _ => None,
+        }
+    }
+    pub fn post_wall_collision(
+        world: &mut World,
+        combat: &mut CombatWorld,
+        units: &mut crate::entities::UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+        reference: &crate::world::BuildingRef,
+        bullet: &mut Bullet,
+        definition: &BulletType,
+        detached_unit: Option<&mut crate::entities::Unit>,
+        detached_building: Option<&mut Building>,
+    ) -> std::io::Result<Option<bool>> {
+        let building = super::block_unit_world::resolve_building(
+            world,
+            units,
+            reference,
+            detached_unit.as_deref(),
+            detached_building.as_deref(),
+        );
+        let config = match world.defense.blocks.get(&building.block) {
+            Some(DefenseBlock::Wall(config)) => config.clone(),
+            Some(DefenseBlock::Thruster(config)) => config.wall.clone(),
+            Some(DefenseBlock::ShieldWall(config)) => config.wall.clone(),
+            _ => return Ok(None),
+        };
+        let mut context = WallPostRuntimeContext {
+            world,
+            combat,
+            units,
+            frame,
+            reference,
+            detached_unit,
+            detached_building,
+        };
+        config
+            .post_collision(
+                &mut WallBulletRef {
+                    bullet,
+                    definition,
+                    owner_building: reference.clone(),
+                },
+                &mut context,
+            )
+            .map(Some)
+    }
+    pub fn load_drawers(world: &mut World, regions: &dyn crate::graphics::draw::RegionSource) {
+        TurretRuntime::load_drawers(world, regions);
+        for (&id, config) in &mut world.defense.blocks {
+            if let DefenseBlock::Regen(config) = config {
+                config.drawer.load(&mut world.blocks[id as usize], regions);
+            }
+        }
+    }
+    /// Full draw overrides which replace Building.draw; additive overlays retain their separate pass.
+    pub fn draw_building(
+        world: &World,
+        building: &Building,
+        regions: &dyn crate::graphics::draw::RegionSource,
+        draw: &mut DrawList,
+        random: &mut crate::arc::math::Rand,
+        lod: crate::graphics::Lod,
+    ) -> bool {
+        let Some(config) = world.defense.blocks.get(&building.block) else {
+            return false;
+        };
+        match (config, &world.defense.states[&building.id]) {
+            (DefenseBlock::Door(config), DefenseState::Door(state)) => state.draw(
+                building,
+                &regions.region(&config.wall.block.name),
+                &regions.region(&format!("{}-open", config.wall.block.name)),
+                draw,
+            ),
+            (DefenseBlock::AutoDoor(config), DefenseState::AutoDoor(state)) => state.draw(
+                building,
+                &regions.region(&config.wall.block.name),
+                &regions.region(&format!("{}-open", config.wall.block.name)),
+                draw,
+            ),
+            (DefenseBlock::Thruster(config), DefenseState::Wall { .. }) => config.draw_cached(
+                building,
+                &regions.region(&config.wall.block.name),
+                &regions.region(&format!("{}-top", config.wall.block.name)),
+                draw,
+            ),
+            (DefenseBlock::Radar(config), DefenseState::Radar(state)) => state.draw(
+                building,
+                config,
+                &regions.region(&format!("{}-base", config.block.name)),
+                &regions.region(&config.block.name),
+                &regions.region(&format!("{}-glow", config.block.name)),
+                world.time,
+                draw,
+            ),
+            (DefenseBlock::Regen(config), DefenseState::Regen(state)) => {
+                let mut context = crate::world::draw::DrawContext {
+                    world,
+                    building,
+                    block: world.block(building.block),
+                    warmup: state.warmup,
+                    total_progress: state.total_time,
+                    progress: 0.0,
+                    heat: 0.0,
+                    heat_fraction: 0.0,
+                    heat_requirement: 0.0,
+                    lod,
+                    side_heat: [0.0; 4],
+                    liquid_drop: None,
+                    output_liquids: &[],
+                    liquid_output_directions: &[],
+                };
+                state.draw(config, &mut context, regions, draw, random);
+            }
+            _ => return false,
+        }
+        true
+    }
+    pub fn door_proximity_added(world: &mut World, id: EntityId) {
+        let building = &world.buildings[&id];
+        if !matches!(
+            world.defense.blocks.get(&building.block),
+            Some(DefenseBlock::Door(_))
+        ) {
+            return;
+        }
+        let reference = building.object_ref();
+        super::door::DoorBuild::update_chained(
+            &reference,
+            &mut super::door_context::DoorProximityContext {
+                world,
+                detached: None,
+            },
+        );
+    }
+    pub fn door_proximity_removed(
+        world: &mut World,
+        building: &mut Building,
+        state: &mut super::door::DoorBuild,
+    ) {
+        let reference = building.object_ref();
+        super::door::DoorBuild::on_proximity_removed(
+            &reference,
+            &mut super::door_context::DoorProximityContext {
+                world,
+                detached: Some((building, state)),
+            },
+        );
+    }
+    pub fn check_solid(&self, building: &Building) -> Option<bool> {
+        match self.states.get(&building.id) {
+            Some(DefenseState::Door(state)) => Some(state.check_solid()),
+            Some(DefenseState::AutoDoor(state)) => Some(state.check_solid()),
+            _ => None,
+        }
+    }
+    pub fn door_config(&self, building: &Building) -> Option<bool> {
+        match self.states.get(&building.id) {
+            Some(DefenseState::Door(state)) => Some(state.config()),
+            _ => None,
+        }
+    }
+    pub fn configured_door(
+        world: &mut World,
+        units: &mut UnitWorld,
+        combat: &mut CombatWorld,
+        frame: &mut UnitFrameContext<'_, '_>,
+        reference: &crate::world::BuildingRef,
+        open: bool,
+    ) -> std::io::Result<()> {
+        let block = world.resolve_building_ref(units, reference, None).block;
+        let DefenseBlock::Door(config) = world.defense.blocks[&block].clone() else {
+            unreachable!("Door Boolean configuration dispatch retains its type");
+        };
+        let mut core = super::block_unit_world::BlockUnitWorldContext {
+            world,
+            combat,
+            units,
+            frame,
+        };
+        config.configure(
+            reference,
+            open,
+            &mut super::door_context::DoorRuntimeContext {
+                core: &mut core,
+                detached: None,
+            },
+        );
+        Ok(())
+    }
+    pub fn control_door(
+        world: &mut World,
+        units: &mut UnitWorld,
+        combat: &mut CombatWorld,
+        frame: &mut UnitFrameContext<'_, '_>,
+        reference: &crate::world::BuildingRef,
+        access: crate::logic::LAccess,
+        p1: f64,
+    ) -> std::io::Result<bool> {
+        let block = world.resolve_building_ref(units, reference, None).block;
+        let Some(DefenseBlock::Door(config)) = world.defense.blocks.get(&block).cloned() else {
+            return Ok(false);
+        };
+        if access == crate::logic::LAccess::Enabled {
+            let mut core = super::block_unit_world::BlockUnitWorldContext {
+                world,
+                combat,
+                units,
+                frame,
+            };
+            config.control_enabled(
+                reference,
+                p1,
+                &mut super::door_context::DoorRuntimeContext {
+                    core: &mut core,
+                    detached: None,
+                },
+            )?;
+        }
+        Ok(true)
+    }
+    pub fn tapped_door(
+        world: &mut World,
+        units: &mut UnitWorld,
+        combat: &mut CombatWorld,
+        frame: &mut UnitFrameContext<'_, '_>,
+        reference: &crate::world::BuildingRef,
+    ) -> std::io::Result<bool> {
+        let block = world.resolve_building_ref(units, reference, None).block;
+        let Some(DefenseBlock::Door(config)) = world.defense.blocks.get(&block).cloned() else {
+            return Ok(false);
+        };
+        let mut core = super::block_unit_world::BlockUnitWorldContext {
+            world,
+            combat,
+            units,
+            frame,
+        };
+        config.tapped(
+            reference,
+            &mut super::door_context::DoorRuntimeContext {
+                core: &mut core,
+                detached: None,
+            },
+        )?;
+        Ok(true)
+    }
+    pub fn auto_door_toggle(
+        world: &mut World,
+        units: &mut UnitWorld,
+        combat: &mut CombatWorld,
+        frame: &mut UnitFrameContext<'_, '_>,
+        tile: Option<i32>,
+        open: bool,
+    ) -> std::io::Result<()> {
+        let Some(id) = tile
+            .and_then(|position| world.tile_at(position))
+            .and_then(|tile| tile.build)
+        else {
+            return Ok(());
+        };
+        let block = world.buildings[&id].block;
+        let Some(DefenseBlock::AutoDoor(config)) = world.defense.blocks.get(&block).cloned() else {
+            return Ok(());
+        };
+        let building = world.buildings.remove(&id).unwrap();
+        let mut state = world.defense.states.remove(&id).unwrap();
+        let DefenseState::AutoDoor(door) = &mut state else {
+            unreachable!()
+        };
+        let mut core = super::block_unit_world::BlockUnitWorldContext {
+            world,
+            combat,
+            units,
+            frame,
+        };
+        door.set_open(
+            &building,
+            &config,
+            open,
+            &mut super::door_context::AutoDoorRuntimeContext { core: &mut core },
+        );
+        world.defense.states.insert(id, state);
+        finish_building_update(world, building);
+        Ok(())
+    }
+    /// Building.payloadDraw over the exact carried subclass state and its original Building.
+    pub fn draw_payload(
+        world: &World,
+        building: &mut Building,
+        state: &mut DefensePayloadState,
+        regions: &dyn crate::graphics::draw::RegionSource,
+        draw: &mut DrawList,
+        random: &mut crate::arc::math::Rand,
+        lod: crate::graphics::Lod,
+        delta: f32,
+        animate_shields: bool,
+        units: &UnitWorld,
+        paused: bool,
+        ui_scale: f32,
+        display: &impl super::target_dummy::TargetDummyDisplay,
+    ) -> bool {
+        if !world.defense.handles(building.block) {
+            return false;
+        }
+        let block = world.block(building.block);
+        let previous_z = draw.z;
+        if block.draw_cached {
+            draw.z = block.building_cache_layer.layer();
+            let cached = match (
+                world.defense.blocks.get(&building.block),
+                state.defense.as_ref(),
+            ) {
+                (Some(DefenseBlock::Wall(config)), Some(DefenseState::Wall { bits, .. })) => {
+                    WallBuild::draw_cached_fields(
+                        building,
+                        config,
+                        *bits,
+                        regions,
+                        draw,
+                        |building, draw| {
+                            crate::graphics::BlockRenderer::draw_building_default(
+                                building, block, regions, draw,
+                            )
+                        },
+                    );
+                    true
+                }
+                (
+                    Some(DefenseBlock::ShieldWall(config)),
+                    Some(DefenseState::ShieldWall { bits, .. }),
+                ) => {
+                    WallBuild::draw_cached_fields(
+                        building,
+                        &config.wall,
+                        *bits,
+                        regions,
+                        draw,
+                        |building, draw| {
+                            crate::graphics::BlockRenderer::draw_building_default(
+                                building, block, regions, draw,
+                            )
+                        },
+                    );
+                    true
+                }
+                (Some(DefenseBlock::Thruster(config)), Some(DefenseState::Wall { .. })) => {
+                    config.draw_cached(
+                        building,
+                        &regions.region(&block.name),
+                        &regions.region(&format!("{}-top", block.name)),
+                        draw,
+                    );
+                    true
+                }
+                (Some(DefenseBlock::Mend(_)), Some(DefenseState::Mend { .. })) => {
+                    crate::graphics::BlockRenderer::draw_building_default(
+                        building, block, regions, draw,
+                    );
+                    true
+                }
+                _ => false,
+            };
+            if !cached {
+                Self::draw_payload_dynamic(
+                    world,
+                    building,
+                    state,
+                    regions,
+                    draw,
+                    random,
+                    lod,
+                    delta,
+                    animate_shields,
+                    units,
+                    paused,
+                    ui_scale,
+                    display,
+                );
+            }
+        }
+        if block.draw_dynamic {
+            draw.z = previous_z;
+            Self::draw_payload_dynamic(
+                world,
+                building,
+                state,
+                regions,
+                draw,
+                random,
+                lod,
+                delta,
+                animate_shields,
+                units,
+                paused,
+                ui_scale,
+                display,
+            );
+        }
+        true
+    }
+    fn draw_payload_dynamic(
+        world: &World,
+        building: &Building,
+        state: &mut DefensePayloadState,
+        regions: &dyn crate::graphics::draw::RegionSource,
+        draw: &mut DrawList,
+        random: &mut crate::arc::math::Rand,
+        lod: crate::graphics::Lod,
+        delta: f32,
+        animate_shields: bool,
+        units: &UnitWorld,
+        paused: bool,
+        ui_scale: f32,
+        display: &impl super::target_dummy::TargetDummyDisplay,
+    ) {
+        let block = world.block(building.block);
+        if let Some(turret) = state.turret.as_ref() {
+            TurretRuntime::draw_turret_fields(
+                world,
+                building,
+                &world.defense.turrets.blocks[&building.block],
+                turret,
+                regions,
+                draw,
+                random,
+                lod,
+            );
+            return;
+        }
+        if let Some(point) = state.point.as_ref() {
+            point.draw(
+                &world.defense.turrets.point_blocks[&building.block],
+                building,
+                regions,
+                draw,
+            );
+            return;
+        }
+        if let Some(tractor) = state.tractor.as_ref() {
+            tractor.draw(
+                &world.defense.turrets.tractor_blocks[&building.block],
+                building,
+                regions,
+                draw,
+                &lod,
+                world.time,
+                true,
+            );
+            return;
+        }
+        let config = &world.defense.blocks[&building.block];
+        let state = state.defense.as_mut().unwrap();
+        let team_color = crate::game::Team::get(building.team as i32).color;
+        match (config, state) {
+            (DefenseBlock::Wall(config), DefenseState::Wall { hit, .. }) => {
+                WallBuild::draw_fields(building, config, hit, delta, paused, draw)
+            }
+            (DefenseBlock::Thruster(config), DefenseState::Wall { hit, .. }) => {
+                WallBuild::draw_fields(building, &config.wall, hit, delta, paused, draw)
+            }
+            (DefenseBlock::ShieldWall(config), DefenseState::ShieldWall { hit, radius, .. }) => {
+                ShieldWallBuild::draw_fields(
+                    building,
+                    config,
+                    *hit,
+                    *radius,
+                    &regions.region(&format!("{}-glow", block.name)),
+                    team_color,
+                    world.time,
+                    animate_shields,
+                    draw,
+                )
+            }
+            (DefenseBlock::Door(_), DefenseState::Door(state)) => state.draw(
+                building,
+                &regions.region(&block.name),
+                &regions.region(&format!("{}-open", block.name)),
+                draw,
+            ),
+            (DefenseBlock::AutoDoor(_), DefenseState::AutoDoor(state)) => state.draw(
+                building,
+                &regions.region(&block.name),
+                &regions.region(&format!("{}-open", block.name)),
+                draw,
+            ),
+            (
+                DefenseBlock::Mend(config),
+                DefenseState::Mend {
+                    heat, phase_heat, ..
+                },
+            ) => MendBuild::draw_fields(
+                building,
+                config,
+                *heat,
+                *phase_heat,
+                &regions.region(&format!("{}-top", block.name)),
+                world.time,
+                lod.alpha2,
+                lod.l2,
+                draw,
+            ),
+            (
+                DefenseBlock::Overdrive(config),
+                DefenseState::Overdrive {
+                    heat, phase_heat, ..
+                },
+            ) => {
+                crate::graphics::BlockRenderer::draw_building_default(
+                    building, block, regions, draw,
+                );
+                OverdriveBuild::draw_fields(
+                    building,
+                    config,
+                    *heat,
+                    *phase_heat,
+                    &regions.region(&format!("{}-top", block.name)),
+                    world.time,
+                    lod.alpha2,
+                    lod.l2,
+                    draw,
+                );
+            }
+            (
+                DefenseBlock::Force(config),
+                DefenseState::Force {
+                    buildup,
+                    broken,
+                    radscl,
+                    hit,
+                    phase_heat,
+                    ..
+                },
+            ) => {
+                crate::graphics::BlockRenderer::draw_building_default(
+                    building, block, regions, draw,
+                );
+                ForceBuild::draw_overlay_fields(
+                    building,
+                    config,
+                    *buildup,
+                    *broken,
+                    *radscl,
+                    *hit,
+                    *phase_heat,
+                    &regions.region(&format!("{}-top", block.name)),
+                    team_color,
+                    animate_shields,
+                    draw,
+                );
+            }
+            (DefenseBlock::ShockMine(config), DefenseState::ShockMine(state)) => {
+                crate::graphics::BlockRenderer::draw_building_default(
+                    building, block, regions, draw,
+                );
+                state.draw_overlay(
+                    building,
+                    config,
+                    &regions.region(&format!("{}-team", block.name)),
+                    team_color,
+                    draw,
+                );
+            }
+            (DefenseBlock::BaseShield(config), DefenseState::BaseShield(state)) => {
+                crate::graphics::BlockRenderer::draw_building_default(
+                    building, block, regions, draw,
+                );
+                state.draw_shield(building, config, team_color, animate_shields, draw);
+            }
+            (DefenseBlock::Shockwave(config), DefenseState::Shockwave(state)) => {
+                crate::graphics::BlockRenderer::draw_building_default(
+                    building, block, regions, draw,
+                );
+                state.draw_overlay(
+                    building,
+                    config,
+                    &regions.region(&format!("{}-heat", block.name)),
+                    world.time,
+                    draw,
+                );
+            }
+            (DefenseBlock::TargetDummy(config), DefenseState::TargetDummy(state)) => {
+                crate::graphics::BlockRenderer::draw_building_default(
+                    building, block, regions, draw,
+                );
+                Self::draw_target_dummy_fields(
+                    world, units, building, config, state, regions, display, ui_scale, &lod, draw,
+                );
+            }
+            (DefenseBlock::Radar(config), DefenseState::Radar(state)) => state.draw(
+                building,
+                config,
+                &regions.region(&format!("{}-base", block.name)),
+                &regions.region(&block.name),
+                &regions.region(&format!("{}-glow", block.name)),
+                world.time,
+                draw,
+            ),
+            (DefenseBlock::Regen(config), DefenseState::Regen(state)) => {
+                let mut context = crate::world::draw::DrawContext {
+                    world,
+                    building,
+                    block,
+                    warmup: state.warmup,
+                    total_progress: state.total_time,
+                    progress: 0.0,
+                    heat: 0.0,
+                    heat_fraction: 0.0,
+                    heat_requirement: 0.0,
+                    lod,
+                    side_heat: [0.0; 4],
+                    liquid_drop: None,
+                    output_liquids: &[],
+                    liquid_output_directions: &[],
+                };
+                state.draw(config, &mut context, regions, draw, random);
+            }
+            _ => unreachable!("Defense payload retains its original subclass state"),
+        }
+    }
+    pub fn fog_radius(&self, building: &Building) -> Option<f32> {
+        let DefenseBlock::Radar(config) = self.blocks.get(&building.block)? else {
+            return None;
+        };
+        let DefenseState::Radar(state) = &self.states[&building.id] else {
+            unreachable!()
+        };
+        Some(state.fog_radius(config))
+    }
+    pub fn in_fog_to(&self, building: &Building, viewer: TeamId) -> Option<bool> {
+        let DefenseBlock::BaseShield(_) = self.blocks.get(&building.block)? else {
+            return None;
+        };
+        let DefenseState::BaseShield(state) = &self.states[&building.id] else {
+            unreachable!()
+        };
+        Some(state.in_fog_to(viewer))
+    }
+    pub fn accept_payload_state(
+        &self,
+        building: &Building,
+        state: &DefensePayloadState,
+        payload: &crate::world::blocks::payloads::Payload,
+    ) -> Option<bool> {
+        let Some(super::turrets::TurretDefinition::PayloadAmmo(config)) =
+            self.turrets.blocks.get(&building.block)
+        else {
+            return None;
+        };
+        let super::turrets::TurretSpecialState::PayloadAmmo(ammo) =
+            &state.turret.as_ref().unwrap().special
+        else {
+            unreachable!()
+        };
+        Some(ammo.accept_payload(config, super::turrets::runtime::payload_content(payload)))
+    }
+    pub fn draw_target_dummy(
+        &self,
+        world: &World,
+        units: &UnitWorld,
+        id: EntityId,
+        regions: &dyn crate::graphics::draw::RegionSource,
+        display: &impl super::target_dummy::TargetDummyDisplay,
+        ui_scale: f32,
+        lod: &crate::graphics::Lod,
+        draw: &mut DrawList,
+    ) -> bool {
+        let building = &world.buildings[&id];
+        let Some(DefenseBlock::TargetDummy(config)) = self.blocks.get(&building.block) else {
+            return false;
+        };
+        let DefenseState::TargetDummy(state) = &self.states[&id] else {
+            unreachable!()
+        };
+        Self::draw_target_dummy_fields(
+            world, units, building, config, state, regions, display, ui_scale, lod, draw,
+        );
+        true
+    }
+    pub fn draw_target_dummy_fields(
+        world: &World,
+        units: &UnitWorld,
+        building: &Building,
+        config: &super::target_dummy::TargetDummy,
+        state: &super::target_dummy::TargetDummyBuild,
+        regions: &dyn crate::graphics::draw::RegionSource,
+        display: &impl super::target_dummy::TargetDummyDisplay,
+        ui_scale: f32,
+        lod: &crate::graphics::Lod,
+        draw: &mut DrawList,
+    ) {
+        let unit = state
+            .unit
+            .as_ref()
+            .map(|reference| units.resolve_ref(world, reference, None));
+        let definition = units.unit_type(config.unit_type);
+        let flying_layer = match unit {
+            Some(unit) => units.unit_type(unit.type_id).flying_layer,
+            None => definition.flying_layer,
+        };
+        let tether_name = format!("{}-tether", config.block.name);
+        let end_name = format!("{}-tether-end", config.block.name);
+        let tether = regions.region(if regions.has_region(&tether_name) {
+            &tether_name
+        } else {
+            &config.block.name
+        });
+        let end = regions.region(if regions.has_region(&end_name) {
+            &end_name
+        } else {
+            &config.block.name
+        });
+        state.draw_overlay(
+            building,
+            config,
+            unit,
+            definition.ground_layer,
+            definition.hit_size,
+            flying_layer,
+            Some(&tether),
+            &end,
+            crate::game::Team::get(building.team as i32).color,
+            lod,
+            ui_scale,
+            display,
+            draw,
+        );
+    }
+    pub fn handle_payload_state(
+        &self,
+        building: &Building,
+        state: &mut DefensePayloadState,
+        payload: &crate::world::blocks::payloads::Payload,
+    ) -> bool {
+        if !matches!(
+            self.turrets.blocks.get(&building.block),
+            Some(super::turrets::TurretDefinition::PayloadAmmo(_))
+        ) {
+            return false;
+        }
+        let super::turrets::TurretSpecialState::PayloadAmmo(ammo) =
+            &mut state.turret.as_mut().unwrap().special
+        else {
+            unreachable!()
+        };
+        ammo.handle_payload(super::turrets::runtime::payload_content(payload));
+        true
+    }
+    pub fn outputs_items(&self, block: ContentId) -> Option<bool> {
+        if self.turrets.blocks.contains_key(&block) {
+            return Some(false);
+        }
+        match self.blocks.get(&block)? {
+            DefenseBlock::Mend(_)
+            | DefenseBlock::Overdrive(_)
+            | DefenseBlock::Force(_)
+            | DefenseBlock::Regen(_) => Some(false),
+            DefenseBlock::Wall(_)
+            | DefenseBlock::ShieldWall(_)
+            | DefenseBlock::TargetDummy(_)
+            | DefenseBlock::Radar(_)
+            | DefenseBlock::BaseShield(_)
+            | DefenseBlock::Shockwave(_) => None,
+            DefenseBlock::Thruster(_) | DefenseBlock::Door(_) | DefenseBlock::AutoDoor(_) => None,
+            DefenseBlock::ShockMine(_) => None,
+        }
+    }
+    /// Turret.rotatedOutput override; BaseTurret-derived Point/Tractor inherit Block.
+    pub fn rotated_output(&self, block: ContentId, _x: i32, _y: i32) -> Option<bool> {
+        self.turrets.blocks.contains_key(&block).then_some(false)
+    }
+    pub fn draw_plan_region(
+        &self,
+        world: &World,
+        plan: &crate::entities::units::BuildPlan,
+        _plans: &[crate::entities::units::BuildPlan],
+        plan_team: Option<TeamId>,
+        regions: &dyn crate::graphics::draw::RegionSource,
+        draw: &mut DrawList,
+    ) -> bool {
+        let block = world.block(plan.block.unwrap());
+        let context = crate::world::draw::PlanContext {
+            world,
+            block,
+            x: plan.x as f32 * 8.0 + block.offset,
+            y: plan.y as f32 * 8.0 + block.offset,
+            rotation: plan.rotation,
+            plan_team,
+            output_liquids: &[],
+            liquid_output_directions: &[],
+        };
+        if let Some(config) = self.turrets.blocks.get(&block.id) {
+            config.drawer.draw_plan(&context, regions, draw);
+        } else if let Some(DefenseBlock::Door(_)) = self.blocks.get(&block.id) {
+            let open = matches!(
+                plan.config.as_deref(),
+                Some(crate::io::type_io::Object::Boolean(true))
+            );
+            let region = regions.region(&if open {
+                format!("{}-open", block.name)
+            } else {
+                block.name.clone()
+            });
+            draw.sprite(
+                &region.name,
+                context.x,
+                context.y,
+                region.width * region.scale,
+                region.height * region.scale,
+                0.0,
+            );
+        } else if let Some(DefenseBlock::Regen(config)) = self.blocks.get(&block.id) {
+            config.draw_plan_region(&context, regions, draw);
+        } else if let Some(DefenseBlock::Thruster(config)) = self.blocks.get(&block.id) {
+            config.draw_plan_region(
+                context.x,
+                context.y,
+                plan.rotation,
+                &regions.region(&block.name),
+                &regions.region(&format!("{}-top", block.name)),
+                draw,
+            );
+        } else {
+            return false;
+        }
+        true
+    }
+    /// Ranged.range in world units; only source classes implementing Ranged participate.
+    pub fn range(
+        &self,
+        building: &Building,
+        bullets: &[crate::entities::bullet::BulletDefinition],
+    ) -> Option<f32> {
+        if let Some(range) = self.turrets.range(building, bullets) {
+            return Some(range);
+        }
+        match self.blocks.get(&building.block)? {
+            DefenseBlock::Mend(config) => Some(config.range),
+            DefenseBlock::Overdrive(config) => Some(config.range),
+            DefenseBlock::Force(config) => {
+                let DefenseState::Force {
+                    phase_heat, radscl, ..
+                } = &self.states[&building.id]
+                else {
+                    unreachable!()
+                };
+                Some((config.radius + phase_heat * config.phase_radius_boost) * radscl)
+            }
+            DefenseBlock::Wall(_)
+            | DefenseBlock::ShieldWall(_)
+            | DefenseBlock::TargetDummy(_)
+            | DefenseBlock::Radar(_)
+            | DefenseBlock::BaseShield(_)
+            | DefenseBlock::Shockwave(_)
+            | DefenseBlock::Regen(_) => None,
+            DefenseBlock::Thruster(_) | DefenseBlock::Door(_) | DefenseBlock::AutoDoor(_) => None,
+            DefenseBlock::ShockMine(_) => None,
+        }
+    }
     /// Executes subclass field initializers for a newly constructed, unplaced payload building.
     pub fn create_payload_state(
         &self,
-        block: ContentId,
+        building: &mut Building,
+        time: f32,
         random: &mut crate::arc::math::Rand,
     ) -> Option<DefensePayloadState> {
+        let block = building.block;
         if let Some(config) = self.blocks.get(&block) {
             return Some(DefensePayloadState {
-                defense: Some(new_defense_state(config, random)),
+                defense: Some(new_defense_state(config, building, time, random)),
                 turret: None,
                 point: None,
+                tractor: None,
             });
         }
-        if self.turrets.blocks.contains_key(&block) {
-            let mut turret = super::turrets::TurretBuild::default();
-            turret.block = block;
+        if let Some(config) = self.turrets.blocks.get(&block) {
+            let turret = super::turrets::TurretBuild::new(config);
             return Some(DefensePayloadState {
                 defense: None,
                 turret: Some(turret),
                 point: None,
+                tractor: None,
             });
         }
         if self.turrets.point_blocks.contains_key(&block) {
@@ -240,14 +1279,29 @@ impl DefenseRuntime {
                 defense: None,
                 turret: None,
                 point: Some(point),
+                tractor: None,
+            });
+        }
+        if let Some(config) = self.turrets.tractor_blocks.get(&block) {
+            return Some(DefensePayloadState {
+                defense: None,
+                turret: None,
+                point: None,
+                tractor: Some(super::turrets::TractorBeamBuild::new(config)),
             });
         }
         None
     }
     pub fn state_revision(&self, block: ContentId) -> Option<i8> {
-        self.turrets
-            .version(block)
-            .or_else(|| self.blocks.contains_key(&block).then_some(0))
+        self.turrets.version(block).or_else(|| {
+            self.blocks.get(&block).map(|config| {
+                if matches!(config, DefenseBlock::BaseShield(_)) {
+                    1
+                } else {
+                    0
+                }
+            })
+        })
     }
     pub fn write_payload_state<W: Write>(
         &self,
@@ -255,16 +1309,16 @@ impl DefenseRuntime {
         state: &DefensePayloadState,
         output: &mut W,
     ) -> std::io::Result<bool> {
+        if let Some(tractor) = &state.tractor {
+            tractor.write_state(output)?;
+            return Ok(true);
+        }
         if let Some(point) = &state.point {
             point.write_state(output)?;
             return Ok(true);
         }
         if let Some(turret) = &state.turret {
-            if let super::turrets::TurretDefinition::Item(config) = &self.turrets.blocks[&block] {
-                config.write_state(turret, output)?;
-            } else {
-                turret.write_base(output)?;
-            }
+            turret.write_state(&self.turrets.blocks[&block], output)?;
             return Ok(true);
         }
         if let Some(defense) = &state.defense {
@@ -275,37 +1329,43 @@ impl DefenseRuntime {
     }
     pub fn read_payload_state<R: Read>(
         &self,
-        block: ContentId,
+        building: &mut Building,
+        time: f32,
         input: &mut R,
         revision: i8,
         random: &mut crate::arc::math::Rand,
-        item_map: impl FnMut(ContentId) -> Option<ContentId>,
+        content_map: impl FnMut(
+            crate::ctype::ContentType,
+            ContentId,
+        ) -> Option<crate::ctype::ContentKey>,
     ) -> std::io::Result<Option<DefensePayloadState>> {
-        let mut state = DefensePayloadState {
-            defense: None,
-            turret: None,
-            point: None,
-        };
-        if self.turrets.point_blocks.contains_key(&block) {
-            let mut point = super::turrets::PointDefenseBuild::default();
-            point.block = block;
-            point.read_state(input)?;
-            state.point = Some(point);
-        } else if let Some(config) = self.turrets.blocks.get(&block) {
-            let mut turret = super::turrets::TurretBuild::default();
-            turret.block = block;
-            if let super::turrets::TurretDefinition::Item(config) = config {
-                config.read_state_mapped(&mut turret, input, revision, item_map)?;
-            } else {
-                turret.read_base(input, revision)?;
-            }
-            state.turret = Some(turret);
-        } else if let Some(config) = self.blocks.get(&block) {
-            state.defense = Some(read_defense_fields(config, input, random)?);
-        } else {
+        let Some(mut state) = self.create_payload_state(building, time, random) else {
             return Ok(None);
-        }
+        };
+        self.read_payload_state_into(building.block, &mut state, input, revision, content_map)?;
         Ok(Some(state))
+    }
+    pub fn read_payload_state_into<R: Read>(
+        &self,
+        block: ContentId,
+        state: &mut DefensePayloadState,
+        input: &mut R,
+        revision: i8,
+        content_map: impl FnMut(
+            crate::ctype::ContentType,
+            ContentId,
+        ) -> Option<crate::ctype::ContentKey>,
+    ) -> std::io::Result<()> {
+        if let Some(tractor) = &mut state.tractor {
+            tractor.read_state(input)?;
+        } else if let Some(point) = &mut state.point {
+            point.read_state(input)?;
+        } else if let Some(turret) = &mut state.turret {
+            turret.read_state_mapped(&self.turrets.blocks[&block], input, revision, content_map)?;
+        } else {
+            read_defense_fields_into(state.defense.as_mut().unwrap(), input, revision)?;
+        }
+        Ok(())
     }
     pub fn sense(&self, building: &Building, access: crate::logic::LAccess) -> Option<f64> {
         use crate::logic::LAccess;
@@ -314,8 +1374,19 @@ impl DefenseRuntime {
                 return Some((config.range / 8.0) as f64);
             }
         }
+        if let Some(config) = self.turrets.tractor_blocks.get(&building.block) {
+            if access == LAccess::Range {
+                return Some((config.range / 8.0) as f64);
+            }
+        }
         let config = self.blocks.get(&building.block)?;
         match (config, self.states.get(&building.id), access) {
+            (DefenseBlock::Door(_), Some(DefenseState::Door(state)), LAccess::Enabled) => {
+                Some(state.sense_enabled())
+            }
+            (DefenseBlock::AutoDoor(_), Some(DefenseState::AutoDoor(state)), LAccess::Enabled) => {
+                Some(state.sense_enabled())
+            }
             (
                 DefenseBlock::Mend(config),
                 Some(DefenseState::Mend { charge, .. }),
@@ -387,16 +1458,28 @@ impl DefenseRuntime {
         if let Some(definition) = self.blocks.get_mut(&id) {
             match definition {
                 DefenseBlock::Wall(value) => value.block = block.clone(),
+                DefenseBlock::Door(value) => value.wall.block = block.clone(),
+                DefenseBlock::AutoDoor(value) => value.wall.block = block.clone(),
                 DefenseBlock::ShieldWall(value) => value.wall.block = block.clone(),
                 DefenseBlock::Mend(value) => value.block = block.clone(),
                 DefenseBlock::Overdrive(value) => value.block = block.clone(),
                 DefenseBlock::Force(value) => value.block = block.clone(),
+                DefenseBlock::TargetDummy(value) => value.block = block.clone(),
+                DefenseBlock::Thruster(value) => value.wall.block = block.clone(),
+                DefenseBlock::ShockMine(value) => value.block = block.clone(),
+                DefenseBlock::Radar(value) => value.block = block.clone(),
+                DefenseBlock::BaseShield(value) => value.block = block.clone(),
+                DefenseBlock::Regen(value) => value.block = block.clone(),
+                DefenseBlock::Shockwave(value) => value.block = block.clone(),
             }
         }
         if let Some(definition) = self.turrets.blocks.get_mut(&id) {
             definition.block = block.clone();
         }
         if let Some(definition) = self.turrets.point_blocks.get_mut(&id) {
+            definition.block = block.clone();
+        }
+        if let Some(definition) = self.turrets.tractor_blocks.get_mut(&id) {
             definition.block = block.clone();
         }
     }
@@ -414,6 +1497,7 @@ impl DefenseRuntime {
             defense,
             turret: self.turrets.states.remove(&id),
             point: self.turrets.point_states.remove(&id),
+            tractor: self.turrets.tractor_states.remove(&id),
         }
     }
     pub fn restore_payload_state(&mut self, id: EntityId, state: DefensePayloadState) {
@@ -426,12 +1510,16 @@ impl DefenseRuntime {
         if let Some(point) = state.point {
             self.turrets.point_states.insert(id, point);
         }
+        if let Some(tractor) = state.tractor {
+            self.turrets.tractor_states.insert(id, tractor);
+        }
     }
     pub fn append_stats(
         &self,
         stats: &mut crate::world::meta::Stats,
         block: ContentId,
-        _bullets: &[crate::entities::bullet::BulletDefinition],
+        bullets: &mut [crate::entities::bullet::BulletDefinition],
+        liquids: &[crate::type_::Liquid],
     ) -> bool {
         use crate::world::meta::{Stat, StatUnit, StatValue};
         let wall_stats = |stats: &mut crate::world::meta::Stats, wall: &Wall| {
@@ -450,6 +1538,9 @@ impl DefenseRuntime {
         if let Some(config) = self.blocks.get(&block) {
             match config {
                 DefenseBlock::Wall(wall) => wall_stats(stats, wall),
+                DefenseBlock::Thruster(config) => wall_stats(stats, &config.wall),
+                DefenseBlock::Door(config) => wall_stats(stats, &config.wall),
+                DefenseBlock::AutoDoor(config) => wall_stats(stats, &config.wall),
                 DefenseBlock::ShieldWall(wall) => {
                     wall_stats(stats, &wall.wall);
                     stats.add_value(Stat::SHIELD_HEALTH, wall.shield_health);
@@ -496,10 +1587,45 @@ impl DefenseRuntime {
                         StatUnit::SECONDS,
                     );
                 }
+                DefenseBlock::TargetDummy(_)
+                | DefenseBlock::Radar(_)
+                | DefenseBlock::BaseShield(_) => {}
+                DefenseBlock::ShockMine(_) => {}
+                DefenseBlock::Regen(config) => {
+                    stats.time_period = config.optional_use_time;
+                    stats.add_number(
+                        Stat::REPAIR_TIME,
+                        config.repair_time_seconds() as f32,
+                        StatUnit::SECONDS,
+                    );
+                    stats.add_number(Stat::RANGE, config.range as f32, StatUnit::BLOCKS);
+                }
+                DefenseBlock::Shockwave(config) => {
+                    stats.add_number(Stat::RELOAD, 60.0 / config.reload, StatUnit::PER_SECOND);
+                    stats.add_value(Stat::DAMAGE, config.bullet_damage);
+                    stats.add_number(Stat::RANGE, config.range / 8.0, StatUnit::BLOCKS);
+                }
             }
             return true;
         }
         if let Some(config) = self.turrets.point_blocks.get(&block) {
+            if let Some(coolant) = &config.coolant {
+                stats.remove(&Stat::BOOSTER);
+                stats.add(
+                    Stat::BOOSTER,
+                    StatValue::Boosters {
+                        reload: config.reload,
+                        max_used: coolant.amount(),
+                        multiplier: config.coolant_multiplier,
+                        base_reload: true,
+                        liquids: liquids
+                            .iter()
+                            .filter(|liquid| coolant.consumes(liquid))
+                            .map(|liquid| liquid.id)
+                            .collect(),
+                    },
+                );
+            }
             stats.add_number(Stat::SHOOT_RANGE, config.range / 8.0, StatUnit::BLOCKS);
             if config.activation_time > 0.0 {
                 stats.add_number(
@@ -512,9 +1638,52 @@ impl DefenseRuntime {
             stats.add_value(Stat::DAMAGE, config.bullet_damage);
             return true;
         }
+        if let Some(config) = self.turrets.tractor_blocks.get(&block) {
+            stats.add_number(Stat::SHOOT_RANGE, config.range / 8.0, StatUnit::BLOCKS);
+            if config.activation_time > 0.0 {
+                stats.add_number(
+                    Stat::ACTIVATION_TIME,
+                    config.activation_time / 60.0,
+                    StatUnit::SECONDS,
+                );
+            }
+            stats.add_bool(Stat::TARGETS_AIR, config.target_air);
+            stats.add_bool(Stat::TARGETS_GROUND, config.target_ground);
+            if config.damage > 0.0 {
+                stats.add_number(Stat::DAMAGE, config.damage * 60.0, StatUnit::PER_SECOND);
+            }
+            if config.status != crate::content::StatusEffects::NONE && config.status_chance > 0.0 {
+                stats.add(
+                    Stat::STATUS,
+                    StatValue::StatusEffect {
+                        status: config.status,
+                        duration: config.status_duration,
+                        chance: config.status_chance,
+                    },
+                );
+            }
+            return true;
+        }
         let Some(config) = self.turrets.blocks.get(&block) else {
             return false;
         };
+        if let Some(coolant) = &config.coolant {
+            stats.remove(&Stat::BOOSTER);
+            stats.add(
+                Stat::BOOSTER,
+                StatValue::Boosters {
+                    reload: config.reload,
+                    max_used: coolant.amount(),
+                    multiplier: config.coolant_multiplier,
+                    base_reload: true,
+                    liquids: liquids
+                        .iter()
+                        .filter(|liquid| coolant.consumes(liquid))
+                        .map(|liquid| liquid.id)
+                        .collect(),
+                },
+            );
+        }
         stats.add_number(Stat::SHOOT_RANGE, config.range / 8.0, StatUnit::BLOCKS);
         if config.activation_time > 0.0 {
             stats.add_number(
@@ -566,6 +1735,122 @@ impl DefenseRuntime {
                 StatUnit::SHOTS,
             );
         }
+        use super::turrets::TurretDefinition;
+        use crate::ctype::{ContentKey, ContentType};
+        let mut show_unit = false;
+        let mut block_name = None;
+        let entries = match config {
+            TurretDefinition::Item(config) => {
+                block_name = Some(config.block.name.clone());
+                config
+                    .ammo_types
+                    .iter()
+                    .map(|&(id, bullet)| {
+                        (
+                            ContentKey {
+                                content_type: ContentType::Item,
+                                id,
+                            },
+                            bullet,
+                        )
+                    })
+                    .collect()
+            }
+            TurretDefinition::Liquid(config) => {
+                block_name = Some(config.block.name.clone());
+                config
+                    .ammo_types
+                    .iter()
+                    .map(|&(id, bullet)| {
+                        (
+                            ContentKey {
+                                content_type: ContentType::Liquid,
+                                id,
+                            },
+                            bullet,
+                        )
+                    })
+                    .collect()
+            }
+            TurretDefinition::Power(config) => vec![(
+                ContentKey {
+                    content_type: ContentType::Block,
+                    id: block,
+                },
+                config.shoot_type,
+            )],
+            TurretDefinition::Laser(config) => {
+                stats.remove(&Stat::BOOSTER);
+                if let Some(coolant) = &config.coolant {
+                    stats.add(
+                        Stat::INPUT,
+                        StatValue::Boosters {
+                            reload: config.reload,
+                            max_used: coolant.amount(),
+                            multiplier: config.coolant_multiplier,
+                            base_reload: false,
+                            liquids: liquids
+                                .iter()
+                                .filter(|liquid| config.block.consumes_liquid(liquid.id))
+                                .map(|liquid| liquid.id)
+                                .collect(),
+                        },
+                    );
+                }
+                vec![(
+                    ContentKey {
+                        content_type: ContentType::Block,
+                        id: block,
+                    },
+                    config.shoot_type,
+                )]
+            }
+            TurretDefinition::Continuous(config) => {
+                stats.remove(&Stat::RELOAD);
+                stats.remove(&Stat::INACCURACY);
+                vec![(
+                    ContentKey {
+                        content_type: ContentType::Block,
+                        id: block,
+                    },
+                    config.shoot_type,
+                )]
+            }
+            TurretDefinition::ContinuousLiquid(config) => {
+                stats.remove(&Stat::RELOAD);
+                stats.remove(&Stat::INACCURACY);
+                for &(_, bullet) in &config.ammo_types {
+                    bullets[bullet as usize].stat_liquid_consumed = config.liquid_consumed;
+                }
+                config
+                    .ammo_types
+                    .iter()
+                    .map(|&(id, bullet)| {
+                        (
+                            ContentKey {
+                                content_type: ContentType::Liquid,
+                                id,
+                            },
+                            bullet,
+                        )
+                    })
+                    .collect()
+            }
+            TurretDefinition::PayloadAmmo(config) => {
+                stats.remove(&Stat::ITEM_CAPACITY);
+                show_unit = true;
+                config.ammo_types.clone()
+            }
+            TurretDefinition::Base(_) => return true,
+        };
+        stats.add(
+            Stat::AMMO,
+            StatValue::Ammo {
+                entries,
+                show_unit,
+                block_name,
+            },
+        );
         true
     }
     pub fn register(&mut self, block: DefenseBlock) {
@@ -574,46 +1859,79 @@ impl DefenseRuntime {
     pub fn handles(&self, block: ContentId) -> bool {
         self.blocks.contains_key(&block) || self.turrets.handles(block)
     }
-    pub fn begin_update(world: &mut World) {
-        world
-            .defense
-            .turrets
-            .point_states
-            .retain(|id, _| world.buildings.contains_key(id));
-        world
-            .defense
-            .states
-            .retain(|id, _| world.buildings.contains_key(id));
-        world
-            .defense
-            .turrets
-            .states
-            .retain(|id, _| world.buildings.contains_key(id));
-    }
     pub fn update_one(
         world: &mut World,
         combat: &mut CombatWorld,
         units: &mut UnitWorld,
-        rules: &Rules,
-        teams: &mut Teams,
-        fog: &FogControl,
-        campaign: bool,
+        frame: &mut UnitFrameContext<'_, '_>,
         id: EntityId,
         delta: f32,
-    ) {
+    ) -> std::io::Result<()> {
         if world.buildings[&id].sleeping {
-            return;
+            return Ok(());
         }
         if world.defense.turrets.handles(world.buildings[&id].block) {
-            TurretRuntime::update_one_world(
-                world, combat, units, rules, teams, fog, campaign, id, delta,
-            );
+            TurretRuntime::update_one_world(world, combat, units, frame, id, delta)
         } else {
-            Self::update_defense_one(world, combat, units, rules, id, delta);
+            Self::update_defense_one(world, combat, units, frame, id, delta)
         }
     }
+    pub fn initialize_new_state(
+        &mut self,
+        building: &mut Building,
+        time: f32,
+        random: &mut crate::arc::math::Rand,
+    ) {
+        if let Some(config) = self.blocks.get(&building.block) {
+            self.states.insert(
+                building.id,
+                new_defense_state(config, building, time, random),
+            );
+        }
+        self.turrets.initialize_new_state(building);
+    }
     pub fn created(&mut self, building: &Building) {
-        self.turrets.created(building);
+        if let Some(DefenseState::TargetDummy(state)) = self.states.get_mut(&building.id) {
+            state.created(building);
+        }
+    }
+    pub fn can_pickup(&self, building: &Building) -> Option<bool> {
+        if matches!(
+            self.blocks.get(&building.block),
+            Some(DefenseBlock::TargetDummy(_) | DefenseBlock::Radar(_))
+        ) {
+            Some(false)
+        } else {
+            None
+        }
+    }
+    pub fn draws_team(&self, building: &Building) -> Option<bool> {
+        matches!(
+            self.blocks.get(&building.block),
+            Some(DefenseBlock::ShockMine(_))
+        )
+        .then_some(false)
+    }
+    pub fn draws_cracks(&self, building: &Building) -> Option<bool> {
+        matches!(
+            self.blocks.get(&building.block),
+            Some(DefenseBlock::ShockMine(_))
+        )
+        .then_some(false)
+    }
+    pub fn accepts_damage(&self, building: &Building) -> Option<bool> {
+        matches!(
+            self.blocks.get(&building.block),
+            Some(DefenseBlock::TargetDummy(_))
+        )
+        .then_some(false)
+    }
+    pub fn collides(&self, building: &Building) -> Option<bool> {
+        matches!(
+            self.blocks.get(&building.block),
+            Some(DefenseBlock::TargetDummy(_))
+        )
+        .then_some(false)
     }
     pub fn accept_item(&self, building: &Building, item: ContentId) -> Option<bool> {
         self.turrets.accept_item(building, item)
@@ -664,53 +1982,11 @@ impl DefenseRuntime {
                     y,
                 )
             {
-                world.defense.events.push(DefenseEvent::Absorb { x, y });
-                *hit = 1.0;
-                *buildup += damage * config.crash_damage_multiplier;
-                return true;
-            }
-        }
-        false
-    }
-    /// Legacy caller retained until UnitWorld receives the canonical Teams.present index.
-    pub fn absorb_explosion(
-        &mut self,
-        world: &World,
-        ignore_team: TeamId,
-        x: f32,
-        y: f32,
-        damage: f32,
-    ) -> bool {
-        for (&id, state) in &mut self.states {
-            let DefenseState::Force {
-                broken,
-                buildup,
-                radscl,
-                hit,
-                phase_heat,
-                ..
-            } = state
-            else {
-                continue;
-            };
-            let building = &world.buildings[&id];
-            if building.team == ignore_team || *broken {
-                continue;
-            }
-            let DefenseBlock::Force(config) = &self.blocks[&building.block] else {
-                unreachable!()
-            };
-            let radius = (config.radius + *phase_heat * config.phase_radius_boost) * *radscl;
-            if crate::arc::math::geom::Intersector::is_in_regular_polygon(
-                config.sides,
-                building.x,
-                building.y,
-                radius,
-                config.shield_rotation,
-                x,
-                y,
-            ) {
-                self.events.push(DefenseEvent::Absorb { x, y });
+                world.defense.events.push(DefenseEvent::Absorb {
+                    name: config.absorb_effect.clone(),
+                    x,
+                    y,
+                });
                 *hit = 1.0;
                 *buildup += damage * config.crash_damage_multiplier;
                 return true;
@@ -725,6 +2001,7 @@ impl DefenseRuntime {
     pub fn wall_region(&self, world: &World, building: &Building) -> Option<String> {
         let config = match self.blocks.get(&building.block)? {
             DefenseBlock::Wall(config) => config,
+            DefenseBlock::Thruster(config) => &config.wall,
             DefenseBlock::ShieldWall(config) => &config.wall,
             _ => return None,
         };
@@ -746,40 +2023,22 @@ impl DefenseRuntime {
         let Some(DefenseBlock::ShieldWall(config)) = self.blocks.get(&building.block) else {
             return damage;
         };
-        let state = self
-            .states
-            .entry(building.id)
-            .or_insert(DefenseState::ShieldWall {
-                bits: 0,
-                hit: 0.0,
-                shield: config.shield_health,
-                radius: 0.0,
-                break_timer: 0.0,
-            });
-        let DefenseState::ShieldWall {
-            hit,
-            shield,
-            break_timer,
-            ..
-        } = state
-        else {
-            unreachable!()
-        };
-        let taken = if *break_timer > 0.0 || building.potential_efficiency <= 0.0 {
-            0.0
-        } else {
-            (*shield).min(damage)
-        };
-        *shield -= taken;
-        if taken > 0.0 {
-            *hit = 1.0;
-        }
-        if *shield <= 0.00001 && taken > 0.0 {
-            *break_timer = config.break_cooldown;
-        }
-        (damage - taken).max(0.0)
+        shield_damage_fields(
+            config,
+            self.states.get_mut(&building.id).unwrap(),
+            building,
+            damage,
+        )
     }
     pub fn on_removed(&mut self, building: &Building) {
+        let _ = self.on_removed_state(building);
+    }
+    /// Removal callbacks run before moving the same subclass fields into its retired owner.
+    pub fn on_removed_state(&mut self, building: &Building) -> DefensePayloadState {
+        self.building_on_removed(building);
+        self.remove_state(building)
+    }
+    pub fn building_on_removed(&mut self, building: &Building) {
         if let (
             Some(DefenseBlock::Force(config)),
             Some(DefenseState::Force {
@@ -795,6 +2054,7 @@ impl DefenseRuntime {
             let radius = (config.radius + phase_heat * config.phase_radius_boost) * radscl;
             if radius > 1.0 {
                 self.events.push(DefenseEvent::ForceShrink {
+                    name: config.force_shrink_effect.clone(),
                     x: building.x,
                     y: building.y,
                     radius,
@@ -802,7 +2062,28 @@ impl DefenseRuntime {
                 });
             }
         }
-        self.remove(building.id);
+    }
+    pub fn remove_state(&mut self, building: &Building) -> DefensePayloadState {
+        if let Some(config) = self.turrets.blocks.get(&building.block) {
+            if config.loop_sound != "none" {
+                self.turrets
+                    .events
+                    .push(super::turrets::turret::TurretEvent::Loop {
+                        building: building.id,
+                        name: config.loop_sound.clone(),
+                        x: building.x,
+                        y: building.y,
+                        playing: false,
+                        volume: 0.0,
+                    });
+            }
+        }
+        DefensePayloadState {
+            defense: self.states.remove(&building.id),
+            turret: self.turrets.states.remove(&building.id),
+            point: self.turrets.point_states.remove(&building.id),
+            tractor: self.turrets.tractor_states.remove(&building.id),
+        }
     }
     pub fn read_state<R: Read>(
         &mut self,
@@ -812,7 +2093,9 @@ impl DefenseRuntime {
         revision: i8,
         random: &mut crate::arc::math::Rand,
     ) -> std::io::Result<bool> {
-        self.read_state_mapped(id, block, input, revision, random, Some)
+        self.read_state_mapped(id, block, input, revision, random, |content_type, id| {
+            Some(crate::ctype::ContentKey { content_type, id })
+        })
     }
     pub fn read_state_mapped<R: Read>(
         &mut self,
@@ -821,21 +2104,27 @@ impl DefenseRuntime {
         input: &mut R,
         revision: i8,
         random: &mut crate::arc::math::Rand,
-        item_map: impl FnMut(ContentId) -> Option<ContentId>,
+        content_map: impl FnMut(
+            crate::ctype::ContentType,
+            ContentId,
+        ) -> Option<crate::ctype::ContentKey>,
     ) -> std::io::Result<bool> {
         if self.turrets.handles(block) {
             return self
                 .turrets
-                .read_state_mapped(id, block, input, revision, item_map);
+                .read_state_mapped(id, block, input, revision, content_map);
         }
-        let Some(config) = self.blocks.get(&block) else {
+        if !self.blocks.contains_key(&block) {
             return Ok(false);
-        };
-        let state = read_defense_fields(config, input, random)?;
-        self.states.insert(id, state);
+        }
+        let state = self.states.get_mut(&id).unwrap();
+        read_defense_fields_into(state, input, revision)?;
         Ok(true)
     }
     pub fn write_state<W: Write>(&self, id: EntityId, output: &mut W) -> std::io::Result<bool> {
+        if let Some(state) = self.turrets.tractor_states.get(&id) {
+            return self.turrets.write_state(id, state.block, output);
+        }
         if let Some(state) = self.turrets.point_states.get(&id) {
             return self.turrets.write_state(id, state.block, output);
         }
@@ -874,6 +2163,26 @@ impl DefenseRuntime {
                     build.draw(config, delta, paused, draw);
                     *hit = build.hit;
                     build.base
+                }
+                (DefenseBlock::Thruster(config), DefenseState::Wall { bits, hit }) => {
+                    let mut build = WallBuild {
+                        base,
+                        autotile_bits: *bits,
+                        hit: *hit,
+                    };
+                    build.draw(&config.wall, delta, paused, draw);
+                    *hit = build.hit;
+                    build.base
+                }
+                (DefenseBlock::ShockMine(config), DefenseState::ShockMine(state)) => {
+                    state.draw_overlay(
+                        &base,
+                        config,
+                        &region(&format!("{}-team", config.block.name)),
+                        team_color(base.team),
+                        draw,
+                    );
+                    base
                 }
                 (
                     DefenseBlock::ShieldWall(config),
@@ -990,144 +2299,53 @@ impl DefenseRuntime {
                     );
                     build.base
                 }
+                (DefenseBlock::Door(_), DefenseState::Door(_))
+                | (DefenseBlock::AutoDoor(_), DefenseState::AutoDoor(_))
+                | (DefenseBlock::TargetDummy(_), DefenseState::TargetDummy(_))
+                | (DefenseBlock::Radar(_), DefenseState::Radar(_))
+                | (DefenseBlock::Regen(_), DefenseState::Regen(_)) => base,
+                (DefenseBlock::BaseShield(config), DefenseState::BaseShield(state)) => {
+                    state.draw_shield(&base, config, team_color(base.team), animate_shields, draw);
+                    base
+                }
+                (DefenseBlock::Shockwave(config), DefenseState::Shockwave(state)) => {
+                    state.draw_overlay(
+                        &base,
+                        config,
+                        &region(&format!("{}-heat", config.block.name)),
+                        world.time,
+                        draw,
+                    );
+                    base
+                }
                 _ => unreachable!("defense configuration and state must match"),
             };
             world.buildings.insert(id, base);
         }
     }
-    pub fn collide_wall(
-        world: &mut World,
-        bullet: &mut Bullet,
-        definition: &BulletType,
-        id: EntityId,
-        mut lightning: impl FnMut(&mut World, TeamId, Color, f32, f32, f32, f32, i32),
-    ) -> Option<bool> {
-        let config = world
-            .defense
-            .blocks
-            .get(&world.buildings[&id].block)?
-            .clone();
-        if !matches!(&config, DefenseBlock::Wall(_) | DefenseBlock::ShieldWall(_)) {
-            return None;
-        }
-        let base = world.buildings.remove(&id).unwrap();
-        let mut damage = definition.building_damage(bullet);
-        if !definition.pierce_armor {
-            damage = damage::apply_armor(
-                damage,
-                world.block(base.block).armor
-                    * definition.armor_multiplier
-                    * definition.block_armor_multiplier,
-            );
-        }
-        let bullet_id = bullet.id;
-        let mut state = world
-            .defense
-            .states
-            .remove(&id)
-            .unwrap_or_else(|| match &config {
-                DefenseBlock::Wall(_) => DefenseState::Wall { bits: 0, hit: 0.0 },
-                DefenseBlock::ShieldWall(config) => DefenseState::ShieldWall {
-                    bits: 0,
-                    hit: 0.0,
-                    shield: config.shield_health,
-                    radius: 0.0,
-                    break_timer: 0.0,
-                },
-                _ => unreachable!(),
-            });
-        let mut events = Vec::new();
-        let (base, remove) = match (&config, &mut state) {
-            (DefenseBlock::Wall(config), DefenseState::Wall { bits, hit }) => {
-                let mut build = WallBuild {
-                    base,
-                    autotile_bits: *bits,
-                    hit: *hit,
-                };
-                let mut context = WallCollisionContext {
-                    world,
-                    events: &mut events,
-                    lightning: &mut lightning,
-                    config,
-                    damage,
-                    shield: None,
-                };
-                let remove = build.collision(
-                    config,
-                    &mut WallBulletRef { bullet, definition },
-                    &mut context,
-                );
-                *bits = build.autotile_bits;
-                *hit = build.hit;
-                (build.base, remove)
-            }
-            (
-                DefenseBlock::ShieldWall(config),
-                DefenseState::ShieldWall {
-                    bits,
-                    hit,
-                    shield,
-                    radius: _,
-                    break_timer,
-                },
-            ) => {
-                let mut build = WallBuild {
-                    base,
-                    autotile_bits: *bits,
-                    hit: *hit,
-                };
-                let mut context = WallCollisionContext {
-                    world,
-                    events: &mut events,
-                    lightning: &mut lightning,
-                    config: &config.wall,
-                    damage,
-                    shield: Some(ShieldDamage {
-                        shield,
-                        break_timer,
-                        cooldown: config.break_cooldown,
-                    }),
-                };
-                let remove = build.collision(
-                    &config.wall,
-                    &mut WallBulletRef { bullet, definition },
-                    &mut context,
-                );
-                *bits = build.autotile_bits;
-                *hit = build.hit;
-                (build.base, remove)
-            }
-            _ => unreachable!("wall state must match its registered type"),
-        };
-        let dead = base.dead;
-        world.buildings.insert(id, base);
-        if dead {
-            world.remove_building(id);
-            world.defense.states.remove(&id);
-            events.push(DefenseEvent::BuildingBulletDestroyed {
-                building: id,
-                bullet: bullet_id,
-            });
-        } else {
-            world.defense.states.insert(id, state);
-        }
-        world.defense.events.append(&mut events);
-        Some(remove)
-    }
     fn update_defense_one(
         world: &mut World,
         combat: &mut CombatWorld,
         units: &mut UnitWorld,
-        rules: &Rules,
+        frame: &mut UnitFrameContext<'_, '_>,
         id: EntityId,
         delta: f32,
-    ) {
+    ) -> std::io::Result<()> {
         let mut building = world.buildings.remove(&id).unwrap();
         let config = world.defense.blocks[&building.block].clone();
         let block = &world.blocks[building.block as usize];
         building.update_time_scale(delta);
         let mut consumption = ConsumptionState::base(&building);
-        consumption.cheating = world.logistics.cheating_teams.contains(&building.team);
+        consumption.cheating = frame.state.rules.teams.get(building.team).cheat;
+        match (&config, &world.defense.states[&id]) {
+            (DefenseBlock::Regen(_), DefenseState::Regen(state)) => {
+                consumption.should_consume = state.should_consume()
+            }
+            (DefenseBlock::Shockwave(config), DefenseState::Shockwave(state)) => {
+                consumption.should_consume = state.should_consume(config)
+            }
+            _ => {}
+        }
         building.update_consumption(
             block,
             delta,
@@ -1139,49 +2357,120 @@ impl DefenseRuntime {
         );
         if !building.enabled && block.no_update_disabled {
             world.buildings.insert(id, building);
-            return;
+            return Ok(());
         }
-        let mut state = world
-            .defense
-            .states
-            .remove(&id)
-            .unwrap_or_else(|| match &config {
-                DefenseBlock::Wall(_) => DefenseState::Wall { bits: 0, hit: 0.0 },
-                DefenseBlock::ShieldWall(config) => DefenseState::ShieldWall {
-                    bits: 0,
-                    hit: 0.0,
-                    shield: config.shield_health,
-                    radius: 0.0,
-                    break_timer: 0.0,
-                },
-                DefenseBlock::Mend(config) => DefenseState::Mend {
-                    heat: 0.0,
-                    charge: world.rng.random_max(config.reload),
-                    phase_heat: 0.0,
-                    smooth_efficiency: 0.0,
-                },
-                DefenseBlock::Overdrive(config) => DefenseState::Overdrive {
-                    heat: 0.0,
-                    charge: world.rng.random_max(config.reload),
-                    phase_heat: 0.0,
-                    smooth_efficiency: 0.0,
-                    use_progress: 0.0,
-                },
-                DefenseBlock::Force(_) => DefenseState::Force {
-                    broken: true,
-                    buildup: 0.0,
-                    radscl: 0.0,
-                    hit: 0.0,
-                    warmup: 0.0,
-                    phase_heat: 0.0,
-                },
-            });
+        let mut state = world.defense.states.remove(&id).unwrap();
         let mut events = Vec::new();
         let mut context = RuntimeContext {
             world,
+            frame,
             events: &mut events,
         };
+        let mut result = Ok(());
         let building = match (&config, &mut state) {
+            (DefenseBlock::Door(_), DefenseState::Door(_)) => building,
+            (DefenseBlock::AutoDoor(config), DefenseState::AutoDoor(state)) => {
+                let mut building = building;
+                let mut core = super::block_unit_world::BlockUnitWorldContext {
+                    world: context.world,
+                    combat,
+                    units,
+                    frame: context.frame,
+                };
+                let mut leaf = super::door_context::AutoDoorRuntimeContext { core: &mut core };
+                result = state.update_tile(&mut building, config, &mut leaf);
+                building
+            }
+            (DefenseBlock::ShockMine(_), DefenseState::ShockMine(_)) => building,
+            (DefenseBlock::Thruster(config), DefenseState::Wall { bits, .. }) => {
+                if config.wall.autotile {
+                    *bits = neighbor_bits(context.world, &building, config.wall.block.size)
+                        .into_iter()
+                        .enumerate()
+                        .fold(0, |bits, (i, same)| bits | ((same as u8) << i));
+                }
+                building
+            }
+            (DefenseBlock::Radar(config), DefenseState::Radar(state)) => {
+                let mut core = super::block_unit_world::BlockUnitWorldContext {
+                    world: context.world,
+                    combat,
+                    units,
+                    frame: context.frame,
+                };
+                let mut leaf = super::leaf_context::LeafRuntimeContext {
+                    core: &mut core,
+                    delta,
+                };
+                state.update_tile(&building, config, delta, &mut leaf);
+                building
+            }
+            (DefenseBlock::BaseShield(config), DefenseState::BaseShield(state)) => {
+                let mut core = super::block_unit_world::BlockUnitWorldContext {
+                    world: context.world,
+                    combat,
+                    units,
+                    frame: context.frame,
+                };
+                let mut leaf = super::leaf_context::LeafRuntimeContext {
+                    core: &mut core,
+                    delta,
+                };
+                result = state.update_tile(&building, config, delta, &mut leaf);
+                building
+            }
+            (DefenseBlock::Shockwave(config), DefenseState::Shockwave(state)) => {
+                let mut building = building;
+                let mut core = super::block_unit_world::BlockUnitWorldContext {
+                    world: context.world,
+                    combat,
+                    units,
+                    frame: context.frame,
+                };
+                let mut leaf = super::leaf_context::LeafRuntimeContext {
+                    core: &mut core,
+                    delta,
+                };
+                result = state.update_tile(&mut building, config, delta, &mut leaf);
+                building
+            }
+            (DefenseBlock::Regen(config), DefenseState::Regen(state)) => {
+                let shared = context.world.defense.regen_shared.clone();
+                let mut building = building;
+                let mut core = super::block_unit_world::BlockUnitWorldContext {
+                    world: context.world,
+                    combat,
+                    units,
+                    frame: context.frame,
+                };
+                let mut leaf = super::leaf_context::LeafRuntimeContext {
+                    core: &mut core,
+                    delta,
+                };
+                result = state.update_tile(
+                    &mut building,
+                    config,
+                    &mut shared.borrow_mut(),
+                    delta,
+                    &mut leaf,
+                );
+                building
+            }
+            (DefenseBlock::TargetDummy(config), DefenseState::TargetDummy(state)) => {
+                let mut building = building;
+                let mut core = super::block_unit_world::BlockUnitWorldContext {
+                    world: context.world,
+                    combat,
+                    units,
+                    frame: context.frame,
+                };
+                let mut leaf = super::leaf_context::LeafRuntimeContext {
+                    core: &mut core,
+                    delta,
+                };
+                result = state.update_tile(&mut building, config, delta, &mut leaf);
+                building
+            }
             (DefenseBlock::Wall(config), DefenseState::Wall { bits, hit }) => {
                 let mut build = WallBuild {
                     base: building,
@@ -1252,10 +2541,6 @@ impl DefenseRuntime {
                     smooth_efficiency: *smooth_efficiency,
                 };
                 build.update_tile(config, delta, &mut context);
-                context
-                    .world
-                    .block_indexer
-                    .notify_health_changed(&build.base);
                 *heat = build.heat;
                 *charge = build.charge;
                 *phase_heat = build.phase_heat;
@@ -1312,11 +2597,10 @@ impl DefenseRuntime {
                     common: &mut context,
                     combat,
                     units,
-                    rules,
                     config,
                     delta,
                 };
-                build.update_tile(config, delta, &mut force_context);
+                result = build.update_tile(config, delta, &mut force_context);
                 *broken = build.broken;
                 *buildup = build.buildup;
                 *radscl = build.radscl;
@@ -1327,21 +2611,21 @@ impl DefenseRuntime {
             }
             _ => unreachable!("defense configuration changed without replacing its building"),
         };
-        context.world.buildings.insert(id, building);
         context.world.defense.states.insert(id, state);
+        finish_building_update(context.world, building);
         context.world.defense.events.append(context.events);
+        result
     }
 }
 
-struct ForceRuntimeContext<'a, 'b> {
-    common: &'a mut RuntimeContext<'b>,
+struct ForceRuntimeContext<'a, 'b, 'frame, 'services> {
+    common: &'a mut RuntimeContext<'b, 'frame, 'services>,
     combat: &'a mut CombatWorld,
     units: &'a mut UnitWorld,
-    rules: &'a Rules,
     config: &'a ForceProjector,
     delta: f32,
 }
-impl ForceContext for ForceRuntimeContext<'_, '_> {
+impl ForceContext for ForceRuntimeContext<'_, '_, '_, '_> {
     fn phase_valid(&self, building: &Building) -> bool {
         self.config.item_consumer.as_ref().is_some_and(|consumer| {
             consumer.efficiency(
@@ -1422,14 +2706,14 @@ impl ForceContext for ForceRuntimeContext<'_, '_> {
             shield_damage: definition.shield_damage(bullet),
         }
     }
-    fn absorb_bullet(&mut self, id: EntityId) -> ShieldBulletSnapshot {
-        let snapshot = self.bullet(id);
+    fn absorb_bullet(&mut self, id: EntityId) -> std::io::Result<ShieldBulletSnapshot> {
         self.combat.absorb_with_units(
             id,
             self.common.world,
-            &mut crate::entities::UnitCombatAccess::new(self.units, self.rules),
-        );
-        snapshot
+            &mut crate::entities::UnitCombatAccess::new(self.units),
+            self.common.frame,
+        )?;
+        Ok(self.bullet(id))
     }
     fn absorbed_bullet(&mut self, bullet: ShieldBulletSnapshot, hit_sound_volume: f32) {
         self.common.events.push(DefenseEvent::Sound {
@@ -1440,15 +2724,21 @@ impl ForceContext for ForceRuntimeContext<'_, '_> {
             volume: hit_sound_volume,
         });
         self.common.events.push(DefenseEvent::Absorb {
+            name: self.config.absorb_effect.clone(),
             x: bullet.x,
             y: bullet.y,
         });
     }
     fn absorb_explosion_effect(&mut self, x: f32, y: f32) {
-        self.common.events.push(DefenseEvent::Absorb { x, y });
+        self.common.events.push(DefenseEvent::Absorb {
+            name: self.config.absorb_effect.clone(),
+            x,
+            y,
+        });
     }
     fn force_shrink(&mut self, building: &Building, radius: f32) {
         self.common.events.push(DefenseEvent::ForceShrink {
+            name: self.config.force_shrink_effect.clone(),
             x: building.x,
             y: building.y,
             radius,
@@ -1457,73 +2747,81 @@ impl ForceContext for ForceRuntimeContext<'_, '_> {
     }
 }
 
-struct ShieldDamage<'a> {
-    shield: &'a mut f32,
-    break_timer: &'a mut f32,
-    cooldown: f32,
-}
-struct WallCollisionContext<'a> {
+struct WallPostRuntimeContext<'a, 'units, 'frame, 'services> {
     world: &'a mut World,
-    events: &'a mut Vec<DefenseEvent>,
-    lightning: &'a mut dyn FnMut(&mut World, TeamId, Color, f32, f32, f32, f32, i32),
-    config: &'a Wall,
-    damage: f32,
-    shield: Option<ShieldDamage<'a>>,
+    combat: &'a mut CombatWorld,
+    units: &'a mut crate::entities::UnitCombatAccess<'units>,
+    frame: &'a mut UnitFrameContext<'frame, 'services>,
+    reference: &'a crate::world::BuildingRef,
+    detached_unit: Option<&'a mut crate::entities::Unit>,
+    detached_building: Option<&'a mut Building>,
 }
-impl WallContext for WallCollisionContext<'_> {
-    fn building_collision(&mut self, building: &mut Building, _bullet: &mut dyn WallBullet) {
-        let mut damage = self.damage;
-        if let Some(shield) = &mut self.shield {
-            let taken = if *shield.break_timer > 0.0 || building.potential_efficiency <= 0.0 {
-                0.0
-            } else {
-                (*shield.shield).min(damage)
-            };
-            *shield.shield -= taken;
-            if *shield.shield <= 0.00001 && taken > 0.0 {
-                *shield.break_timer = shield.cooldown;
-            }
-            damage -= taken;
-        }
-        if damage > 0.0 {
-            self.world.damage_detached_building(building, damage);
-        }
+impl super::wall::WallPostContext for WallPostRuntimeContext<'_, '_, '_, '_> {
+    fn building(&self) -> &Building {
+        super::block_unit_world::resolve_building(
+            self.world,
+            self.units,
+            self.reference,
+            self.detached_unit.as_deref(),
+            self.detached_building.as_deref(),
+        )
+    }
+    fn hit(&mut self) {
+        crate::world::building_ref::with_building_ref_detached(
+            self.world,
+            self.units.world,
+            self.reference,
+            self.detached_unit.as_deref_mut(),
+            |target, world, _, _| {
+                let state = match target {
+                    crate::world::building_ref::BuildingRefTarget::Live(id) => {
+                        world.defense.states.get_mut(&id).unwrap()
+                    }
+                    crate::world::building_ref::BuildingRefTarget::Payload(payload) => {
+                        payload.defense.as_mut().unwrap().defense.as_mut().unwrap()
+                    }
+                };
+                match state {
+                    DefenseState::Wall { hit, .. } | DefenseState::ShieldWall { hit, .. } => {
+                        *hit = 1.0
+                    }
+                    _ => unreachable!(),
+                }
+            },
+        );
     }
     fn chance(&mut self, probability: f64) -> bool {
         self.world.rng.chance(probability)
     }
-    fn lightning(
-        &mut self,
-        team: TeamId,
-        color: Color,
-        damage: f32,
-        x: f32,
-        y: f32,
-        rotation: f32,
-        length: i32,
-    ) {
-        (self.lightning)(self.world, team, color, damage, x, y, rotation, length);
+    fn lightning(&mut self, wall: &Wall, rotation: f32) -> std::io::Result<()> {
+        let building = self.building();
+        let (team, x, y) = (building.team, building.x, building.y);
+        self.combat.create_lightning_internal(
+            self.world,
+            self.units,
+            self.detached_unit.as_deref_mut(),
+            team,
+            wall.lightning_color,
+            wall.lightning_damage,
+            x,
+            y,
+            rotation,
+            wall.lightning_length,
+            self.frame,
+        )
     }
-    fn lightning_sound(&mut self, building: &Building) {
-        self.events.push(DefenseEvent::Sound {
-            name: self.config.lightning_sound.clone(),
-            x: building.x,
-            y: building.y,
-            pitch: self.world.rng.random(0.9, 1.1),
-            volume: 1.0,
-        });
-    }
-    fn deflect_sound(&mut self, building: &Building) {
-        self.events.push(DefenseEvent::Sound {
-            name: self.config.deflect_sound.clone(),
-            x: building.x,
-            y: building.y,
+    fn sound(&mut self, name: &str) {
+        let building = self.building();
+        let (x, y) = (building.x, building.y);
+        self.world.defense.events.push(DefenseEvent::Sound {
+            name: name.into(),
+            x,
+            y,
             pitch: self.world.rng.random(0.9, 1.1),
             volume: 1.0,
         });
     }
 }
-
 fn neighbor_bits(world: &World, building: &Building, size: i32) -> [bool; 8] {
     let directions = [
         (1, 0),
@@ -1542,19 +2840,13 @@ fn neighbor_bits(world: &World, building: &Building, size: i32) -> [bool; 8] {
             .is_some_and(|other| other.block == building.block && other.team == building.team)
     })
 }
-fn in_range(world: &World, source: &Building, other: &Building, range: f32) -> bool {
-    let block = world.block(other.block);
-    let radius = range + block.size as f32 * 4.0;
-    other.team == source.team
-        && !block.privileged
-        && (other.x - source.x).powi(2) + (other.y - source.y).powi(2) <= radius * radius
-}
 
-struct RuntimeContext<'a> {
+struct RuntimeContext<'a, 'frame, 'services> {
     world: &'a mut World,
+    frame: &'a mut UnitFrameContext<'frame, 'services>,
     events: &'a mut Vec<DefenseEvent>,
 }
-impl MendContext for RuntimeContext<'_> {
+impl MendContext for RuntimeContext<'_, '_, '_> {
     fn time(&self) -> f32 {
         self.world.time
     }
@@ -1577,17 +2869,15 @@ impl MendContext for RuntimeContext<'_> {
         );
     }
     fn nearby_buildings(&mut self, building: &Building, range: f32) -> Vec<EntityId> {
-        let mut ids = self
-            .world
-            .buildings
-            .values()
-            .filter(|other| in_range(self.world, building, other, range))
-            .map(|other| other.id)
-            .collect::<Vec<_>>();
-        if !self.world.block(building.block).privileged {
-            ids.push(building.id);
-        }
-        ids
+        self.world.block_indexer.each_block_with(
+            self.world,
+            Some(building.team),
+            building.x,
+            building.y,
+            range,
+            Some(building),
+            |_| true,
+        )
     }
     fn building(&self, id: EntityId) -> &Building {
         &self.world.buildings[&id]
@@ -1602,6 +2892,9 @@ impl MendContext for RuntimeContext<'_> {
     fn heal(&mut self, id: EntityId, amount: f32) {
         let building = self.world.buildings.get_mut(&id).unwrap();
         building.heal(amount);
+        self.world.block_indexer.notify_health_changed(building);
+    }
+    fn health_changed(&mut self, building: &Building) {
         self.world.block_indexer.notify_health_changed(building);
     }
     fn recently_healed(&mut self, id: EntityId) {
@@ -1622,17 +2915,17 @@ impl MendContext for RuntimeContext<'_> {
         });
     }
 }
-impl OverdriveContext for RuntimeContext<'_> {
+impl OverdriveContext for RuntimeContext<'_, '_, '_> {
     fn nearby_overdrivable_buildings(&mut self, building: &Building, range: f32) -> Vec<EntityId> {
-        self.world
-            .buildings
-            .values()
-            .filter(|other| {
-                in_range(self.world, building, other, range)
-                    && self.world.block(other.block).can_overdrive
-            })
-            .map(|other| other.id)
-            .collect()
+        self.world.block_indexer.each_block_with(
+            self.world,
+            Some(building.team),
+            building.x,
+            building.y,
+            range,
+            Some(building),
+            |other| self.world.block(other.block).can_overdrive,
+        )
     }
     fn apply_boost(&mut self, id: EntityId, intensity: f32, duration: f32) {
         self.world
@@ -1652,9 +2945,63 @@ impl OverdriveContext for RuntimeContext<'_> {
     }
 }
 
-fn new_defense_state(config: &DefenseBlock, random: &mut crate::arc::math::Rand) -> DefenseState {
+pub(super) fn shield_damage_fields(
+    config: &ShieldWall,
+    state: &mut DefenseState,
+    building: &Building,
+    damage: f32,
+) -> f32 {
+    let DefenseState::ShieldWall {
+        hit,
+        shield,
+        break_timer,
+        ..
+    } = state
+    else {
+        unreachable!()
+    };
+    let taken = if *break_timer > 0.0 || !building.can_consume() {
+        0.0
+    } else {
+        Mathf::min(*shield, damage)
+    };
+    *shield -= taken;
+    if taken > 0.0 {
+        *hit = 1.0;
+    }
+    if *shield <= 0.00001 && taken > 0.0 {
+        *break_timer = config.break_cooldown;
+    }
+    damage - taken
+}
+fn new_defense_state(
+    config: &DefenseBlock,
+    building: &mut Building,
+    time: f32,
+    random: &mut crate::arc::math::Rand,
+) -> DefenseState {
     match config {
-        DefenseBlock::Wall(_) => DefenseState::Wall { bits: 0, hit: 0.0 },
+        DefenseBlock::Door(_) => DefenseState::Door(super::door::DoorBuild::default()),
+        DefenseBlock::AutoDoor(config) => DefenseState::AutoDoor(
+            super::auto_door::AutoDoorBuild::new(building, config, time, random),
+        ),
+        DefenseBlock::ShockMine(_) => DefenseState::ShockMine(super::shock_mine::ShockMineBuild),
+        DefenseBlock::Radar(_) => DefenseState::Radar(super::radar::RadarBuild::default()),
+        DefenseBlock::BaseShield(_) => {
+            DefenseState::BaseShield(super::base_shield::BaseShieldBuild::default())
+        }
+        DefenseBlock::Regen(_) => {
+            DefenseState::Regen(super::regen_projector::RegenProjectorBuild::default())
+        }
+        DefenseBlock::Shockwave(config) => DefenseState::Shockwave(
+            super::shockwave_tower::ShockwaveTowerBuild::new(config, random),
+        ),
+        DefenseBlock::TargetDummy(_) => {
+            DefenseState::TargetDummy(super::target_dummy::TargetDummyBuild::default())
+        }
+        DefenseBlock::Wall(_) | DefenseBlock::Thruster(_) => {
+            DefenseState::Wall { bits: 0, hit: 0.0 }
+        }
         DefenseBlock::ShieldWall(config) => DefenseState::ShieldWall {
             bits: 0,
             hit: 0.0,
@@ -1685,54 +3032,61 @@ fn new_defense_state(config: &DefenseBlock, random: &mut crate::arc::math::Rand)
         },
     }
 }
-fn read_defense_fields<R: Read>(
-    config: &DefenseBlock,
-    input: &mut R,
-    random: &mut crate::arc::math::Rand,
-) -> std::io::Result<DefenseState> {
-    let state = match config {
-        DefenseBlock::Wall(_) => DefenseState::Wall { bits: 0, hit: 0.0 },
-        DefenseBlock::ShieldWall(_) => {
-            let shield = super::read_f32(input)?;
-            DefenseState::ShieldWall {
-                bits: 0,
-                hit: 0.0,
-                shield,
-                radius: if shield > 0.0 { 1.0 } else { 0.0 },
-                break_timer: 0.0,
+fn read_defense_fields_into(
+    state: &mut DefenseState,
+    input: &mut impl Read,
+    revision: i8,
+) -> std::io::Result<()> {
+    match state {
+        DefenseState::Door(state) => state.read_state(input)?,
+        DefenseState::AutoDoor(state) => state.read_state(input)?,
+        DefenseState::Radar(state) => state.read_state(input)?,
+        DefenseState::BaseShield(state) => state.read_state(input, revision)?,
+        DefenseState::Regen(_) | DefenseState::Shockwave(_) | DefenseState::ShockMine(_) => {}
+        DefenseState::TargetDummy(state) => state.read_state(input)?,
+        DefenseState::Wall { .. } => {}
+        DefenseState::ShieldWall { shield, radius, .. } => {
+            *shield = super::read_f32(input)?;
+            if *shield > 0.0 {
+                *radius = 1.0;
             }
         }
-        DefenseBlock::Mend(config) => DefenseState::Mend {
-            heat: super::read_f32(input)?,
-            phase_heat: super::read_f32(input)?,
-            charge: random.random_max(config.reload),
-            smooth_efficiency: 0.0,
-        },
-        DefenseBlock::Overdrive(config) => DefenseState::Overdrive {
-            heat: super::read_f32(input)?,
-            phase_heat: super::read_f32(input)?,
-            charge: random.random_max(config.reload),
-            smooth_efficiency: 0.0,
-            use_progress: 0.0,
-        },
-        DefenseBlock::Force(_) => {
-            let mut broken = [0];
-            input.read_exact(&mut broken)?;
-            DefenseState::Force {
-                broken: broken[0] != 0,
-                buildup: super::read_f32(input)?,
-                radscl: super::read_f32(input)?,
-                warmup: super::read_f32(input)?,
-                phase_heat: super::read_f32(input)?,
-                hit: 0.0,
-            }
+        DefenseState::Mend {
+            heat, phase_heat, ..
         }
-    };
-    Ok(state)
+        | DefenseState::Overdrive {
+            heat, phase_heat, ..
+        } => {
+            *heat = super::read_f32(input)?;
+            *phase_heat = super::read_f32(input)?;
+        }
+        DefenseState::Force {
+            broken,
+            buildup,
+            radscl,
+            warmup,
+            phase_heat,
+            ..
+        } => {
+            let mut byte = [0];
+            input.read_exact(&mut byte)?;
+            *broken = byte[0] != 0;
+            *buildup = super::read_f32(input)?;
+            *radscl = super::read_f32(input)?;
+            *warmup = super::read_f32(input)?;
+            *phase_heat = super::read_f32(input)?;
+        }
+    }
+    Ok(())
 }
-
 fn write_defense_fields<W: Write>(state: &DefenseState, output: &mut W) -> std::io::Result<()> {
     match state {
+        DefenseState::Door(state) => state.write_state(output)?,
+        DefenseState::AutoDoor(state) => state.write_state(output)?,
+        DefenseState::Radar(state) => state.write_state(output)?,
+        DefenseState::BaseShield(state) => state.write_state(output)?,
+        DefenseState::Regen(_) | DefenseState::Shockwave(_) | DefenseState::ShockMine(_) => {}
+        DefenseState::TargetDummy(state) => state.write_state(output)?,
         DefenseState::Wall { .. } => {}
         DefenseState::ShieldWall { shield, .. } => output.write_all(&shield.to_be_bytes())?,
         DefenseState::Mend {

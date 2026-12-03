@@ -1,0 +1,260 @@
+// Source: core/src/mindustry/logic/LExecutor.java, RadarI
+use super::{LogicAccess, LogicObject, RadarSort, RadarTarget, VarRef, radar_target::RadarUnit};
+use crate::{
+    ContentId, TeamId,
+    ai::types::{ControllerState, logic_ai::ExecutionCache},
+    arc::{math::Rect, util::Interval},
+    core::World,
+    entities::{
+        CombatWorld, Unit, UnitWorld, unit_ref::UnitRef, units::unit_controller::UnitControllerKind,
+    },
+    game::GameState,
+    world::blocks::logic::runtime::{LogicDefinition, LogicRuntime},
+};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static NEXT_INSTRUCTION: AtomicU64 = AtomicU64::new(0);
+pub(super) fn next_instruction_identity() -> u64 {
+    NEXT_INSTRUCTION.fetch_add(1, Ordering::Relaxed)
+}
+
+#[derive(Clone, Debug)]
+pub struct RadarInstruction {
+    pub identity: u64,
+    pub targets: [RadarTarget; 3],
+    pub sort: RadarSort,
+    pub radar: VarRef,
+    pub order: VarRef,
+    pub output: VarRef,
+    timer: Interval,
+    last_source: Option<LogicObject>,
+    last_target: Option<UnitRef>,
+}
+impl RadarInstruction {
+    pub fn new(
+        targets: [RadarTarget; 3],
+        sort: RadarSort,
+        radar: VarRef,
+        order: VarRef,
+        output: VarRef,
+    ) -> Self {
+        Self {
+            identity: next_instruction_identity(),
+            targets,
+            sort,
+            radar,
+            order,
+            output,
+            timer: Interval::default(),
+            last_source: None,
+            last_target: None,
+        }
+    }
+    pub fn run(
+        &mut self,
+        world: &mut World,
+        units: &mut UnitWorld,
+        combat: &CombatWorld,
+        runtime: &LogicRuntime,
+        state: &GameState,
+        bound: Option<&UnitRef>,
+        access: LogicAccess,
+    ) {
+        let source = self.radar.borrow().obj().cloned();
+        let origin = match &source {
+            Some(LogicObject::Building(id)) => {
+                let Some(building) = world.buildings.get(id) else {
+                    self.output.borrow_mut().setobj(None);
+                    return;
+                };
+                let block = world.block(building.block);
+                let range = match runtime.definitions.get(&building.block) {
+                    Some(LogicDefinition::Processor(definition)) => Some(definition.range),
+                    _ => world.defense.range(building, &combat.bullet_types),
+                };
+                range
+                    .filter(|_| {
+                        (access.privileged || building.team == access.team)
+                            && (!block.privileged || access.privileged)
+                    })
+                    .map(|range| (building.x, building.y, building.team, range, None))
+            }
+            Some(LogicObject::Unit(reference)) if bound == Some(reference) => {
+                let unit = units.resolve_ref(world, reference, None);
+                if unit.is_valid()
+                    && (access.privileged || unit.team == access.team)
+                    && units.ai.is_logic_controllable(unit.id, unit.controller)
+                {
+                    let (id, x, y, team, range) = (
+                        unit.id,
+                        unit.x,
+                        unit.y,
+                        unit.team,
+                        units.unit_type(unit.type_id).max_range,
+                    );
+                    let was_logic = matches!(unit.controller, UnitControllerKind::Logic(_));
+                    let previous_timer = if was_logic {
+                        let ControllerState::Logic(ai) = &units.ai.controllers[&id] else {
+                            unreachable!()
+                        };
+                        Some(ai.control_timer)
+                    } else {
+                        None
+                    };
+                    let unit = units.units.get_mut(&id).unwrap();
+                    if !was_logic {
+                        unit.mine_tile = None;
+                        unit.clear_building();
+                    }
+                    let ai = units.ai.logic_mut_optional(
+                        unit,
+                        access.processor,
+                        world.time,
+                        &mut world.rng,
+                    );
+                    // RadarI calls checkLogicAI but, unlike ucontrol/ulocate,
+                    // does not refresh an existing controller's controlTimer.
+                    if let Some(timer) = previous_timer {
+                        ai.control_timer = timer;
+                    }
+                    Some((x, y, team, range, Some(id)))
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+        let Some((x, y, team, range, ai_id)) = origin else {
+            self.output.borrow_mut().setobj(None);
+            return;
+        };
+        let refresh = if let Some(id) = ai_id {
+            let ControllerState::Logic(ai) = units.ai.controllers.get_mut(&id).unwrap() else {
+                unreachable!()
+            };
+            ai.check_target_timer(self.identity)
+        } else {
+            self.timer.get_first(30.0, world.time) || self.last_source != source
+        };
+        let targeted = if refresh {
+            let enemies = self.targets.contains(&RadarTarget::Enemy);
+            let allies = self.targets.contains(&RadarTarget::Ally);
+            let teams = if enemies {
+                state
+                    .teams
+                    .present
+                    .iter()
+                    .copied()
+                    .filter(|other| *other != team)
+                    .collect::<Vec<_>>()
+            } else if !allies {
+                state.teams.present.clone()
+            } else {
+                vec![team]
+            };
+            let direction = if self.order.borrow().bool() {
+                1.0
+            } else {
+                -1.0
+            };
+            let mut best = None;
+            let mut best_value = 0.0;
+            for searched_team in teams {
+                for reference in units.units_in_rect(
+                    world,
+                    Some(searched_team),
+                    Rect::new(x - range, y - range, range * 2.0, range * 2.0),
+                ) {
+                    let unit = units.resolve_ref(world, &reference, None);
+                    if !unit.within(x, y, range)
+                        || !unit.targetable(units.unit_type(unit.type_id), searched_team)
+                        || matches!(&source,Some(LogicObject::Unit(current)) if *current==reference)
+                    {
+                        continue;
+                    }
+                    let sensed = RadarUnitView {
+                        unit,
+                        boss: units.boss_status,
+                    };
+                    if !self.targets.iter().all(|target| target.test(team, &sensed)) {
+                        continue;
+                    }
+                    let value = self.sort.value(x, y, &sensed) * direction;
+                    if value > best_value || best.is_none() {
+                        best_value = value;
+                        best = Some(reference);
+                    }
+                }
+            }
+            if let Some(id) = ai_id {
+                let ControllerState::Logic(ai) = units.ai.controllers.get_mut(&id).unwrap() else {
+                    unreachable!()
+                };
+                ai.execution_cache
+                    .insert(self.identity, ExecutionCache::Radar(best.clone()));
+            }
+            self.last_source = source;
+            self.last_target = best.clone();
+            best
+        } else if let Some(id) = ai_id {
+            let ControllerState::Logic(ai) = &units.ai.controllers[&id] else {
+                unreachable!()
+            };
+            match ai.execution_cache.get(&self.identity) {
+                Some(ExecutionCache::Radar(target)) => target.clone(),
+                None => None,
+                Some(ExecutionCache::Locate(_)) => {
+                    unreachable!("instruction identity has one cache type")
+                }
+            }
+        } else {
+            self.last_target.clone()
+        };
+        self.output
+            .borrow_mut()
+            .setobj(targeted.map(LogicObject::Unit));
+    }
+}
+
+struct RadarUnitView<'a> {
+    unit: &'a Unit,
+    boss: ContentId,
+}
+impl RadarUnit for RadarUnitView<'_> {
+    fn team(&self) -> TeamId {
+        self.unit.team
+    }
+    fn is_player(&self) -> bool {
+        self.unit.is_player()
+    }
+    fn can_shoot(&self) -> bool {
+        self.unit.can_shoot()
+    }
+    fn is_flying(&self) -> bool {
+        self.unit.is_flying()
+    }
+    fn is_boss(&self) -> bool {
+        self.unit.is_boss(self.boss)
+    }
+    fn is_grounded(&self) -> bool {
+        self.unit.is_grounded()
+    }
+    fn x(&self) -> f32 {
+        self.unit.x
+    }
+    fn y(&self) -> f32 {
+        self.unit.y
+    }
+    fn health(&self) -> f32 {
+        self.unit.health
+    }
+    fn shield(&self) -> f32 {
+        self.unit.shield_comp.shield
+    }
+    fn armor(&self) -> f32 {
+        self.unit.shield_comp.armor
+    }
+    fn max_health(&self) -> f32 {
+        self.unit.max_health
+    }
+}

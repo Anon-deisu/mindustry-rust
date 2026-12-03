@@ -1,5 +1,7 @@
 # 原版完整功能验收矩阵
 
+> Historical document retained from snapshot05a. Its feature, ownership and approval statements describe that published snapshot, not diagnostic43. Current checkpoint limits and changed module-chain review status are documented in WIP43.md.
+
 本矩阵面向 `upstream-lock.json` 固定版本的完整 Mindustry，不把已经写出的模块重新定义为最终范围。证据来自当前源码、模块实施记录和实际构建/运行结果；文件映射数量不是游戏功能完成率。
 
 **前端目标是还原原版，而不是重新设计界面。** 原版的界面结构、布局、控件、字体、图标、语言、输入方式、状态切换与游戏行为均在范围内。打开窗口、绘制菜单或加载一张地图，不能证明全部 UI 或游戏已经正常。

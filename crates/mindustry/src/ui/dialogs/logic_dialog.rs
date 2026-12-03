@@ -1,0 +1,1212 @@
+// Source: core/src/mindustry/logic/LogicDialog.java
+// Source: core/src/mindustry/logic/GlobalVarsDialog.java
+use crate::{
+    EntityId,
+    arc::{
+        graphics::Color,
+        scene::ui::text_field::{
+            TextField, TextFieldCommand, TextFieldInput, TextFieldKey, TextFieldStyle,
+            TextModifiers,
+        },
+    },
+    core::World,
+    entities::UnitWorld,
+    game::Rules,
+    graphics::{
+        Pal,
+        draw::{DrawList, FontKind, align},
+    },
+    io::type_io::Object,
+    logic::{
+        AssembleError, LParser, LVar, LogicObject, ParseError, VarRef,
+        logic_op::{java_double_string, java_round},
+    },
+    ui::{
+        Bundle, Styles, UiInput,
+        element::{Bounds, TextMetrics, WHITE, lerp_color},
+        logic::{
+            CanvasAction, LCanvas,
+            global_entries::{self, GlobalEntry},
+            statement_editor,
+        },
+        menu_builder::MenuAssetSource,
+    },
+    world::BuildingRef,
+    world::blocks::logic::{
+        LogicBlock,
+        runtime::{LogicRuntime, LogicState},
+    },
+};
+use std::collections::HashSet;
+use std::io;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum LogicDialogAction {
+    Apply,
+    CopyClipboard(String),
+    LoadClipboard,
+    SetTag(String),
+    /// The enclosing game dialog controls pause/resume, not the executor view.
+    VariablesShown(bool),
+    TextField(Vec<TextFieldCommand>),
+    TextError(String),
+}
+
+#[derive(Debug)]
+pub enum LogicDialogError {
+    Compression(io::Error),
+    Assemble(AssembleError),
+}
+impl std::fmt::Display for LogicDialogError {
+    fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Compression(error) => error.fmt(output),
+            Self::Assemble(error) => error.fmt(output),
+        }
+    }
+}
+impl std::error::Error for LogicDialogError {}
+impl From<io::Error> for LogicDialogError {
+    fn from(error: io::Error) -> Self {
+        Self::Compression(error)
+    }
+}
+impl From<AssembleError> for LogicDialogError {
+    fn from(error: AssembleError) -> Self {
+        Self::Assemble(error)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct VariableRow {
+    pub name: String,
+    pub value: String,
+    pub type_name: &'static str,
+    pub type_color: Color,
+    pub changed_ticks: f32,
+}
+
+enum Page {
+    Canvas,
+    Edit,
+    Clear,
+    Add { position: usize, scroll: f32 },
+    Variables { globals: bool, scroll: f32 },
+    Rename,
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Hit {
+    Back,
+    Edit,
+    Variables,
+    Add,
+    Clear,
+    ConfirmClear,
+    Copy,
+    Paste,
+    Restart,
+    Rename,
+    ConfirmName,
+    Globals,
+    Instruction(&'static str),
+    Search,
+}
+
+pub struct LogicDialog {
+    pub shown: bool,
+    pub canvas: LCanvas,
+    pub processor: Option<EntityId>,
+    pub logic_unit_control: bool,
+    pub clipboard_available: bool,
+    pub variables: Vec<VariableRow>,
+    pub globals: Vec<GlobalEntry>,
+    pub tag: String,
+    pub in_editor: bool,
+    processor_ref: Option<BuildingRef>,
+    executor_vars: Vec<VarRef>,
+    original: String,
+    force_restart: bool,
+    has_executor: bool,
+    globals_from_variables: bool,
+    variable_counter: f32,
+    status_names: HashSet<String>,
+    search_editor: Option<TextField>,
+    name_editor: Option<TextField>,
+    field_style: TextFieldStyle,
+    page: Page,
+    width: f32,
+    height: f32,
+    scale: f32,
+    pointer: [f32; 2],
+    pressed: Option<Hit>,
+}
+impl Default for LogicDialog {
+    fn default() -> Self {
+        Self {
+            shown: false,
+            canvas: LCanvas::default(),
+            processor: None,
+            logic_unit_control: true,
+            clipboard_available: false,
+            variables: Vec::new(),
+            globals: Vec::new(),
+            tag: String::new(),
+            in_editor: false,
+            processor_ref: None,
+            executor_vars: Vec::new(),
+            original: String::new(),
+            force_restart: false,
+            has_executor: false,
+            globals_from_variables: false,
+            variable_counter: -1.0,
+            status_names: HashSet::new(),
+            search_editor: None,
+            name_editor: None,
+            field_style: TextFieldStyle::default(),
+            page: Page::Canvas,
+            width: 0.0,
+            height: 0.0,
+            scale: 1.0,
+            pointer: [0.0; 2],
+            pressed: None,
+        }
+    }
+}
+impl LogicDialog {
+    pub fn set_text_styles(&mut self, styles: &Styles, assets: &impl MenuAssetSource) {
+        self.canvas.set_text_style(TextFieldStyle::from_style(
+            styles.get("nodeField"),
+            assets,
+            self.scale,
+        ));
+        self.field_style =
+            TextFieldStyle::from_style(styles.get("defaultField"), assets, self.scale);
+    }
+    pub fn prepare(&mut self, metrics: &impl TextMetrics) {
+        self.canvas.prepare(metrics);
+        let search_bounds = self.search_bounds();
+        let name_bounds = self.menu_button(0, 2);
+        let editor = match self.page {
+            Page::Add { .. } => Some((
+                self.search_editor.get_or_insert_with(|| {
+                    let mut editor = TextField::new("", metrics);
+                    editor.set_focused(true);
+                    editor
+                }),
+                search_bounds,
+            )),
+            Page::Rename => Some((
+                self.name_editor.get_or_insert_with(|| {
+                    let mut editor = TextField::new(&self.tag, metrics);
+                    editor.max_length = LogicBlock::MAX_NAME_LENGTH;
+                    editor.set_focused(true);
+                    editor
+                }),
+                name_bounds,
+            )),
+            _ => None,
+        };
+        if let Some((editor, bounds)) = editor {
+            editor.scale = self.scale;
+            editor.style = self.field_style.clone();
+            editor.set_bounds(bounds, metrics);
+            editor.prepare(metrics);
+        }
+    }
+    pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
+        self.width = width;
+        self.height = height;
+        self.scale = scale;
+        let bottom = if self.portrait() { 142.0 } else { 74.0 } * scale;
+        self.canvas.resize(
+            Bounds::new(0.0, bottom, width, height - bottom),
+            [width, height],
+            scale,
+        );
+    }
+    pub fn show(&mut self, code: &str, privileged: bool) -> Result<(), ParseError> {
+        let result = self.show_parsed(code, privileged, LParser::new(code, privileged));
+        self.processor = None;
+        self.processor_ref = None;
+        self.executor_vars.clear();
+        self.has_executor = false;
+        self.variables.clear();
+        result
+    }
+    fn show_parsed(
+        &mut self,
+        code: &str,
+        privileged: bool,
+        parser: LParser,
+    ) -> Result<(), ParseError> {
+        let status_names = parser.status_names.clone();
+        let result = self.canvas.load_parser(parser);
+        // LogicDialog.show logs the original parse error, then loads an empty
+        // canvas and still shows the dialog. The returned error is for logging.
+        if result.is_err() {
+            self.canvas.clear_statements();
+        }
+        self.status_names = status_names;
+        self.canvas.privileged = privileged;
+        self.canvas.scroll = 0.0;
+        self.original = code.into();
+        self.force_restart = false;
+        self.page = Page::Canvas;
+        self.variable_counter = -1.0;
+        self.globals_from_variables = false;
+        self.pressed = None;
+        self.shown = true;
+        result
+    }
+    pub fn show_processor(&mut self, id: EntityId, world: &World) -> Result<(), ParseError> {
+        let LogicState::Processor(processor) = &world.processors.states[&id] else {
+            unreachable!()
+        };
+        let privileged = world.block(world.buildings[&id].block).privileged;
+        let mut parser = LParser::new(&processor.code, privileged);
+        parser.status_names = world
+            .processors
+            .globals
+            .vars
+            .keys()
+            .filter_map(|s| s.strip_prefix("@status-").map(str::to_owned))
+            .collect();
+        let result = self.show_parsed(&processor.code, privileged, parser);
+        self.processor = Some(id);
+        self.processor_ref = Some(world.buildings[&id].reference.clone());
+        self.executor_vars = processor.executor.vars.clone();
+        self.has_executor = !processor.executor.vars.is_empty();
+        self.tag = processor.tag.clone().unwrap_or_default();
+        self.logic_unit_control = world.processors.rules.logic_unit_control;
+        self.canvas.logic_unit_build = world.processors.rules.logic_unit_build;
+        self.canvas.logic_unit_deconstruct = world.processors.rules.logic_unit_deconstruct;
+        self.globals = global_entries::official_entries(&world.processors.globals);
+        result
+    }
+    pub fn clipboard_loaded(&mut self, text: &str) -> Result<(), ParseError> {
+        let mut parser = LParser::new(text, self.canvas.privileged);
+        parser.status_names = self.status_names.clone();
+        self.canvas.load_parser(parser)?;
+        self.page = Page::Canvas;
+        Ok(())
+    }
+    pub fn edited_code(&self) -> Option<String> {
+        let code = self.canvas.save();
+        (self.force_restart || code != self.original).then_some(code)
+    }
+    pub fn processor_reference(&self) -> Option<&BuildingRef> {
+        self.processor_ref.as_ref()
+    }
+    /// Source BaseDialog.hide runs before LogicDialog's hidden consumer.
+    pub fn begin_hidden(&mut self) {
+        self.shown = false;
+    }
+    /// The network dispatcher sends this exact Building configuration. Links
+    /// are read at submission time, so editing code does not restore stale links.
+    pub fn pending_configuration(&self, world: &World) -> io::Result<Option<(EntityId, Object)>> {
+        self.canvas
+            .validate_text()
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+        let Some(code) = self.edited_code() else {
+            return Ok(None);
+        };
+        let reference = self.processor_ref.as_ref().unwrap();
+        let id = reference.current_id();
+        let building = world
+            .buildings
+            .get(&id)
+            .filter(|building| building.reference == *reference)
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "Edited logic processor is no longer in the world",
+                )
+            })?;
+        let LogicState::Processor(processor) = &world.processors.states[&id] else {
+            unreachable!()
+        };
+        let links = processor.relative_connections(building);
+        Ok(Some((
+            id,
+            Object::Bytes(LogicBlock::compress(code.as_bytes(), &links)?),
+        )))
+    }
+    pub fn pending_configuration_ref(
+        &self,
+        world: &World,
+        units: &UnitWorld,
+    ) -> io::Result<Option<(BuildingRef, Object)>> {
+        self.canvas
+            .validate_text()
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+        let Some(code) = self.edited_code() else {
+            return Ok(None);
+        };
+        let reference = self.processor_ref.as_ref().unwrap();
+        let links = LogicRuntime::processor_links_for_reference(world, units, reference);
+        Ok(Some((
+            reference.clone(),
+            Object::Bytes(LogicBlock::compress(code.as_bytes(), &links)?),
+        )))
+    }
+    pub fn apply_to_processor(
+        &mut self,
+        world: &mut World,
+        rules: &Rules,
+    ) -> Result<bool, LogicDialogError> {
+        self.begin_hidden();
+        let changed = if let Some((id, configuration)) = self.pending_configuration(world)? {
+            LogicRuntime::configure(id, &configuration, world, rules)?
+        } else {
+            false
+        };
+        self.applied();
+        Ok(changed)
+    }
+    /// Called after the real runtime/configuration consumer accepts the edit.
+    pub fn applied(&mut self) {
+        self.original = self.canvas.save();
+        self.force_restart = false;
+        self.shown = false;
+    }
+    pub fn show_add_dialog(&mut self, position: usize) {
+        self.search_editor = None;
+        self.page = Page::Add {
+            position,
+            scroll: 0.0,
+        };
+    }
+    pub fn showing_variables(&self) -> bool {
+        matches!(self.page, Page::Variables { globals: false, .. })
+            || self.globals_from_variables
+                && matches!(self.page, Page::Variables { globals: true, .. })
+    }
+    pub fn update(&mut self, delta_ticks: f32) {
+        self.canvas.update(delta_ticks);
+    }
+    pub fn set_global_entries(&mut self, entries: Vec<GlobalEntry>) {
+        self.globals = entries;
+    }
+
+    /// No editor-side execution is performed. The rows reference the same
+    /// processor variables the running world's LExecutor owns.
+    pub fn refresh_world_variables(&mut self, world: &World, units: &UnitWorld, delta_ticks: f32) {
+        for row in &mut self.variables {
+            row.changed_ticks = (row.changed_ticks - delta_ticks).max(0.0);
+        }
+        let first = self.variable_counter < 0.0;
+        self.variable_counter += delta_ticks;
+        if !first && self.variable_counter < 15.0 {
+            return;
+        }
+        self.variable_counter = 0.0;
+        let names = |object: &LogicObject| {
+            String::from_utf16_lossy(&world.processors.object_name(object, world, units))
+        };
+        if self.processor.is_some() {
+            update_rows(
+                &mut self.variables,
+                self.executor_vars
+                    .iter()
+                    .filter(|var| !var.borrow().constant),
+                &names,
+            );
+        }
+    }
+
+    fn portrait(&self) -> bool {
+        self.width < self.height
+    }
+    fn toolbar(&self, index: usize) -> Bounds {
+        let columns = if self.portrait() { 2 } else { 4 };
+        Bounds::new(
+            self.width / 2.0 - columns as f32 * 80.0 * self.scale
+                + (index % columns) as f32 * 160.0 * self.scale,
+            (8.0 + if self.portrait() {
+                (1 - index / 2) as f32 * 64.0
+            } else {
+                0.0
+            }) * self.scale,
+            160.0 * self.scale,
+            64.0 * self.scale,
+        )
+    }
+    fn back(&self) -> Bounds {
+        Bounds::new(
+            self.width / 2.0 - 105.0 * self.scale,
+            8.0 * self.scale,
+            210.0 * self.scale,
+            64.0 * self.scale,
+        )
+    }
+    fn pane(&self) -> Bounds {
+        Bounds::new(
+            self.width * 0.05,
+            82.0 * self.scale,
+            self.width * 0.9,
+            self.height - 150.0 * self.scale,
+        )
+    }
+    fn menu_button(&self, index: usize, count: usize) -> Bounds {
+        Bounds::new(
+            self.width / 2.0 - 140.0 * self.scale,
+            self.height / 2.0 + count as f32 * 30.0 * self.scale
+                - (index + 1) as f32 * 60.0 * self.scale,
+            280.0 * self.scale,
+            60.0 * self.scale,
+        )
+    }
+    fn edit_options(&self) -> Vec<(Hit, &'static str)> {
+        let mut options = Vec::new();
+        if self.canvas.privileged && self.processor.is_some() && !self.in_editor {
+            options.push((Hit::Rename, "@editor.worldprocessors.editname"));
+        }
+        options.extend([
+            (Hit::Clear, "@clear"),
+            (Hit::Copy, "@copy.clipboard"),
+            (Hit::Paste, "@load.clipboard"),
+            (Hit::Restart, "@logic.restart"),
+        ]);
+        options
+    }
+    fn search_bounds(&self) -> Bounds {
+        let pane = self.pane();
+        Bounds::new(
+            self.width / 2.0 - 240.0 * self.scale,
+            pane.y + pane.height - 46.0 * self.scale,
+            480.0 * self.scale,
+            42.0 * self.scale,
+        )
+    }
+    fn catalog(
+        &self,
+        bundle: &Bundle,
+    ) -> (
+        Vec<(&'static str, Bounds)>,
+        Vec<(&'static str, Bounds)>,
+        f32,
+    ) {
+        let Page::Add { scroll, .. } = &self.page else {
+            unreachable!()
+        };
+        let mut options = Vec::new();
+        let mut headings = Vec::new();
+        let x = self.width / 2.0 - 240.0 * self.scale;
+        let start = self.search_bounds().y - 4.0 * self.scale;
+        let mut y = start + scroll;
+        let search = match self.search_editor.as_ref().unwrap().text() {
+            Ok(search) => search,
+            // Statement names and bundle text are Unicode scalar strings;
+            // an unmatched surrogate in the raw Java search string matches none.
+            Err(_) => return (Vec::new(), Vec::new(), 0.0),
+        };
+        let available = statement_editor::available(
+            self.canvas.privileged,
+            self.logic_unit_control,
+            &search,
+            bundle,
+            self.canvas.localized,
+        );
+        for category in ["io", "block", "operation", "control", "unit", "world"] {
+            let statements: Vec<_> = available
+                .iter()
+                .filter(|spec| statement_editor::category(spec.opcode) == category)
+                .collect();
+            if statements.is_empty() {
+                continue;
+            }
+            y -= 36.0 * self.scale;
+            headings.push((
+                category,
+                Bounds::new(x, y, 480.0 * self.scale, 36.0 * self.scale),
+            ));
+            let mut column = 0;
+            for spec in statements {
+                options.push((
+                    spec.opcode,
+                    Bounds::new(
+                        x + column as f32 * 160.0 * self.scale,
+                        y - 50.0 * self.scale,
+                        160.0 * self.scale,
+                        50.0 * self.scale,
+                    ),
+                ));
+                column += 1;
+                if column == 3 {
+                    column = 0;
+                    y -= 50.0 * self.scale;
+                }
+            }
+            if column != 0 {
+                y -= 50.0 * self.scale;
+            }
+        }
+        (options, headings, start + scroll - y)
+    }
+    fn hit(&self, bundle: &Bundle) -> Option<Hit> {
+        let has = |b: Bounds| b.contains(self.pointer[0], self.pointer[1]);
+        if matches!(self.page, Page::Canvas) {
+            for (index, hit) in [Hit::Back, Hit::Edit, Hit::Variables, Hit::Add]
+                .into_iter()
+                .enumerate()
+            {
+                if (hit != Hit::Add || self.canvas.can_add()) && has(self.toolbar(index)) {
+                    return Some(hit);
+                }
+            }
+        } else if has(self.back()) {
+            return Some(Hit::Back);
+        }
+        match &self.page {
+            Page::Edit => {
+                let options = self.edit_options();
+                for (index, (hit, _)) in options.iter().enumerate() {
+                    if (*hit != Hit::Paste || self.clipboard_available)
+                        && has(self.menu_button(index, options.len()))
+                    {
+                        return Some(*hit);
+                    }
+                }
+            }
+            Page::Clear if has(self.menu_button(1, 2)) => return Some(Hit::ConfirmClear),
+            Page::Rename if has(self.menu_button(1, 2)) => return Some(Hit::ConfirmName),
+            Page::Add { .. } => {
+                if has(self.search_bounds()) {
+                    return Some(Hit::Search);
+                }
+                let pane = self.pane();
+                if has(pane) && self.pointer[1] < self.search_bounds().y {
+                    for (opcode, bounds) in self.catalog(bundle).0 {
+                        if has(bounds) {
+                            return Some(Hit::Instruction(opcode));
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        if matches!(self.page, Page::Variables { globals: false, .. })
+            && has(Bounds::new(
+                self.width / 2.0 + 115.0 * self.scale,
+                8.0 * self.scale,
+                210.0 * self.scale,
+                64.0 * self.scale,
+            ))
+        {
+            return Some(Hit::Globals);
+        }
+        None
+    }
+    fn back_action(&mut self) -> Option<LogicDialogAction> {
+        match self.page {
+            Page::Canvas => Some(LogicDialogAction::Apply),
+            Page::Variables { globals: true, .. } if self.globals_from_variables => {
+                self.globals_from_variables = false;
+                self.page = Page::Variables {
+                    globals: false,
+                    scroll: 0.0,
+                };
+                None
+            }
+            Page::Variables { globals: false, .. } => {
+                self.page = Page::Canvas;
+                Some(LogicDialogAction::VariablesShown(false))
+            }
+            _ => {
+                self.page = Page::Canvas;
+                None
+            }
+        }
+    }
+    fn activate(&mut self, hit: Hit) -> Option<LogicDialogAction> {
+        match hit {
+            Hit::Back => return self.back_action(),
+            Hit::Edit => self.page = Page::Edit,
+            Hit::Add => self.show_add_dialog(self.canvas.statements.len()),
+            Hit::Variables => {
+                self.page = Page::Variables {
+                    globals: !self.has_executor || self.in_editor,
+                    scroll: 0.0,
+                };
+                if self.has_executor && !self.in_editor {
+                    return Some(LogicDialogAction::VariablesShown(true));
+                }
+            }
+            Hit::Globals => {
+                self.globals_from_variables = true;
+                self.page = Page::Variables {
+                    globals: true,
+                    scroll: 0.0,
+                };
+            }
+            Hit::Clear => self.page = Page::Clear,
+            Hit::ConfirmClear => {
+                self.canvas.clear_statements();
+                self.page = Page::Canvas;
+            }
+            Hit::Copy => {
+                if let Err(error) = self.canvas.validate_text() {
+                    return Some(LogicDialogAction::TextError(error.to_string()));
+                }
+                self.page = Page::Canvas;
+                return Some(LogicDialogAction::CopyClipboard(self.canvas.save()));
+            }
+            Hit::Paste => {
+                self.page = Page::Canvas;
+                return Some(LogicDialogAction::LoadClipboard);
+            }
+            Hit::Restart => {
+                self.force_restart = true;
+                self.page = Page::Canvas;
+                return Some(LogicDialogAction::Apply);
+            }
+            Hit::Rename => {
+                self.page = Page::Rename;
+                self.name_editor = None;
+            }
+            Hit::ConfirmName => {
+                let name = match self.name_editor.as_ref().unwrap().text() {
+                    Ok(name) => name,
+                    Err(error) => return Some(LogicDialogAction::TextError(error.to_string())),
+                };
+                self.page = Page::Canvas;
+                return Some(LogicDialogAction::SetTag(name));
+            }
+            Hit::Instruction(opcode) => {
+                let Page::Add { position, .. } = self.page else {
+                    unreachable!()
+                };
+                self.canvas
+                    .add_at(position, statement_editor::create(opcode));
+                self.page = Page::Canvas;
+            }
+            Hit::Search => {}
+        }
+        None
+    }
+    pub fn input(
+        &mut self,
+        event: UiInput,
+        bundle: &Bundle,
+        metrics: &impl TextMetrics,
+    ) -> Option<LogicDialogAction> {
+        self.prepare(metrics);
+        if let UiInput::PointerMoved { x, y } = &event {
+            self.pointer = [*x, *y];
+        }
+        if matches!(self.page, Page::Canvas) && self.canvas.has_popup() {
+            self.canvas.input(event, metrics);
+            return None;
+        }
+        if matches!(self.page, Page::Canvas)
+            && matches!(
+                &event,
+                UiInput::TextField(TextFieldInput::KeyDown {
+                    key: TextFieldKey::Enter,
+                    modifiers: TextModifiers { shift: true, .. }
+                })
+            )
+        {
+            self.show_add_dialog(self.canvas.statements.len());
+            return None;
+        }
+        match &event {
+            UiInput::KeyShiftEnter if matches!(self.page, Page::Canvas) => {
+                self.show_add_dialog(self.canvas.statements.len());
+                return None;
+            }
+            UiInput::KeyEscape => return self.back_action(),
+            UiInput::PointerDown => {
+                self.pressed = self.hit(bundle);
+                if self.pressed.is_some() && self.pressed != Some(Hit::Search) {
+                    return None;
+                }
+            }
+            UiInput::PointerUp => {
+                let pressed = self.pressed.take();
+                if pressed.is_some() && pressed != Some(Hit::Search) && pressed == self.hit(bundle)
+                {
+                    return self.activate(pressed.unwrap());
+                }
+                if pressed.is_some() && pressed != Some(Hit::Search) {
+                    return None;
+                }
+            }
+            UiInput::KeyEnter
+            | UiInput::TextField(TextFieldInput::KeyDown {
+                key: TextFieldKey::Enter,
+                ..
+            }) => {
+                if let Page::Add { .. } = &self.page {
+                    if !self.search_editor.as_ref().unwrap().text_utf16().is_empty() {
+                        if let Some((opcode, _)) = self.catalog(bundle).0.first() {
+                            return self.activate(Hit::Instruction(opcode));
+                        }
+                    }
+                } else if matches!(self.page, Page::Rename) {
+                    return self.activate(Hit::ConfirmName);
+                }
+            }
+            UiInput::Scroll { amount } => {
+                let visible = self.pane().height;
+                let content = match &self.page {
+                    Page::Add { .. } => self.catalog(bundle).2 + 50.0 * self.scale,
+                    Page::Variables { globals: true, .. } => {
+                        self.globals
+                            .iter()
+                            .map(|entry| if entry.section() { 42.0 } else { 72.0 })
+                            .sum::<f32>()
+                            * self.scale
+                    }
+                    Page::Variables { globals: false, .. } => {
+                        self.variables.len() as f32 * 49.0 * self.scale
+                    }
+                    _ => 0.0,
+                };
+                match &mut self.page {
+                    Page::Add { scroll, .. } | Page::Variables { scroll, .. } => {
+                        *scroll = (*scroll + amount * 40.0 * self.scale)
+                            .clamp(0.0, (content - visible).max(0.0))
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+        if matches!(self.page, Page::Canvas) {
+            if let Some(action) = self.canvas.input(event, metrics) {
+                match action {
+                    CanvasAction::AddAt(position) => self.show_add_dialog(position),
+                    CanvasAction::TextField(commands) => {
+                        return Some(LogicDialogAction::TextField(commands));
+                    }
+                    CanvasAction::TextError(error) => {
+                        return Some(LogicDialogAction::TextError(error));
+                    }
+                }
+            }
+        } else {
+            let editor = match self.page {
+                Page::Add { .. } => self.search_editor.as_mut(),
+                Page::Rename => self.name_editor.as_mut(),
+                _ => None,
+            };
+            if let Some(editor) = editor {
+                let response = editor.input(&event, metrics);
+                if response.changed {
+                    if let Page::Add { scroll, .. } = &mut self.page {
+                        *scroll = 0.0;
+                    }
+                }
+                let commands: Vec<_> = response
+                    .commands
+                    .into_iter()
+                    .filter_map(|command| match command {
+                        TextFieldCommand::Typed(_) => None,
+                        TextFieldCommand::TraverseFocus { .. } => {
+                            Some(TextFieldCommand::OnscreenKeyboard(false))
+                        }
+                        command => Some(command),
+                    })
+                    .collect();
+                if !commands.is_empty() {
+                    return Some(LogicDialogAction::TextField(commands));
+                }
+            }
+        }
+        None
+    }
+
+    pub fn draw(
+        &mut self,
+        list: &mut DrawList,
+        bundle: &Bundle,
+        styles: &Styles,
+        metrics: &impl TextMetrics,
+    ) {
+        self.prepare(metrics);
+        styles
+            .get("defaultDialog")
+            .drawable("stageBackground")
+            .unwrap()
+            .draw(
+                list,
+                Bounds::new(0.0, 0.0, self.width, self.height),
+                self.scale,
+                1.0,
+            );
+        if matches!(self.page, Page::Canvas) {
+            if !self.canvas.has_popup() {
+                self.canvas.draw(list, bundle, styles, metrics);
+            }
+            for (index, (label, disabled)) in [
+                ("@back", false),
+                ("@edit", false),
+                (
+                    if self.has_executor && !self.in_editor {
+                        "@variables"
+                    } else {
+                        "@logic.globals"
+                    },
+                    false,
+                ),
+                ("@add", !self.canvas.can_add()),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                button(
+                    list,
+                    styles,
+                    bundle.resolve(label),
+                    self.toolbar(index),
+                    self.scale,
+                    disabled,
+                );
+            }
+            if self.canvas.has_popup() {
+                self.canvas.draw(list, bundle, styles, metrics);
+            }
+            return;
+        }
+        let title = match self.page {
+            Page::Edit => "@editor.export",
+            Page::Clear => "@clear",
+            Page::Add { .. } => "@add",
+            Page::Variables { globals: true, .. } => "@logic.globals",
+            Page::Variables { .. } => "@variables",
+            Page::Rename => "@editor.worldprocessors.editname",
+            Page::Canvas => unreachable!(),
+        };
+        list.color = Pal::ACCENT;
+        list.text(
+            bundle.resolve(title),
+            [self.width / 2.0, self.height - 30.0 * self.scale],
+            self.scale,
+            0.0,
+            align::CENTER,
+            FontKind::Default,
+        );
+        match &self.page {
+            Page::Edit => {
+                let options = self.edit_options();
+                for (index, (hit, label)) in options.iter().enumerate() {
+                    button(
+                        list,
+                        styles,
+                        bundle.resolve(label),
+                        self.menu_button(index, options.len()),
+                        self.scale,
+                        *hit == Hit::Paste && !self.clipboard_available,
+                    );
+                }
+            }
+            Page::Clear => {
+                let b = self.menu_button(0, 2);
+                list.color = WHITE;
+                list.text_wrapped(
+                    bundle.resolve("@logic.clear.confirm"),
+                    [b.x, b.y + b.height / 2.0],
+                    b.width,
+                    self.scale,
+                    align::CENTER,
+                    FontKind::Default,
+                );
+                button(
+                    list,
+                    styles,
+                    bundle.resolve("@ok"),
+                    self.menu_button(1, 2),
+                    self.scale,
+                    false,
+                );
+            }
+            Page::Rename => {
+                let editor = self.name_editor.as_mut().unwrap();
+                editor.draw(list, metrics, 1.0);
+                button(
+                    list,
+                    styles,
+                    bundle.resolve("@ok"),
+                    self.menu_button(1, 2),
+                    self.scale,
+                    false,
+                );
+            }
+            Page::Add { .. } => {
+                let search_bounds = self.search_bounds();
+                let editor = self.search_editor.as_mut().unwrap();
+                editor.draw(list, metrics, 1.0);
+                let pane = self.pane();
+                list.push_clip([pane.x, pane.y, pane.width, search_bounds.y - pane.y]);
+                let (options, headings, _) = self.catalog(bundle);
+                for (category, bounds) in headings {
+                    list.color = Pal::GRAY;
+                    list.text(
+                        bundle
+                            .get(&format!("lcategory.{category}"))
+                            .unwrap_or(category),
+                        [bounds.x + 8.0 * self.scale, bounds.y + bounds.height / 2.0],
+                        self.scale,
+                        0.0,
+                        align::LEFT,
+                        FontKind::Default,
+                    );
+                }
+                for (opcode, bounds) in options {
+                    styles
+                        .get("flatt")
+                        .drawable("up")
+                        .unwrap()
+                        .draw(list, bounds, self.scale, 1.0);
+                    list.color = statement_editor::color(opcode);
+                    list.text(
+                        statement_editor::localized_name(opcode, bundle, self.canvas.localized),
+                        [
+                            bounds.x + bounds.width / 2.0,
+                            bounds.y + bounds.height / 2.0,
+                        ],
+                        self.scale,
+                        0.0,
+                        align::CENTER,
+                        FontKind::Outline,
+                    );
+                }
+                list.pop_clip();
+            }
+            Page::Variables {
+                globals: true,
+                scroll,
+            } => {
+                let pane = self.pane();
+                let name_width = 220.0 * self.scale;
+                let description_width =
+                    (self.width * 0.9 / self.scale - 240.0).min(600.0) * self.scale;
+                let x = self.width / 2.0 - (name_width + description_width) / 2.0;
+                let mut y = pane.y + pane.height + scroll;
+                list.push_clip(pane.rect());
+                for entry in &self.globals {
+                    if entry.section() {
+                        y -= 42.0 * self.scale;
+                        list.color = Pal::ACCENT;
+                        list.text(
+                            entry.description(bundle),
+                            [self.width / 2.0, y + 24.0 * self.scale],
+                            self.scale,
+                            0.0,
+                            align::CENTER,
+                            FontKind::Default,
+                        );
+                        list.rect(
+                            x,
+                            y + 3.0 * self.scale,
+                            name_width + description_width,
+                            4.0 * self.scale,
+                        );
+                    } else {
+                        y -= 72.0 * self.scale;
+                        list.color = Pal::GRAY;
+                        list.rect(x, y, name_width - 4.0 * self.scale, 68.0 * self.scale);
+                        list.color = WHITE;
+                        list.text(
+                            &entry.name,
+                            [x + 8.0 * self.scale, y + 34.0 * self.scale],
+                            self.scale,
+                            0.0,
+                            align::LEFT,
+                            FontKind::Outline,
+                        );
+                        list.nine_patch(
+                            "pane",
+                            [x + name_width, y, description_width, 68.0 * self.scale],
+                            self.scale,
+                        );
+                        list.text_wrapped(
+                            entry.description(bundle),
+                            [x + name_width + 4.0 * self.scale, y + 34.0 * self.scale],
+                            description_width - 8.0 * self.scale,
+                            self.scale,
+                            align::LEFT,
+                            FontKind::Outline,
+                        );
+                    }
+                }
+                list.pop_clip();
+            }
+            Page::Variables {
+                globals: false,
+                scroll,
+            } => {
+                let rows = &self.variables;
+                let pane = self.pane();
+                list.push_clip(pane.rect());
+                for (index, row) in rows.iter().enumerate() {
+                    let y = pane.y + pane.height + scroll - (index + 1) as f32 * 49.0 * self.scale;
+                    let name_width = pane.width * 0.34;
+                    let value_width = pane.width * 0.42;
+                    list.color = Pal::GRAY;
+                    list.rect(pane.x, y, name_width - 4.0 * self.scale, 45.0 * self.scale);
+                    list.color = Pal::ACCENT;
+                    list.text(
+                        &row.name,
+                        [pane.x + 8.0 * self.scale, y + 22.5 * self.scale],
+                        self.scale,
+                        0.0,
+                        align::LEFT,
+                        FontKind::Outline,
+                    );
+                    list.color = lerp_color(WHITE, Pal::ACCENT, row.changed_ticks / 12.0);
+                    list.push_clip([
+                        pane.x + name_width,
+                        y,
+                        value_width - 4.0 * self.scale,
+                        45.0 * self.scale,
+                    ]);
+                    list.text(
+                        &row.value,
+                        [
+                            pane.x + name_width + 8.0 * self.scale,
+                            y + 22.5 * self.scale,
+                        ],
+                        self.scale,
+                        0.0,
+                        align::LEFT,
+                        FontKind::Outline,
+                    );
+                    list.pop_clip();
+                    list.color = row.type_color;
+                    list.rect(
+                        pane.x + name_width + value_width,
+                        y,
+                        pane.width - name_width - value_width,
+                        45.0 * self.scale,
+                    );
+                    list.color = WHITE;
+                    list.text(
+                        row.type_name,
+                        [
+                            pane.x + name_width + value_width + 8.0 * self.scale,
+                            y + 22.5 * self.scale,
+                        ],
+                        self.scale,
+                        0.0,
+                        align::LEFT,
+                        FontKind::Outline,
+                    );
+                }
+                list.pop_clip();
+                button(
+                    list,
+                    styles,
+                    bundle.resolve("@logic.globals"),
+                    Bounds::new(
+                        self.width / 2.0 + 115.0 * self.scale,
+                        8.0 * self.scale,
+                        210.0 * self.scale,
+                        64.0 * self.scale,
+                    ),
+                    self.scale,
+                    false,
+                );
+            }
+            Page::Canvas => unreachable!(),
+        }
+        button(
+            list,
+            styles,
+            bundle.resolve("@back"),
+            self.back(),
+            self.scale,
+            false,
+        );
+        list.reset();
+    }
+}
+
+pub fn type_name(variable: &LVar) -> &'static str {
+    if !variable.isobj {
+        return "number";
+    }
+    match &variable.objval {
+        None => "null",
+        Some(LogicObject::String(_)) => "string",
+        Some(LogicObject::Content { .. }) => "content",
+        Some(LogicObject::Building(_)) => "building",
+        Some(LogicObject::Team(_)) => "team",
+        Some(LogicObject::Unit(_)) => "unit",
+        Some(LogicObject::Access(_)) => "enum",
+        _ => "unknown",
+    }
+}
+pub fn type_color(variable: &LVar) -> Color {
+    match type_name(variable) {
+        "number" => Pal::PLACE,
+        "null" => Color::DARK_GRAY,
+        "string" => Pal::AMMO,
+        "content" => Pal::LOGIC_OPERATIONS,
+        "building" => Pal::LOGIC_BLOCKS,
+        "team" | "unit" => Pal::LOGIC_UNITS,
+        "enum" => Pal::LOGIC_IO,
+        _ => WHITE,
+    }
+}
+fn update_rows<'a>(
+    rows: &mut Vec<VariableRow>,
+    values: impl Iterator<Item = &'a VarRef>,
+    name: &impl Fn(&LogicObject) -> String,
+) {
+    let mut result = Vec::new();
+    for value in values {
+        let value = value.borrow();
+        let text = if value.isobj {
+            value
+                .objval
+                .as_ref()
+                .map(name)
+                .unwrap_or_else(|| "null".into())
+        } else if (value.numval - java_round(value.numval) as f64).abs() < 0.00001 {
+            java_round(value.numval).to_string()
+        } else {
+            java_double_string(value.numval)
+        };
+        let changed_ticks = match rows.iter().find(|row| row.name == value.name) {
+            Some(row) if row.value != text => 12.0,
+            Some(row) => row.changed_ticks,
+            None => 0.0,
+        };
+        result.push(VariableRow {
+            name: value.name.clone(),
+            value: text,
+            type_name: type_name(&value),
+            type_color: type_color(&value),
+            changed_ticks,
+        });
+    }
+    *rows = result;
+}
+fn button(
+    list: &mut DrawList,
+    styles: &Styles,
+    text: &str,
+    bounds: Bounds,
+    scale: f32,
+    disabled: bool,
+) {
+    styles
+        .get("defaultt")
+        .drawable(if disabled { "disabled" } else { "up" })
+        .unwrap()
+        .draw(list, bounds, scale, 1.0);
+    list.color = if disabled { Pal::GRAY } else { WHITE };
+    list.text(
+        text,
+        [
+            bounds.x + bounds.width / 2.0,
+            bounds.y + bounds.height / 2.0,
+        ],
+        scale,
+        0.0,
+        align::CENTER,
+        FontKind::Default,
+    );
+}

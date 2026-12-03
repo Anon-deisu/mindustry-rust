@@ -29,8 +29,7 @@ pub use repair_ai::RepairAI;
 pub use suicide_ai::SuicideAI;
 
 use super::{
-    ControlPathGrid, ControlPathfinder, EnemyCoreField, PathCost, UnitGroup, WorldPathAdapter,
-    WorldPathfinder,
+    ControlPathGrid, ControlPathfinder, PathCost, UnitGroup, WorldPathAdapter, WorldPathfinder,
 };
 use crate::{
     ContentId, EntityId, TeamId,
@@ -76,7 +75,7 @@ pub enum ControllerState {
 pub enum AiUpdate {
     Active,
     EnterPayload {
-        building: EntityId,
+        building: crate::world::BuildingRef,
         controller: Box<ControllerState>,
     },
 }
@@ -132,6 +131,42 @@ impl ControllerState {
             controller.clear_commands();
         }
     }
+    pub fn bind_sync_unit(
+        &mut self,
+        unit: &Unit,
+        definition: &UnitType,
+        _rules: &crate::game::Rules,
+    ) {
+        self.bind_unit_object(unit, definition);
+    }
+    pub fn bind_unit_object(&mut self, unit: &Unit, definition: &UnitType) {
+        let base = match self {
+            Self::Base(ai) => ai,
+            Self::Ground(ai) => &mut ai.base,
+            Self::Flying(ai) => &mut ai.base,
+            Self::Missile(ai) => &mut ai.base,
+            Self::Hug(ai) => &mut ai.base,
+            Self::Suicide(ai) => &mut ai.base,
+            Self::Logic(ai) => &mut ai.base,
+            Self::Repair(ai) => &mut ai.base,
+            Self::Defender(ai) => &mut ai.base,
+            Self::FlyingFollow(ai) => &mut ai.flying.base,
+            Self::Miner(ai) => &mut ai.base,
+            Self::Assembler(ai) => &mut ai.base,
+            Self::NoAI(ai) => {
+                ai.unit_id = Some(unit.id);
+                ai.bound_object = Some(unit.object_id);
+                return;
+            }
+            Self::Command(ai) => {
+                if ai.base.bind_unit_object(unit) {
+                    ai.init(definition);
+                }
+                return;
+            }
+        };
+        base.bind_unit_object(unit);
+    }
     pub fn set_unit(&mut self, id: EntityId) {
         match self {
             Self::Base(c) => c.unit_id = Some(id),
@@ -167,8 +202,7 @@ pub struct AiRuntime {
     pub control_pathfinder: ControlPathfinder,
     pub groups: Vec<UnitGroup>,
     pub errors: Vec<(EntityId, command_ai::CommandError)>,
-    target_fields: BTreeMap<(TeamId, PathCost), EnemyCoreField>,
-    frame_spawns: Vec<Vec2>,
+    pub(crate) frame_spawns: Vec<Vec2>,
 }
 impl Default for AiRuntime {
     fn default() -> Self {
@@ -178,7 +212,6 @@ impl Default for AiRuntime {
             control_pathfinder: ControlPathfinder::new(0, 0),
             groups: Vec::new(),
             errors: Vec::new(),
-            target_fields: BTreeMap::new(),
             frame_spawns: Vec::new(),
         }
     }
@@ -186,6 +219,9 @@ impl Default for AiRuntime {
 impl AiRuntime {
     pub fn is_logic_controllable(&self, id: EntityId, kind: UnitControllerKind) -> bool {
         match kind {
+            UnitControllerKind::Uninitialized => {
+                panic!("Uninitialized unit controller queried before afterSync")
+            }
             UnitControllerKind::Player(_)
             | UnitControllerKind::Factory(ControllerFactory::None) => false,
             UnitControllerKind::Command => match self.controllers.get(&id) {
@@ -219,6 +255,7 @@ impl AiRuntime {
         else {
             unreachable!()
         };
+        controller.base.bind_unit_object(unit);
         controller
     }
     pub fn logic_mut(
@@ -252,6 +289,7 @@ impl AiRuntime {
         };
         controller.controller = processor;
         controller.control_timer = logic_ai::LOGIC_CONTROL_TIMEOUT;
+        controller.base.bind_unit_object(unit);
         controller
     }
 }
@@ -438,14 +476,13 @@ impl AiContext<'_> {
             },
         )
     }
-    pub fn find_target_filtered(
+    pub fn closest_enemy(
         &self,
         team: TeamId,
         x: f32,
         y: f32,
         range: f32,
         unit_predicate: impl Fn(&Unit, &UnitType) -> bool,
-        building_predicate: impl Fn(&Building) -> bool,
     ) -> Option<WeaponTargetId> {
         if team == 0 {
             return None;
@@ -453,12 +490,13 @@ impl AiContext<'_> {
         let mut result = None;
         let mut distance = 0.0;
         let mut priority = -99999.0;
-        for id in self.units.enemy_units_in_rect(
+        for reference in self.units.enemy_units_in_rect(
+            self.world,
             team,
             crate::arc::math::Rect::new(x - range, y - range, range * 2.0, range * 2.0),
             None,
         ) {
-            let unit = &self.units.units[&id];
+            let unit = self.units.resolve_ref(self.world, &reference, None);
             let definition = self.units.unit_type(unit.type_id);
             if unit.team == 0
                 || unit.dead
@@ -478,6 +516,21 @@ impl AiContext<'_> {
                 priority = definition.target_priority;
             }
         }
+        result
+    }
+    pub fn find_target_filtered(
+        &self,
+        team: TeamId,
+        x: f32,
+        y: f32,
+        range: f32,
+        unit_predicate: impl Fn(&Unit, &UnitType) -> bool,
+        building_predicate: impl Fn(&Building) -> bool,
+    ) -> Option<WeaponTargetId> {
+        if team == 0 {
+            return None;
+        }
+        let result = self.closest_enemy(team, x, y, range, unit_predicate);
         if result.is_some() {
             return result;
         }
@@ -506,18 +559,22 @@ impl AiContext<'_> {
     ) -> Option<EntityId> {
         let mut result = None;
         let mut minimum = 0.0;
-        for id in self.units.units_in_rect_with(
+        for reference in self.units.units_in_rect_with(
+            self.world,
             Some(unit.team),
-            crate::arc::math::Rect::new(unit.x-range, unit.y-range, range*2.0, range*2.0),
+            crate::arc::math::Rect::new(unit.x - range, unit.y - range, range * 2.0, range * 2.0),
             Some(unit),
         ) {
-            let other = if id == unit.id { unit } else { self.units.unit(id).unwrap() };
-            if !other.within(unit.x, unit.y, range + other.hit_size / 2.0) || !other.is_valid() || !predicate(other) {
+            let other = self.units.resolve_ref(self.world, &reference, Some(unit));
+            if !other.within(unit.x, unit.y, range + other.hit_size / 2.0)
+                || !other.is_valid()
+                || !predicate(other)
+            {
                 continue;
             }
             let score = cost(other);
             if result.is_none() || score < minimum {
-                result = Some(id);
+                result = Some(reference.id());
                 minimum = score;
             }
         }
@@ -526,7 +583,7 @@ impl AiContext<'_> {
     pub fn closest_enemy_core(&self, unit: &Unit) -> Option<&Building> {
         self.state
             .teams
-            .closest_enemy_core(unit.x, unit.y, unit.team, self.world)
+            .closest_enemy_core(unit.x, unit.y, unit.team, self.world, self.units)
     }
     pub fn closest_spawner(&self, x: f32, y: f32) -> Option<Vec2> {
         self.spawns
@@ -579,7 +636,7 @@ pub fn path_cost(id: i32) -> PathCost {
     ][id as usize]
 }
 
-fn building_status(world: &World, building: &Building, tick: f64) -> BlockStatus {
+pub(crate) fn building_status(world: &World, building: &Building, tick: f64) -> BlockStatus {
     match crate::world::blocks::production::runtime::ProductionRuntime::building_status(
         world, building, tick,
     ) {

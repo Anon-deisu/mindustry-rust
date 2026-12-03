@@ -16,7 +16,10 @@ use crate::{
         light_renderer::{LightRenderer, Lighting},
     },
     type_::LiquidStack,
-    world::{Block, Building},
+    world::{
+        Block, Building,
+        blocks::defense::turrets::{TurretBuild, TurretDefinition},
+    },
 };
 
 pub struct DrawContext<'a> {
@@ -229,6 +232,34 @@ impl Drawer {
     ) {
         self.behavior().draw(context, regions, draw, random);
     }
+    /// Uses the exact turret state held by the caller, including a carried
+    /// Building's DefensePayloadState. No live-world state lookup is needed.
+    pub fn draw_with_turret(
+        &self,
+        context: &DrawContext<'_>,
+        config: &TurretDefinition,
+        state: &TurretBuild,
+        regions: &dyn RegionSource,
+        draw: &mut DrawList,
+        random: &mut Rand,
+    ) {
+        match &self.kind {
+            DrawerKind::Multi(multi) => {
+                for drawer in &multi.drawers {
+                    drawer.draw_with_turret(context, config, state, regions, draw, random);
+                }
+            }
+            DrawerKind::Turret(turret) => turret.draw_turret(
+                config,
+                state,
+                context.building,
+                context.world,
+                regions,
+                draw,
+            ),
+            _ => self.draw(context, regions, draw, random),
+        }
+    }
     pub fn draw_plan(
         &self,
         context: &PlanContext<'_>,
@@ -246,6 +277,34 @@ impl Drawer {
     ) {
         self.behavior()
             .draw_light(context, regions, lights, lighting);
+    }
+    pub fn draw_light_with_turret(
+        &self,
+        context: &DrawContext<'_>,
+        config: &TurretDefinition,
+        state: &TurretBuild,
+        regions: &dyn RegionSource,
+        lights: &mut LightRenderer,
+        lighting: &Lighting,
+    ) {
+        match &self.kind {
+            DrawerKind::Multi(multi) => {
+                for drawer in &multi.drawers {
+                    drawer
+                        .draw_light_with_turret(context, config, state, regions, lights, lighting);
+                }
+            }
+            DrawerKind::Turret(turret) => turret.draw_turret_light(
+                config,
+                state,
+                context.building,
+                context.world,
+                regions,
+                lights,
+                lighting,
+            ),
+            _ => self.draw_light(context, regions, lights, lighting),
+        }
     }
     pub fn icons(&self, block: &Block, regions: &dyn RegionSource) -> Vec<TextureRegion> {
         self.behavior().icons(block, regions)

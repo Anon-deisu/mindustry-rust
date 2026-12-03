@@ -1,7 +1,9 @@
 // Source: desktop/src/mindustry/desktop/DesktopLauncher.java
 // Source: core/src/mindustry/ClientLauncher.java
+mod asset_runtime;
 mod audio_backend;
 mod camera;
+mod campaign_context;
 mod construct_gpu;
 mod desktop_launcher;
 mod effects;
@@ -9,7 +11,19 @@ mod fog_gpu;
 mod font;
 mod inspection;
 mod light_gpu;
+mod launch_render;
+mod native_building_config;
+mod native_campaign;
+mod native_file_dialog;
+mod native_network;
+mod native_text;
+mod native_ui_scene;
+mod performance_overlay;
+mod planet_gpu;
+mod process_metrics;
 mod renderer;
+mod save_controller;
+mod ui_actions;
 
 use audio_backend::NativeAudio;
 use camera::Camera;
@@ -74,11 +88,42 @@ struct Application {
     pending_actions: Vec<UiAction>,
     logic: Logic,
     content: ContentRegistry,
+    planets: mindustry::content::Planets,
+    planet_renderer: mindustry::graphics::g3d::PlanetRenderer,
+    sector_presets: mindustry::content::SectorPresets,
+    tech_tree: mindustry::content::TechTree,
+    loadouts: mindustry::content::Loadouts,
+    universe: mindustry::game::Universe,
+    saves: mindustry::game::Saves,
+    asset_cache: mindustry::modding::data_asset_cache::DataAssetCache,
+    custom_chunks: mindustry::io::save_runtime::CustomChunks,
+    entity_mapping: std::collections::BTreeMap<i16, String>,
+    campaign_events: campaign_context::CampaignEvents,
+    landing_buildings: campaign_context::LandingBuildings,
+    native_files: save_controller::NativeFileQueue,
+    save_tasks: Vec<(Instant, save_controller::SaveControlTask)>,
+    ui_actions: ui_actions::NativeUiState,
+    network_state: native_network::NativeNetworkState,
+    native_campaign: native_campaign::NativeCampaignState,
+    net: mindustry::net::Net,
+    net_client: mindustry::core::net_client::NetClient,
+    net_server: mindustry::core::net_server::NetServer,
+    mods: mindustry::modding::Mods,
+    schematics: mindustry::game::SchematicsLibrary,
+    schematic_tags: Vec<String>,
+    player_units: mindustry::core::runtime_context::RuntimePlayerUnitResolver,
+    simulation_events: mindustry::core::simulation_events::SimulationEventBus,
+    service: Option<mindustry::core::simulation_events::ActiveGameService>,
+    os_username: String,
+    serpulo_items: Vec<mindustry::ContentId>,
+    erekir_items: Vec<mindustry::ContentId>,
+    erekir_only_items: Vec<mindustry::ContentId>,
     waves: Waves,
     blocks: BlockRenderer,
     camera: Camera,
     map_render_dirty: bool,
     audio: Option<NativeAudio>,
+    native_assets: asset_runtime::NativeAssetState,
     sound: SoundControl,
     clipboard: Option<arboard::Clipboard>,
     ui_scale: f32,
@@ -93,6 +138,8 @@ struct Application {
     unlock_events: Vec<mindustry::ctype::ContentKey>,
     inspection: inspection::Inspection,
     visual_effects: effects::VisualEffects,
+    native_launch: launch_render::NativeLaunchState,
+    performance_overlay: performance_overlay::PerformanceOverlay,
 }
 
 impl Application {
@@ -130,6 +177,7 @@ impl Application {
                 .assets
                 .join(format!("bundles/bundle_{variant}.properties"));
             if path.is_file() {
+                bundle = Bundle::with_parent(variant, bundle);
                 bundle.overlay(&fs::read_to_string(path)?)?;
             }
         }
@@ -149,22 +197,90 @@ impl Application {
         }
         ui.language.set_locales(locales);
         ui.settings.loaded();
+        ui.settings.settings.defaults(
+            "ip",
+            mindustry::arc::settings::SettingValue::String("localhost".into()),
+        );
+        ui.settings.settings.defaults(
+            "name",
+            mindustry::arc::settings::SettingValue::String(String::new()),
+        );
+        ui.settings.settings.defaults(
+            "color-0",
+            mindustry::arc::settings::SettingValue::Int(
+                mindustry::ui::dialogs::palette_dialog::PLAYER_COLORS[8].rgba() as i32,
+            ),
+        );
+        ui.settings
+            .settings
+            .defaults("lastBuild", mindustry::arc::settings::SettingValue::Int(0));
         ui.load_persistent_ui();
         let ui_scale = ui.settings.settings.get_int("uiscale") as f32 / 100.0;
         let fps_cap = ui.settings.settings.get_int("fpscap");
         ui.set_contributors(&fs::read_to_string(config.assets.join("contributors"))?);
         let mut loader = ContentLoader::new();
-        let (world, statuses) = loader.create_base_content()?;
+        let mindustry::core::content_loader::BaseContent {
+            world,
+            statuses,
+            mut planets,
+            serpulo_items,
+            erekir_items,
+            erekir_only_items,
+        } = loader.create_base_content()?;
+        let mut sector_presets = mindustry::content::SectorPresets::load(
+            &mut loader.registry,
+            &mut planets.all,
+            Some(&config.assets),
+            Version::custom().build,
+            Some(&ui.bundle),
+        )?;
+        let loadouts = mindustry::content::Loadouts::load(&loader.registry)?;
+        let universe = mindustry::game::Universe::new(&ui.settings.settings, world.items.len());
+        let data_directory = ui.settings.settings.get_data_directory();
+        fs::create_dir_all(data_directory.join("saves"))?;
+        fs::create_dir_all(data_directory.join("previews"))?;
+        fs::create_dir_all(data_directory.join("assetCache"))?;
+        fs::create_dir_all(data_directory.join("schematics"))?;
+        fs::create_dir_all(data_directory.join("maps"))?;
+        let mut asset_cache = mindustry::modding::data_asset_cache::DataAssetCache::new(
+            data_directory.join("assetCache"),
+        );
+        asset_cache.load()?;
+        mindustry::net::administration::install_config_defaults(&mut ui.settings.settings, false);
+        let net_server = mindustry::core::net_server::NetServer::new(
+            mindustry::net::administration::Administration::load(&ui.settings.settings)?,
+            false,
+        );
+        let schematic_tags = ui.settings.settings.get_json("schematic-tags", Vec::new);
+        let mut saves = mindustry::game::Saves::new(
+            data_directory.join("saves"),
+            data_directory.join("previews"),
+        );
         let mut maps = Vec::new();
-        for path in map_files(&config.assets.join("maps"))? {
-            maps.push(mindustry::io::map_io::read_map_info(
-                &path,
-                &world,
-                &loader.registry,
-            )?);
+        for name in mindustry::maps::maps::DEFAULT_MAP_NAMES {
+            let path = config
+                .assets
+                .join("maps/default")
+                .join(format!("{name}.msav"));
+            let mut map = mindustry::io::map_io::read_map_info(&path, &world, &loader.registry)?;
+            map.custom = false;
+            maps.push(map);
+        }
+        for path in map_files(&data_directory.join("maps"))? {
+            match mindustry::io::map_io::read_map_info(&path, &world, &loader.registry) {
+                Ok(map) => maps.push(map),
+                Err(error) => eprintln!(
+                    "Failed to load custom map file '{}': {error}",
+                    path.display()
+                ),
+            }
         }
         ui.set_maps(maps);
-        let mut logic = Logic::new(world, statuses);
+        let mut logic = Logic::new(
+            world,
+            statuses,
+            loader.registry.count(mindustry::ctype::ContentType::Unit),
+        );
         let seed = logic.world.rng.next_long();
         let menu_renderer = MenuRenderer::generate(
             &mut logic.world,
@@ -182,13 +298,41 @@ impl Application {
         }
         logic.weather.definitions = loader.weather_defs;
         mindustry::content::Bullets::load(&mut logic.combat);
-        let units = mindustry::content::UnitTypes::load(&loader.registry, &mut logic.combat);
-        mindustry::content::Blocks::load_turrets(&mut logic.world, &mut logic.combat);
+        let units = mindustry::content::UnitTypes::load(
+            &loader.registry,
+            &mut logic.combat,
+            &logic.world.liquids,
+        );
         logic.units.unit_types = units
             .all
             .into_iter()
             .map(|unit| (unit.id, std::sync::Arc::new(unit)))
             .collect();
+        mindustry::content::Blocks::load_turrets(
+            &mut logic.world,
+            &mut logic.combat,
+            &mut logic.units,
+            &mut loader.registry,
+        )?;
+        let tech_tree = mindustry::content::runtime_context::initialize(
+            &mut logic,
+            &loader.registry,
+            &mut planets,
+            &mut sector_presets,
+            &mut ui.settings.settings,
+            Some(&ui.bundle),
+            &serpulo_items,
+        )?;
+        let save_report = saves.load_slots(
+            &loader.registry,
+            Some(&ui.custom.list.maps),
+            &mut ui.settings.settings,
+            &mut planets.all,
+            &sector_presets.all,
+        )?;
+        for (path, error) in save_report.failures {
+            eprintln!("[Saves] {}: {error}", path.display());
+        }
         let inspection = if let Some(path) = &config.input_script {
             inspection::Inspection::read(path)?
         } else {
@@ -196,8 +340,23 @@ impl Application {
         };
         let local_player_id = logic.players.create();
         logic.players.player_mut(local_player_id).local = true;
+        logic.players.player_mut(local_player_id).locale = locale.clone();
+        logic.players.player_mut(local_player_id).name =
+            Some(ui.settings.settings.get_string("name").unwrap().to_owned());
+        logic.players.player_mut(local_player_id).color = mindustry::arc::graphics::Color::rgba8888(
+            ui.settings.settings.get_int("color-0") as u32,
+        );
         let visual_effects = effects::VisualEffects::new(&mut logic);
-        let application = Self {
+        let simulation_events = mindustry::core::simulation_events::SimulationEventBus::new();
+        mindustry::core::simulation_events::register_logic_play(&simulation_events);
+        mindustry::core::simulation_events::register_logic_world_loaded(&simulation_events);
+        mindustry::core::simulation_events::register_logic_unit_destroyed(&simulation_events);
+        mindustry::core::simulation_events::register_logic_unit_created(&simulation_events);
+        simulation_events.on(&ui.menus.texture_listener());
+        let os_username = std::env::var(if cfg!(windows) { "USERNAME" } else { "USER" })?;
+        let mut campaign_events = campaign_context::CampaignEvents::default();
+        let network_state = native_network::NativeNetworkState::new(&mut campaign_events);
+        let mut application = Self {
             config,
             ui,
             native: None,
@@ -205,15 +364,50 @@ impl Application {
             last_frame: Instant::now(),
             frames: 0,
             draw_list: DrawList::new(),
+            performance_overlay: performance_overlay::PerformanceOverlay::default(),
             error: None,
             pending_actions: Vec::new(),
             logic,
             content: loader.registry,
+            planets,
+            planet_renderer: mindustry::graphics::g3d::PlanetRenderer::new(),
+            sector_presets,
+            tech_tree,
+            loadouts,
+            universe,
+            saves,
+            asset_cache,
+            custom_chunks: mindustry::io::save_runtime::CustomChunks::default(),
+            entity_mapping: std::collections::BTreeMap::new(),
+            campaign_events,
+            landing_buildings: campaign_context::LandingBuildings::default(),
+            native_files: save_controller::NativeFileQueue::default(),
+            save_tasks: Vec::new(),
+            ui_actions: ui_actions::NativeUiState::default(),
+            network_state,
+            native_campaign: native_campaign::NativeCampaignState::default(),
+            net: mindustry::net::Net::default(),
+            net_client: mindustry::core::net_client::NetClient::new(),
+            net_server,
+            mods: mindustry::modding::Mods::new(
+                data_directory.join("mods"),
+                data_directory.join("mods-cache"),
+            ),
+            schematics: mindustry::game::SchematicsLibrary::new(data_directory.join("schematics")),
+            schematic_tags,
+            player_units: mindustry::core::runtime_context::RuntimePlayerUnitResolver::new(),
+            simulation_events,
+            service: None,
+            os_username,
+            serpulo_items,
+            erekir_items,
+            erekir_only_items,
             waves: Waves::default(),
             blocks: BlockRenderer::new(),
             camera: Camera::default(),
             map_render_dirty: false,
             audio,
+            native_assets: asset_runtime::NativeAssetState::default(),
             sound,
             clipboard: None,
             ui_scale,
@@ -228,7 +422,9 @@ impl Application {
             unlock_events: Vec::new(),
             inspection,
             visual_effects,
+            native_launch: launch_render::NativeLaunchState::default(),
         };
+        application.initialize_native_campaign()?;
         Ok(application)
     }
     fn create_window(&mut self, event_loop: &ActiveEventLoop) -> Result<(), Box<dyn Error>> {
@@ -288,7 +484,20 @@ impl Application {
             })
         };
         let mut renderer = Renderer::new(gl, &self.config.assets)?;
+        renderer.register_launch_clouds(&self.config.assets)?;
+        renderer.load_fonts(
+            &self.config.assets,
+            window.scale_factor() as f32 * self.ui_scale,
+            &self.ui.system_locale,
+        )?;
+        renderer.register_linear_rgba(
+            mindustry::ui::dialogs::color_picker::HUE_REGION,
+            128,
+            1,
+            &mindustry::ui::dialogs::color_picker::hue_rgba(),
+        )?;
         renderer.prepare_units(&mut self.logic.units.unit_types)?;
+        renderer.prepare_content_icons(&self.logic.world, &self.logic.units.status_effects)?;
         for item in &mut self.logic.world.items {
             item.load_services(&self.ui.bundle, Some(&self.ui.settings.settings));
             item.load_icon(&renderer);
@@ -296,6 +505,10 @@ impl Application {
         for liquid in &mut self.logic.world.liquids {
             liquid.load_services(&self.ui.bundle, Some(&self.ui.settings.settings));
             liquid.load_icon(&renderer);
+        }
+        for status in &mut self.logic.units.status_effects {
+            status.load_services(&self.ui.bundle, Some(&self.ui.settings.settings));
+            status.load_icon(&renderer);
         }
         for block in &mut self.logic.world.blocks {
             block.load_services(&self.ui.bundle, Some(&self.ui.settings.settings));
@@ -310,13 +523,31 @@ impl Application {
             &mut self.logic.world,
             &renderer,
         );
-        mindustry::world::blocks::defense::turrets::runtime::TurretRuntime::load_drawers(
+        mindustry::world::blocks::defense::runtime::DefenseRuntime::load_drawers(
             &mut self.logic.world,
             &renderer,
         );
-        for missing in renderer.prepare_blocks(&mut self.logic.world)? {
+        for missing in renderer.prepare_blocks(&mut self.logic.world, &self.config.assets)? {
             eprintln!("[Icons] {missing}");
         }
+        renderer.load_content_icons(&self.config.assets)?;
+        renderer.prepare_icons(&["warning", "cancel"])?;
+        renderer.prepare_effect_regions()?;
+        renderer.prepare_large_icons(
+            mindustry::ui::dialogs::planet_dialog::PlanetDialog::projection_icon_names(),
+        )?;
+        mindustry::graphics::g3d::PlanetRenderer::initialize_mesh_materials(
+            &mut self.planets.all,
+            &self.logic.world,
+        );
+        self.planet_renderer.load(
+            &self.planets.all,
+            &self.logic.state,
+            &self.sector_presets.all,
+            &self.logic.world,
+            self.logic.network_client,
+        );
+        renderer.sync_planet_meshes(&mut self.planet_renderer)?;
         let (advance, line_height, glyphs) = renderer.logic_font_metrics();
         self.logic
             .world
@@ -396,6 +627,12 @@ impl Application {
                 },
                 event_loop,
             );
+        } else if button == MouseButton::Right && state == ElementState::Pressed {
+            self.ui_input(UiInput::PointerRightDown, event_loop);
+        } else if button == MouseButton::Right && state == ElementState::Released {
+            self.ui_input(UiInput::PointerRightUp, event_loop);
+        } else if button == MouseButton::Middle && state == ElementState::Pressed {
+            self.ui_input(UiInput::PointerMiddleDown, event_loop);
         }
     }
     fn physical_key(
@@ -406,6 +643,12 @@ impl Application {
         text: Option<&str>,
         event_loop: &ActiveEventLoop,
     ) {
+        if state == ElementState::Pressed && self.ui.wants_key_capture() {
+            if let Some(key) = key_code(code) {
+                self.ui_input(UiInput::KeyBindingEvent(key), event_loop);
+            }
+            return;
+        }
         if state == ElementState::Pressed {
             if code == KeyCode::Backspace {
                 self.ui_input(UiInput::KeyBackspace, event_loop);
@@ -429,6 +672,29 @@ impl Application {
         if state == ElementState::Pressed && !repeat {
             match code {
                 KeyCode::Escape => self.ui_input(UiInput::KeyEscape, event_loop),
+                KeyCode::Enter | KeyCode::NumpadEnter => self.ui_input(
+                    if self.input.pressed(Key::ShiftLeft) || self.input.pressed(Key::ShiftRight) {
+                        UiInput::KeyShiftEnter
+                    } else {
+                        UiInput::KeyEnter
+                    },
+                    event_loop,
+                ),
+                KeyCode::ArrowLeft => self.ui_input(UiInput::KeyLeft, event_loop),
+                KeyCode::ArrowRight => self.ui_input(UiInput::KeyRight, event_loop),
+                KeyCode::Home => self.ui_input(UiInput::KeyHome, event_loop),
+                KeyCode::End => self.ui_input(UiInput::KeyEnd, event_loop),
+                KeyCode::Delete => self.ui_input(UiInput::KeyDelete, event_loop),
+                KeyCode::KeyA
+                    if self.input.pressed(Key::ControlLeft)
+                        || self.input.pressed(Key::ControlRight) =>
+                {
+                    self.ui_input(UiInput::SelectAll, event_loop)
+                }
+                KeyCode::ArrowUp => self.ui_input(UiInput::KeyUp, event_loop),
+                KeyCode::ArrowDown => self.ui_input(UiInput::KeyDown, event_loop),
+                KeyCode::Tab => self.ui_input(UiInput::KeyTab, event_loop),
+                KeyCode::F5 => self.ui_input(UiInput::KeyF5, event_loop),
                 KeyCode::F11 => {
                     let window = &self.native.as_ref().unwrap().window;
                     window.set_fullscreen(if window.fullscreen().is_some() {
@@ -446,21 +712,89 @@ impl Application {
         event_loop.exit();
     }
     fn ui_input(&mut self, event: UiInput, event_loop: &ActiveEventLoop) {
-        let mut actions = Vec::new();
-        if self.logic.state.is_game() && !self.ui.has_dialog() {
-            let (_, can_withdraw) = self.inventory_access();
-            if self.ui.inventory.input(
-                event.clone(),
-                &self.logic.state,
-                self.logic.players.player(self.local_player_id),
-                &mut self.desktop_input.handler,
-                &mut self.logic.world,
-                &mut self.logic.units,
-                can_withdraw,
-            ) {
+        self.ui
+            .prepare(self.native.as_ref().unwrap().renderer.font_metrics());
+        match self.input_context_ui(event.clone()) {
+            Ok(Some((actions, saves))) => {
+                if let Err(error) = self.ui.prepare_map_rules(&self.content, &mut self.waves) {
+                    self.ui.show_error_message(error);
+                    return;
+                }
+                for (kind, command) in saves {
+                    if let Err(error) = self.handle_save_command(kind, command) {
+                        self.ui.show_error_message(error.to_string());
+                    }
+                }
+                self.dispatch_ui_actions(actions, event_loop);
                 return;
             }
+            Ok(None) => {}
+            Err(error) => {
+                self.ui.show_error_message(error.to_string());
+                return;
+            }
+        }
+        let mut actions = Vec::new();
+        if self.ui.controls.shown {
+            let actions = self.ui.input_controls(event, &self.bindings);
+            self.dispatch_ui_actions(actions, event_loop);
+            return;
+        }
+        if self.logic.state.is_game() && !self.ui.has_dialog() {
+            let (_, can_withdraw) = self.inventory_access();
+            let player = self.logic.players.player(self.local_player_id).reference.clone();
+            let inventory_consumed = self.with_input_simulation(
+                |desktop, _, _, _, inventory, _, logic, services| {
+                let mut frame = mindustry::core::runtime_context::UnitFrameContext {
+                    state: &mut logic.state, paths: &mut logic.pathfinder, fog: &mut logic.fog,
+                    players: &mut logic.players, effects: &mut logic.effects,
+                    spawner: &mut logic.spawner, unit_physics: &mut logic.physics, services,
+                };
+                    Ok(inventory.input(
+                        event.clone(), &mut frame, &player, &mut desktop.handler,
+                        &mut logic.world, &mut logic.units, can_withdraw,
+                    ))
+                },
+            );
+            match inventory_consumed {
+                Ok(true) => return,
+                Ok(false) => {},
+                Err(error) => { self.ui.show_error_message(error.to_string()); return; }
+            }
             let visibility = visibility(&self.logic);
+            let advanced = advanced_launch_unlocked(&self.logic);
+            let config_consumed = {
+                let unlock = mindustry::ctype::RuntimeUnlockContext {
+                    state: &self.logic.state,
+                    network_client: self.logic.network_client,
+                    settings: &mut self.ui.settings.settings,
+                    unlocked_event: |key| self.unlock_events.push(key),
+                };
+                self.ui.config.input(
+                    event.clone(),
+                    &mut self.logic.world,
+                    &unlock,
+                    &mindustry::ui::fragments::block_config_fragment::BuildingConfigContext {
+                        units: &self.logic.units,
+                        game: &self.logic.state,
+                        visibility: &visibility,
+                        advanced_launch_pad_unlocked: advanced,
+                        planet: self.logic.state.get_planet(),
+                        sun: mindustry::content::Planets::SUN,
+                    },
+                )
+            };
+            actions.extend(
+                self.ui
+                    .config
+                    .take_actions()
+                    .into_iter()
+                    .map(UiAction::BuildingConfig),
+            );
+            if config_consumed {
+                self.dispatch_ui_actions(actions, event_loop);
+                return;
+            }
             let unlock = mindustry::ctype::RuntimeUnlockContext {
                 state: &self.logic.state,
                 network_client: self.logic.network_client,
@@ -471,7 +805,7 @@ impl Application {
                 .logic
                 .players
                 .player(self.local_player_id)
-                .core(&self.logic.state, &self.logic.world)
+                .core(&self.logic.state, &self.logic.world, &self.logic.units)
                 .and_then(|build| build.items.as_ref());
             let context = mindustry::ui::fragments::placement_fragment::PlacementContext {
                 logic: &self.logic,
@@ -482,7 +816,7 @@ impl Application {
                     .logic
                     .players
                     .player(self.local_player_id)
-                    .is_builder(&self.logic.units),
+                    .is_builder(&self.logic.world, &self.logic.units),
                 advanced_launch_pad_unlocked: advanced_launch_unlocked(&self.logic),
                 sun_id: mindustry::content::Planets::SUN,
             };
@@ -501,18 +835,57 @@ impl Application {
                 },
             ));
         }
-        actions.extend(self.ui.input_game(event, &mut self.logic));
+        let (game_actions, save_commands) =
+            self.ui
+                .input_game_with_saves(event, &mut self.logic, &self.saves);
+        actions.extend(game_actions);
+        for (kind, command) in save_commands {
+            if let Err(error) = self.handle_save_command(kind, command) {
+                self.ui.show_error_message(error.to_string());
+            }
+        }
         if let Err(error) = self.ui.prepare_map_rules(&self.content, &mut self.waves) {
             self.ui.show_error_message(error);
             return;
         }
+        self.dispatch_ui_actions(actions, event_loop);
+    }
+    fn dispatch_ui_actions(&mut self, actions: Vec<UiAction>, event_loop: &ActiveEventLoop) {
         for action in actions {
             if let Some(audio) = &mut self.audio {
                 audio.play_ui("uiButton");
             }
+            let action = match self.handle_native_ui_action(action) {
+                Ok(Some(action)) => action,
+                Ok(None) => continue,
+                Err(error) => {
+                    self.ui.show_error_message(error.to_string());
+                    continue;
+                }
+            };
+            let action = match self.handle_native_building_config_action(action) {
+                Ok(Some(action)) => action,
+                Ok(None) => continue,
+                Err(error) => {
+                    self.ui.show_error_message(error.to_string());
+                    continue;
+                }
+            };
+            let action = match self.handle_native_campaign_action(action) {
+                Ok(Some(action)) => action,
+                Ok(None) => continue,
+                Err(error) => {
+                    self.ui.show_error_message(error.to_string());
+                    continue;
+                }
+            };
             match action {
                 UiAction::Quit => event_loop.exit(),
-                UiAction::SkipWave => self.logic.skip_wave(),
+                UiAction::SkipWave => {
+                    if let Err(error) = self.with_simulation(|logic, services| logic.skip_wave(services)) {
+                        self.ui.show_error_message(error.to_string());
+                    }
+                }
                 UiAction::ShowBlockInfo(id) => self.ui.show_block_info(
                     &self.logic.world,
                     id,
@@ -537,21 +910,69 @@ impl Application {
                     Ok(()) => self.ui.show_info_fade("@copied"),
                     Err(error) => self.ui.show_error_message(error.to_string()),
                 },
+                UiAction::RulesClipboard(command) => {
+                    use mindustry::ui::dialogs::custom_rules_dialog::RulesClipboardCommand;
+                    match command {
+                        RulesClipboardCommand::Read => match self.clipboard_text() {
+                            Ok(text) => self.ui.set_rules_clipboard_available(text.as_deref()),
+                            Err(error) => self.ui.show_error_message(error.to_string()),
+                        },
+                        RulesClipboardCommand::Copy => {
+                            let result = self
+                                .ui
+                                .copy_rules_clipboard(&self.content)
+                                .map_err(|error| -> Box<dyn Error> { error.into() })
+                                .and_then(|text| self.copy_text(&text));
+                            match result {
+                                Ok(()) => self.ui.rules_clipboard_copied(),
+                                Err(error) => self.ui.show_error_message(error.to_string()),
+                            }
+                        }
+                        RulesClipboardCommand::Paste => match self.clipboard_text() {
+                            Ok(Some(text)) => {
+                                if let Err(error) =
+                                    self.ui.paste_rules_clipboard(&text, &self.content)
+                                {
+                                    eprintln!("[Rules] {error}");
+                                    self.ui.show_error_message("@rules.invaliddata");
+                                }
+                            }
+                            Ok(None) => self.ui.set_rules_clipboard_available(None),
+                            Err(error) => self.ui.show_error_message(error.to_string()),
+                        },
+                    }
+                }
                 UiAction::SettingsChanged(change) => {
                     if let Err(error) = self.apply_setting(&change.name) {
                         self.ui.show_error_message(error.to_string());
                     }
                 }
-                UiAction::SetPaused(paused) => self.logic.set_state(if paused {
-                    State::Paused
-                } else {
-                    State::Playing
-                }),
+                UiAction::SetPaused(paused) => {
+                    let state = if paused {
+                        State::Paused
+                    } else {
+                        State::Playing
+                    };
+                    if let Err(error) =
+                        self.with_simulation(|logic, services| logic.set_state(state, services))
+                    {
+                        self.fail(event_loop, error.into());
+                    }
+                }
                 UiAction::PauseCommand(
                     mindustry::ui::dialogs::paused_dialog::PauseCommand::ResetGame,
                 ) => {
                     self.ui.inventory.force_hide();
-                    self.logic.reset();
+                    if let Err(error) = self.reset_saved_game() {
+                        self.fail(event_loop, error.into());
+                    }
+                }
+                UiAction::PauseCommand(
+                    mindustry::ui::dialogs::paused_dialog::PauseCommand::SaveAndReset,
+                ) => {
+                    if let Err(error) = self.run_exit_save(true) {
+                        self.fail(event_loop, error.into());
+                    }
                 }
                 UiAction::PlayMap { path, mode } => {
                     if let Err(error) = self.play_map(&path, mode) {
@@ -564,7 +985,11 @@ impl Application {
                     } else {
                         State::Paused
                     };
-                    self.logic.set_state(state);
+                    if let Err(error) =
+                        self.with_simulation(|logic, services| logic.set_state(state, services))
+                    {
+                        self.fail(event_loop, error.into());
+                    }
                 }
                 action => {
                     eprintln!("UI action pending core integration: {action:?}");
@@ -579,6 +1004,122 @@ impl Application {
         }
         self.clipboard.as_mut().unwrap().set_text(text)?;
         Ok(())
+    }
+    fn clipboard_text(&mut self) -> Result<Option<String>, Box<dyn Error>> {
+        if self.clipboard.is_none() {
+            self.clipboard = Some(arboard::Clipboard::new()?);
+        }
+        match self.clipboard.as_mut().unwrap().get_text() {
+            Ok(text) => Ok(Some(text)),
+            Err(arboard::Error::ContentNotAvailable) => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+    fn reset_logic(&mut self) -> std::io::Result<()> {
+        self.with_save_runtime(|runtime| runtime.reset_game())
+    }
+    fn with_simulation<R>(
+        &mut self,
+        action: impl FnOnce(
+            &mut Logic,
+            &mut mindustry::core::runtime_context::RuntimeServices<'_>,
+        ) -> std::io::Result<R>,
+    ) -> std::io::Result<R> {
+        self.with_editor_simulation(|_, logic, services| action(logic, services))
+    }
+    fn with_editor_simulation<R>(
+        &mut self,
+        action: impl FnOnce(
+            &mut mindustry::ui::dialogs::map_editor_dialog::MapEditorDialog,
+            &mut Logic,
+            &mut mindustry::core::runtime_context::RuntimeServices<'_>,
+        ) -> std::io::Result<R>,
+    ) -> std::io::Result<R> {
+        let size = self.native.as_ref().unwrap().window.inner_size();
+        let effect_viewport = self.camera.view(size.width, size.height);
+        let (regions, minimap) = self
+            .native
+            .as_mut()
+            .unwrap()
+            .renderer
+            .runtime_region_parts();
+        let mut services = mindustry::core::runtime_context::RuntimeServices {
+            events: self.simulation_events.clone(),
+            net: &mut self.net,
+            net_server: &mut self.net_server,
+            net_client: Some(&mut self.net_client),
+            planets: &mut self.planets.all,
+            presets: &self.sector_presets.all,
+            universe: &mut self.universe,
+            registry: &self.content,
+            settings: &mut self.ui.settings.settings,
+            service: self.service.as_mut(),
+            achievement: mindustry::service::AchievementContext {
+                console_shown: false,
+                username: &self.os_username,
+            },
+            regions: Some(&regions),
+            effect_viewport: Some(effect_viewport),
+            blocks: Some(&mut self.blocks),
+            fog_renderer: Some(&mut self.fog_renderer),
+            minimap: Some(minimap),
+            player_units: &mut self.player_units,
+            local_player_id: Some(self.local_player_id),
+            headless: false,
+        };
+        action(&mut self.ui.editor, &mut self.logic, &mut services)
+    }
+    // Split native input state from the canonical simulation service borrows.
+    fn with_input_simulation<R>(
+        &mut self,
+        action: impl FnOnce(
+            &mut mindustry::input::DesktopInput,
+            &InputState,
+            &mindustry::input::KeyBindings,
+            &mut mindustry::ui::fragments::block_config_fragment::BlockConfigFragment,
+            &mut mindustry::ui::fragments::block_inventory_fragment::BlockInventoryFragment,
+            &mut Vec<mindustry::ctype::ContentKey>,
+            &mut Logic,
+            &mut mindustry::core::runtime_context::RuntimeServices<'_>,
+        ) -> std::io::Result<R>,
+    ) -> std::io::Result<R> {
+        let size = self.native.as_ref().unwrap().window.inner_size();
+        let effect_viewport = self.camera.view(size.width, size.height);
+        let (regions, minimap) = self
+            .native
+            .as_mut()
+            .unwrap()
+            .renderer
+            .runtime_region_parts();
+        let mut services = mindustry::core::runtime_context::RuntimeServices {
+            events: self.simulation_events.clone(),
+            net: &mut self.net,
+            net_server: &mut self.net_server,
+            net_client: Some(&mut self.net_client),
+            planets: &mut self.planets.all,
+            presets: &self.sector_presets.all,
+            universe: &mut self.universe,
+            registry: &self.content,
+            settings: &mut self.ui.settings.settings,
+            service: self.service.as_mut(),
+            achievement: mindustry::service::AchievementContext {
+                console_shown: false,
+                username: &self.os_username,
+            },
+            regions: Some(&regions),
+            effect_viewport: Some(effect_viewport),
+            blocks: Some(&mut self.blocks),
+            fog_renderer: Some(&mut self.fog_renderer),
+            minimap: Some(minimap),
+            player_units: &mut self.player_units,
+            local_player_id: Some(self.local_player_id),
+            headless: false,
+        };
+        action(
+            &mut self.desktop_input, &self.input, &self.bindings,
+            &mut self.ui.config, &mut self.ui.inventory, &mut self.unlock_events,
+            &mut self.logic, &mut services,
+        )
     }
     fn apply_setting(&mut self, name: &str) -> Result<(), Box<dyn Error>> {
         let settings = &self.ui.settings.settings;
@@ -632,124 +1173,11 @@ impl Application {
     fn play_map(&mut self, path: &Path, mode: Gamemode) -> Result<(), Box<dyn Error>> {
         self.visual_effects.reset(&mut self.audio);
         self.ui.inventory.force_hide();
-        let info = mindustry::io::map_io::read_map_info(path, &self.logic.world, &self.content)?;
-        let rules = match self.ui.custom.play.rules() {
-            Some(rules) => rules.clone(),
-            None => info.apply_rules(mode, &self.content, &mut self.waves)?,
-        };
-        self.logic.reset();
-        // SaveVersion.readRules precedes FilterContext; Control.playMap installs
-        // the selected game-mode rules only after the world has finished loading.
-        self.logic.state.rules = info.rules(&self.content, &mut self.waves)?;
-        let visibility = visibility(&self.logic);
-        let advanced = advanced_launch_unlocked(&self.logic);
-        let state = &self.logic.state;
-        let fog = &self.logic.fog;
-        let registry = &self.content;
-        let units = &mut self.logic.units;
-        let combat = &self.logic.combat;
-        let mut filter_map = |map: &mindustry::maps::Map,
-                              world: &mut mindustry::core::World|
-         -> std::io::Result<()> {
-            map.apply_filters(
-                world,
-                registry,
-                state.rules.default_team,
-                state.rules.wave_team,
-                |filter, world| {
-                    let mut visibility = visibility.clone();
-                    visibility.core_zone_present = world
-                        .tiles
-                        .iter()
-                        .any(|tile| world.block(tile.floor).name == "core-zone");
-                    let environment = mindustry::world::build::BuildEnvironment {
-                        state,
-                        fog,
-                        visibility: &visibility,
-                        advanced_launch_pad_unlocked: advanced,
-                        sun_id: mindustry::content::Planets::SUN,
-                    };
-                    let mut runtime = std::mem::take(&mut world.processors);
-                    runtime.globals.update_time(
-                        state.tick,
-                        state.wave,
-                        state.wavetime,
-                        world.width(),
-                        world.height(),
-                    );
-                    let globals = runtime.globals.clone();
-                    let result = {
-                        let mut host = mindustry::world::blocks::logic::runtime::WorldLogicHost {
-                            world,
-                            units,
-                            combat,
-                            environment: &environment,
-                            runtime: &mut runtime,
-                            globals: &globals,
-                            current: None,
-                        };
-                        filter
-                            .apply(&globals, &mut host, 1.0)
-                            .map(|_| ())
-                            .map_err(|error| error.to_string())
-                    };
-                    world.processors = runtime;
-                    result
-                },
-            )
-            .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))
-        };
-        let map = mindustry::io::map_io::load_map_with(
-            path,
-            &mut self.logic.world,
-            &self.content,
-            Some(&mut filter_map),
-        )?;
-        self.logic.state.rules = rules;
-        self.logic.state.map = map;
-        self.logic.world.default_team = self.logic.state.rules.default_team;
-        self.logic.on_world_load();
+        let edited_rules = self.ui.custom.play.rules().cloned();
+        self.load_custom_map(path, mode, edited_rules)?;
         self.fog_renderer.world_loaded();
-        self.logic.play();
-        self.logic.players.add(self.local_player_id);
-        self.logic
-            .players
-            .player_mut(self.local_player_id)
-            .reset(&mut self.logic.units, &self.logic.state.rules);
-        self.logic
-            .players
-            .player_mut(self.local_player_id)
-            .set_team(self.logic.state.rules.default_team, &mut self.logic.units);
-        if let Some(position) = self
-            .logic
-            .players
-            .player(self.local_player_id)
-            .closest_core(&self.logic.state, &self.logic.world)
-            .map(|core| core.tile)
-        {
-            mindustry::world::blocks::storage::CoreBlock::request_spawn(
-                &mut self.logic.world,
-                position,
-                &mut self.logic.units,
-                self.logic.players.player_mut(self.local_player_id),
-                &self.logic.state.rules,
-                self.logic.state.is_campaign(),
-            );
-        }
-        self.camera.x = self.logic.world.unit_width() * 0.5;
-        self.camera.y = self.logic.world.unit_height() * 0.5;
-        if let Some(core) = self.logic.world.buildings.values().find(|build| {
-            build.team == self.logic.state.rules.default_team
-                && self
-                    .logic
-                    .world
-                    .block(build.block)
-                    .flags
-                    .contains(&mindustry::world::meta::BlockFlag::Core)
-        }) {
-            self.camera.x = core.x;
-            self.camera.y = core.y;
-        }
+        self.refresh_minimap()?;
+        self.with_simulation(|logic, services| logic.play(services))?;
         self.map_render_dirty = true;
         self.ui
             .placement
@@ -779,41 +1207,69 @@ impl Application {
             None => (false, false),
         }
     }
-    fn update_input(&mut self, delta: f32) -> Result<(), Box<dyn Error>> {
+    fn refresh_minimap(&mut self) -> Result<(), Box<dyn Error>> {
+        let world = &self.logic.world;
+        let rules = &self.logic.state.rules;
+        let planets = &self.planets;
+        let darkness = |x, y| map_darkness(world, rules, planets, x, y);
+        self.native.as_mut().unwrap().renderer.minimap_world_loaded(
+            &mindustry::graphics::minimap_renderer::MinimapWorld {
+                world,
+                rules,
+                darkness: &darkness,
+            },
+        )
+    }
+    fn update_minimap(&mut self, delta_ticks: f32) -> Result<(), Box<dyn Error>> {
+        let world = &self.logic.world;
+        let rules = &self.logic.state.rules;
+        let darkness = |x, y| map_darkness(world, rules, &self.planets, x, y);
+        self.native.as_mut().unwrap().renderer.update_minimap(
+            &mindustry::graphics::minimap_renderer::MinimapWorld {
+                world,
+                rules,
+                darkness: &darkness,
+            },
+            delta_ticks,
+            self.logic.state.is_game(),
+        )
+    }
+    fn update_input(
+        &mut self,
+        delta: f32,
+        event_loop: &ActiveEventLoop,
+    ) -> Result<(), Box<dyn Error>> {
         if !self.logic.state.is_game() {
             return Ok(());
         }
         self.desktop_input.double_tap_mine = self.ui.settings.settings.get_bool("doubletapmine");
         let size = self.native.as_ref().unwrap().window.inner_size();
         let (accessible, can_withdraw) = self.inventory_access();
+        let (camera_x, camera_y, camera_scale) = (self.camera.x, self.camera.y, self.camera.scale);
+        let player = self.logic.players.player(self.local_player_id).reference.clone();
+        let scale = self.native.as_ref().unwrap().window.scale_factor() as f32 * self.ui_scale;
+        let margins = [self.ui.menu.platform.margin_left, self.ui.menu.platform.margin_bottom];
+        self.with_input_simulation(|desktop, _, _, _, inventory, _, logic, services| {
+                let mut frame = mindustry::core::runtime_context::UnitFrameContext {
+                    state: &mut logic.state, paths: &mut logic.pathfinder, fog: &mut logic.fog,
+                    players: &mut logic.players, effects: &mut logic.effects,
+                    spawner: &mut logic.spawner, unit_physics: &mut logic.physics, services,
+                };
+            inventory.update(
+                delta * 60.0, &mut frame, &player, &mut desktop.handler,
+                &mut logic.world, &mut logic.units, accessible, can_withdraw, scale, margins,
+                |x, y| [(x - camera_x) * camera_scale + size.width as f32 * 0.5,
+                        (y - camera_y) * camera_scale + size.height as f32 * 0.5],
+            );
+            Ok(())
+        })?;
         let camera = &self.camera;
-        self.ui.inventory.update(
-            delta * 60.0,
-            &self.logic.state,
-            self.logic.players.player(self.local_player_id),
-            &mut self.desktop_input.handler,
-            &mut self.logic.world,
-            &mut self.logic.units,
-            accessible,
-            can_withdraw,
-            self.native.as_ref().unwrap().window.scale_factor() as f32 * self.ui_scale,
-            [
-                self.ui.menu.platform.margin_left,
-                self.ui.menu.platform.margin_bottom,
-            ],
-            |x, y| {
-                [
-                    (x - camera.x) * camera.scale + size.width as f32 * 0.5,
-                    (y - camera.y) * camera.scale + size.height as f32 * 0.5,
-                ]
-            },
-        );
         let cursor = self
             .camera
             .world_point(self.input.pointer, size.width, size.height);
         let visibility = visibility(&self.logic);
         let advanced = advanced_launch_unlocked(&self.logic);
-        let keyboard_captured = self.ui.has_dialog();
+        let keyboard_captured = self.ui.has_dialog() || self.ui.config.has_keyboard_focus();
         let mouse_captured = {
             let unlock = mindustry::ctype::RuntimeUnlockContext {
                 state: &self.logic.state,
@@ -821,11 +1277,35 @@ impl Application {
                 settings: &mut self.ui.settings.settings,
                 unlocked_event: |key| self.unlock_events.push(key),
             };
+            self.ui.config.update(
+                delta,
+                &self.logic.world,
+                &unlock,
+                &mindustry::ui::fragments::block_config_fragment::BuildingConfigContext {
+                    units: &self.logic.units,
+                    game: &self.logic.state,
+                    visibility: &visibility,
+                    advanced_launch_pad_unlocked: advanced,
+                    planet: self.logic.state.get_planet(),
+                    sun: mindustry::content::Planets::SUN,
+                },
+                self.native.as_ref().unwrap().window.scale_factor() as f32 * self.ui_scale,
+                [
+                    self.ui.menu.platform.margin_left,
+                    self.ui.menu.platform.margin_bottom,
+                ],
+                |x, y| {
+                    [
+                        (x - camera.x) * camera.scale + size.width as f32 * 0.5,
+                        (y - camera.y) * camera.scale + size.height as f32 * 0.5,
+                    ]
+                },
+            );
             let core = self
                 .logic
                 .players
                 .player(self.local_player_id)
-                .core(&self.logic.state, &self.logic.world)
+                .core(&self.logic.state, &self.logic.world, &self.logic.units)
                 .and_then(|build| build.items.as_ref());
             let context = mindustry::ui::fragments::placement_fragment::PlacementContext {
                 logic: &self.logic,
@@ -836,7 +1316,7 @@ impl Application {
                     .logic
                     .players
                     .player(self.local_player_id)
-                    .is_builder(&self.logic.units),
+                    .is_builder(&self.logic.world, &self.logic.units),
                 advanced_launch_pad_unlocked: advanced,
                 sun_id: mindustry::content::Planets::SUN,
             };
@@ -860,44 +1340,62 @@ impl Application {
                 || self.ui.config.has_config_mouse(self.input.pointer)
                 || self.ui.inventory.has_mouse(self.input.pointer)
         };
-        let environment = mindustry::world::build::BuildEnvironment {
-            state: &self.logic.state,
-            fog: &self.logic.fog,
-            visibility: &visibility,
-            advanced_launch_pad_unlocked: advanced,
-            sun_id: mindustry::content::Planets::SUN,
-        };
-        let events = self.desktop_input.update(
-            &self.input,
-            &self.bindings,
-            mindustry::arc::math::Vec2::new(cursor[0], cursor[1]),
-            mouse_captured,
-            keyboard_captured,
-            delta * 60.0,
-            self.logic.players.player_mut(self.local_player_id),
-            &mut self.logic.world,
-            &mut self.logic.units,
-            &environment,
-        );
+        let player = self.logic.players.player(self.local_player_id).reference.clone();
+        let events = self.with_input_simulation(
+            |desktop, input, bindings, config, _, unlock_events, logic, services| {
+                let mut frame = mindustry::core::runtime_context::UnitFrameContext {
+                    state: &mut logic.state, paths: &mut logic.pathfinder, fog: &mut logic.fog,
+                    players: &mut logic.players, effects: &mut logic.effects,
+                    spawner: &mut logic.spawner, unit_physics: &mut logic.physics, services,
+                };
+                desktop.update(
+                    input, bindings, mindustry::arc::math::Vec2::new(cursor[0], cursor[1]),
+                    mouse_captured, keyboard_captured, delta * 60.0, &player,
+                    &mut logic.world, &mut logic.units, &mut logic.combat, &mut frame,
+                    &visibility, advanced, mindustry::content::Planets::SUN, config,
+                    |key| unlock_events.push(key),
+                )
+            },
+        )?;
         for event in events {
             match event {
-                mindustry::input::DesktopInputEvent::ConfigureBuilding(id) => {
-                    let unlock = mindustry::ctype::RuntimeUnlockContext {
+                mindustry::input::DesktopInputEvent::TappedBuilding(reference) => {
+                    let visibility = crate::visibility(&self.logic);
+                    let environment = mindustry::world::build::BuildEnvironment {
                         state: &self.logic.state,
-                        network_client: self.logic.network_client,
-                        settings: &mut self.ui.settings.settings,
-                        unlocked_event: |key| self.unlock_events.push(key),
+                        fog: &self.logic.fog,
+                        visibility: &visibility,
+                        advanced_launch_pad_unlocked: advanced_launch_unlocked(&self.logic),
+                        sun_id: mindustry::content::Planets::SUN,
                     };
-                    self.ui.config.show_config(
-                        &self.logic.world,
-                        id,
-                        &unlock,
-                        self.logic.state.get_planet(),
-                        mindustry::content::Planets::SUN,
-                    );
-                }
-                mindustry::input::DesktopInputEvent::HideConfiguration => {
-                    self.ui.config.hide_config()
+                    if !self.desktop_input.resume_construction(
+                        &reference,
+                        self.logic.players.player(self.local_player_id),
+                        &mut self.logic.world,
+                        &mut self.logic.units,
+                        &environment,
+                    ) {
+                        self.with_simulation(|logic, services| {
+                            let mut frame = mindustry::core::runtime_context::UnitFrameContext {
+                                state: &mut logic.state,
+                                paths: &mut logic.pathfinder,
+                                fog: &mut logic.fog,
+                                players: &mut logic.players,
+                                effects: &mut logic.effects,
+                                spawner: &mut logic.spawner,
+                                unit_physics: &mut logic.physics,
+                                services,
+                            };
+                            mindustry::world::blocks::defense::runtime::DefenseRuntime::tapped_door(
+                                &mut logic.world,
+                                &mut logic.units,
+                                &mut logic.combat,
+                                &mut frame,
+                                &reference,
+                            )
+                            .map(|_| ())
+                        })?;
+                    }
                 }
                 mindustry::input::DesktopInputEvent::ShowInventory(id) => {
                     let block = self
@@ -918,6 +1416,14 @@ impl Application {
                 _ => {}
             }
         }
+        let config_actions = self
+            .ui
+            .config
+            .take_actions()
+            .into_iter()
+            .map(UiAction::BuildingConfig)
+            .collect();
+        self.dispatch_ui_actions(config_actions, event_loop);
         Ok(())
     }
     fn update_audio(&mut self, delta: f32) {
@@ -948,18 +1454,9 @@ impl Application {
         let state = &self.logic.state;
         let core_health = self
             .logic
-            .world
-            .buildings
-            .values()
-            .find(|build| {
-                build.team == state.rules.default_team
-                    && self
-                        .logic
-                        .world
-                        .block(build.block)
-                        .flags
-                        .contains(&mindustry::world::meta::BlockFlag::Core)
-            })
+            .players
+            .player(self.local_player_id)
+            .core(state, &self.logic.world, &self.logic.units)
             .map(|build| build.healthf());
         let frame = MusicFrame {
             delta: delta * 60.0,
@@ -977,7 +1474,7 @@ impl Application {
                 || self.ui.discord.shown,
             editor: state.is_editor(),
             editor_shown: state.is_editor(),
-            planet_shown: false,
+            planet_shown: self.ui.planet_dialog.shown,
             menu_music: Some(audio.music_id("menu")),
             editor_music: Some(audio.music_id("editor")),
             planet_launch_music: Some(audio.music_id("launch")),
@@ -1023,8 +1520,40 @@ impl Application {
         } else {
             now + std::time::Duration::from_secs_f64(1.0 / self.fps_cap as f64)
         };
-        self.update_input(delta)?;
-        self.logic.update(delta);
+        self.update_native_ui();
+        self.native_launch.act_overlay(delta, self.logic.state.is_menu());
+        self.performance_overlay.sync_enabled(
+            self.ui.settings.settings.get_bool_or(performance_overlay::SETTING, false),
+        );
+        self.logic.players.player_mut(self.local_player_id).typing = self.ui.chat.shown;
+        if self.ui_actions.exit_requested {
+            event_loop.exit();
+            return Ok(());
+        }
+        self.update_input(delta, event_loop)?;
+        self.ui.sync_modal_pause(&mut self.logic, self.net.active());
+        self.update_native_campaign(delta)?;
+        self.with_simulation(|logic, services| logic.update(delta, services))?;
+        if !self.logic.player_errors.is_empty() {
+            let errors = self
+                .logic
+                .player_errors
+                .drain(..)
+                .map(|error| error.to_string())
+                .collect::<Vec<_>>()
+                .join("\n");
+            return Err(errors.into());
+        }
+        if !self.logic.logic_errors.is_empty() {
+            let errors = self
+                .logic
+                .logic_errors
+                .drain(..)
+                .map(|(id, error)| format!("Logic processor {id}: {error}"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            return Err(errors.into());
+        }
         if !self.logic.payload_errors.is_empty() {
             let errors = self
                 .logic
@@ -1051,11 +1580,30 @@ impl Application {
             delta * 60.0,
             self.ui.settings.settings.get_bool("effects"),
         );
+        self.visual_effects.consume_input(
+            &mut self.desktop_input.handler.events,
+            &mut self.logic,
+            self.camera.view(effect_size.width, effect_size.height),
+            self.ui.settings.settings.get_bool("effects"),
+        );
         self.update_audio(delta);
         self.ui.update(delta);
+        self.ui.update_canvas(&self.logic, delta * 60.0);
+        self.ui.update_logic_dialog(&self.logic, delta * 60.0);
+        self.update_minimap(delta * 60.0)?;
+        self.update_save_controller(delta * 60.0)?;
+        let actions = self.ui.take_actions();
+        self.dispatch_ui_actions(actions, event_loop);
         self.draw_list.commands.clear();
         self.draw_list.lights.clear();
+        if self.logic.state.is_game() {
+            self.camera.update(delta * 60.0);
+        }
+        self.update_native_launch(delta * 60.0)?;
         let native = self.native.as_mut().unwrap();
+        native
+            .renderer
+            .sync_planet_meshes(&mut self.planet_renderer)?;
         let size = native.window.inner_size();
         if size.width == 0 || size.height == 0 {
             return Ok(());
@@ -1121,7 +1669,12 @@ impl Application {
                 &mut self.draw_list,
             );
         } else {
-            self.camera.update(delta * 60.0);
+            for position in self.logic.world.environment.take_recache_tiles() {
+                self.blocks.floor.recache_tile(
+                    mindustry::arc::math::geom::Point2::x(position) as i32,
+                    mindustry::arc::math::geom::Point2::y(position) as i32,
+                );
+            }
             if self.map_render_dirty {
                 native.renderer.prepare_world(&self.logic.world)?;
                 self.blocks.reload(&self.logic.world, &native.renderer);
@@ -1133,8 +1686,9 @@ impl Application {
                 self.ui.settings.settings.get_int("lasersopacity") as f32 / 100.0;
             self.blocks.bridge_opacity =
                 self.ui.settings.settings.get_int("bridgeopacity") as f32 / 100.0;
+            let effects_enabled = self.ui.settings.settings.get_bool("effects");
             self.blocks.draw_world_fog(
-                &self.logic.world,
+                &mut self.logic.world,
                 &native.renderer,
                 view,
                 &mut self.draw_list,
@@ -1142,6 +1696,19 @@ impl Application {
                 &self.logic.state.rules,
                 self.logic.player_team,
                 self.logic.state.is_campaign(),
+                delta * 60.0,
+                self.logic.state.is_paused(),
+                &mut |world, event| {
+                    self.visual_effects.emit_environment(
+                        event,
+                        world,
+                        &self.logic.units,
+                        &self.logic.combat,
+                        &mut self.logic.effects,
+                        view,
+                        effects_enabled,
+                    )
+                },
             );
             let mut defense = std::mem::take(&mut self.logic.world.defense);
             defense.draw(
@@ -1155,13 +1722,19 @@ impl Application {
             );
             self.logic.world.defense = defense;
             if !self.ui.settings.settings.get_bool("hidedisplays") {
-                native
-                    .renderer
-                    .process_displays(&mut self.logic.world, size.width, size.height)?;
-                native
-                    .renderer
-                    .draw_displays(&self.logic.world, &mut self.draw_list);
+                native.renderer.process_displays(
+                    &mut self.logic.world,
+                    &self.blocks.logic_draw_requests,
+                    size.width,
+                    size.height,
+                )?;
             }
+            native.renderer.draw_displays(
+                &mut self.logic.world,
+                &self.blocks.logic_draw_requests,
+                &mut self.draw_list,
+                !self.ui.settings.settings.get_bool("hidedisplays"),
+            );
             for puddle in self
                 .logic
                 .world
@@ -1172,6 +1745,14 @@ impl Application {
             {
                 puddle.draw(&self.logic.world, &mut self.draw_list);
             }
+            mindustry::entities::decals::Decals::draw(&self.logic.world, view, &mut self.draw_list);
+            for payload in &self.logic.world.logistics.launch_payloads {
+                self.logic.world.draw_launch_payload(
+                    &payload.identity,
+                    &native.renderer,
+                    &mut self.draw_list,
+                );
+            }
             for fire in self
                 .logic
                 .world
@@ -1180,46 +1761,72 @@ impl Application {
                 .values()
                 .filter(|fire| fire.added)
             {
+                native.renderer.prepare_fire_regions();
                 fire.draw(&mut self.draw_list, self.logic.world.time, |name| {
                     let region = RegionSource::region(&native.renderer, name);
                     [region.width, region.height]
                 });
             }
+            let targets = UnitRenderer::repair_targets(&self.logic.units.units);
+            let unit_context = mindustry::graphics::unit_renderer::UnitDrawContext {
+                world: &self.logic.world,
+                rules: &self.logic.state.rules,
+                targets: &targets,
+                lod: &self.blocks.lod,
+                editor: self.logic.state.is_editor(),
+                time: self.logic.world.time,
+                delta: delta * 60.0,
+                linear: self.ui.settings.settings.get_bool("linear"),
+                unit_laser_opacity: self.ui.settings.settings.get_int("unitlaseropacity") as f32
+                    / 100.0,
+                animate_shields: self.ui.settings.settings.get_bool("animatedwater"),
+                pixelate: self.ui.settings.settings.get_bool("pixelate"),
+                ui_scale: native.window.scale_factor() as f32 * self.ui_scale,
+            };
             for unit in self.logic.units.units.values_mut() {
                 let def = &self.logic.units.unit_types[&unit.type_id];
-                UnitRenderer::draw_shadow(
+                UnitRenderer::draw(
                     unit,
                     def,
-                    &self.logic.world,
+                    &unit_context,
                     &native.renderer,
                     &mut self.draw_list,
-                    delta * 60.0,
                 );
-                UnitRenderer::draw_flying(
-                    unit,
-                    def,
-                    &native.renderer,
-                    &mut self.draw_list,
-                    self.logic.world.time,
-                    self.ui.settings.settings.get_bool("linear"),
-                );
+                UnitRenderer::draw_components(unit, def, &unit_context, &mut self.draw_list);
             }
             self.logic.combat.draw(
                 &mut self.draw_list,
-                |name| native.renderer.has_region(name),
-                &self.logic.world.liquids,
+                &native.renderer,
+                &self.blocks.lod,
+                &self.logic.world,
+                &self.logic.units,
             );
             let paused = self.logic.state.is_paused();
             self.visual_effects.draw(
                 &mut self.logic,
+                &native.renderer,
                 &mut self.draw_list,
                 &mut self.lights,
                 &lighting,
                 delta * 60.0,
                 paused,
+                self.ui.settings.settings.get_bool("animatedwater"),
             );
+            self.append_native_launch();
             self.camera
                 .project(&mut self.draw_list, size.width, size.height);
+        }
+        let native = self.native.as_mut().unwrap();
+        if self.logic.state.is_game() {
+            native
+                .renderer
+                .draw_logic_lights(&self.logic.world, &mut self.draw_list);
+            let ids: Vec<_> = self.logic.world.buildings.keys().copied().collect();
+            for id in ids {
+                mindustry::world::blocks::distribution::runtime::LogisticsRuntime::draw_reactor_light(
+                    &mut self.logic.world,id,delta*60.0,&native.renderer,&mut self.draw_list,&mut self.lights,&lighting,&self.blocks.lod,
+                );
+            }
         }
         for request in &self.draw_list.lights {
             self.lights.enqueue(&lighting, request);
@@ -1247,64 +1854,8 @@ impl Application {
             size.height,
             lighting.ambient_light,
         )?;
-        self.ui
-            .draw_hud(&mut self.draw_list, &self.logic, &[], None);
-        if self.logic.state.is_game() {
-            let visibility = visibility(&self.logic);
-            let advanced = advanced_launch_unlocked(&self.logic);
-            let unlock = mindustry::ctype::RuntimeUnlockContext {
-                state: &self.logic.state,
-                network_client: self.logic.network_client,
-                settings: &mut self.ui.settings.settings,
-                unlocked_event: |key| self.unlock_events.push(key),
-            };
-            let core = self
-                .logic
-                .players
-                .player(self.local_player_id)
-                .core(&self.logic.state, &self.logic.world)
-                .and_then(|build| build.items.as_ref());
-            let context = mindustry::ui::fragments::placement_fragment::PlacementContext {
-                logic: &self.logic,
-                unlock: &unlock,
-                visibility: &visibility,
-                core,
-                player_is_builder: self
-                    .logic
-                    .players
-                    .player(self.local_player_id)
-                    .is_builder(&self.logic.units),
-                advanced_launch_pad_unlocked: advanced,
-                sun_id: mindustry::content::Planets::SUN,
-            };
-            self.ui.placement.draw(
-                &mut self.draw_list,
-                self.desktop_input.handler.block,
-                &context,
-                &self.ui.bundle,
-                &self.ui.styles,
-            );
-            self.ui.config.draw(
-                &mut self.draw_list,
-                &self.logic.world,
-                &unlock,
-                self.logic.state.get_planet(),
-                mindustry::content::Planets::SUN,
-                &self.ui.bundle,
-                &self.ui.styles,
-            );
-            self.ui
-                .inventory
-                .draw(&mut self.draw_list, &self.logic.world, &self.ui.bundle);
-        }
-        self.ui.draw(&mut self.draw_list);
-        self.ui.draw_rules_content(&mut self.draw_list, &self.logic);
-        self.ui.draw_content_dialog(
-            &mut self.draw_list,
-            &self.logic.world,
-            self.logic.state.is_game(),
-            native.renderer.font_metrics(),
-        );
+        let planet_presented = self.draw_context_ui(delta * 60.0)?;
+        let native = self.native.as_mut().unwrap();
         let fog = if self.logic.state.is_game() && self.logic.state.rules.fog {
             self.fog_renderer.prepare(
                 &self.logic.world,
@@ -1316,13 +1867,15 @@ impl Application {
         } else {
             None
         };
-        native.renderer.draw_with_fog(
-            &mut self.draw_list,
-            size.width,
-            size.height,
-            fog.as_ref()
-                .map(|frame| (frame, self.camera.view(size.width, size.height))),
-        )?;
+        if !planet_presented {
+            native.renderer.draw_with_fog(
+                &mut self.draw_list,
+                size.width,
+                size.height,
+                fog.as_ref()
+                    .map(|frame| (frame, self.camera.view(size.width, size.height))),
+            )?;
+        }
         self.frames += 1;
         for path in captures {
             native
@@ -1341,7 +1894,9 @@ impl Application {
             }
             event_loop.exit();
         }
-        self.logic.run_app_tasks();
+        self.update_native_network(delta);
+        self.with_simulation(|logic, services| logic.run_app_tasks(services))?;
+        let native = self.native.as_ref().unwrap();
         native.surface.swap_buffers(&native.context)?;
         self.input.end_frame();
         self.ui.settings.settings.autosave()?;
@@ -1352,7 +1907,7 @@ impl Application {
             .logic
             .players
             .player(self.local_player_id)
-            .core(&self.logic.state, &self.logic.world)
+            .core(&self.logic.state, &self.logic.world, &self.logic.units)
             .and_then(|core| core.items.as_ref())
             .map(|items| {
                 self.logic
@@ -1400,8 +1955,7 @@ impl Application {
             .logic
             .players
             .player(self.local_player_id)
-            .unit
-            .and_then(|id| self.logic.units.units.get(&id))
+            .unit(&self.logic.world, &self.logic.units)
             .map(|unit| {
                 unit.plans
                     .iter()
@@ -1416,8 +1970,7 @@ impl Application {
             .logic
             .players
             .player(self.local_player_id)
-            .unit
-            .and_then(|id| self.logic.units.units.get(&id))
+            .unit(&self.logic.world, &self.logic.units)
             .map(|unit| (unit.x, unit.y, unit.stack));
         let turrets: Vec<_> = self
             .logic
@@ -1448,7 +2001,7 @@ impl Application {
             "[InputTrace] label={label:?} frame={} tick={} player={:?} selected={:?} carried={carried:?} turrets={turrets:?} wave={} enemies={} bullets={} units={units:?} inventory={inventory:?} construction={builds:?} plans={plans:?} buildings={blocks:?}",
             self.frames,
             self.logic.state.tick,
-            self.logic.players.player(self.local_player_id).unit,
+            self.logic.players.player(self.local_player_id).unit_id(),
             self.desktop_input.handler.block,
             self.logic.state.wave,
             self.logic.state.enemies,
@@ -1624,7 +2177,9 @@ fn key_code(code: KeyCode) -> Option<Key> {
         KeyCode::F11 => Key::F11,
         KeyCode::F12 => Key::F12,
         KeyCode::ShiftLeft => Key::ShiftLeft,
+        KeyCode::ShiftRight => Key::ShiftRight,
         KeyCode::ControlLeft => Key::ControlLeft,
+        KeyCode::ControlRight => Key::ControlRight,
         KeyCode::AltLeft => Key::AltLeft,
         KeyCode::Escape => Key::Escape,
         KeyCode::Space => Key::Space,
@@ -1690,6 +2245,21 @@ fn system_locale() -> String {
     }
 }
 
+fn map_darkness(
+    world: &mindustry::core::World,
+    rules: &mindustry::game::Rules,
+    planets: &mindustry::content::Planets,
+    x: i32,
+    y: i32,
+) -> f32 {
+    match rules.sector {
+        Some(key) => {
+            let planet = &planets.all[key.planet as usize];
+            world.get_darkness_sector(x, y, rules, &planet.sectors[key.id as usize], planet)
+        }
+        None => world.get_darkness(x, y, rules),
+    }
+}
 fn visibility(logic: &Logic) -> mindustry::world::meta::VisibilityContext {
     logic.build_visibility()
 }

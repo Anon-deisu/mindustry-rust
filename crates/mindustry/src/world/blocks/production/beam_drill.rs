@@ -205,7 +205,7 @@ impl BeamDrillBuild {
         delta: f32,
         facing: BeamFacing,
         context: &mut impl ProductionContext,
-    ) {
+    ) -> std::io::Result<()> {
         self.state.warmup = approach(
             self.state.warmup,
             if self.base.efficiency > 0.0 { 1.0 } else { 0.0 },
@@ -230,7 +230,7 @@ impl BeamDrillBuild {
             for target in self.state.facing.facing.iter().flatten() {
                 if self.base.items.as_ref().unwrap().total() < block.block.item_capacity {
                     self.base.items.as_mut().unwrap().add(target.item, 1);
-                    context.produced(&self.base, target.item, 1);
+                    context.produced(&mut self.base, target.item, 1)?;
                 }
             }
             self.state.time %= drill_time;
@@ -239,8 +239,9 @@ impl BeamDrillBuild {
             &self.base,
             block.block.dump_time as f32 / self.base.time_scale,
         ) {
-            context.dump(&mut self.base, None);
+            context.dump(&mut self.base, None)?;
         }
+        Ok(())
     }
     pub fn write_state(&self, write: &mut impl Write) -> std::io::Result<()> {
         write.write_all(&self.state.time.to_be_bytes())?;

@@ -1,12 +1,12 @@
 // Source: core/src/mindustry/world/blocks/payloads/PayloadConveyor.java
 use super::Payload;
 use crate::{
-    ContentId, EntityId,
     arc::math::Mathf,
     world::{
+        meta::{env, BlockGroup},
         Block, Building, TILE_SIZE,
-        meta::{BlockGroup, env},
     },
+    ContentId,
 };
 
 #[derive(Clone, Debug)]
@@ -60,7 +60,7 @@ pub struct PayloadConveyorState {
     pub animation: f32,
     pub cur_interp: f32,
     pub last_interp: f32,
-    pub next: Option<EntityId>,
+    pub next: Option<crate::world::BuildingRef>,
     pub blocked: bool,
     pub step: i32,
     pub step_accepted: i32,
@@ -92,26 +92,26 @@ impl PayloadConveyorState {
         &self,
         block: &PayloadConveyor,
         building: &Building,
-        source: EntityId,
+        source_is_self: bool,
         payload: &Payload,
         blocks: &[Block],
     ) -> bool {
         self.item.is_none()
             && payload.fits(block.payload_limit, blocks)
-            && (source == building.id || (building.enabled && self.progress <= 5.0))
+            && (source_is_self || (building.enabled && self.progress <= 5.0))
     }
     pub fn handle_payload(
         &mut self,
         block: &PayloadConveyor,
         building: &Building,
-        source: EntityId,
+        source_is_self: bool,
         source_position: (f32, f32),
         payload: Payload,
         time: f32,
     ) {
         self.item = Some(payload);
         self.step_accepted = Self::cur_step(block, time);
-        self.item_rotation = if source == building.id {
+        self.item_rotation = if source_is_self {
             building.rotation as f32 * 90.0
         } else {
             Mathf::angle(

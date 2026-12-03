@@ -84,9 +84,51 @@ impl LogisticsRuntime {
             return false;
         };
         let state = &world.logistics.states[&building.tile];
+        draw.z = Layer::BLOCK;
+        Self::draw_distribution_state(
+            world,
+            building,
+            definition,
+            state,
+            regions,
+            draw,
+            super::payload_render::PayloadDrawPhase::Complete,
+        )
+    }
+    pub(crate) fn draw_distribution_state(
+        world: &World,
+        building: &Building,
+        definition: &LogisticsBlock,
+        state: &LogisticsState,
+        regions: &impl RegionSource,
+        draw: &mut DrawList,
+        phase: super::payload_render::PayloadDrawPhase,
+    ) -> bool {
         let block = world.block(building.block);
         let rotation = building.rotation;
         match (definition, state) {
+            (LogisticsBlock::MassDriver(config), LogisticsState::MassDriver(state)) => {
+                draw.z = Layer::BLOCK;
+                state.draw(config, block, building, regions, draw);
+                true
+            }
+            (LogisticsBlock::StackConveyor(config), LogisticsState::StackConveyor(state)) => {
+                state.draw_cached(world, building, regions, draw);
+                state.draw(config, world, building, regions, draw);
+                true
+            }
+            (LogisticsBlock::LaunchPad(config), LogisticsState::LaunchPad(state)) => {
+                state.draw(
+                    config,
+                    block,
+                    building,
+                    &world.liquids,
+                    world.time,
+                    regions,
+                    draw,
+                );
+                true
+            }
             (LogisticsBlock::Unloader(_), LogisticsState::Unloader(state)) => {
                 draw.z = Layer::BLOCK;
                 sprite(regions, draw, &block.name, building.x, building.y, 0.0);
@@ -356,21 +398,26 @@ impl LogisticsRuntime {
             (LogisticsBlock::StackRouter(config), LogisticsState::StackRouter(state)) => {
                 // drawCached invokes the DuctRouter parent; the dynamic layer
                 // adds only the power glow. Both feed the same sorted DrawList.
-                draw.z = Layer::BLOCK;
-                sprite(regions, draw, &block.name, building.x, building.y, 0.0);
-                if let Some(item) = state.router.sort_item {
-                    draw.color = world.items[item as usize].color;
-                    sprite(regions, draw, "center", building.x, building.y, 0.0);
-                    draw.color = Color::WHITE;
-                } else {
-                    sprite(
-                        regions,
-                        draw,
-                        &format!("{}-top", block.name),
-                        building.x,
-                        building.y,
-                        rotation as f32 * 90.0,
-                    );
+                if phase.cached() {
+                    draw.z = Layer::BLOCK;
+                    sprite(regions, draw, &block.name, building.x, building.y, 0.0);
+                    if let Some(item) = state.router.sort_item {
+                        draw.color = world.items[item as usize].color;
+                        sprite(regions, draw, "center", building.x, building.y, 0.0);
+                        draw.color = Color::WHITE;
+                    } else {
+                        sprite(
+                            regions,
+                            draw,
+                            &format!("{}-top", block.name),
+                            building.x,
+                            building.y,
+                            rotation as f32 * 90.0,
+                        );
+                    }
+                }
+                if !phase.dynamic() {
+                    return true;
                 }
                 let requested = format!("{}-glow", block.name);
                 let glow = if regions.has_region(&requested) {
@@ -449,6 +496,18 @@ impl LogisticsRuntime {
         let config = world.logistics.definitions.get(&id)?;
         let block = world.block(id);
         let names = match config {
+            LogisticsBlock::MassDriver(_) => {
+                vec![format!("{}-base", block.name), block.name.clone()]
+            }
+            LogisticsBlock::StackConveyor(_) => vec![format!("{}-0", block.name)],
+            LogisticsBlock::LaunchPad(_) => {
+                let preview = format!("{}-preview", block.name);
+                vec![if regions.has_region(&preview) {
+                    preview
+                } else {
+                    block.name.clone()
+                }]
+            }
             LogisticsBlock::DuctBridge(_) => {
                 vec![block.name.clone(), format!("{}-dir", block.name)]
             }
@@ -488,6 +547,12 @@ impl LogisticsRuntime {
                 return Some(config.generator.drawer.final_icons(block, regions));
             }
             LogisticsBlock::ConsumeGenerator(config) => {
+                return Some(config.generator.drawer.final_icons(block, regions));
+            }
+            LogisticsBlock::NuclearReactor(config) => {
+                return Some(config.generator.drawer.final_icons(block, regions));
+            }
+            LogisticsBlock::ImpactReactor(config) => {
                 return Some(config.generator.drawer.final_icons(block, regions));
             }
             _ => return None,

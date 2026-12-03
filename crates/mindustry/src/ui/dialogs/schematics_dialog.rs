@@ -1,0 +1,1643 @@
+// Source: core/src/mindustry/ui/dialogs/SchematicsDialog.java
+use super::{
+    schematic_preview::SchematicImage,
+    schematic_tags::{SchematicIconTag, SchematicTagCommand, SchematicTags, TagAction},
+};
+use crate::{
+    ContentId,
+    arc::{graphics::Color, util::strings::auto_fixed},
+    game::{Schematic, SchematicHandle},
+    graphics::{
+        Layer, Pal,
+        draw::{DrawList, FontKind, align},
+    },
+    type_::{Item, ItemSeq},
+    ui::{
+        Bundle, Styles, UiInput,
+        element::{Bounds, TextMetrics, WHITE},
+        fonts::icon_code,
+    },
+    world::Block,
+};
+
+/// No filesystem, clipboard or build state is owned by the dialog. Indices name
+/// entries in the borrowed canonical library for the duration of one command.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SchematicCommand {
+    Use(usize),
+    ImportClipboard,
+    ImportFiles,
+    ExportClipboard(usize),
+    ExportFile(usize),
+    SaveMetadata {
+        index: usize,
+        name: String,
+        description: String,
+    },
+    Delete(usize),
+    SetLabel {
+        index: usize,
+        tag: String,
+        present: bool,
+    },
+    Tags(SchematicTagCommand),
+    OpenWorkshop,
+    ViewListing(usize),
+    Publish(usize),
+    Info(String),
+    Hidden,
+}
+
+/// `icons` contains the platform's actual unlocked, visible content emojis in
+/// Vars.defaultContentIcons order. It does not contain a second content registry.
+pub struct SchematicCatalog<'a> {
+    pub schematics: &'a [SchematicHandle],
+    pub tags: &'a [String],
+    pub icons: &'a [SchematicIconTag],
+}
+
+#[derive(Clone, Copy)]
+pub struct SchematicContext {
+    pub menu: bool,
+    pub schematics_allowed: bool,
+    pub clipboard_available: bool,
+    pub workshop: bool,
+}
+
+pub struct SchematicDetails<'a> {
+    pub blocks: &'a [Block],
+    pub items: &'a [Item],
+    pub core_items: Option<&'a ItemSeq>,
+    pub infinite_resources: bool,
+    /// PowerGenerator.getDisplayedPowerProduction; non-generators return zero.
+    pub power_production: &'a dyn Fn(ContentId) -> f32,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Field {
+    Search,
+    Name,
+    Description,
+}
+
+#[derive(Clone)]
+enum Screen {
+    Library,
+    Info(usize),
+    Import,
+    Export(usize),
+    Edit {
+        index: usize,
+        name: String,
+        description: String,
+    },
+    Delete(usize),
+}
+
+#[derive(Clone, PartialEq)]
+enum Hit {
+    Back,
+    Import,
+    EditTags,
+    Field(Field),
+    Filter(String),
+    Select(usize),
+    Info(usize),
+    Export(usize),
+    Edit(usize),
+    Delete(usize),
+    ViewListing(usize),
+    AddLabel(usize),
+    RemoveLabel(usize, String),
+    ImportClipboard,
+    ImportFiles,
+    ExportClipboard(usize),
+    ExportFile(usize),
+    Publish(usize),
+    OpenWorkshop,
+    Accept,
+}
+
+struct Control {
+    bounds: Bounds,
+    hit: Hit,
+    label: String,
+    icon: Option<&'static str>,
+    tooltip: String,
+    enabled: bool,
+    checked: bool,
+    clipped: bool,
+}
+
+pub(super) struct SchematicUi {
+    pub width: f32,
+    pub height: f32,
+    pub scale: f32,
+    pub pointer: [f32; 2],
+}
+
+impl SchematicUi {
+    pub fn footer(&self, index: usize, count: usize) -> Bounds {
+        let width = (if self.height > self.width {
+            150.0
+        } else {
+            210.0
+        } * self.scale)
+            .min((self.width - 16.0 * self.scale) / count as f32);
+        Bounds::new(
+            (self.width - count as f32 * width) / 2.0 + index as f32 * width,
+            8.0 * self.scale,
+            width - 4.0 * self.scale,
+            64.0 * self.scale,
+        )
+    }
+    pub fn frame(&self, list: &mut DrawList, title: &str, styles: &Styles) {
+        styles
+            .get("defaultDialog")
+            .drawable("stageBackground")
+            .unwrap()
+            .draw(
+                list,
+                Bounds::new(0.0, 0.0, self.width, self.height),
+                self.scale,
+                1.0,
+            );
+        list.color = Pal::ACCENT;
+        list.text(
+            title,
+            [self.width / 2.0, self.height - 30.0 * self.scale],
+            self.scale,
+            0.0,
+            align::CENTER,
+            FontKind::Default,
+        );
+        list.rect(
+            20.0 * self.scale,
+            self.height - 54.0 * self.scale,
+            self.width - 40.0 * self.scale,
+            3.0 * self.scale,
+        );
+    }
+    pub fn button(
+        &self,
+        list: &mut DrawList,
+        bounds: Bounds,
+        label: &str,
+        icon: Option<&str>,
+        enabled: bool,
+        checked: bool,
+        styles: &Styles,
+    ) {
+        let over = bounds.contains(self.pointer[0], self.pointer[1]);
+        let style = styles.get(if checked { "togglet" } else { "defaultt" });
+        style
+            .drawable(if !enabled {
+                "disabled"
+            } else if checked {
+                "checked"
+            } else if over {
+                "over"
+            } else {
+                "up"
+            })
+            .unwrap()
+            .draw(list, bounds, self.scale, 1.0);
+        list.color = if enabled { WHITE } else { Color::GRAY };
+        if let Some(icon) = icon {
+            list.text(
+                icon_code(icon).unwrap().to_string(),
+                [
+                    if label.is_empty() {
+                        bounds.x + bounds.width / 2.0
+                    } else {
+                        bounds.x + 26.0 * self.scale
+                    },
+                    bounds.y + bounds.height / 2.0,
+                ],
+                self.scale,
+                0.0,
+                align::CENTER,
+                FontKind::Icon,
+            );
+        }
+        if !label.is_empty() {
+            list.push_clip(bounds.rect());
+            list.text(
+                label,
+                [
+                    bounds.x
+                        + bounds.width / 2.0
+                        + if icon.is_some() {
+                            14.0 * self.scale
+                        } else {
+                            0.0
+                        },
+                    bounds.y + bounds.height / 2.0,
+                ],
+                self.scale,
+                0.0,
+                align::CENTER,
+                FontKind::Default,
+            );
+            list.pop_clip();
+        }
+    }
+    pub fn field(
+        &self,
+        list: &mut DrawList,
+        bounds: Bounds,
+        value: &str,
+        focused: bool,
+        multiline: bool,
+        styles: &Styles,
+    ) {
+        styles
+            .get(if multiline {
+                "areaField"
+            } else {
+                "defaultField"
+            })
+            .drawable("background")
+            .unwrap()
+            .draw(list, bounds, self.scale, 1.0);
+        if focused {
+            list.color = Pal::ACCENT;
+            list.rect(bounds.x, bounds.y, bounds.width, 2.0 * self.scale);
+        }
+        list.push_clip(bounds.rect());
+        list.color = WHITE;
+        if multiline {
+            list.text_wrapped(
+                value,
+                [
+                    bounds.x + 6.0 * self.scale,
+                    bounds.y + bounds.height - 10.0 * self.scale,
+                ],
+                bounds.width - 12.0 * self.scale,
+                self.scale,
+                align::LEFT | align::TOP,
+                FontKind::Default,
+            );
+        } else {
+            list.text(
+                value,
+                [bounds.x + 6.0 * self.scale, bounds.y + bounds.height / 2.0],
+                self.scale,
+                0.0,
+                align::LEFT,
+                FontKind::Default,
+            );
+        }
+        list.pop_clip();
+    }
+    pub fn tooltip(&self, list: &mut DrawList, text: &str, metrics: &impl TextMetrics) {
+        let width = metrics.width(text, FontKind::Default, self.scale) + 16.0 * self.scale;
+        let height = metrics.line_height(FontKind::Default, self.scale) + 12.0 * self.scale;
+        let x = (self.pointer[0] - width / 2.0).clamp(0.0, (self.width - width).max(0.0));
+        let y = (self.pointer[1] + 20.0 * self.scale).min(self.height - height);
+        list.color = Color::BLACK;
+        list.rect(x, y, width, height);
+        list.color = WHITE;
+        list.text(
+            text,
+            [x + width / 2.0, y + height / 2.0],
+            self.scale,
+            0.0,
+            align::CENTER,
+            FontKind::Default,
+        );
+    }
+}
+
+pub struct SchematicsDialog {
+    pub shown: bool,
+    pub should_pause: bool,
+    pub tags: SchematicTags,
+    ui: SchematicUi,
+    screen: Screen,
+    history: Vec<Screen>,
+    search: String,
+    selected_tags: Vec<String>,
+    focus: Option<Field>,
+    scroll: f32,
+    tag_scroll: f32,
+    label_scroll: f32,
+    content_height: f32,
+    pressed: Option<Hit>,
+}
+
+impl Default for SchematicsDialog {
+    fn default() -> Self {
+        Self {
+            shown: false,
+            should_pause: true,
+            tags: SchematicTags::default(),
+            ui: SchematicUi {
+                width: 0.0,
+                height: 0.0,
+                scale: 1.0,
+                pointer: [0.0, 0.0],
+            },
+            screen: Screen::Library,
+            history: Vec::new(),
+            search: String::new(),
+            selected_tags: Vec::new(),
+            focus: None,
+            scroll: 0.0,
+            tag_scroll: 0.0,
+            label_scroll: 0.0,
+            content_height: 0.0,
+            pressed: None,
+        }
+    }
+}
+
+impl SchematicsDialog {
+    pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
+        self.ui.width = width;
+        self.ui.height = height;
+        self.ui.scale = scale;
+        self.scroll = 0.0;
+        self.tag_scroll = 0.0;
+        self.label_scroll = 0.0;
+    }
+    pub fn show(&mut self) {
+        self.shown = true;
+        self.screen = Screen::Library;
+        self.history.clear();
+        self.tags.hide();
+        self.search.clear();
+        self.focus = Some(Field::Search);
+        self.scroll = 0.0;
+        self.pressed = None;
+    }
+    pub fn hide(&mut self) {
+        self.shown = false;
+        self.tags.hide();
+        self.pressed = None;
+        self.focus = None;
+    }
+    pub fn search(&self) -> &str {
+        &self.search
+    }
+    pub fn selected_tags(&self) -> &[String] {
+        &self.selected_tags
+    }
+    pub fn clear_search(&mut self) {
+        if matches!(self.screen, Screen::Library)
+            && self
+                .search_bounds()
+                .contains(self.ui.pointer[0], self.ui.pointer[1])
+        {
+            self.search.clear();
+            self.scroll = 0.0;
+        }
+    }
+    pub fn show_info(&mut self, index: usize) {
+        if !self.shown {
+            self.show();
+        }
+        self.push(Screen::Info(index));
+    }
+    pub fn show_import(&mut self) {
+        if !self.shown {
+            self.show();
+        }
+        self.push(Screen::Import);
+    }
+    pub fn show_export(&mut self, index: usize) {
+        if !self.shown {
+            self.show();
+        }
+        self.push(Screen::Export(index));
+    }
+    pub fn show_edit(&mut self, index: usize, schematic: &Schematic) {
+        if !self.shown {
+            self.show();
+        }
+        self.push(Screen::Edit {
+            index,
+            name: schematic.name().into(),
+            description: schematic.description().into(),
+        });
+        self.focus = Some(Field::Name);
+    }
+    pub fn imported(&mut self, index: usize) {
+        self.shown = true;
+        self.screen = Screen::Info(index);
+        self.history = vec![Screen::Library];
+        self.scroll = 0.0;
+        self.focus = None;
+        self.tags.hide();
+    }
+    /// Call only after the platform command completed, including its disk write.
+    pub fn command_succeeded(&mut self, command: &SchematicCommand) {
+        match command {
+            SchematicCommand::Use(_) => self.hide(),
+            SchematicCommand::SaveMetadata { .. } | SchematicCommand::Delete(_) => {
+                // saveChanges re-sorts the canonical library, invalidating old indices.
+                self.screen = Screen::Library;
+                self.history.clear();
+                self.focus = Some(Field::Search);
+                self.scroll = 0.0;
+            }
+            SchematicCommand::SetLabel { .. } => self.tags.hide(),
+            SchematicCommand::Tags(command) => {
+                if let SchematicTagCommand::Rename { from, to } = command {
+                    for tag in &mut self.selected_tags {
+                        if tag == from {
+                            *tag = to.clone();
+                        }
+                    }
+                }
+                if let SchematicTagCommand::Delete(tag) = command {
+                    self.selected_tags.retain(|selected| selected != tag);
+                }
+                self.tags.command_succeeded(command);
+            }
+            SchematicCommand::ExportClipboard(_)
+            | SchematicCommand::ExportFile(_)
+            | SchematicCommand::OpenWorkshop
+            | SchematicCommand::Publish(_) => {
+                drop(self.back());
+            }
+            _ => {}
+        }
+    }
+    pub fn visible_indices(&self, schematics: &[SchematicHandle]) -> Vec<usize> {
+        let search = normalize(&self.search);
+        schematics
+            .iter()
+            .enumerate()
+            .filter_map(|(index, schematic)| {
+                let schematic = schematic.borrow();
+                (self
+                    .selected_tags
+                    .iter()
+                    .all(|tag| schematic.labels.contains(tag))
+                    && (self.search.is_empty() || normalize(schematic.name()).contains(&search)))
+                .then_some(index)
+            })
+            .collect()
+    }
+    fn push(&mut self, screen: Screen) {
+        self.history
+            .push(std::mem::replace(&mut self.screen, screen));
+        self.scroll = 0.0;
+        self.label_scroll = 0.0;
+        self.pressed = None;
+        self.focus = None;
+    }
+    fn back(&mut self) -> Option<SchematicCommand> {
+        if let Some(screen) = self.history.pop() {
+            self.screen = screen;
+            self.scroll = 0.0;
+            self.label_scroll = 0.0;
+            self.focus = None;
+            None
+        } else {
+            self.hide();
+            Some(SchematicCommand::Hidden)
+        }
+    }
+    fn columns(&self) -> usize {
+        ((self.ui.width / (230.0 * self.ui.scale)) as usize).max(1)
+    }
+    fn pane(&self) -> Bounds {
+        let top = if matches!(self.screen, Screen::Library) {
+            164.0
+        } else {
+            66.0
+        };
+        Bounds::new(
+            16.0 * self.ui.scale,
+            84.0 * self.ui.scale,
+            self.ui.width - 32.0 * self.ui.scale,
+            self.ui.height - (top + 84.0) * self.ui.scale,
+        )
+    }
+    fn search_bounds(&self) -> Bounds {
+        Bounds::new(
+            52.0 * self.ui.scale,
+            self.ui.height - 110.0 * self.ui.scale,
+            self.ui.width - 72.0 * self.ui.scale,
+            48.0 * self.ui.scale,
+        )
+    }
+    fn tag_bounds(&self, metrics: &impl TextMetrics, bundle: &Bundle) -> Bounds {
+        let label = metrics.width(
+            bundle.resolve("@schematic.tags"),
+            FontKind::Default,
+            self.ui.scale,
+        );
+        Bounds::new(
+            24.0 * self.ui.scale + label,
+            self.ui.height - 158.0 * self.ui.scale,
+            self.ui.width - label - 96.0 * self.ui.scale,
+            42.0 * self.ui.scale,
+        )
+    }
+    fn card(&self, position: usize) -> Bounds {
+        let s = self.ui.scale;
+        let cols = self.columns();
+        let pane = self.pane();
+        Bounds::new(
+            (self.ui.width - cols as f32 * 208.0 * s) / 2.0 + (position % cols) as f32 * 208.0 * s,
+            pane.y + pane.height + self.scroll - (position / cols + 1) as f32 * 258.0 * s,
+            200.0 * s,
+            250.0 * s,
+        )
+    }
+    fn edit_field(&self, description: bool) -> Bounds {
+        let s = self.ui.scale;
+        let width = (400.0 * s).min(self.ui.width - 150.0 * s);
+        Bounds::new(
+            self.ui.width / 2.0 - width / 2.0 + 38.0 * s,
+            self.ui.height / 2.0 + if description { -130.0 * s } else { 20.0 * s },
+            width,
+            if description { 140.0 * s } else { 55.0 * s },
+        )
+    }
+    fn label_bounds(&self) -> Bounds {
+        let s = self.ui.scale;
+        if matches!(self.screen, Screen::Edit { .. }) {
+            let field = self.edit_field(false);
+            Bounds::new(field.x, field.y + 65.0 * s, field.width, 42.0 * s)
+        } else {
+            let width = (800.0 * s).min(self.pane().width);
+            Bounds::new(
+                (self.ui.width - width) / 2.0 + 100.0 * s,
+                self.pane().y + self.pane().height + self.scroll - 86.0 * s,
+                width - 100.0 * s,
+                42.0 * s,
+            )
+        }
+    }
+    fn controls(
+        &self,
+        catalog: &SchematicCatalog<'_>,
+        context: SchematicContext,
+        metrics: &impl TextMetrics,
+        bundle: &Bundle,
+    ) -> Vec<Control> {
+        let mut controls = Vec::new();
+        let s = self.ui.scale;
+        let mut add =
+            |bounds, hit, label: String, icon, tooltip: String, enabled, checked, clipped| {
+                controls.push(Control {
+                    bounds,
+                    hit,
+                    label,
+                    icon,
+                    tooltip,
+                    enabled,
+                    checked,
+                    clipped,
+                });
+            };
+        match &self.screen {
+            Screen::Library => {
+                add(
+                    self.ui.footer(0, 2),
+                    Hit::Back,
+                    bundle.resolve("@back").into(),
+                    Some("left"),
+                    String::new(),
+                    true,
+                    false,
+                    false,
+                );
+                add(
+                    self.ui.footer(1, 2),
+                    Hit::Import,
+                    bundle.resolve("@schematic.import").into(),
+                    Some("download"),
+                    String::new(),
+                    true,
+                    false,
+                    false,
+                );
+                add(
+                    self.search_bounds(),
+                    Hit::Field(Field::Search),
+                    String::new(),
+                    None,
+                    String::new(),
+                    true,
+                    false,
+                    false,
+                );
+                add(
+                    Bounds::new(
+                        self.ui.width - 64.0 * s,
+                        self.ui.height - 158.0 * s,
+                        42.0 * s,
+                        42.0 * s,
+                    ),
+                    Hit::EditTags,
+                    String::new(),
+                    Some("pencil"),
+                    bundle.resolve("@schematic.edittags").into(),
+                    true,
+                    false,
+                    false,
+                );
+                let pane = self.tag_bounds(metrics, bundle);
+                let mut x = pane.x - self.tag_scroll;
+                for tag in catalog.tags {
+                    let width = metrics.width(tag, FontKind::Default, s) + 24.0 * s;
+                    add(
+                        Bounds::new(x, pane.y, width, 42.0 * s),
+                        Hit::Filter(tag.clone()),
+                        tag.clone(),
+                        None,
+                        String::new(),
+                        true,
+                        self.selected_tags.contains(tag),
+                        true,
+                    );
+                    x += width + 4.0 * s;
+                }
+                for (position, index) in self
+                    .visible_indices(catalog.schematics)
+                    .into_iter()
+                    .enumerate()
+                {
+                    let card = self.card(position);
+                    let schematic = catalog.schematics[index].borrow();
+                    for (button, (hit, icon, tooltip)) in [
+                        (Hit::Info(index), "info", "@info.title"),
+                        (Hit::Export(index), "upload", "@editor.export"),
+                        (Hit::Edit(index), "pencil", "@schematic.edit"),
+                        (
+                            if schematic.steam_id().is_some() {
+                                Hit::ViewListing(index)
+                            } else {
+                                Hit::Delete(index)
+                            },
+                            if schematic.steam_id().is_some() {
+                                "link"
+                            } else {
+                                "trash"
+                            },
+                            if schematic.steam_id().is_some() {
+                                "@view.workshop"
+                            } else {
+                                "@save.delete"
+                            },
+                        ),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
+                        add(
+                            Bounds::new(
+                                card.x + button as f32 * 50.0 * s,
+                                card.y + 200.0 * s,
+                                50.0 * s,
+                                50.0 * s,
+                            ),
+                            hit,
+                            String::new(),
+                            Some(icon),
+                            bundle.resolve(tooltip).into(),
+                            true,
+                            false,
+                            true,
+                        );
+                    }
+                    add(
+                        Bounds::new(card.x, card.y, card.width, 200.0 * s),
+                        Hit::Select(index),
+                        String::new(),
+                        None,
+                        String::new(),
+                        true,
+                        false,
+                        true,
+                    );
+                }
+            }
+            Screen::Info(index) => {
+                for (i, (hit, label, icon)) in [
+                    (Hit::Back, "@back", "left"),
+                    (Hit::Export(*index), "@editor.export", "upload"),
+                    (Hit::Edit(*index), "@edit", "pencil"),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    add(
+                        self.ui.footer(i, 3),
+                        hit,
+                        bundle.resolve(label).into(),
+                        Some(icon),
+                        String::new(),
+                        true,
+                        false,
+                        false,
+                    );
+                }
+            }
+            Screen::Edit { name, .. } => {
+                add(
+                    self.ui.footer(0, 2),
+                    Hit::Accept,
+                    bundle.resolve("@ok").into(),
+                    Some("ok"),
+                    String::new(),
+                    !name.is_empty(),
+                    false,
+                    false,
+                );
+                add(
+                    self.ui.footer(1, 2),
+                    Hit::Back,
+                    bundle.resolve("@cancel").into(),
+                    Some("cancel"),
+                    String::new(),
+                    true,
+                    false,
+                    false,
+                );
+                add(
+                    self.edit_field(false),
+                    Hit::Field(Field::Name),
+                    String::new(),
+                    None,
+                    String::new(),
+                    true,
+                    false,
+                    false,
+                );
+                add(
+                    self.edit_field(true),
+                    Hit::Field(Field::Description),
+                    String::new(),
+                    None,
+                    String::new(),
+                    true,
+                    false,
+                    false,
+                );
+            }
+            Screen::Import | Screen::Export(_) => {
+                add(
+                    self.ui.footer(0, 1),
+                    Hit::Back,
+                    bundle.resolve("@back").into(),
+                    Some("left"),
+                    String::new(),
+                    true,
+                    false,
+                    false,
+                );
+                let buttons: Vec<(Hit, &str, &str, bool)> = match &self.screen {
+                    Screen::Import => {
+                        let mut buttons = vec![
+                            (
+                                Hit::ImportClipboard,
+                                "@load.clipboard",
+                                "copy",
+                                context.clipboard_available,
+                            ),
+                            (Hit::ImportFiles, "@import.file", "download", true),
+                        ];
+                        if context.workshop {
+                            buttons.push((Hit::OpenWorkshop, "@workshop.browse", "book", true));
+                        }
+                        buttons
+                    }
+                    Screen::Export(index) => {
+                        let mut buttons = Vec::new();
+                        if context.workshop
+                            && catalog.schematics[*index].borrow().steam_id().is_none()
+                        {
+                            buttons.push((Hit::Publish(*index), "@workshop.share", "book", true));
+                        }
+                        buttons.push((
+                            Hit::ExportClipboard(*index),
+                            "@copy.clipboard",
+                            "copy",
+                            true,
+                        ));
+                        buttons.push((Hit::ExportFile(*index), "@export.file", "export", true));
+                        buttons
+                    }
+                    _ => unreachable!(),
+                };
+                let height = buttons.len() as f32 * 60.0 * s;
+                for (row, (hit, label, icon, enabled)) in buttons.into_iter().enumerate() {
+                    add(
+                        Bounds::new(
+                            self.ui.width / 2.0 - 140.0 * s,
+                            self.ui.height / 2.0 + height / 2.0 - (row + 1) as f32 * 60.0 * s,
+                            280.0 * s,
+                            60.0 * s,
+                        ),
+                        hit,
+                        bundle.resolve(label).into(),
+                        Some(icon),
+                        String::new(),
+                        enabled,
+                        false,
+                        false,
+                    );
+                }
+            }
+            Screen::Delete(_) => {
+                add(
+                    self.ui.footer(0, 2),
+                    Hit::Back,
+                    bundle.resolve("@cancel").into(),
+                    Some("cancel"),
+                    String::new(),
+                    true,
+                    false,
+                    false,
+                );
+                add(
+                    self.ui.footer(1, 2),
+                    Hit::Accept,
+                    bundle.resolve("@ok").into(),
+                    Some("ok"),
+                    String::new(),
+                    true,
+                    false,
+                    false,
+                );
+            }
+        }
+        if let Screen::Info(index) | Screen::Edit { index, .. } = &self.screen {
+            let pane = self.label_bounds();
+            let schematic = catalog.schematics[*index].borrow();
+            let mut labels = schematic.labels.iter().collect::<Vec<_>>();
+            labels.sort_by_key(|tag| catalog.tags.iter().position(|candidate| candidate == *tag));
+            let mut x = pane.x - self.label_scroll;
+            for tag in labels {
+                let width = metrics.width(tag, FontKind::Default, s) + 52.0 * s;
+                add(
+                    Bounds::new(x, pane.y, width, 42.0 * s),
+                    Hit::RemoveLabel(*index, tag.clone()),
+                    tag.clone(),
+                    Some("cancel"),
+                    bundle.resolve("@save.delete").into(),
+                    true,
+                    false,
+                    true,
+                );
+                x += width + 6.0 * s;
+            }
+            add(
+                Bounds::new(pane.x + pane.width - 42.0 * s, pane.y, 42.0 * s, 42.0 * s),
+                Hit::AddLabel(*index),
+                String::new(),
+                Some("add"),
+                bundle.resolve("@schematic.addtag").into(),
+                true,
+                false,
+                true,
+            );
+        }
+        controls
+    }
+    fn control_clip(
+        &self,
+        control: &Control,
+        metrics: &impl TextMetrics,
+        bundle: &Bundle,
+    ) -> Bounds {
+        match &control.hit {
+            Hit::Filter(_) => self.tag_bounds(metrics, bundle),
+            Hit::RemoveLabel(..) => {
+                let mut pane = self.label_bounds();
+                pane.width -= 46.0 * self.ui.scale;
+                if matches!(self.screen, Screen::Info(_)) {
+                    pane = intersection(pane, self.pane());
+                }
+                pane
+            }
+            _ => self.pane(),
+        }
+    }
+    fn hit(
+        &self,
+        catalog: &SchematicCatalog<'_>,
+        context: SchematicContext,
+        metrics: &impl TextMetrics,
+        bundle: &Bundle,
+    ) -> Option<Hit> {
+        self.controls(catalog, context, metrics, bundle)
+            .into_iter()
+            .find(|control| {
+                let bounds = if matches!(control.hit, Hit::RemoveLabel(..)) {
+                    Bounds::new(
+                        control.bounds.x + control.bounds.width - 42.0 * self.ui.scale,
+                        control.bounds.y,
+                        42.0 * self.ui.scale,
+                        control.bounds.height,
+                    )
+                } else {
+                    control.bounds
+                };
+                control.enabled
+                    && bounds.contains(self.ui.pointer[0], self.ui.pointer[1])
+                    && (!control.clipped
+                        || self
+                            .control_clip(control, metrics, bundle)
+                            .contains(self.ui.pointer[0], self.ui.pointer[1]))
+            })
+            .map(|control| control.hit)
+    }
+    fn use_schematic(&self, index: usize, context: SchematicContext) -> SchematicCommand {
+        if context.schematics_allowed {
+            SchematicCommand::Use(index)
+        } else {
+            SchematicCommand::Info("@schematic.disabled".into())
+        }
+    }
+    fn accept(&self) -> Option<SchematicCommand> {
+        match &self.screen {
+            Screen::Edit {
+                index,
+                name,
+                description,
+            } if !name.is_empty() => Some(SchematicCommand::SaveMetadata {
+                index: *index,
+                name: name.clone(),
+                description: description.clone(),
+            }),
+            Screen::Delete(index) => Some(SchematicCommand::Delete(*index)),
+            _ => None,
+        }
+    }
+    pub fn input(
+        &mut self,
+        event: UiInput,
+        catalog: &SchematicCatalog<'_>,
+        context: SchematicContext,
+        metrics: &impl TextMetrics,
+        bundle: &Bundle,
+    ) -> Option<SchematicCommand> {
+        if let UiInput::PointerMoved { x, y } = &event {
+            self.ui.pointer = [*x, *y];
+        }
+        if self.tags.shown() {
+            return match self.tags.input(event, catalog, &self.ui, metrics, bundle) {
+                Some(TagAction::Command(command)) => Some(SchematicCommand::Tags(command)),
+                Some(TagAction::SetLabel { index, tag }) => Some(SchematicCommand::SetLabel {
+                    index,
+                    tag,
+                    present: true,
+                }),
+                Some(TagAction::Filter(tag)) => {
+                    self.selected_tags = vec![tag];
+                    self.scroll = 0.0;
+                    None
+                }
+                Some(TagAction::Duplicate) => {
+                    Some(SchematicCommand::Info("@schematic.tagexists".into()))
+                }
+                None => None,
+            };
+        }
+        match event {
+            UiInput::PointerRightDown => self.clear_search(),
+            UiInput::KeyTab if matches!(self.screen, Screen::Edit { .. }) => {
+                self.focus = Some(if self.focus == Some(Field::Name) {
+                    Field::Description
+                } else {
+                    Field::Name
+                });
+            }
+            UiInput::KeyEscape => return self.back(),
+            UiInput::KeyEnter => {
+                if matches!(self.screen, Screen::Library) && self.focus == Some(Field::Search) {
+                    return self
+                        .visible_indices(catalog.schematics)
+                        .first()
+                        .map(|index| self.use_schematic(*index, context));
+                }
+                if self.focus == Some(Field::Description) {
+                    if let Screen::Edit { description, .. } = &mut self.screen {
+                        description.push('\n');
+                    }
+                } else {
+                    return self.accept();
+                }
+            }
+            UiInput::Text(text) => match (&mut self.screen, self.focus) {
+                (Screen::Library, Some(Field::Search)) => {
+                    self.search.extend(text.chars().filter(|c| !c.is_control()));
+                    self.scroll = 0.0;
+                }
+                (Screen::Edit { name, .. }, Some(Field::Name)) => {
+                    name.extend(text.chars().filter(|c| !c.is_control()))
+                }
+                (Screen::Edit { description, .. }, Some(Field::Description)) => {
+                    description.extend(text.chars().filter(|c| !c.is_control() || *c == '\n'))
+                }
+                _ => {}
+            },
+            UiInput::KeyBackspace => match (&mut self.screen, self.focus) {
+                (Screen::Library, Some(Field::Search)) => {
+                    self.search.pop();
+                    self.scroll = 0.0;
+                }
+                (Screen::Edit { name, .. }, Some(Field::Name)) => {
+                    name.pop();
+                }
+                (Screen::Edit { description, .. }, Some(Field::Description)) => {
+                    description.pop();
+                }
+                _ => {}
+            },
+            UiInput::Scroll { amount } => {
+                let s = self.ui.scale;
+                if matches!(self.screen, Screen::Library)
+                    && self
+                        .tag_bounds(metrics, bundle)
+                        .contains(self.ui.pointer[0], self.ui.pointer[1])
+                {
+                    let width = catalog
+                        .tags
+                        .iter()
+                        .map(|tag| metrics.width(tag, FontKind::Default, s) + 28.0 * s)
+                        .sum::<f32>();
+                    self.tag_scroll = (self.tag_scroll + amount * 40.0 * s).clamp(
+                        0.0,
+                        (width - self.tag_bounds(metrics, bundle).width).max(0.0),
+                    );
+                } else if let Some(index) = match self.screen {
+                    Screen::Info(index) | Screen::Edit { index, .. } => Some(index),
+                    _ => None,
+                } && self
+                    .label_bounds()
+                    .contains(self.ui.pointer[0], self.ui.pointer[1])
+                {
+                    let width = catalog.schematics[index]
+                        .borrow()
+                        .labels
+                        .iter()
+                        .map(|tag| metrics.width(tag, FontKind::Default, s) + 58.0 * s)
+                        .sum::<f32>();
+                    self.label_scroll = (self.label_scroll + amount * 40.0 * s)
+                        .clamp(0.0, (width - self.label_bounds().width + 46.0 * s).max(0.0));
+                } else if self.pane().contains(self.ui.pointer[0], self.ui.pointer[1]) {
+                    let height = if matches!(self.screen, Screen::Library) {
+                        self.visible_indices(catalog.schematics)
+                            .len()
+                            .div_ceil(self.columns()) as f32
+                            * 258.0
+                            * s
+                    } else {
+                        self.content_height
+                    };
+                    self.scroll = (self.scroll + amount * 40.0 * s)
+                        .clamp(0.0, (height - self.pane().height).max(0.0));
+                }
+            }
+            UiInput::PointerDown => self.pressed = self.hit(catalog, context, metrics, bundle),
+            UiInput::PointerUp => {
+                let pressed = self.pressed.take();
+                if pressed == self.hit(catalog, context, metrics, bundle) {
+                    match pressed {
+                        Some(Hit::Back) => return self.back(),
+                        Some(Hit::Import) => self.show_import(),
+                        Some(Hit::EditTags) => self.tags.show_all(),
+                        Some(Hit::Field(field)) => self.focus = Some(field),
+                        Some(Hit::Filter(tag)) => {
+                            if self.selected_tags.contains(&tag) {
+                                self.selected_tags.retain(|selected| selected != &tag);
+                            } else {
+                                self.selected_tags.push(tag);
+                            }
+                            self.scroll = 0.0;
+                        }
+                        Some(Hit::Select(index)) => {
+                            if context.menu {
+                                self.show_info(index);
+                            } else {
+                                return Some(self.use_schematic(index, context));
+                            }
+                        }
+                        Some(Hit::Info(index)) => self.show_info(index),
+                        Some(Hit::Export(index)) => self.show_export(index),
+                        Some(Hit::Edit(index)) => {
+                            let schematic = catalog.schematics[index].borrow();
+                            self.show_edit(index, &schematic);
+                        }
+                        Some(Hit::Delete(index)) => {
+                            let schematic = catalog.schematics[index].borrow();
+                            if let Some(mod_name) = &schematic.mod_name {
+                                return Some(SchematicCommand::Info(
+                                    bundle.format("mod.item.remove", &[mod_name]),
+                                ));
+                            }
+                            self.push(Screen::Delete(index));
+                        }
+                        Some(Hit::AddLabel(index)) => self.tags.show_add(index),
+                        Some(Hit::RemoveLabel(index, tag)) => {
+                            return Some(SchematicCommand::SetLabel {
+                                index,
+                                tag,
+                                present: false,
+                            });
+                        }
+                        Some(Hit::ImportClipboard) => {
+                            return Some(SchematicCommand::ImportClipboard);
+                        }
+                        Some(Hit::ImportFiles) => return Some(SchematicCommand::ImportFiles),
+                        Some(Hit::ExportClipboard(index)) => {
+                            return Some(SchematicCommand::ExportClipboard(index));
+                        }
+                        Some(Hit::ExportFile(index)) => {
+                            return Some(SchematicCommand::ExportFile(index));
+                        }
+                        Some(Hit::ViewListing(index)) => {
+                            return Some(SchematicCommand::ViewListing(index));
+                        }
+                        Some(Hit::Publish(index)) => return Some(SchematicCommand::Publish(index)),
+                        Some(Hit::OpenWorkshop) => return Some(SchematicCommand::OpenWorkshop),
+                        Some(Hit::Accept) => return self.accept(),
+                        None => self.focus = None,
+                    }
+                }
+            }
+            _ => {}
+        }
+        None
+    }
+    pub fn draw(
+        &mut self,
+        list: &mut DrawList,
+        catalog: &SchematicCatalog<'_>,
+        context: SchematicContext,
+        details: &SchematicDetails<'_>,
+        bundle: &Bundle,
+        styles: &Styles,
+        metrics: &impl TextMetrics,
+        render_preview: &mut impl FnMut(&Schematic, &mut DrawList, Bounds),
+    ) {
+        list.z = Layer::MAX + 1.0;
+        let title = match &self.screen {
+            Screen::Library => bundle.resolve("@schematics").to_string(),
+            Screen::Info(index) => format!(
+                "[[{}] {}",
+                bundle.resolve("@schematic"),
+                catalog.schematics[*index].borrow().name()
+            ),
+            Screen::Import => bundle.resolve("@editor.import").into(),
+            Screen::Export(_) => bundle.resolve("@editor.export").into(),
+            Screen::Edit { .. } => bundle.resolve("@schematic.edit").into(),
+            Screen::Delete(_) => bundle.resolve("@confirm").into(),
+        };
+        self.ui.frame(list, &title, styles);
+        let s = self.ui.scale;
+        match &self.screen {
+            Screen::Library => {
+                list.color = WHITE;
+                list.text(
+                    icon_code("zoom").unwrap().to_string(),
+                    [32.0 * s, self.ui.height - 86.0 * s],
+                    s,
+                    0.0,
+                    align::CENTER,
+                    FontKind::Icon,
+                );
+                self.ui.field(
+                    list,
+                    self.search_bounds(),
+                    &self.search,
+                    self.focus == Some(Field::Search),
+                    false,
+                    styles,
+                );
+                if self.search.is_empty() {
+                    list.color = Color::GRAY;
+                    list.text(
+                        bundle.resolve("@schematic.search"),
+                        [
+                            self.search_bounds().x + 6.0 * s,
+                            self.search_bounds().y + 24.0 * s,
+                        ],
+                        s,
+                        0.0,
+                        align::LEFT,
+                        FontKind::Default,
+                    );
+                }
+                list.color = WHITE;
+                list.text(
+                    bundle.resolve("@schematic.tags"),
+                    [20.0 * s, self.ui.height - 137.0 * s],
+                    s,
+                    0.0,
+                    align::LEFT,
+                    FontKind::Default,
+                );
+                let visible = self.visible_indices(catalog.schematics);
+                list.push_clip(self.pane().rect());
+                for (position, index) in visible.iter().copied().enumerate() {
+                    let card = self.card(position);
+                    if card.y > self.pane().y + self.pane().height
+                        || card.y + card.height < self.pane().y
+                    {
+                        continue;
+                    }
+                    list.color = WHITE;
+                    list.nine_patch("pane", card.rect(), s);
+                    let schematic = catalog.schematics[index].borrow();
+                    let image = Bounds::new(card.x, card.y, card.width, 200.0 * s);
+                    SchematicImage::default().draw(
+                        list,
+                        &schematic,
+                        image,
+                        s,
+                        image.contains(self.ui.pointer[0], self.ui.pointer[1]),
+                        render_preview,
+                    );
+                    let title = Bounds::new(
+                        card.x + 4.0 * s,
+                        card.y + 172.0 * s,
+                        card.width - 8.0 * s,
+                        24.0 * s,
+                    );
+                    list.color = Color {
+                        a: 0.6,
+                        ..Color::BLACK
+                    };
+                    list.rect(title.x, title.y, title.width, title.height);
+                    list.color = WHITE;
+                    list.text(
+                        ellipsis(schematic.name(), title.width - 8.0 * s, metrics, s),
+                        [title.x + title.width / 2.0, title.y + title.height / 2.0],
+                        s,
+                        0.0,
+                        align::CENTER,
+                        FontKind::Outline,
+                    );
+                }
+                if visible.is_empty() {
+                    list.color = Color::LIGHT_GRAY;
+                    list.text(
+                        bundle.resolve(
+                            if !normalize(&self.search).is_empty() || !self.selected_tags.is_empty()
+                            {
+                                "@none.found"
+                            } else {
+                                "@none"
+                            },
+                        ),
+                        [
+                            self.ui.width / 2.0,
+                            self.pane().y + self.pane().height - 30.0 * s,
+                        ],
+                        s,
+                        0.0,
+                        align::CENTER,
+                        FontKind::Default,
+                    );
+                }
+                list.pop_clip();
+            }
+            Screen::Info(index) => self.draw_info(
+                list,
+                &catalog.schematics[*index].borrow(),
+                context,
+                details,
+                bundle,
+                metrics,
+                render_preview,
+            ),
+            Screen::Edit {
+                name, description, ..
+            } => {
+                for (field, key, value, multiline) in [
+                    (Field::Name, "@name", name, false),
+                    (Field::Description, "@editor.description", description, true),
+                ] {
+                    let bounds = self.edit_field(multiline);
+                    list.color = WHITE;
+                    list.text(
+                        bundle.resolve(key),
+                        [bounds.x - 8.0 * s, bounds.y + bounds.height / 2.0],
+                        s,
+                        0.0,
+                        align::RIGHT,
+                        FontKind::Default,
+                    );
+                    self.ui.field(
+                        list,
+                        bounds,
+                        value,
+                        self.focus == Some(field),
+                        multiline,
+                        styles,
+                    );
+                }
+                let bounds = self.edit_field(false);
+                list.color = WHITE;
+                list.text(
+                    bundle.resolve("@schematic.tags"),
+                    [bounds.x - 8.0 * s, bounds.y + 86.0 * s],
+                    s,
+                    0.0,
+                    align::RIGHT,
+                    FontKind::Default,
+                );
+            }
+            Screen::Delete(index) => {
+                list.color = Color::LIGHT_GRAY;
+                list.text_wrapped(
+                    bundle.resolve("@schematic.delete.confirm"),
+                    [self.ui.width / 2.0, self.ui.height / 2.0 + 35.0 * s],
+                    self.pane().width,
+                    s,
+                    align::CENTER,
+                    FontKind::Default,
+                );
+                list.color = Pal::ACCENT;
+                list.text(
+                    catalog.schematics[*index].borrow().name(),
+                    [self.ui.width / 2.0, self.ui.height / 2.0 - 12.0 * s],
+                    s,
+                    0.0,
+                    align::CENTER,
+                    FontKind::Default,
+                );
+            }
+            _ => {}
+        }
+        let controls = self.controls(catalog, context, metrics, bundle);
+        for control in &controls {
+            if matches!(control.hit, Hit::Field(_) | Hit::Select(_)) {
+                continue;
+            }
+            if control.clipped {
+                list.push_clip(self.control_clip(control, metrics, bundle).rect());
+            }
+            if matches!(
+                control.hit,
+                Hit::Info(_) | Hit::Export(_) | Hit::Edit(_) | Hit::Delete(_) | Hit::ViewListing(_)
+            ) && matches!(self.screen, Screen::Library)
+            {
+                list.color = if control
+                    .bounds
+                    .contains(self.ui.pointer[0], self.ui.pointer[1])
+                {
+                    Pal::ACCENT
+                } else {
+                    WHITE
+                };
+                list.text(
+                    icon_code(control.icon.unwrap()).unwrap().to_string(),
+                    [
+                        control.bounds.x + control.bounds.width / 2.0,
+                        control.bounds.y + control.bounds.height / 2.0,
+                    ],
+                    s,
+                    0.0,
+                    align::CENTER,
+                    FontKind::Icon,
+                );
+            } else if matches!(control.hit, Hit::RemoveLabel(..)) {
+                list.color = WHITE;
+                list.nine_patch("button", control.bounds.rect(), s);
+                list.text(
+                    &control.label,
+                    [
+                        control.bounds.x + 8.0 * s,
+                        control.bounds.y + control.bounds.height / 2.0,
+                    ],
+                    s,
+                    0.0,
+                    align::LEFT,
+                    FontKind::Default,
+                );
+                let cancel = Bounds::new(
+                    control.bounds.x + control.bounds.width - 42.0 * s,
+                    control.bounds.y,
+                    42.0 * s,
+                    control.bounds.height,
+                );
+                list.color = if cancel.contains(self.ui.pointer[0], self.ui.pointer[1]) {
+                    Pal::ACCENT
+                } else {
+                    WHITE
+                };
+                list.text(
+                    icon_code("cancel").unwrap().to_string(),
+                    [
+                        cancel.x + cancel.width / 2.0,
+                        cancel.y + cancel.height / 2.0,
+                    ],
+                    s,
+                    0.0,
+                    align::CENTER,
+                    FontKind::Icon,
+                );
+            } else {
+                self.ui.button(
+                    list,
+                    control.bounds,
+                    &control.label,
+                    control.icon,
+                    control.enabled,
+                    control.checked,
+                    styles,
+                );
+            }
+            if control.clipped {
+                list.pop_clip();
+            }
+        }
+        if self.tags.shown() {
+            list.z += 1.0;
+            self.tags
+                .draw(list, catalog, &self.ui, metrics, bundle, styles);
+        } else if let Some(control) = controls.iter().find(|control| {
+            !control.tooltip.is_empty()
+                && control
+                    .bounds
+                    .contains(self.ui.pointer[0], self.ui.pointer[1])
+                && (!control.clipped
+                    || self
+                        .control_clip(control, metrics, bundle)
+                        .contains(self.ui.pointer[0], self.ui.pointer[1]))
+        }) {
+            self.ui.tooltip(list, &control.tooltip, metrics);
+        }
+        list.reset();
+    }
+    fn draw_info(
+        &mut self,
+        list: &mut DrawList,
+        schematic: &Schematic,
+        context: SchematicContext,
+        details: &SchematicDetails<'_>,
+        bundle: &Bundle,
+        metrics: &impl TextMetrics,
+        render_preview: &mut impl FnMut(&Schematic, &mut DrawList, Bounds),
+    ) {
+        let s = self.ui.scale;
+        let pane = self.pane();
+        let top = pane.y + pane.height + self.scroll;
+        let max_size = (800.0 * s).min(pane.width);
+        let preview_width = ((schematic.width + 2) as f32 * 32.0).min(max_size);
+        let preview_height = ((schematic.height + 2) as f32 * 32.0).min(max_size);
+        list.push_clip(pane.rect());
+        list.color = Color::LIGHT_GRAY;
+        list.text(
+            bundle.format(
+                "schematic.info",
+                &[
+                    &schematic.width.to_string(),
+                    &schematic.height.to_string(),
+                    &schematic.tiles.len().to_string(),
+                ],
+            ),
+            [self.ui.width / 2.0, top - 18.0 * s],
+            s,
+            0.0,
+            align::CENTER,
+            FontKind::Default,
+        );
+        list.color = WHITE;
+        list.text(
+            bundle.resolve("@schematic.tags"),
+            [(self.ui.width - max_size) / 2.0, top - 65.0 * s],
+            s,
+            0.0,
+            align::LEFT,
+            FontKind::Default,
+        );
+        let image = Bounds::new(
+            (self.ui.width - preview_width) / 2.0,
+            top - 98.0 * s - preview_height,
+            preview_width,
+            preview_height,
+        );
+        SchematicImage::default().draw(list, schematic, image, s, false, render_preview);
+        let requirements = schematic
+            .requirements(details.blocks, details.items.len())
+            .to_seq();
+        let row_width = (560.0 * s).min(pane.width);
+        let mut y = image.y - 30.0 * s;
+        for (index, stack) in requirements.iter().enumerate() {
+            let x = (self.ui.width - row_width) / 2.0 + (index % 4) as f32 * (row_width / 4.0);
+            let row_y = y - (index / 4) as f32 * 32.0 * s;
+            list.color = WHITE;
+            let icon = details.items[stack.item as usize].ui_icon.as_ref().unwrap();
+            list.sprite(&icon.name, x + 12.0 * s, row_y, 24.0 * s, 24.0 * s, 0.0);
+            let text = match details.core_items {
+                Some(items)
+                    if !context.menu
+                        && !details.infinite_resources
+                        && !items.has_amount(stack.item, stack.amount) =>
+                {
+                    format!(
+                        "[scarlet]{}[lightgray]/{}",
+                        items.get(stack.item).min(stack.amount),
+                        stack.amount
+                    )
+                }
+                _ => format!("[lightgray]{}", stack.amount),
+            };
+            list.text(
+                text,
+                [x + 28.0 * s, row_y],
+                s,
+                0.0,
+                align::LEFT,
+                FontKind::Default,
+            );
+        }
+        y -= requirements.len().div_ceil(4) as f32 * 32.0 * s;
+        let consumption = schematic.power_consumption(details.blocks) * 60.0;
+        let production = schematic.power_production(details.power_production) * 60.0;
+        if consumption.abs() > 0.000001 || production.abs() > 0.000001 {
+            let icon = icon_code("power").unwrap();
+            let mut x = self.ui.width / 2.0;
+            if consumption.abs() > 0.000001 && production.abs() > 0.000001 {
+                x -= 90.0 * s;
+            }
+            for (amount, color, sign) in [
+                (production, Pal::POWER_LIGHT, "+"),
+                (consumption, Pal::REMOVE, "-"),
+            ] {
+                if amount.abs() <= 0.000001 {
+                    continue;
+                }
+                list.color = color;
+                list.text(
+                    icon.to_string(),
+                    [x - 40.0 * s, y],
+                    s,
+                    0.0,
+                    align::CENTER,
+                    FontKind::Icon,
+                );
+                list.text(
+                    format!("{sign}{}", auto_fixed(amount, 2)),
+                    [x - 20.0 * s, y],
+                    s,
+                    0.0,
+                    align::LEFT,
+                    FontKind::Default,
+                );
+                x += 180.0 * s;
+            }
+            y -= 32.0 * s;
+        }
+        if !schematic.description().is_empty() {
+            y -= 20.0 * s;
+            let width = (500.0 * s).min(pane.width - 16.0 * s);
+            list.color = Color::LIGHT_GRAY;
+            list.text_wrapped(
+                schematic.description(),
+                [(self.ui.width - width) / 2.0, y],
+                width,
+                s,
+                align::LEFT | align::TOP,
+                FontKind::Default,
+            );
+            y -= metrics.wrapped_height(schematic.description(), FontKind::Default, s, width);
+        }
+        self.content_height = top - y + 12.0 * s;
+        list.pop_clip();
+    }
+}
+
+fn intersection(a: Bounds, b: Bounds) -> Bounds {
+    let x = a.x.max(b.x);
+    let y = a.y.max(b.y);
+    Bounds::new(
+        x,
+        y,
+        ((a.x + a.width).min(b.x + b.width) - x).max(0.0),
+        ((a.y + a.height).min(b.y + b.height) - y).max(0.0),
+    )
+}
+
+fn normalize(text: &str) -> String {
+    text.to_lowercase()
+        .chars()
+        .filter(|character| !"`~!@#$%^&*()-_=+{}|;:'\",<.>/?".contains(*character))
+        .collect()
+}
+
+fn ellipsis(text: &str, width: f32, metrics: &impl TextMetrics, scale: f32) -> String {
+    if metrics.width(text, FontKind::Outline, scale) <= width {
+        return text.into();
+    }
+    let mut end = text.len();
+    while end > 0 {
+        end = text[..end].char_indices().next_back().unwrap().0;
+        let result = format!("{}...", &text[..end]);
+        if metrics.width(&result, FontKind::Outline, scale) <= width {
+            return result;
+        }
+    }
+    "...".into()
+}

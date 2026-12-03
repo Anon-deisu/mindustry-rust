@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/world/blocks/environment/Prop.java
-use crate::{ContentId, world::Block};
+use crate::{world::Block, ContentId};
 
 #[derive(Clone, Debug)]
 pub struct Prop {
@@ -13,6 +13,8 @@ impl Prop {
         block.always_replace = true;
         block.instant_deconstruct = true;
         block.unit_move_breakable = true;
+        block.break_effect = "breakProp".into();
+        block.break_sound = "rockBreak".into();
         Self { block, layer: 32.0 }
     }
 }

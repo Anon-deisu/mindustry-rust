@@ -25,6 +25,10 @@ pub enum UnitEvent {
     Payload(super::payload_comp::PayloadEvent),
     Created(EntityId),
     Removed(EntityId),
+    WeaponSoundStop {
+        unit: EntityId,
+        mount: usize,
+    },
     Killed(EntityId),
     Destroyed(EntityId),
     StatisticsDestroyed {
@@ -103,6 +107,16 @@ pub struct Unit {
     pub physics: PhysicsComp,
     pub hitbox: HitboxComp,
     pub local: bool,
+    pub(crate) last_updated: i64,
+    pub(crate) update_spacing: i64,
+    pub(crate) x_last: f32,
+    pub(crate) x_target: f32,
+    pub(crate) y_last: f32,
+    pub(crate) y_target: f32,
+    pub(crate) rotation_last: f32,
+    pub(crate) rotation_target: f32,
+    pub(crate) base_rotation_last: f32,
+    pub(crate) base_rotation_target: f32,
     pub hidden_in_fog: bool,
     pub last_fog_pos: i32,
     pub shadow_alpha: f32,
@@ -118,6 +132,8 @@ pub struct Unit {
     pub added: bool,
     pub pending_destroy: bool,
     pub spawned_by_core: bool,
+    pub docked_type: Option<ContentId>,
+    pub last_commanded: Option<String>,
     pub flag: f64,
     pub controller: UnitControllerKind,
     pub ammo: f32,
@@ -151,8 +167,8 @@ pub struct Unit {
     pub was_flying: bool,
     pub was_player: bool,
     pub has_target: bool,
-    pub target_dummy_building: Option<EntityId>,
-    pub tether_building: Option<EntityId>,
+    pub target_dummy_building: Option<crate::world::BuildingRef>,
+    pub tether_building: Option<crate::world::BuildingRef>,
     pub time: f32,
     pub lifetime: f32,
     pub parent_segment: Option<EntityId>,
@@ -160,6 +176,9 @@ pub struct Unit {
     pub head_segment: Option<EntityId>,
     pub segment_index: i32,
     pub legs: Option<super::legs_comp::LegsComp>,
+    pub crawl: Option<super::crawl_comp::CrawlComp>,
+    pub water_move: Option<super::water_move_comp::WaterMoveComp>,
+    pub trail: Option<crate::graphics::Trail>,
     pub events: Vec<UnitEvent>,
 }
 impl Unit {
@@ -213,6 +232,16 @@ impl Unit {
                 ..HitboxComp::default()
             },
             local: false,
+            last_updated: 0,
+            update_spacing: 0,
+            x_last: 0.0,
+            x_target: 0.0,
+            y_last: 0.0,
+            y_target: 0.0,
+            rotation_last: 0.0,
+            rotation_target: 0.0,
+            base_rotation_last: 0.0,
+            base_rotation_target: 0.0,
             hidden_in_fog: false,
             last_fog_pos: 0,
             shadow_alpha: -1.0,
@@ -228,6 +257,8 @@ impl Unit {
             added: false,
             pending_destroy: false,
             spawned_by_core: false,
+            docked_type: None,
+            last_commanded: None,
             flag: 0.0,
             controller: UnitControllerKind::default(),
             ammo: 0.0,
@@ -279,7 +310,154 @@ impl Unit {
             } else {
                 None
             },
+            crawl: None,
+            water_move: None,
+            trail: None,
             events: Vec::new(),
+        }
+    }
+    /// EntityMapping's generated constructor, before readSync/setType. This is
+    /// not UnitType.create: no weapons, ability copies or controller are created.
+    /// Source: EntityProcess.java and the component field initializers.
+    pub fn new_generated_blank(
+        id: EntityId,
+        class_id: u8,
+        entity_kind: crate::type_::UnitEntityKind,
+        alpha_id: ContentId,
+        world: &mut crate::core::World,
+    ) -> Self {
+        let object_id = NEXT_UNIT_OBJECT.fetch_add(1, Ordering::Relaxed);
+        let mut unit = Self {
+            id,
+            object_id,
+            generated_class: Some(class_id),
+            reference: crate::entities::unit_ref::UnitRef::new(object_id, id),
+            type_id: alpha_id,
+            entity_kind,
+            team: crate::game::team::DERELICT,
+            x: 0.0,
+            y: 0.0,
+            rotation: 0.0,
+            base_rotation: 0.0,
+            walk_time: 0.0,
+            walk_extension: 0.0,
+            walked: false,
+            is_mech: entity_kind == crate::type_::UnitEntityKind::Mech,
+            vel: Vec2::ZERO,
+            elevation: 0.0,
+            hit_size: 0.0,
+            drag: 0.0,
+            delta_x: 0.0,
+            delta_y: 0.0,
+            health_comp: HealthComp {
+                health: 0.0,
+                max_health: 1.0,
+                ..HealthComp::default()
+            },
+            shield_comp: ShieldComp::default(),
+            // Rust's derived rendering cache is filled by afterSync.setType.
+            shield_color: Color::new(0.0, 0.0, 0.0, 0.0),
+            physics: PhysicsComp::default(),
+            hitbox: HitboxComp {
+                hit_size: 0.0,
+                ..HitboxComp::default()
+            },
+            local: false,
+            last_updated: 0,
+            update_spacing: 0,
+            x_last: 0.0,
+            x_target: 0.0,
+            y_last: 0.0,
+            y_target: 0.0,
+            rotation_last: 0.0,
+            rotation_target: 0.0,
+            base_rotation_last: 0.0,
+            base_rotation_target: 0.0,
+            hidden_in_fog: false,
+            last_fog_pos: 0,
+            shadow_alpha: -1.0,
+            mine_tile: None,
+            mine_timer: 0.0,
+            plans: std::collections::VecDeque::new(),
+            update_building: true,
+            build_counter: 0.0,
+            last_active_plan: None,
+            last_build_size: 0,
+            build_alpha: 0.0,
+            builder_events: Vec::new(),
+            added: false,
+            pending_destroy: false,
+            spawned_by_core: false,
+            docked_type: None,
+            last_commanded: None,
+            flag: 0.0,
+            controller: UnitControllerKind::Uninitialized,
+            ammo: 0.0,
+            resupply_time: 0.0,
+            aim_x: 0.0,
+            aim_y: 0.0,
+            is_shooting: false,
+            is_rotate: false,
+            mounts: Vec::new(),
+            abilities: Vec::new(),
+            stack: ItemStack::new(crate::content::Items::COPPER, 0),
+            item_time: 0.0,
+            payloads: Vec::new(),
+            payload_power: None,
+            statuses: Vec::new(),
+            applied: HashSet::new(),
+            speed_multiplier: 1.0,
+            damage_multiplier: 1.0,
+            health_multiplier: 1.0,
+            reload_multiplier: 1.0,
+            build_speed_multiplier: 1.0,
+            drag_multiplier: 1.0,
+            armor_override: -1.0,
+            disarmed: false,
+            rule_health_multiplier: 1.0,
+            drown_time: 0.0,
+            last_drown_floor: None,
+            splash_timer: 0.0,
+            heal_time: 0.0,
+            was_healed: false,
+            was_flying: false,
+            was_player: false,
+            has_target: false,
+            target_dummy_building: None,
+            tether_building: None,
+            time: 0.0,
+            lifetime: 0.0,
+            parent_segment: None,
+            child_segment: None,
+            head_segment: None,
+            segment_index: 0,
+            legs: if entity_kind == crate::type_::UnitEntityKind::Legs {
+                Some(super::legs_comp::LegsComp::default())
+            } else {
+                None
+            },
+            crawl: None,
+            water_move: None,
+            trail: None,
+            events: Vec::new(),
+        };
+        unit.initialize_move_components(world);
+        unit.resupply_time = world.rng.random_max(10.0);
+        unit
+    }
+    /// Generated subclass field initializers, before controller setup and created().
+    pub fn initialize_move_components(&mut self, world: &mut crate::core::World) {
+        use crate::type_::UnitEntityKind;
+        if matches!(
+            self.entity_kind,
+            UnitEntityKind::Crawl | UnitEntityKind::WaterCrawl
+        ) {
+            self.crawl = Some(super::crawl_comp::CrawlComp::new(&mut world.rng));
+        }
+        if self.entity_kind == UnitEntityKind::WaterMove {
+            self.water_move = Some(super::water_move_comp::WaterMoveComp::new(
+                world.block(crate::content::Blocks::WATER).map_color,
+            ));
         }
     }
     pub fn set_type(&mut self, def: &UnitType) {
@@ -292,7 +470,12 @@ impl Unit {
             .unwrap_or(crate::game::Team::get(self.team as i32).color);
         self.hit_size = def.hit_size;
         self.hitbox.hit_size = def.hit_size;
-        if self.abilities.len() != def.abilities.len() {
+        if self.abilities.len() != def.abilities.len()
+            || matches!(
+                self.abilities.first(),
+                Some(crate::entities::abilities::Ability::EmptyData(_))
+            )
+        {
             let previous = std::mem::replace(&mut self.abilities, def.abilities.clone());
             for (new, old) in self.abilities.iter_mut().zip(previous) {
                 new.data_mut().data = old.data().data;
@@ -339,7 +522,9 @@ impl Unit {
     pub fn is_ai(&self) -> bool {
         !matches!(
             self.controller,
-            UnitControllerKind::Player(_) | UnitControllerKind::Logic(_)
+            UnitControllerKind::Uninitialized
+                | UnitControllerKind::Player(_)
+                | UnitControllerKind::Factory(crate::type_::ControllerFactory::None)
         )
     }
     pub fn projectile_shooter(&self) -> Option<EntityId> {
@@ -375,21 +560,30 @@ impl Unit {
         world: &crate::core::World,
         units: &crate::entities::UnitWorld,
     ) -> bool {
+        if self.entity_kind == crate::type_::UnitEntityKind::TargetDummy {
+            return self.target_dummy_can_land();
+        }
         let size = self.physic_size();
         !self.on_solid(def, world)
-            && !units.units.values().any(|other| {
-                other.id != self.id
-                    && other.is_grounded()
-                    && other
-                        .hitbox
-                        .hitbox(other.x, other.y)
-                        .overlaps(crate::arc::math::Rect::new(
-                            self.x - size / 2.0,
-                            self.y - size / 2.0,
-                            size,
-                            size,
-                        ))
-            })
+            && !units
+                .units_in_rect_with(
+                    world,
+                    None,
+                    crate::arc::math::Rect::new(
+                        self.x - size / 2.0,
+                        self.y - size / 2.0,
+                        size,
+                        size,
+                    ),
+                    Some(self),
+                )
+                .into_iter()
+                .any(|reference| {
+                    reference != self.reference
+                        && units
+                            .resolve_ref(world, &reference, Some(self))
+                            .is_grounded()
+                })
     }
     pub fn update_boosting(
         &mut self,
@@ -406,6 +600,15 @@ impl Unit {
         let should_boost = boost
             || self.on_solid(def, world)
             || (self.is_flying() && !self.can_land(def, world, units));
+        self.update_boosting_state(should_boost, event, def, delta);
+    }
+    pub(crate) fn update_boosting_state(
+        &mut self,
+        should_boost: bool,
+        event: bool,
+        def: &UnitType,
+        delta: f32,
+    ) {
         self.elevation = Mathf::approach_delta(
             self.elevation,
             if should_boost { 1.0 } else { 0.0 },
@@ -482,6 +685,27 @@ impl Unit {
         );
     }
     pub fn floor_speed_multiplier(&self, def: &UnitType, world: &crate::core::World) -> f32 {
+        if self.entity_kind == crate::type_::UnitEntityKind::WaterCrawl {
+            let floor_id = if self.is_flying() {
+                0
+            } else {
+                world
+                    .tile_world(self.x, self.y)
+                    .filter(|tile| tile.block == 0)
+                    .map_or(0, |tile| tile.floor)
+            };
+            return (if world.floors[&floor_id].shallow {
+                1.0
+            } else {
+                1.3
+            }) * self.speed_multiplier;
+        }
+        if let Some(water) = &self.water_move {
+            return water.floor_speed_multiplier(self, world);
+        }
+        if let Some(crawl) = &self.crawl {
+            return crawl.floor_speed_multiplier(self, def, world);
+        }
         let floor_id = if self.is_flying() || def.hovering {
             0
         } else {
@@ -491,14 +715,7 @@ impl Unit {
                 .map_or(0, |tile| tile.floor)
         };
         let floor = &world.floors[&floor_id];
-        if matches!(
-            self.entity_kind,
-            crate::type_::UnitEntityKind::WaterMove | crate::type_::UnitEntityKind::WaterCrawl
-        ) {
-            (if floor.shallow { 1.0 } else { 1.3 }) * self.speed_multiplier
-        } else {
-            floor.speed_multiplier.powf(def.floor_multiplier) * self.speed_multiplier
-        }
+        floor.speed_multiplier.powf(def.floor_multiplier) * self.speed_multiplier
     }
     pub fn speed(&self, def: &UnitType, floor_speed: f32) -> f32 {
         let strafe = if self.is_grounded() || !self.is_player() {
@@ -575,8 +792,19 @@ impl Unit {
     pub fn can_pass(&self, tx: i32, ty: i32, def: &UnitType, world: &crate::core::World) -> bool {
         !super::vel_comp::solid_for(self, def, world, tx, ty)
     }
-    pub fn on_solid(&self, def: &UnitType, world: &crate::core::World) -> bool {
-        !self.can_pass(self.tile_x(), self.tile_y(), def, world)
+    pub fn on_solid(&self, _def: &UnitType, world: &crate::core::World) -> bool {
+        if self.entity_kind == crate::type_::UnitEntityKind::WaterCrawl {
+            return world.tile(self.tile_x(), self.tile_y()).is_none_or(|tile| {
+                world.solid(tile.x as i32, tile.y as i32) || !world.floors[&tile.floor].is_liquid
+            });
+        }
+        if let Some(water) = &self.water_move {
+            water.on_solid(self, world)
+        } else {
+            world
+                .tile_world(self.x, self.y)
+                .is_none_or(|tile| world.solid(tile.x as i32, tile.y as i32))
+        }
     }
     pub fn set_weapon_rotation(&mut self, rotation: f32) {
         for mount in &mut self.mounts {
@@ -675,11 +903,11 @@ impl Unit {
         result
     }
     pub(crate) fn process_damage(&mut self, result: ShieldDamage, def: &UnitType) {
-        if result.shield_broken {
-            self.events.push(UnitEvent::ShieldBreak(self.id));
-        }
         if result.health_event == HealthEvent::Killed {
             self.killed(def);
+        }
+        if result.shield_broken {
+            self.events.push(UnitEvent::ShieldBreak(self.id));
         }
     }
     pub fn kill(&mut self, def: &UnitType) {

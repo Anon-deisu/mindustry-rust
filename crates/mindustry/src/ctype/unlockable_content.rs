@@ -64,7 +64,7 @@ pub struct UnlockableContent {
     pub database_tag: Option<String>,
     pub tech_node: Option<usize>,
     pub tech_nodes: Vec<usize>,
-    unlocked: bool,
+    unlocked: std::cell::Cell<bool>,
 }
 
 impl UnlockableContent {
@@ -93,7 +93,7 @@ impl UnlockableContent {
             database_tag: None,
             tech_node: None,
             tech_nodes: Vec::new(),
-            unlocked: false,
+            unlocked: std::cell::Cell::new(false),
         }
     }
 
@@ -123,16 +123,23 @@ impl UnlockableContent {
             .map(str::to_owned);
         self.details = bundle.get(&format!("{prefix}.details")).map(str::to_owned);
         self.credit = bundle.get(&format!("{prefix}.credit")).map(str::to_owned);
-        self.unlocked = settings.is_some_and(|settings| {
+        self.unlocked.set(settings.is_some_and(|settings| {
             settings.get_bool_or(&format!("{}-unlocked", self.name), false)
-        });
+        }));
     }
 
     pub fn load_unlock_state(&mut self, settings: &HashMap<String, bool>) {
-        self.unlocked = settings
-            .get(&format!("{}-unlocked", self.name))
-            .copied()
-            .unwrap_or(false);
+        self.unlocked.set(
+            settings
+                .get(&format!("{}-unlocked", self.name))
+                .copied()
+                .unwrap_or(false),
+        );
+    }
+    /// Constructor settings lookup without requiring the graphical client's localization service.
+    pub fn load_unlock_settings(&self, settings: &crate::arc::settings::Settings) {
+        self.unlocked
+            .set(settings.get_bool_or(&format!("{}-unlocked", self.name), false));
     }
 
     pub fn after_patch(&mut self) {
@@ -202,14 +209,14 @@ impl UnlockableContent {
     }
     pub fn unlocked(&self, context: &impl UnlockContext) -> bool {
         self.always_unlocked
-            || self.unlocked
+            || self.unlocked.get()
             || (context.is_client() && context.is_researched(self.key()))
     }
     pub fn unlocked_host(&self, context: &impl UnlockContext) -> bool {
         if context.is_client() {
             self.always_unlocked || context.is_researched(self.key())
         } else {
-            self.unlocked || self.always_unlocked
+            self.unlocked.get() || self.always_unlocked
         }
     }
     pub fn unlocked_now(&self, context: &impl UnlockContext) -> bool {
@@ -229,7 +236,7 @@ impl UnlockableContent {
             || if client {
                 researched.contains(&self.key())
             } else {
-                self.unlocked
+                self.unlocked.get()
             }
     }
     pub fn unlocked_now_rules(
@@ -240,31 +247,31 @@ impl UnlockableContent {
     ) -> bool {
         !campaign
             || self.always_unlocked
-            || self.unlocked
+            || self.unlocked.get()
             || (client && researched.contains(&self.key()))
     }
     pub fn unlocked_rules(&self, client: bool, researched: &HashSet<ContentKey>) -> bool {
-        self.always_unlocked || self.unlocked || (client && researched.contains(&self.key()))
+        self.always_unlocked || self.unlocked.get() || (client && researched.contains(&self.key()))
     }
     pub fn locked(&self, context: &impl UnlockContext) -> bool {
         !self.unlocked(context)
     }
-    pub fn unlock(&mut self, context: &mut impl UnlockContext) {
-        if !self.unlocked && !self.always_unlocked {
-            self.unlocked = true;
+    pub fn unlock(&self, context: &mut impl UnlockContext) {
+        if !self.unlocked.get() && !self.always_unlocked {
+            self.unlocked.set(true);
             context.store_unlocked(&format!("{}-unlocked", self.name), true);
             context.on_unlock(self.key());
         }
     }
-    pub fn quiet_unlock(&mut self, context: &mut impl UnlockContext) {
+    pub fn quiet_unlock(&self, context: &mut impl UnlockContext) {
         if !self.unlocked(context) {
-            self.unlocked = true;
+            self.unlocked.set(true);
             context.store_unlocked(&format!("{}-unlocked", self.name), true);
         }
     }
-    pub fn clear_unlock(&mut self, context: &mut impl UnlockContext) {
-        if self.unlocked {
-            self.unlocked = false;
+    pub fn clear_unlock(&self, context: &mut impl UnlockContext) {
+        if self.unlocked.get() {
+            self.unlocked.set(false);
             context.store_unlocked(&format!("{}-unlocked", self.name), false);
         }
     }

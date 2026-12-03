@@ -7,7 +7,8 @@ use crate::{
         util::noise::{Ridged, Simplex},
     },
     content::{Blocks, Liquids},
-    core::World,
+    core::{World, runtime_context::UnitFrameContext},
+    entities::{CombatWorld, UnitCombatAccess, UnitWorld},
     game::{GameState, Team, Waves},
     maps::generators::{
         BasicGenerator, PlanetGenerator,
@@ -15,7 +16,8 @@ use crate::{
             BaseGenerator, BaseGeneratorCallbacks, GenerationEnvironment, GenerationRandom,
         },
     },
-    type_::{Planet, Sector, SectorId, SectorPreset, SectorRect},
+    type_::{ItemSeq, Planet, Sector, SectorId, SectorPreset, SectorRect},
+    ui::fonts::{ContentIcons, icon_code},
     world::{Tile, TileGen, WorldParams},
 };
 use std::{
@@ -35,6 +37,50 @@ pub struct SerpuloPlanetGenerator {
     pub water_offset: f32,
     pub height_scale: f32,
     pub base_position: Vec3,
+}
+
+#[derive(Clone, Copy)]
+struct SerpuloVisualSector {
+    position: Vec3,
+    enemy_base: bool,
+    captured: bool,
+    has_base: bool,
+    difficulty: Option<f32>,
+    light_coverage: f32,
+}
+
+/// Immutable inputs for Planet.reloadMeshAsync's background mesh sampling.
+pub struct SerpuloVisualSnapshot {
+    generator: SerpuloPlanetGenerator,
+    sectors: Vec<SerpuloVisualSector>,
+    colors: Vec<(Color, f32)>,
+}
+
+impl SerpuloVisualSnapshot {
+    pub fn get_height(&self, position: Vec3) -> f32 {
+        self.generator.get_height(position)
+    }
+
+    pub fn get_color(&self, position: Vec3, output: &mut Color) {
+        let mut block = self.generator.visual_block(
+            position,
+            true,
+            self.sectors
+                .iter()
+                .filter(|sector| sector.enemy_base)
+                .map(|sector| sector.position),
+        );
+        if block == Blocks::SALT {
+            block = Blocks::SAND;
+        }
+        let (color, albedo) = self.colors[block as usize];
+        output.set(color).a(1.0 - albedo);
+    }
+
+    pub fn get_emissive_color(&self, position: Vec3, output: &mut Color) {
+        self.generator
+            .emissive_color(position, output, self.sectors.iter().copied());
+    }
 }
 
 impl Default for SerpuloPlanetGenerator {
@@ -282,6 +328,15 @@ impl SerpuloPlanetGenerator {
     pub fn is_emissive(&self) -> bool {
         true
     }
+    pub fn on_sector_captured(sector: &Sector, mut reload_planet_mesh: impl FnMut(ContentId)) {
+        reload_planet_mesh(sector.key.planet);
+    }
+    pub fn on_sector_lost(sector: &Sector, mut reload_planet_mesh: impl FnMut(ContentId)) {
+        reload_planet_mesh(sector.key.planet);
+    }
+    pub fn before_save_write(sector: &Sector, mut reload_planet_mesh: impl FnMut(ContentId)) {
+        reload_planet_mesh(sector.key.planet);
+    }
     pub fn noise(
         seed: i32,
         rect: &SectorRect,
@@ -355,16 +410,33 @@ impl SerpuloPlanetGenerator {
         state: &GameState,
         presets: &[SectorPreset],
     ) -> ContentId {
+        self.visual_block(
+            position,
+            visual_only,
+            planet
+                .sectors
+                .iter()
+                .filter(|sector| {
+                    sector.has_enemy_base(state, sector.preset.map(|id| &presets[id as usize]))
+                })
+                .map(|sector| sector.tile.v),
+        )
+    }
+
+    fn visual_block(
+        &self,
+        position: Vec3,
+        visual_only: bool,
+        enemy_positions: impl IntoIterator<Item = Vec3>,
+    ) -> ContentId {
         let (result, tar) = self.terrain_block(position);
         if tar {
             return result;
         }
         if visual_only && position.within(self.base_position, 0.65) {
             let mut distance = 999.0_f32;
-            for sector in &planet.sectors {
-                if sector.has_enemy_base(state, sector.preset.map(|id| &presets[id as usize])) {
-                    distance = distance.min(position.dst(sector.tile.v));
-                }
+            for enemy_position in enemy_positions {
+                distance = distance.min(position.dst(enemy_position));
             }
             let base_distance = self.base_position.dst(position);
             if distance * 0.85
@@ -433,6 +505,7 @@ impl SerpuloPlanetGenerator {
         state: &GameState,
         network_client: bool,
         world: &World,
+        units: &UnitWorld,
     ) -> bool {
         sector.has_base(state)
             && !sector.is_attacked(state, network_client)
@@ -442,10 +515,9 @@ impl SerpuloPlanetGenerator {
                         .teams
                         .cores(state.rules.default_team)
                         .iter()
-                        .any(|position| {
-                            world.build_at(*position).is_some_and(|building| {
-                                world.blocks[building.block as usize].size >= 4
-                            })
+                        .any(|reference| {
+                            let building = world.resolve_building_ref(units, reference, None);
+                            world.blocks[building.block as usize].size >= 4
                         }))
     }
     pub fn allow_landing(
@@ -454,6 +526,7 @@ impl SerpuloPlanetGenerator {
         state: &GameState,
         network_client: bool,
         world: &World,
+        units: &UnitWorld,
     ) -> bool {
         planet.allow_launch_to_numbered
             && (sector.has_base(state)
@@ -463,6 +536,7 @@ impl SerpuloPlanetGenerator {
                         state,
                         network_client,
                         world,
+                        units,
                     )
                 }))
     }
@@ -473,11 +547,12 @@ impl SerpuloPlanetGenerator {
         state: &GameState,
         network_client: bool,
         world: &World,
+        units: &UnitWorld,
     ) -> Option<SectorId> {
         if let Some(selected) = selected.filter(|key| key.planet == planet.id) {
             let sector = &planet.sectors[selected.id as usize];
             if sector.is_near(destination)
-                && Self::allow_numbered_launch(sector, state, network_client, world)
+                && Self::allow_numbered_launch(sector, state, network_client, world, units)
             {
                 return Some(selected);
             }
@@ -488,8 +563,77 @@ impl SerpuloPlanetGenerator {
                 state,
                 network_client,
                 world,
+                units,
             )
         })
+    }
+
+    pub fn find_launch_candidate(
+        planet: &Planet,
+        destination: &Sector,
+        selected: Option<SectorId>,
+        state: &GameState,
+        network_client: bool,
+        world: &World,
+        preset: Option<&SectorPreset>,
+        required_loadout: Option<&ItemSeq>,
+        items: impl FnMut(&Sector) -> ItemSeq,
+        units: &UnitWorld,
+    ) -> Option<SectorId> {
+        if preset.is_none_or(|preset| !preset.require_unlock) {
+            Self::numbered_launch_candidate(
+                planet,
+                destination,
+                selected,
+                state,
+                network_client,
+                world,
+                units,
+            )
+        } else {
+            PlanetGenerator::find_launch_candidate(
+                planet,
+                destination,
+                selected,
+                state,
+                network_client,
+                required_loadout,
+                items,
+            )
+        }
+    }
+
+    pub fn get_locked_text(
+        planet: &Planet,
+        hovered: &Sector,
+        state: &GameState,
+        network_client: bool,
+        preset: Option<&SectorPreset>,
+        is_captured: impl Fn(SectorId) -> bool,
+        content_icons: &ContentIcons,
+        output: &mut String,
+        mut bundle: impl FnMut(&str) -> String,
+    ) {
+        if preset.is_none_or(|preset| !preset.require_unlock)
+            && hovered
+                .near()
+                .iter()
+                .any(|neighbor| planet.sectors[neighbor.id as usize].has_base(state))
+        {
+            output.push_str("[red]");
+            if hovered.is_shielded(state, network_client, preset, is_captured) {
+                output.push(icon_code("defense").unwrap());
+                output.push_str("[]");
+                output.push_str(&bundle("sector.shielded"));
+            } else {
+                output.push(icon_code("cancel").unwrap());
+                output.push_str("[]");
+                output.push_str(content_icons.unicode_str("core-foundation"));
+                output.push_str(&bundle("sector.foundationrequired"));
+            }
+        } else {
+            PlanetGenerator::get_locked_text(output, bundle);
+        }
     }
 
     pub fn get_emissive_color(
@@ -501,19 +645,84 @@ impl SerpuloPlanetGenerator {
         network_client: bool,
         presets: &[SectorPreset],
     ) {
+        self.emissive_color(
+            position,
+            output,
+            planet
+                .sectors
+                .iter()
+                .map(|sector| Self::visual_sector(sector, state, network_client, presets)),
+        );
+    }
+
+    fn visual_sector(
+        sector: &Sector,
+        state: &GameState,
+        network_client: bool,
+        presets: &[SectorPreset],
+    ) -> SerpuloVisualSector {
+        let preset = sector.preset.map(|id| &presets[id as usize]);
+        SerpuloVisualSector {
+            position: sector.tile.v,
+            enemy_base: sector.has_enemy_base(state, preset),
+            captured: sector.is_captured(state, network_client),
+            has_base: sector.has_base(state),
+            difficulty: preset.map(|preset| preset.difficulty),
+            light_coverage: sector.info.light_coverage,
+        }
+    }
+
+    pub fn visual_snapshot(
+        &self,
+        planet: &Planet,
+        state: &GameState,
+        network_client: bool,
+        presets: &[SectorPreset],
+        world: &World,
+    ) -> SerpuloVisualSnapshot {
+        SerpuloVisualSnapshot {
+            generator: Self {
+                base: self.base.clone(),
+                basegen: BaseGenerator::new(),
+                height_y_offset: self.height_y_offset,
+                scale: self.scale,
+                water_offset: self.water_offset,
+                height_scale: self.height_scale,
+                base_position: self.base_position,
+            },
+            sectors: planet
+                .sectors
+                .iter()
+                .map(|sector| Self::visual_sector(sector, state, network_client, presets))
+                .collect(),
+            colors: world
+                .blocks
+                .iter()
+                .map(|block| (block.map_color, block.albedo))
+                .collect(),
+        }
+    }
+
+    fn emissive_color(
+        &self,
+        position: Vec3,
+        output: &mut Color,
+        sectors: impl IntoIterator<Item = SerpuloVisualSector>,
+    ) {
         let (mut distance, mut capture_distance, mut light_scale) = (999.0_f32, 999.0_f32, 0.0_f32);
-        for sector in &planet.sectors {
-            let preset = sector.preset.map(|id| &presets[id as usize]);
-            if sector.has_enemy_base(state, preset) && !sector.is_captured(state, network_client) {
+        for sector in sectors {
+            if sector.enemy_base && !sector.captured {
                 distance = distance.min(
-                    position.dst(sector.tile.v)
-                        - preset.map_or(0.0, |preset| preset.difficulty / 10.0 * 0.03 - 0.03),
+                    position.dst(sector.position)
+                        - sector
+                            .difficulty
+                            .map_or(0.0, |difficulty| difficulty / 10.0 * 0.03 - 0.03),
                 );
-            } else if sector.has_base(state) {
-                let current = position.dst(sector.tile.v);
+            } else if sector.has_base {
+                let current = position.dst(sector.position);
                 if current < capture_distance {
                     capture_distance = current;
-                    light_scale = sector.info.light_coverage;
+                    light_scale = sector.light_coverage;
                 }
             }
         }
@@ -637,13 +846,16 @@ impl Room {
     }
     fn join(
         world: &mut World,
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
         random: &mut Rand,
         start: (i32, i32),
         end: (i32, i32),
         liquid: bool,
         noise: &impl Fn(f32, f32, f64, f64, f64, f64) -> f32,
         darkness: &impl Fn(&World, i32, i32) -> f32,
-    ) {
+    ) -> io::Result<()> {
         let scale = random.random(100.0, 140.0) * 6.0;
         let radius = if liquid {
             random.random_int(7, 11)
@@ -673,8 +885,8 @@ impl Room {
             darkness,
         );
         if !liquid {
-            BasicGenerator::brush(world, &path, radius);
-            return;
+            BasicGenerator::brush(world, combat, access, frame, &path, radius)?;
+            return Ok(());
         }
         let avoid = 2 + radius;
         for (tx, ty) in path {
@@ -689,7 +901,7 @@ impl Room {
                     if world.tiles.in_bounds(wx, wy)
                         && Mathf::within(x as f32, y as f32, 0.0, 0.0, radius as f32)
                     {
-                        world.set_block(wx, wy, Blocks::AIR, 0, 0);
+                        world.set_block_static(wx, wy, Blocks::AIR, combat, access, frame)?;
                         let floor = world.tiles.getn(wx, wy).floor;
                         if Mathf::within(x as f32, y as f32, 0.0, 0.0, (radius - 1) as f32)
                             && !world.floors[&floor].is_liquid
@@ -708,20 +920,24 @@ impl Room {
                 }
             }
         }
+        Ok(())
     }
     fn connect(
         rooms: &mut [Self],
         from: usize,
         to: usize,
         world: &mut World,
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
         random: &mut Rand,
         liquid: bool,
         indirect: bool,
         noise: &impl Fn(f32, f32, f64, f64, f64, f64) -> f32,
         darkness: &impl Fn(&World, i32, i32) -> f32,
-    ) {
+    ) -> io::Result<()> {
         if (!liquid && !rooms[from].connected.insert(to)) || to == from {
-            return;
+            return Ok(());
         }
         let (x, y, tx, ty) = (rooms[from].x, rooms[from].y, rooms[to].x, rooms[to].y);
         let mut midpoint = Vec2::new(tx as f32, ty as f32);
@@ -747,8 +963,31 @@ impl Room {
             .limit(world.width() as f32 / 2.0 / Mathf::SQRT3)
             .add_xy(world.width() as f32 / 2.0, world.height() as f32 / 2.0);
         let middle = (midpoint.x as i32, midpoint.y as i32);
-        Self::join(world, random, (x, y), middle, liquid, noise, darkness);
-        Self::join(world, random, middle, (tx, ty), liquid, noise, darkness);
+        Self::join(
+            world,
+            combat,
+            access,
+            frame,
+            random,
+            (x, y),
+            middle,
+            liquid,
+            noise,
+            darkness,
+        )?;
+        Self::join(
+            world,
+            combat,
+            access,
+            frame,
+            random,
+            middle,
+            (tx, ty),
+            liquid,
+            noise,
+            darkness,
+        )?;
+        Ok(())
     }
 }
 
@@ -756,23 +995,35 @@ impl SerpuloPlanetGenerator {
     pub fn generate(
         &mut self,
         world: &mut World,
-        state: &mut GameState,
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+        key: SectorId,
         environment: &GenerationEnvironment<'_>,
         bases: &mut crate::ai::base_registry::BaseRegistry,
-        sector: &mut Sector,
         planet_default_env: i32,
         has_enemy_base: bool,
         params: &WorldParams,
         registry: &crate::content::ContentRegistry,
-        unit_flags: impl Fn(ContentId) -> (bool, bool),
+        unit_flags: impl Fn(ContentId, &UnitCombatAccess<'_>) -> (bool, bool),
         darkness: &impl Fn(&World, i32, i32) -> f32,
         callbacks: &mut BaseGeneratorCallbacks<'_, io::Error>,
-        mut place_launch_loadout: impl FnMut(i32, i32, &mut World, &mut GameState) -> io::Result<()>,
-        count_ground_spawns: impl Fn(&World, &GameState) -> usize,
+        mut place_launch_loadout: impl FnMut(
+            i32,
+            i32,
+            &mut World,
+            &mut CombatWorld,
+            &mut UnitCombatAccess<'_>,
+            &mut UnitFrameContext<'_, '_>,
+        ) -> io::Result<()>,
+        count_ground_spawns: impl Fn(&World, &UnitCombatAccess<'_>, &UnitFrameContext<'_, '_>) -> usize,
     ) -> io::Result<()> {
+        let sector = &frame.services.planets[key.planet as usize].sectors[key.id as usize];
         self.base.prepare(sector, params);
         let (width, height) = (world.width(), world.height());
         let mut rect = sector.rect.clone();
+        let threat = sector.threat;
+        let sector_position = sector.tile.v;
         let mut generated = TileGen::new();
         for y in 0..height {
             for x in 0..width {
@@ -790,12 +1041,11 @@ impl SerpuloPlanetGenerator {
             }
         }
         let seed = self.base.seed;
-        let rect = sector.rect.clone();
         let noise = |x, y, octaves, falloff, scale, magnitude| {
             Self::noise(seed, &rect, x, y, octaves, falloff, scale, magnitude)
         };
-        BasicGenerator::cells(world, 4, 16, 16, 3);
-        BasicGenerator::distort(world, 10.0, 12.0, &noise);
+        BasicGenerator::cells(world, combat, access, frame, 4, 16, 16, 3)?;
+        BasicGenerator::distort(world, combat, access, frame, 10.0, 12.0, &noise)?;
         let radius = width as f32 / 2.0 / Mathf::SQRT3;
         let rooms_count = self.base.rand.random_int(2, 5);
         let mut rooms = Vec::new();
@@ -815,10 +1065,7 @@ impl SerpuloPlanetGenerator {
             ));
         }
         let mut enemies = Vec::new();
-        let enemy_spawns = self
-            .base
-            .rand
-            .random_int(1, ((sector.threat * 4.0) as i32).max(1));
+        let enemy_spawns = self.base.rand.random_int(1, ((threat * 4.0) as i32).max(1));
         let offset = self.base.rand.next_int_bound(360);
         let length = width as f32 / 2.55 - self.base.rand.random_int(13, 23) as f32;
         let mut spawn_index = None;
@@ -865,7 +1112,7 @@ impl SerpuloPlanetGenerator {
         let spawn_index = spawn_index.unwrap();
         let spawn = rooms[spawn_index].clone();
         for room in &rooms {
-            BasicGenerator::erase(world, room.x, room.y, room.radius);
+            BasicGenerator::erase(world, combat, access, frame, room.x, room.y, room.radius)?;
         }
         let connections = self
             .base
@@ -880,12 +1127,15 @@ impl SerpuloPlanetGenerator {
                 from,
                 to,
                 world,
+                combat,
+                access,
+                frame,
                 &mut self.base.rand,
                 false,
                 indirect,
                 &noise,
                 darkness,
-            );
+            )?;
         }
         for to in 0..rooms.len() {
             Room::connect(
@@ -893,14 +1143,17 @@ impl SerpuloPlanetGenerator {
                 spawn_index,
                 to,
                 world,
+                combat,
+                access,
+                frame,
                 &mut self.base.rand,
                 false,
                 indirect,
                 &noise,
                 darkness,
-            );
+            )?;
         }
-        BasicGenerator::cells(world, 1, 16, 16, 3);
+        BasicGenerator::cells(world, combat, access, frame, 1, 16, 16, 3)?;
         let (mut total, mut waters) = (0, 0);
         for tile in &world.tiles {
             if tile.block == Blocks::AIR {
@@ -918,123 +1171,148 @@ impl SerpuloPlanetGenerator {
                     from,
                     spawn_index,
                     world,
+                    combat,
+                    access,
+                    frame,
                     &mut self.base.rand,
                     true,
                     false,
                     &noise,
                     darkness,
-                );
+                )?;
             }
         }
-        BasicGenerator::distort(world, 10.0, 6.0, &noise);
+        BasicGenerator::distort(world, combat, access, frame, 10.0, 6.0, &noise)?;
 
         // Rivers preserve existing liquid and frozen terrain.
-        BasicGenerator::pass(world, &mut self.base.rand, |world, _, x, y, tile| {
-            if world.blocks[tile.block as usize].solid {
-                return;
-            }
-            let position = rect.clone().project(x as f32, y as f32);
-            let rr = Simplex::noise2d(
-                sector.key.id,
-                2.0,
-                0.6f32 as f64,
-                (1.0f32 / 7.0) as f64,
-                x as f64,
-                y as f64,
-            ) * 0.1;
-            let value = Ridged::noise3d(
-                2,
-                position.x as f64,
-                position.y as f64,
-                position.z as f64,
-                1,
-                1.0 / 55.0,
-            ) + rr;
-            let river_scale = rr * 44.0 - 2.0;
-            if value > 0.17
-                && !Mathf::within(
-                    x as f32,
-                    y as f32,
-                    spawn.x as f32,
-                    spawn.y as f32,
-                    12.0 + river_scale,
-                )
-            {
-                let deep = value > 0.17 + 0.1
+        BasicGenerator::pass(
+            world,
+            combat,
+            access,
+            frame,
+            &mut self.base.rand,
+            |world, _, x, y, tile| {
+                if world.blocks[tile.block as usize].solid {
+                    return;
+                }
+                let position = rect.clone().project(x as f32, y as f32);
+                let rr = Simplex::noise2d(
+                    key.id,
+                    2.0,
+                    0.6f32 as f64,
+                    (1.0f32 / 7.0) as f64,
+                    x as f64,
+                    y as f64,
+                ) * 0.1;
+                let value = Ridged::noise3d(
+                    2,
+                    position.x as f64,
+                    position.y as f64,
+                    position.z as f64,
+                    1,
+                    1.0 / 55.0,
+                ) + rr;
+                let river_scale = rr * 44.0 - 2.0;
+                if value > 0.17
                     && !Mathf::within(
                         x as f32,
                         y as f32,
                         spawn.x as f32,
                         spawn.y as f32,
-                        15.0 + river_scale,
-                    );
-                let spore = tile.floor != Blocks::SAND && tile.floor != Blocks::SALT;
-                if !matches!(tile.floor, Blocks::ICE | Blocks::ICE_SNOW | Blocks::SNOW)
-                    && !world.floors[&tile.floor].is_liquid
+                        12.0 + river_scale,
+                    )
                 {
-                    tile.floor = if spore {
-                        if deep {
-                            Blocks::TAINTED_WATER
+                    let deep = value > 0.17 + 0.1
+                        && !Mathf::within(
+                            x as f32,
+                            y as f32,
+                            spawn.x as f32,
+                            spawn.y as f32,
+                            15.0 + river_scale,
+                        );
+                    let spore = tile.floor != Blocks::SAND && tile.floor != Blocks::SALT;
+                    if !matches!(tile.floor, Blocks::ICE | Blocks::ICE_SNOW | Blocks::SNOW)
+                        && !world.floors[&tile.floor].is_liquid
+                    {
+                        tile.floor = if spore {
+                            if deep {
+                                Blocks::TAINTED_WATER
+                            } else {
+                                Blocks::DARKSAND_TAINTED_WATER
+                            }
+                        } else if deep {
+                            Blocks::WATER
+                        } else if tile.floor == Blocks::SAND || tile.floor == Blocks::SALT {
+                            Blocks::SAND_WATER
                         } else {
-                            Blocks::DARKSAND_TAINTED_WATER
-                        }
-                    } else if deep {
-                        Blocks::WATER
-                    } else if tile.floor == Blocks::SAND || tile.floor == Blocks::SALT {
-                        Blocks::SAND_WATER
-                    } else {
-                        Blocks::DARKSAND_WATER
-                    };
-                }
-            }
-        });
-        BasicGenerator::pass(world, &mut self.base.rand, |world, _, x, y, tile| {
-            if world.floors[&tile.floor].is_liquid && world.floors[&tile.floor].shallow {
-                for cx in -3..=3 {
-                    for cy in -3..=3 {
-                        if cx * cx + cy * cy <= 9
-                            && world.tile(x + cx, y + cy).is_some_and(|tile| {
-                                !world.floors[&tile.floor].is_liquid || tile.block != Blocks::AIR
-                            })
-                        {
-                            return;
-                        }
+                            Blocks::DARKSAND_WATER
+                        };
                     }
                 }
-                tile.floor = if tile.floor == Blocks::DARKSAND_TAINTED_WATER {
-                    Blocks::TAINTED_WATER
-                } else {
-                    Blocks::WATER
-                };
-            }
-        });
-        if naval {
-            BasicGenerator::pass(world, &mut self.base.rand, |world, _, x, y, tile| {
-                let floor = &world.floors[&tile.floor];
-                if floor.is_liquid && !floor.is_deep() && !floor.shallow {
-                    for cx in -2..=2 {
-                        for cy in -2..=2 {
-                            if cx * cx + cy * cy <= 4
+            },
+        )?;
+        BasicGenerator::pass(
+            world,
+            combat,
+            access,
+            frame,
+            &mut self.base.rand,
+            |world, _, x, y, tile| {
+                if world.floors[&tile.floor].is_liquid && world.floors[&tile.floor].shallow {
+                    for cx in -3..=3 {
+                        for cy in -3..=3 {
+                            if cx * cx + cy * cy <= 9
                                 && world.tile(x + cx, y + cy).is_some_and(|tile| {
-                                    world.floors[&tile.floor].shallow
-                                        || !world.floors[&tile.floor].is_liquid
+                                    !world.floors[&tile.floor].is_liquid
+                                        || tile.block != Blocks::AIR
                                 })
                             {
                                 return;
                             }
                         }
                     }
-                    tile.floor = if tile.floor == Blocks::WATER {
-                        Blocks::DEEPWATER
-                    } else {
+                    tile.floor = if tile.floor == Blocks::DARKSAND_TAINTED_WATER {
                         Blocks::TAINTED_WATER
+                    } else {
+                        Blocks::WATER
                     };
                 }
-            });
+            },
+        )?;
+        if naval {
+            BasicGenerator::pass(
+                world,
+                combat,
+                access,
+                frame,
+                &mut self.base.rand,
+                |world, _, x, y, tile| {
+                    let floor = &world.floors[&tile.floor];
+                    if floor.is_liquid && !floor.is_deep() && !floor.shallow {
+                        for cx in -2..=2 {
+                            for cy in -2..=2 {
+                                if cx * cx + cy * cy <= 4
+                                    && world.tile(x + cx, y + cy).is_some_and(|tile| {
+                                        world.floors[&tile.floor].shallow
+                                            || !world.floors[&tile.floor].is_liquid
+                                    })
+                                {
+                                    return;
+                                }
+                            }
+                        }
+                        tile.floor = if tile.floor == Blocks::WATER {
+                            Blocks::DEEPWATER
+                        } else {
+                            Blocks::TAINTED_WATER
+                        };
+                    }
+                },
+            )?;
         }
         let mut ores = vec![Blocks::ORE_COPPER, Blocks::ORE_LEAD];
-        let poles = sector.tile.v.y.abs();
-        let v = sector.tile.v;
+        let poles = sector_position.y.abs();
+        let v = sector_position;
         if Simplex::noise3d(seed, 2.0, 0.5, 1.0, v.x as f64, v.y as f64, v.z as f64) * 0.5 + poles
             > 0.25 * 1.3
         {
@@ -1065,7 +1343,7 @@ impl SerpuloPlanetGenerator {
         ) * 0.5
             + poles
             > 0.7 * 1.3
-            && sector.key.id != 218
+            && key.id != 218
         {
             ores.push(Blocks::ORE_THORIUM);
         }
@@ -1075,174 +1353,185 @@ impl SerpuloPlanetGenerator {
         let frequencies: Vec<_> = (0..ores.len())
             .map(|i| self.base.rand.random(-0.1, 0.01) - i as f32 * 0.01 + poles * 0.04)
             .collect();
-        BasicGenerator::pass(world, &mut self.base.rand, |world, random, x, y, tile| {
-            if !world.floors[&tile.floor].has_surface() {
-                return;
-            }
-            let (ox, oy) = (x - 4, y + 23);
-            for i in (0..ores.len()).rev() {
-                if (0.5
-                    - noise(
-                        ox as f32,
-                        (oy + i as i32 * 999) as f32,
-                        2.0,
-                        0.7,
-                        (40 + i * 2) as f64,
-                        1.0,
-                    ))
-                .abs() as f64
-                    > 0.22f32 as f64 + i as f64 * 0.01
-                    && (0.5
+        BasicGenerator::pass(
+            world,
+            combat,
+            access,
+            frame,
+            &mut self.base.rand,
+            |world, random, x, y, tile| {
+                if !world.floors[&tile.floor].has_surface() {
+                    return;
+                }
+                let (ox, oy) = (x - 4, y + 23);
+                for i in (0..ores.len()).rev() {
+                    if (0.5
                         - noise(
                             ox as f32,
-                            (oy - i as i32 * 999) as f32,
-                            1.0,
-                            1.0,
-                            (30 + i * 4) as f64,
+                            (oy + i as i32 * 999) as f32,
+                            2.0,
+                            0.7,
+                            (40 + i * 2) as f64,
                             1.0,
                         ))
-                    .abs()
-                        > 0.37 + frequencies[i]
-                {
-                    tile.overlay = ores[i];
-                    break;
+                    .abs() as f64
+                        > 0.22f32 as f64 + i as f64 * 0.01
+                        && (0.5
+                            - noise(
+                                ox as f32,
+                                (oy - i as i32 * 999) as f32,
+                                1.0,
+                                1.0,
+                                (30 + i * 4) as f64,
+                                1.0,
+                            ))
+                        .abs()
+                            > 0.37 + frequencies[i]
+                    {
+                        tile.overlay = ores[i];
+                        break;
+                    }
                 }
-            }
-            if tile.overlay == Blocks::ORE_SCRAP && random.chance(0.33) {
-                tile.floor = Blocks::METAL_FLOOR_DAMAGED;
-            }
-        });
-        BasicGenerator::trim_dark(world, darkness);
-        BasicGenerator::median(world, 2, 0.5, None);
-        BasicGenerator::inverse_flood_fill(world, (spawn.x, spawn.y));
+                if tile.overlay == Blocks::ORE_SCRAP && random.chance(0.33) {
+                    tile.floor = Blocks::METAL_FLOOR_DAMAGED;
+                }
+            },
+        )?;
+        BasicGenerator::trim_dark(world, combat, access, frame, darkness)?;
+        BasicGenerator::median(world, combat, access, frame, 2, 0.5, None)?;
+        BasicGenerator::inverse_flood_fill(world, combat, access, frame, (spawn.x, spawn.y))?;
         BasicGenerator::tech(
             world,
+            combat,
+            access,
+            frame,
             &mut self.base.rand,
             Blocks::DARK_PANEL3,
             Blocks::DARK_PANEL4,
             Blocks::DARK_METAL,
             &noise,
-        );
+        )?;
         let lakes = GEN_LAKES.load(Ordering::Relaxed);
-        BasicGenerator::pass(world, &mut self.base.rand, |world, random, x, y, tile| {
-            if tile.floor == Blocks::SPORE_MOSS
-                && (0.5 - noise((x - 90) as f32, y as f32, 4.0, 0.8, 65.0, 1.0)).abs() as f64 > 0.02
-            {
-                tile.floor = Blocks::MOSS;
-            }
-            if tile.floor == Blocks::DARKSAND
-                && (0.5 - noise((x - 40) as f32, y as f32, 2.0, 0.7, 80.0, 1.0)).abs() > 0.25
-                && (0.5
-                    - noise(
-                        x as f32,
-                        (y + sector.key.id * 10) as f32,
-                        1.0,
-                        1.0,
-                        60.0,
-                        1.0,
-                    ))
-                .abs()
-                    > 0.41
-                && !rooms.iter().any(|room| {
-                    Mathf::within(x as f32, y as f32, room.x as f32, room.y as f32, 30.0)
-                })
-            {
-                tile.floor = Blocks::TAR;
-            }
-            if tile.floor == Blocks::HOTROCK {
-                if (0.5 - noise((x - 90) as f32, y as f32, 4.0, 0.8, 80.0, 1.0)).abs() as f64
-                    > 0.035
+        BasicGenerator::pass(
+            world,
+            combat,
+            access,
+            frame,
+            &mut self.base.rand,
+            |world, random, x, y, tile| {
+                if tile.floor == Blocks::SPORE_MOSS
+                    && (0.5 - noise((x - 90) as f32, y as f32, 4.0, 0.8, 65.0, 1.0)).abs() as f64
+                        > 0.02
                 {
-                    tile.floor = Blocks::BASALT;
-                } else {
-                    tile.overlay = Blocks::AIR;
-                    if Geometry::D4.iter().all(|p| {
-                        world.tile(x + p.x, y + p.y).is_some_and(|other| {
-                            matches!(other.floor, Blocks::HOTROCK | Blocks::MAGMAROCK)
-                        })
-                    }) {
-                        tile.floor = Blocks::MAGMAROCK;
-                    }
+                    tile.floor = Blocks::MOSS;
                 }
-            } else if lakes
-                && tile.floor != Blocks::BASALT
-                && tile.floor != Blocks::ICE
-                && world.floors[&tile.floor].has_surface()
-            {
-                let value = noise((x + 782) as f32, y as f32, 5.0, 0.75f32 as f64, 260.0, 1.0);
-                if value > 0.67
+                if tile.floor == Blocks::DARKSAND
+                    && (0.5 - noise((x - 40) as f32, y as f32, 2.0, 0.7, 80.0, 1.0)).abs() > 0.25
+                    && (0.5 - noise(x as f32, (y + key.id * 10) as f32, 1.0, 1.0, 60.0, 1.0)).abs()
+                        > 0.41
                     && !rooms.iter().any(|room| {
-                        Mathf::within(x as f32, y as f32, room.x as f32, room.y as f32, 14.0)
+                        Mathf::within(x as f32, y as f32, room.x as f32, room.y as f32, 30.0)
                     })
                 {
-                    tile.floor = if value > 0.72 {
-                        if value > 0.78 {
-                            Blocks::TAINTED_WATER
-                        } else if tile.floor == Blocks::SAND {
-                            Blocks::SAND_WATER
-                        } else {
-                            Blocks::DARKSAND_TAINTED_WATER
-                        }
-                    } else if tile.floor == Blocks::SAND {
-                        tile.floor
-                    } else {
-                        Blocks::DARKSAND
-                    };
+                    tile.floor = Blocks::TAR;
                 }
-            }
-            if random.chance(0.0075) {
-                let mut any = false;
-                let mut all = true;
-                for p in Geometry::D4 {
-                    if world
-                        .tile(x + p.x, y + p.y)
-                        .is_some_and(|other| other.block == Blocks::AIR)
+                if tile.floor == Blocks::HOTROCK {
+                    if (0.5 - noise((x - 90) as f32, y as f32, 4.0, 0.8, 80.0, 1.0)).abs() as f64
+                        > 0.035
                     {
-                        any = true;
+                        tile.floor = Blocks::BASALT;
                     } else {
-                        all = false;
+                        tile.overlay = Blocks::AIR;
+                        if Geometry::D4.iter().all(|p| {
+                            world.tile(x + p.x, y + p.y).is_some_and(|other| {
+                                matches!(other.floor, Blocks::HOTROCK | Blocks::MAGMAROCK)
+                            })
+                        }) {
+                            tile.floor = Blocks::MAGMAROCK;
+                        }
+                    }
+                } else if lakes
+                    && tile.floor != Blocks::BASALT
+                    && tile.floor != Blocks::ICE
+                    && world.floors[&tile.floor].has_surface()
+                {
+                    let value = noise((x + 782) as f32, y as f32, 5.0, 0.75f32 as f64, 260.0, 1.0);
+                    if value > 0.67
+                        && !rooms.iter().any(|room| {
+                            Mathf::within(x as f32, y as f32, room.x as f32, room.y as f32, 14.0)
+                        })
+                    {
+                        tile.floor = if value > 0.72 {
+                            if value > 0.78 {
+                                Blocks::TAINTED_WATER
+                            } else if tile.floor == Blocks::SAND {
+                                Blocks::SAND_WATER
+                            } else {
+                                Blocks::DARKSAND_TAINTED_WATER
+                            }
+                        } else if tile.floor == Blocks::SAND {
+                            tile.floor
+                        } else {
+                            Blocks::DARKSAND
+                        };
                     }
                 }
-                if any
-                    && (matches!(tile.block, Blocks::SNOW_WALL | Blocks::ICE_WALL)
-                        || (all
-                            && tile.block == Blocks::AIR
-                            && tile.floor == Blocks::SNOW
-                            && random.chance(0.03)))
+                if random.chance(0.0075) {
+                    let mut any = false;
+                    let mut all = true;
+                    for p in Geometry::D4 {
+                        if world
+                            .tile(x + p.x, y + p.y)
+                            .is_some_and(|other| other.block == Blocks::AIR)
+                        {
+                            any = true;
+                        } else {
+                            all = false;
+                        }
+                    }
+                    if any
+                        && (matches!(tile.block, Blocks::SNOW_WALL | Blocks::ICE_WALL)
+                            || (all
+                                && tile.block == Blocks::AIR
+                                && tile.floor == Blocks::SNOW
+                                && random.chance(0.03)))
+                    {
+                        tile.block = if random.chance(0.5) {
+                            Blocks::WHITE_TREE
+                        } else {
+                            Blocks::WHITE_TREE_DEAD
+                        };
+                    }
+                }
+                if !Geometry::D4.iter().any(|p| {
+                    world
+                        .tile(x + p.x, y + p.y)
+                        .is_some_and(|other| other.block != Blocks::AIR)
+                }) && random.chance(0.01)
+                    && world.floors[&tile.floor].has_surface()
+                    && tile.block == Blocks::AIR
                 {
-                    tile.block = if random.chance(0.5) {
-                        Blocks::WHITE_TREE
-                    } else {
-                        Blocks::WHITE_TREE_DEAD
+                    tile.block = match tile.floor {
+                        Blocks::SPORE_MOSS | Blocks::MOSS => Blocks::SPORE_CLUSTER,
+                        Blocks::TAINTED_WATER => Blocks::WATER,
+                        Blocks::DARKSAND_TAINTED_WATER => Blocks::DARKSAND_WATER,
+                        floor => world.floors[&floor]
+                            .decoration
+                            .expect("Floor decoration is initialized"),
                     };
                 }
-            }
-            if !Geometry::D4.iter().any(|p| {
-                world
-                    .tile(x + p.x, y + p.y)
-                    .is_some_and(|other| other.block != Blocks::AIR)
-            }) && random.chance(0.01)
-                && world.floors[&tile.floor].has_surface()
-                && tile.block == Blocks::AIR
-            {
-                tile.block = match tile.floor {
-                    Blocks::SPORE_MOSS | Blocks::MOSS => Blocks::SPORE_CLUSTER,
-                    Blocks::TAINTED_WATER => Blocks::WATER,
-                    Blocks::DARKSAND_TAINTED_WATER => Blocks::DARKSAND_WATER,
-                    floor => world.floors[&floor]
-                        .decoration
-                        .expect("Floor decoration is initialized"),
-                };
-            }
-        });
+            },
+        )?;
 
         self.generate_ruins(
             world,
-            state,
+            combat,
+            access,
+            frame,
             environment,
             bases,
             (spawn.x, spawn.y),
-            sector.threat,
+            threat,
             darkness,
             callbacks,
         )?;
@@ -1253,7 +1542,7 @@ impl SerpuloPlanetGenerator {
                 world.set_overlay(tile.x as i32, tile.y as i32, Blocks::AIR);
             }
         }
-        place_launch_loadout(spawn.x, spawn.y, world, state)?;
+        place_launch_loadout(spawn.x, spawn.y, world, combat, access, frame)?;
         let enemy_positions: Vec<_> = enemies
             .iter()
             .map(|&index| (rooms[index].x, rooms[index].y))
@@ -1261,43 +1550,51 @@ impl SerpuloPlanetGenerator {
         for &(x, y) in &enemy_positions {
             world.set_overlay(x, y, Blocks::SPAWN);
         }
-        let difficulty = sector.threat;
+        let difficulty =
+            frame.services.planets[key.planet as usize].sectors[key.id as usize].threat;
         if has_enemy_base {
+            let wave_team = frame.state.rules.wave_team;
             self.basegen.generate(
                 world,
-                state,
+                combat,
+                access,
+                frame,
                 environment,
                 bases,
                 &enemy_positions,
                 (spawn.x, spawn.y),
-                state.rules.wave_team,
-                sector,
+                wave_team,
+                key,
                 difficulty,
                 darkness,
                 callbacks,
             )?;
-            state.rules.attack_mode = true;
-            sector.info.attack = true;
+            frame.state.rules.attack_mode = true;
+            frame.services.planets[key.planet as usize].sectors[key.id as usize]
+                .info
+                .attack = true;
         } else {
-            state.rules.win_wave = 10 + 5 * (difficulty * 10.0).max(1.0) as i32;
-            sector.info.win_wave = state.rules.win_wave;
+            frame.state.rules.win_wave = 10 + 5 * (difficulty * 10.0).max(1.0) as i32;
+            frame.services.planets[key.planet as usize].sectors[key.id as usize]
+                .info
+                .win_wave = frame.state.rules.win_wave;
         }
-        state.rules.wave_spacing = Mathf::lerp(
+        frame.state.rules.wave_spacing = Mathf::lerp(
             (60 * 65 * 2) as f32,
             60.0 * 60.0,
             (difficulty - 0.4).max(0.0),
         );
-        state.rules.waves = true;
-        state.rules.env = planet_default_env;
-        state.rules.enemy_core_build_radius = 600.0;
-        state.rules.spawns = Waves::generate(
+        frame.state.rules.waves = true;
+        frame.state.rules.env = planet_default_env;
+        frame.state.rules.enemy_core_build_radius = 600.0;
+        frame.state.rules.spawns = Waves::generate(
             difficulty,
-            &mut Rand::new(sector.key.id as i64),
-            state.rules.attack_mode,
-            state.rules.attack_mode && count_ground_spawns(world, state) == 0,
+            &mut Rand::new(key.id as i64),
+            frame.state.rules.attack_mode,
+            frame.state.rules.attack_mode && count_ground_spawns(world, access, frame) == 0,
             naval,
             registry,
-            unit_flags,
+            |id| unit_flags(id, access),
         )
         .map_err(io::Error::other)?;
         Ok(())
@@ -1306,7 +1603,9 @@ impl SerpuloPlanetGenerator {
     fn generate_ruins(
         &mut self,
         world: &mut World,
-        state: &GameState,
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
         environment: &GenerationEnvironment<'_>,
         bases: &mut crate::ai::base_registry::BaseRegistry,
         spawn: (i32, i32),
@@ -1399,7 +1698,9 @@ impl SerpuloPlanetGenerator {
                     };
                 if BaseGenerator::try_place(
                     world,
-                    state,
+                    combat,
+                    access,
+                    frame,
                     environment,
                     bases,
                     &part,
@@ -1432,7 +1733,16 @@ impl SerpuloPlanetGenerator {
                             if building.tile == tile.pos() {
                                 if building.team == 0 && self.base.rand.chance(remove_chance as f64)
                                 {
-                                    world.set_block(cx, cy, Blocks::AIR, 0, 0);
+                                    world.set_block(
+                                        cx,
+                                        cy,
+                                        Blocks::AIR,
+                                        0,
+                                        0,
+                                        combat,
+                                        access,
+                                        frame,
+                                    )?;
                                 } else if self.base.rand.chance(0.5) {
                                     let building = world.buildings.get_mut(&id).unwrap();
                                     building.health -=
@@ -1450,25 +1760,27 @@ impl SerpuloPlanetGenerator {
     pub fn post_generate(
         &mut self,
         world: &mut World,
-        state: &mut GameState,
-        sector: &Sector,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+        key: SectorId,
         has_enemy_base: bool,
         registry: &crate::content::ContentRegistry,
-        unit_flags: impl Fn(ContentId) -> (bool, bool),
+        unit_flags: impl Fn(ContentId, &UnitCombatAccess<'_>) -> (bool, bool),
         callbacks: &mut BaseGeneratorCallbacks<'_, io::Error>,
-        count_ground_spawns: impl Fn(&World, &GameState) -> usize,
+        count_ground_spawns: impl Fn(&World, &UnitCombatAccess<'_>, &UnitFrameContext<'_, '_>) -> usize,
     ) -> io::Result<()> {
         if has_enemy_base {
-            self.basegen.post_generate(world, state, callbacks)?;
-            if count_ground_spawns(world, state) == 0 {
-                state.rules.spawns = Waves::generate(
-                    sector.threat,
-                    &mut Rand::new(sector.key.id as i64),
-                    state.rules.attack_mode,
+            self.basegen
+                .post_generate(world, access, frame, callbacks)?;
+            if count_ground_spawns(world, access, frame) == 0 {
+                frame.state.rules.spawns = Waves::generate(
+                    frame.services.planets[key.planet as usize].sectors[key.id as usize].threat,
+                    &mut Rand::new(key.id as i64),
+                    frame.state.rules.attack_mode,
                     true,
                     false,
                     registry,
-                    unit_flags,
+                    |id| unit_flags(id, access),
                 )
                 .map_err(io::Error::other)?;
             }

@@ -4,8 +4,10 @@ use crate::{
     ContentId, EntityId, TeamId, TilePosition,
     arc::math::Vec2,
     ctype::ContentKey,
+    entities::entity_pool::EntityHandle,
     io::type_io::Object,
     type_::{ItemStack, SectorId},
+    world::building_ref::BuildingRef,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -174,6 +176,11 @@ event!(MenuOptionChooseEvent {
     menu_id: i32,
     option: i32
 });
+event!(MenuBuilderOptionChooseEvent {
+    player: EntityId,
+    menu_id: i32,
+    result: crate::ui::menu_builder::MenuResult
+});
 event!(TextInputEvent { player: EntityId, text_input_id: i32, text: Option<String> });
 event!(PlayerChatEvent {
     player: EntityId,
@@ -198,19 +205,19 @@ event!(DepositEvent {
 });
 event!(ConfigEvent { tile: EntityId, player: Option<EntityId>, value: Object });
 event!(TapEvent {
-    player: EntityId,
+    player: Option<EntityId>,
     tile: TilePosition
 });
-event!(PickupEvent { carrier: EntityId, unit: Option<EntityId>, build: Option<EntityId> });
-event!(PayloadDropEvent { carrier: EntityId, unit: Option<EntityId>, build: Option<EntityId> });
-event!(UnitControlEvent { player: EntityId, unit: Option<EntityId> });
+event!(PickupEvent { carrier: crate::entities::unit_ref::UnitRef, unit: Option<crate::entities::unit_ref::UnitRef>, build: Option<BuildingRef> });
+event!(PayloadDropEvent { carrier: crate::entities::unit_ref::UnitRef, unit: Option<crate::entities::unit_ref::UnitRef>, build: Option<BuildingRef> });
+event!(UnitControlEvent { player: EntityHandle, unit: Option<crate::entities::unit_ref::UnitRef> });
 event!(BuildingCommandEvent {
     player: EntityId,
     building: EntityId,
     position: Vec2
 });
 event!(GameOverEvent { winner: TeamId });
-event!(CoreChangeEvent { core: EntityId });
+event!(CoreChangeEvent { core: BuildingRef });
 event!(UnlockEvent {
     content: ContentKey
 });
@@ -226,24 +233,34 @@ event!(BuildSelectEvent {
     builder: EntityId,
     breaking: bool
 });
-event!(BlockDestroyEvent { tile: TilePosition });
-event!(GeneratorPressureExplodeEvent { build: EntityId });
+event!(BlockDestroyEvent {
+    tile: super::building_events::SourceTileRef
+});
+event!(GeneratorPressureExplodeEvent { build: BuildingRef });
 event!(BuildingBulletDestroyEvent {
-    build: EntityId,
-    bullet: EntityId
+    build: BuildingRef,
+    bullet: EntityHandle
 });
-event!(UnitDestroyEvent { unit: EntityId });
+event!(UnitDestroyEvent {
+    unit: crate::entities::unit_ref::UnitRef
+});
 event!(UnitBulletDestroyEvent {
-    unit: EntityId,
-    bullet: EntityId
+    unit: crate::entities::unit_ref::UnitRef,
+    bullet: EntityHandle
 });
-event!(UnitDrownEvent { unit: EntityId });
-event!(UnitCreateEvent { unit: EntityId, spawner: Option<EntityId>, spawner_unit: Option<EntityId> });
-event!(UnitSpawnEvent { unit: EntityId });
-event!(UnitUnloadEvent { unit: EntityId });
+event!(UnitDrownEvent {
+    unit: crate::entities::unit_ref::UnitRef
+});
+event!(UnitCreateEvent { unit: crate::entities::unit_ref::UnitRef, spawner: Option<BuildingRef>, spawner_unit: Option<crate::entities::unit_ref::UnitRef> });
+event!(UnitSpawnEvent {
+    unit: crate::entities::unit_ref::UnitRef
+});
+event!(UnitUnloadEvent {
+    unit: crate::entities::unit_ref::UnitRef
+});
 event!(UnitChangeEvent {
-    player: EntityId,
-    unit: EntityId
+    player: EntityHandle,
+    unit: Option<crate::entities::unit_ref::UnitRef>
 });
 event!(PlayerConnectionConfirmed { player: EntityId });
 event!(PlayerJoin { player: EntityId });
@@ -263,10 +280,19 @@ macro_rules! reusable_event {
     }
 }
 reusable_event!(BuildDamageEvent {
-    build: EntityId,
-    source: EntityId
+    build: BuildingRef,
+    source: EntityHandle
 });
-reusable_event!(BulletCreateEvent { bullet: EntityId });
+#[derive(Clone, Debug, Default)]
+pub struct BulletCreateEvent {
+    pub bullet: Option<EntityHandle>,
+}
+impl BulletCreateEvent {
+    pub fn set(&mut self, bullet: Option<EntityHandle>) -> &mut Self {
+        self.bullet = bullet;
+        self
+    }
+}
 reusable_event!(TilePreChangeEvent { tile: TilePosition });
 reusable_event!(TileChangeEvent { tile: TilePosition });
 reusable_event!(TileFloorChangeEvent {
@@ -281,11 +307,11 @@ reusable_event!(TileOverlayChangeEvent {
 });
 reusable_event!(BuildTeamChangeEvent {
     previous: TeamId,
-    build: EntityId
+    build: BuildingRef
 });
 reusable_event!(UnitDamageEvent {
-    unit: EntityId,
-    bullet: EntityId
+    unit: crate::entities::unit_ref::UnitRef,
+    bullet: EntityHandle
 });
 
 pub struct RulesLoadEvent<'a> {
@@ -295,10 +321,10 @@ pub struct RulesLoadEvent<'a> {
 pub struct SchematicCreateEvent<'a> {
     pub schematic: &'a mut super::Schematic,
 }
-pub struct SectorLaunchLoadoutEvent<'a> {
+pub struct SectorLaunchLoadoutEvent {
     pub sector: SectorId,
     pub from: SectorId,
-    pub loadout: &'a mut super::Schematic,
+    pub loadout: super::SchematicHandle,
 }
 pub struct ClientPreConnectEvent<'a> {
     pub host: &'a crate::net::Host,

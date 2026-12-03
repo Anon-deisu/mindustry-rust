@@ -266,9 +266,16 @@ impl ObjectiveMarker {
         };
         for (name, value) in fields.iter_mut() {
             if matches!(name.as_str(), "world" | "minimap" | "light") {
-                if let UbjsonValue::Bool(visible) = value {
-                    *value = UbjsonValue::Integer(if *visible { 1 } else { -1 });
-                }
+                // ObjectiveMarker.updateField preserves longValue indices and
+                // converts every other Arc JsonValue through asBoolean().
+                let visible = match value {
+                    UbjsonValue::Integer(_) => continue,
+                    UbjsonValue::Bool(value) => *value,
+                    UbjsonValue::Float(value) => *value != 0.0,
+                    UbjsonValue::String(value) => value.eq_ignore_ascii_case("true"),
+                    _ => return Err(format!("Cannot convert {name} to boolean")),
+                };
+                *value = UbjsonValue::Integer(if visible { 1 } else { -1 });
             }
         }
         let texture = fields
@@ -297,27 +304,10 @@ impl ObjectiveMarker {
         Ok(marker)
     }
     pub fn from_json(value: &Value, registry: &ContentRegistry) -> Result<Self, String> {
-        let mut value = value.clone();
-        let object = value
-            .as_object_mut()
-            .ok_or("ObjectiveMarker must be an object")?;
-        for key in ["world", "minimap", "light"] {
-            if let Some(Value::Bool(visible)) = object.get(key) {
-                object.insert(key.into(), (if *visible { 1 } else { -1 }).into());
-            }
-        }
-        let mut marker: Self = serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
-        if let Some(texture) = marker.texture_mut() {
-            if let Some(value) = value.get("texture") {
-                *texture = TextureHolder::from_json(value, registry)?;
-            }
-            if let Some(value) = value.get("textureName") {
-                texture.value = TextureReference::String(
-                    value.as_str().ok_or("textureName must be a string")?.into(),
-                );
-            }
-        }
-        Ok(marker)
+        Self::from_ubjson(
+            crate::io::ubjson::UbjsonValue::from_json(value.clone()),
+            registry,
+        )
     }
     /// Visibility commands are applied by MapMarkers so its indexed lists stay synchronized.
     pub fn control(&mut self, control: LMarkerControl, p1: f64, p2: f64, p3: f64) {

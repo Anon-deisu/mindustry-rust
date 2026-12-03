@@ -2,17 +2,17 @@
 use crate::{
     arc::{
         graphics::Color,
-        math::{Mathf, Vec2},
+        math::{Mathf, Rect, Vec2},
     },
-    core::World,
+    core::{World, runtime_context::UnitFrameContext},
     entities::{
         CombatWorld, UnitCombatAccess,
         comp::unit_comp::Unit,
         units::weapon_mount::{WeaponEvent, WeaponMount, WeaponTarget, WeaponTargetId},
     },
-    game::Rules,
     type_::Weapon,
 };
+use std::io;
 
 #[derive(Clone, Debug)]
 pub struct PointDefenseWeapon {
@@ -45,22 +45,17 @@ impl PointDefenseWeapon {
         combat: &CombatWorld,
     ) -> Option<WeaponTarget> {
         let mut result = None;
-        let mut distance = f32::INFINITY;
-        for bullet in combat.bullets.values() {
+        let mut distance = f32::MAX;
+        for id in combat.intersect_bullets(Rect::new(x - range, y - range, range * 2.0, range * 2.0)) {
+            let bullet = combat.bullet_ref(id);
             let definition = &combat.bullet_types[bullet.type_id as usize];
-            let half = definition.hit_size / 2.0;
-            if !bullet.added
-                || bullet.team == unit.team
-                || !definition.hittable
-                || (bullet.x - x).abs() > range + half
-                || (bullet.y - y).abs() > range + half
-            {
+            if bullet.team == unit.team || !definition.hittable {
                 continue;
             }
             let cost = Mathf::dst2(bullet.x, bullet.y, x, y);
-            if cost < distance {
+            if cost <= distance {
                 distance = cost;
-                result = Some(snapshot(bullet, definition.hit_size));
+                result = Some(snapshot(bullet, bullet.hit_size));
             }
         }
         result
@@ -101,25 +96,25 @@ impl PointDefenseWeapon {
         mount: &mut WeaponMount,
         world: &mut World,
         combat: &mut CombatWorld,
-        rules: &Rules,
+        frame: &mut UnitFrameContext<'_, '_>,
         x: f32,
         y: f32,
         rotation: f32,
         units: &mut UnitCombatAccess<'_>,
-    ) {
+    ) -> io::Result<()> {
         let Some(WeaponTargetId::Bullet(id)) = mount.target else {
-            return;
+            return Ok(());
         };
         let definition = combat.bullet_types[base.bullet as usize].clone();
         let Some(target) = combat.bullets.get_mut(&id) else {
-            return;
+            return Ok(());
         };
         let position = Vec2::new(target.x, target.y);
-        let damage = definition.damage * unit.damage_multiplier * rules.unit_damage(unit.team);
+        let damage = definition.damage * unit.damage_multiplier * frame.state.rules.unit_damage(unit.team);
         if target.damage > damage {
             target.damage -= damage;
         } else {
-            combat.remove_bullet(world, id, units);
+            combat.remove_bullet(world, id, units, frame)?;
         }
         mount.events.push(WeaponEvent::BeamEffect {
             name: self.beam_effect.clone(),
@@ -154,6 +149,7 @@ impl PointDefenseWeapon {
         });
         mount.recoil = 1.0;
         mount.heat = 1.0;
+        Ok(())
     }
 }
 fn snapshot(bullet: &crate::entities::bullet::Bullet, hit_size: f32) -> WeaponTarget {

@@ -85,7 +85,7 @@ impl SeparatorBuild {
         block: &Separator,
         delta: f32,
         context: &mut impl ProductionContext,
-    ) {
+    ) -> std::io::Result<()> {
         self.total_progress += self.warmup * self.base.delta(delta);
         if self.base.efficiency > 0.0 {
             self.progress += self.base.get_progress_increase(block.craft_time, delta);
@@ -110,7 +110,7 @@ impl SeparatorBuild {
             context.consume(&mut self.base);
             if let Some(item) = item {
                 if self.base.items.as_ref().unwrap().get(item) < block.block.item_capacity {
-                    context.offload(&mut self.base, item);
+                    context.offload(&mut self.base, item)?;
                 }
             }
         }
@@ -118,8 +118,9 @@ impl SeparatorBuild {
             &self.base,
             block.block.dump_time as f32 / self.base.time_scale,
         ) {
-            context.dump(&mut self.base, None);
+            context.dump(&mut self.base, None)?;
         }
+        Ok(())
     }
     pub fn write_state(&self, write: &mut impl Write) -> std::io::Result<()> {
         write.write_all(&self.progress.to_be_bytes())?;

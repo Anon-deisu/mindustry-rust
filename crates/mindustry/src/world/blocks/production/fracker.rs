@@ -34,19 +34,20 @@ impl FrackerBuild {
         delta: f32,
         environment_attribute: f32,
         context: &mut impl ProductionContext,
-    ) {
+    ) -> std::io::Result<()> {
         if self.pump.pump.base.efficiency > 0.0 {
             if self.accumulator >= block.item_use_time {
                 context.consume(&mut self.pump.pump.base);
                 self.accumulator -= block.item_use_time;
             }
             self.pump
-                .update_tile(&block.pump, delta, environment_attribute, context);
+                .update_tile(&block.pump, delta, environment_attribute, context)?;
             self.accumulator += self.pump.pump.base.delta(delta) * self.pump.pump.base.efficiency;
         } else {
             self.pump.warmup = lerp_delta(self.pump.warmup, 0.0, 0.02, delta);
             self.pump.last_pump = 0.0;
-            context.dump_liquid(&mut self.pump.pump.base, block.pump.result, 2.0, -1);
+            context.dump_liquid(&mut self.pump.pump.base, block.pump.result, 2.0, -1)?;
         }
+        Ok(())
     }
 }

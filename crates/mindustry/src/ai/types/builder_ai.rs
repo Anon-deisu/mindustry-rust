@@ -4,7 +4,7 @@ use crate::{
     EntityId, TeamId,
     arc::math::{Angles, Mathf, Rand, Rect, Vec2},
     entities::{
-        PlayerWorld,
+        PlayerWorld, UnitRef,
         comp::unit_comp::Unit,
         units::{
             BuildPlan,
@@ -44,8 +44,8 @@ pub enum BuilderFallback {
 #[derive(Clone, Debug)]
 pub struct BuilderAI {
     pub base: AIController,
-    pub assist_following: Option<EntityId>,
-    pub following: Option<EntityId>,
+    pub assist_following: Option<UnitRef>,
+    pub following: Option<UnitRef>,
     pub enemy: Option<WeaponTargetId>,
     pub last_plan: Option<BlockPlanRef>,
     pub flee_range: f32,
@@ -172,13 +172,15 @@ impl BuilderAI {
         unit.update_building = true;
         if self
             .assist_following
-            .is_some_and(|id| !units.unit(id).is_some_and(Unit::is_valid))
+            .as_ref()
+            .is_some_and(|reference| !units.resolve_ref(world, reference, Some(unit)).is_valid())
         {
             self.assist_following = None;
         }
         if self
             .following
-            .is_some_and(|id| !units.unit(id).is_some_and(Unit::is_valid))
+            .as_ref()
+            .is_some_and(|reference| !units.resolve_ref(world, reference, Some(unit)).is_valid())
         {
             self.following = None;
         }
@@ -190,24 +192,23 @@ impl BuilderAI {
                 state.rules.editor,
             )
         };
-        if self
-            .assist_following
-            .is_some_and(|id| actively_building(units.unit(id).unwrap()))
-        {
-            self.following = self.assist_following;
+        if self.assist_following.as_ref().is_some_and(|reference| {
+            actively_building(units.resolve_ref(world, reference, Some(unit)))
+        }) {
+            self.following = self.assist_following.clone();
         }
         let mut moving = false;
-        if let Some(id) = self.following {
+        if let Some(reference) = &self.following {
             self.retreat_timer = 0.0;
-            let following = units.unit(id).unwrap();
+            let following = units.resolve_ref(world, reference, Some(unit));
             if !following.is_valid() || !actively_building(following) {
                 self.following = None;
                 unit.plans.clear();
                 return;
             }
+            let plan = following.plans.front().unwrap().clone();
             unit.plans.clear();
-            unit.plans
-                .push_front(following.plans.front().unwrap().clone());
+            unit.plans.push_front(plan);
             self.last_plan = None;
         } else if (unit.plans.is_empty() || self.always_flee) && !hold {
             if self.base.timer_get(3, context.time, 40.0) {
@@ -252,9 +253,10 @@ impl BuilderAI {
             let plan = plan_ref.borrow();
             if !plan.breaking && self.base.timer_get(1, context.time, 40.0) {
                 for player in environment.players.iter_group() {
-                    if player.is_builder(units) {
-                        let other = units.unit(player.unit.unwrap()).unwrap();
-                        if actively_building(other)
+                    if let Some(reference) = &player.unit {
+                        let other = units.resolve_ref(world, reference, Some(unit));
+                        if other.can_build(units.unit_type(other.type_id))
+                            && actively_building(other)
                             && other
                                 .build_plan()
                                 .is_some_and(|other| other.same_pos(&plan) && other.breaking)
@@ -328,28 +330,31 @@ impl BuilderAI {
                 self.last_plan = None;
             }
         } else {
-            if let Some(id) = self.assist_following.filter(|_| !hold) {
-                let other = units.unit(id).unwrap();
+            if let Some(reference) = self.assist_following.as_ref().filter(|_| !hold) {
+                let other = units.resolve_ref(world, reference, Some(unit));
                 let other_type = units.unit_type(other.type_id);
+                let position = Vec2::new(other.x, other.y);
+                let other_hit_size = other_type.hit_size;
                 self.base.move_to(
                     unit,
                     definition,
                     context,
-                    Vec2::new(other.x, other.y),
-                    other_type.hit_size + definition.hit_size / 2.0 + 60.0,
+                    position,
+                    other_hit_size + definition.hit_size / 2.0 + 60.0,
                     100.0,
                     unit.is_flying(),
                     None,
                     false,
                 );
                 moving = !unit.within(
-                    other.x,
-                    other.y,
-                    other_type.hit_size + definition.hit_size / 2.0 + 65.0,
+                    position.x,
+                    position.y,
+                    other_hit_size + definition.hit_size / 2.0 + 65.0,
                 );
             }
             if self.base.timer_get(1, context.time, 20.0) {
-                for id in units.units_in_rect_with(
+                for reference in units.units_in_rect_with(
+                    world,
                     Some(unit.team),
                     Rect::new(
                         unit.x - BUILD_RADIUS,
@@ -359,10 +364,10 @@ impl BuilderAI {
                     ),
                     Some(unit),
                 ) {
-                    if id == unit.id {
+                    if reference.object_id() == unit.object_id {
                         continue;
                     }
-                    let other = units.unit(id).unwrap();
+                    let other = units.resolve_ref(world, &reference, Some(unit));
                     if !other.within(unit.x, unit.y, BUILD_RADIUS + other.hit_size / 2.0) {
                         continue;
                     }
@@ -380,7 +385,7 @@ impl BuilderAI {
                                     )
                                     < construct.build_cost * 0.9
                                 {
-                                    self.following = Some(id);
+                                    self.following = Some(reference);
                                     break;
                                 }
                             }
@@ -392,15 +397,18 @@ impl BuilderAI {
                         .players
                         .iter_group()
                         .filter(|player| {
-                            !player.dead(units)
-                                && player.is_builder(units)
-                                && player.team == unit.team
+                            player.team == unit.team
+                                && player.unit.as_ref().is_some_and(|reference| {
+                                    let other = units.resolve_ref(world, reference, Some(unit));
+                                    other.is_valid()
+                                        && other.can_build(units.unit_type(other.type_id))
+                                })
                         })
                         .min_by(|a, b| {
                             Mathf::dst2(a.x, a.y, unit.x, unit.y)
                                 .total_cmp(&Mathf::dst2(b.x, b.y, unit.x, unit.y))
                         })
-                        .and_then(|player| player.unit);
+                        .and_then(|player| player.unit.clone());
                 }
             }
             let mut plans = state.teams.get(unit.team).unwrap().plans.borrow_mut();

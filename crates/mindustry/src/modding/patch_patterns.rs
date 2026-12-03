@@ -64,9 +64,60 @@ pattern_fields!(ShootSummon,
 impl PatchObject for ShootMulti {
     fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
         Ok(match name {
-            "source" => Field::Object(self.source.as_mut()),
+            "source" => Field::Pattern(self.source.as_mut()),
             "dest" => Field::Patterns(&mut self.dest),
             _ => return self.base.field(name),
         })
     }
+}
+
+pub(crate) fn construct(
+    value: &crate::io::json_reader::Jval,
+    registry: &crate::content::ContentRegistry,
+) -> Result<Pattern, String> {
+    use crate::io::json_reader::Jval;
+    let Jval::Object(fields) = value else {
+        return Err("ShootPattern constructor requires an object".into());
+    };
+    let name = fields
+        .iter()
+        .find(|(name, _)| name == "type")
+        .map(|(_, value)| super::patch_fields::string(value))
+        .transpose()?
+        .unwrap_or_default();
+    let mut pattern = match name.as_str() {
+        "" | "ShootPattern" | "shootPattern" => Pattern::Single(ShootPattern::default()),
+        "ShootAlternate" | "shootAlternate" => Pattern::Alternate(ShootAlternate::default()),
+        "ShootBarrel" | "shootBarrel" => Pattern::Barrel(ShootBarrel::default()),
+        "ShootHelix" | "shootHelix" => Pattern::Helix(ShootHelix::default()),
+        "ShootSine" | "shootSine" => Pattern::Sine(ShootSine::default()),
+        "ShootSpread" | "shootSpread" => Pattern::Spread(ShootSpread::default()),
+        "ShootSummon" | "shootSummon" => Pattern::Summon(ShootSummon::default()),
+        "ShootMulti" | "shootMulti" => {
+            let value = fields
+                .iter()
+                .find(|(name, _)| name == "source")
+                .map(|(_, value)| value)
+                .ok_or(
+                    "ShootMulti with a null source is not implemented by the typed source owner",
+                )?;
+            Pattern::Multi(ShootMulti::new(construct(value, registry)?, Vec::new()))
+        }
+        name => {
+            return Err(format!(
+                "ShootPattern class '{name}' has no typed constructor"
+            ));
+        }
+    };
+    for (name, value) in fields {
+        if name == "type" || (matches!(pattern, Pattern::Multi(_)) && name == "source") {
+            continue;
+        }
+        let mut field = Field::Pattern(&mut pattern);
+        for segment in name.split('.') {
+            field = field.child(segment, registry)?;
+        }
+        field.assign(value, registry)?;
+    }
+    Ok(pattern)
 }

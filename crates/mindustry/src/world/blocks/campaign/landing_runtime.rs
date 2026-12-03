@@ -1,0 +1,467 @@
+// Source: core/src/mindustry/world/blocks/campaign/LandingPad.java
+// Source: core/src/mindustry/entities/comp/BuildingComp.java (produced)
+//! Live LandingPad execution. Every gameplay mutation is committed to the
+//! original building before synchronous unlock listeners can inspect it.
+use super::landing_pad::{LandingPad, LandingPadBuild, state_for_ref, with_pad_state};
+use crate::{
+    ContentId, TilePosition,
+    arc::{
+        graphics::Color,
+        math::{
+            Angles, Mathf,
+            interp::{Interp, Interpolation},
+        },
+    },
+    core::{World, runtime_context::UnitFrameContext},
+    ctype::unlockable_content::RuntimeUnlockContext,
+    entities::{CombatWorld, UnitCombatAccess, UnitWorld, combat_world::CombatEvent},
+    game::{SectorInfo, event_type::UnlockEvent},
+    net::{rpc::RpcPacket, rpc_schema::RpcId},
+    world::{
+        Building, BuildingRef, TILE_SIZE,
+        blocks::distribution::{
+            runtime::{LogisticsBlock, LogisticsState},
+            transfer_refs::dump_accumulate_ref,
+        },
+        building_ref::{self, BuildingRefTarget},
+    },
+};
+use std::io;
+
+pub fn register_reset_listener(events: &crate::core::simulation_events::SimulationEventBus) {
+    events.on(&crate::arc::events::EventListener::<
+        crate::core::simulation_events::SimulationEvents,
+        crate::game::event_type::ResetEvent,
+    >::new(|_, context, _| {
+        context.world.logistics.landing_queue.reset();
+        Ok(())
+    }));
+}
+
+pub fn landed(
+    world: &mut World,
+    combat: &mut CombatWorld,
+    frame: &mut UnitFrameContext<'_, '_>,
+    position: Option<TilePosition>,
+) -> io::Result<()> {
+    let Some(building) = position.and_then(|position| world.build_at(position)) else {
+        return Ok(());
+    };
+    let Some(LogisticsBlock::LandingPad(config)) = world.logistics.definitions.get(&building.block)
+    else {
+        return Ok(());
+    };
+    let config = config.clone();
+    let (reference, x, y, team) = (
+        building.reference.clone(),
+        building.x,
+        building.y,
+        building.team,
+    );
+    let LogisticsState::LandingPad(pad) = world.logistics.states.get_ref_mut(&reference).unwrap()
+    else {
+        unreachable!()
+    };
+    let Some(item) = pad.config else {
+        return Ok(());
+    };
+    pad.cooldown = 1.0;
+    pad.arriving = Some(item);
+    pad.arriving_timer = 0.0;
+    pad.liquid_removed = 0.0;
+    combat.events.push(CombatEvent::Sound {
+        name: config.land_sound,
+        x,
+        y,
+        pitch: 1.0,
+        volume: config.land_sound_volume,
+    });
+    if frame.state.is_campaign() && team == frame.state.rules.default_team {
+        let sector = frame.state.rules.sector.unwrap();
+        frame.services.planets[sector.planet as usize].sectors[sector.id as usize]
+            .info
+            .import_cooldown_timers
+            .insert(item, 0.0);
+    }
+    Ok(())
+}
+
+pub fn call_landed(
+    world: &mut World,
+    combat: &mut CombatWorld,
+    frame: &mut UnitFrameContext<'_, '_>,
+    position: Option<TilePosition>,
+) -> io::Result<()> {
+    if frame.services.net.invokes_locally(RpcId::LandingPadLanded) {
+        landed(world, combat, frame, position)?;
+    }
+    if frame.services.net.transmits(RpcId::LandingPadLanded) {
+        let packet = RpcPacket::new(RpcId::LandingPadLanded, |out| {
+            out.write_i32(position.unwrap_or(-1))
+        })?;
+        frame.services.net.send_rpc(&packet)?;
+    }
+    Ok(())
+}
+
+pub fn update_timers(
+    world: &mut World,
+    combat: &mut CombatWorld,
+    access: &mut UnitCombatAccess<'_>,
+    frame: &mut UnitFrameContext<'_, '_>,
+    item_capacity: i32,
+    delta: f32,
+) -> io::Result<()> {
+    if !frame.state.is_campaign()
+        || world.logistics.landing_queue.last_update_id == frame.state.update_id
+    {
+        return Ok(());
+    }
+    world.logistics.landing_queue.last_update_id = frame.state.update_id;
+    let sector = frame.state.rules.sector.unwrap();
+    SectorInfo::get_sector_import_rates(
+        sector,
+        frame.services.planets,
+        frame.state,
+        world.item_count,
+    );
+    let info = &mut frame.services.planets[sector.planet as usize].sectors[sector.id as usize].info;
+    for item in &world.items {
+        let imported_per_frame = info.import_rate_cache.as_ref().unwrap()[item.id as usize] / 60.0;
+        if imported_per_frame > 0.0 {
+            let frames_between_arrival = item_capacity as f32 / imported_per_frame;
+            *info.import_cooldown_timers.entry(item.id).or_insert(0.0) +=
+                1.0 / frames_between_arrival * delta;
+        } else {
+            info.import_cooldown_timers.insert(item.id, 0.0);
+        }
+    }
+    let keys: Vec<_> = world
+        .logistics
+        .landing_queue
+        .waiting
+        .keys()
+        .cloned()
+        .collect();
+    for item in keys {
+        // No callback executes while this Seq is being filtered/sorted. Restore
+        // its exact backing order before Call can invoke application code.
+        let mut pads = std::mem::take(
+            world
+                .logistics
+                .landing_queue
+                .waiting
+                .get_mut(&item)
+                .unwrap(),
+        );
+        let mut index = 0;
+        while index < pads.len() {
+            if state_for_ref(world, access.world, &pads[index]).config != Some(item.id()) {
+                pads.swap_remove(index);
+            } else {
+                index += 1;
+            }
+        }
+        pads.sort_by(|a, b| {
+            (state_for_ref(world, access.world, a).priority as f32)
+                .total_cmp(&(state_for_ref(world, access.world, b).priority as f32))
+        });
+        let endpoints = pads
+            .first()
+            .map(|first| (first.clone(), pads.last().unwrap().clone()));
+        *world
+            .logistics
+            .landing_queue
+            .waiting
+            .get_mut(&item)
+            .unwrap() = pads;
+        if let Some((first, head)) = endpoints {
+            let position = world.resolve_building_ref(access.world, &first, None).tile;
+            call_landed(world, combat, frame, Some(position))?;
+            let first_priority = state_for_ref(world, access.world, &first).priority;
+            let head_priority = state_for_ref(world, access.world, &head).priority;
+            with_pad_state(world, access.world, &first, |pad| {
+                pad.priority = head_priority
+            });
+            with_pad_state(world, access.world, &head, |pad| {
+                pad.priority = first_priority
+            });
+            world
+                .logistics
+                .landing_queue
+                .waiting
+                .get_mut(&item)
+                .unwrap()
+                .clear();
+        }
+    }
+    Ok(())
+}
+
+pub fn update(
+    world: &mut World,
+    combat: &mut CombatWorld,
+    access: &mut UnitCombatAccess<'_>,
+    frame: &mut UnitFrameContext<'_, '_>,
+    position: TilePosition,
+    delta: f32,
+) -> io::Result<()> {
+    let building = world.build_at(position).unwrap();
+    let source = building.object_ref();
+    let capacity = world.block(building.block).item_capacity;
+    update_timers(world, combat, access, frame, capacity, delta)?;
+    let config = definition(world, access.world, &source).clone();
+    if state_for_ref(world, access.world, &source)
+        .arriving
+        .is_some()
+    {
+        if !frame.services.headless {
+            let emit = with_pad(world, access.world, &source, |_, pad| {
+                pad.land_particle_timer += Interp::POW5_OUT.apply(pad.arriving_timer) * delta / 2.0;
+                pad.land_particle_timer >= 1.0
+            });
+            if emit {
+                let building = world.resolve_building_ref(access.world, &source, None);
+                let block = world.block(building.block);
+                let (x, y, tx, ty, size, offset) = (
+                    building.x,
+                    building.y,
+                    building.tile_x(),
+                    building.tile_y(),
+                    block.size,
+                    block.size_offset,
+                );
+                for dx in 0..size {
+                    for dy in 0..size {
+                        if let Some(tile) = world.tile(tx + dx + offset, ty + dy + offset) {
+                            let (wx, wy, color) = (
+                                tile.x as f32 * TILE_SIZE,
+                                tile.y as f32 * TILE_SIZE,
+                                world.block(tile.floor).map_color,
+                            );
+                            if Mathf::chance(&mut world.rng, 0.1) {
+                                let angle = Angles::angle_between(x, y, wx, wy)
+                                    + world.rng.random(-30.0, 30.0);
+                                let mut color = color;
+                                color.mul(1.5 + world.rng.random(-0.15, 0.15));
+                                effect(combat, "podLandDust", wx, wy, angle, color);
+                            }
+                        }
+                    }
+                }
+                with_pad_state(world, access.world, &source, |pad| {
+                    pad.land_particle_timer = 0.0
+                });
+            }
+        }
+        let arriving_timer = with_pad(world, access.world, &source, |building, pad| {
+            pad.arriving_timer += delta / config.arrival_duration;
+            let amount = Mathf::min(
+                config.consume_liquid_amount / config.arrival_duration * delta,
+                config.consume_liquid_amount - pad.liquid_removed,
+            );
+            pad.liquid_removed += amount;
+            building
+                .liquids
+                .as_mut()
+                .unwrap()
+                .remove(config.consume_liquid, amount);
+            pad.arriving_timer
+        });
+        if Mathf::chance_delta(
+            &mut world.rng,
+            (config.cooling_effect_chance * Interp::POW5_OUT.apply(arriving_timer)) as f64,
+            delta,
+        ) {
+            let building = world.resolve_building_ref(access.world, &source, None);
+            effect(
+                combat,
+                &config.cooling_effect,
+                building.x,
+                building.y,
+                0.0,
+                Color::WHITE,
+            );
+        }
+        if arriving_timer >= 1.0 {
+            let (x, y) = with_pad(world, access.world, &source, |building, pad| {
+                building.liquids.as_mut().unwrap().remove(
+                    config.consume_liquid,
+                    config.consume_liquid_amount - pad.liquid_removed,
+                );
+                (building.x, building.y)
+            });
+            effect(combat, &config.land_effect, x, y, 0.0, Color::WHITE);
+            combat.events.push(CombatEvent::Shake {
+                x,
+                y,
+                intensity: 3.0,
+                duration: 3.0,
+            });
+            let fake = {
+                let building = world.resolve_building_ref(access.world, &source, None);
+                LandingPadBuild::is_fake(building, frame.state)
+            };
+            let arriving = with_pad(world, access.world, &source, |building, pad| {
+                let item = pad.arriving.unwrap();
+                building.items.as_mut().unwrap().set(item, capacity);
+                item
+            });
+            if !fake {
+                let sector = frame.state.rules.sector.unwrap();
+                frame.services.planets[sector.planet as usize].sectors[sector.id as usize]
+                    .info
+                    .handle_production(arriving, capacity, world.item_count);
+                if !frame.services.net.client() {
+                    unlock_item(world, combat, access, frame, arriving)?;
+                }
+                // produced() can synchronously change the campaign, item and
+                // old building state; the next source expression rereads them.
+                let arriving = state_for_ref(world, access.world, &source)
+                    .arriving
+                    .unwrap();
+                let building = world.resolve_building_ref(access.world, &source, None);
+                let capacity = world.block(building.block).item_capacity;
+                let sector = frame.state.rules.sector.unwrap();
+                frame.services.planets[sector.planet as usize].sectors[sector.id as usize]
+                    .info
+                    .handle_item_import(arriving, capacity);
+            }
+            with_pad_state(world, access.world, &source, |pad| {
+                pad.arriving = None;
+                pad.arriving_timer = 0.0;
+            });
+        }
+    }
+    let building = world.resolve_building_ref(access.world, &source, None);
+    let items = building.items.as_ref().unwrap();
+    if items.total() > 0 {
+        let item = state_for_ref(world, access.world, &source)
+            .config
+            .filter(|&item| items.get(item) == items.total());
+        dump_accumulate_ref(
+            world, combat, access, frame, &source, item, delta, None, None,
+        )?;
+    }
+    let config = definition(world, access.world, &source).clone();
+    with_pad(world, access.world, &source, |building, pad| {
+        if pad.arriving.is_none() {
+            pad.cooldown =
+                Mathf::clamp(pad.cooldown - building.delta(delta) / config.cooldown_time);
+        }
+    });
+    let pad = state_for_ref(world, access.world, &source);
+    if let Some(item) = pad.config {
+        let building = world.resolve_building_ref(access.world, &source, None);
+        let fake = LandingPadBuild::is_fake(building, frame.state);
+        if (fake
+            || (frame.state.is_campaign()
+                && !frame.services.planets[frame.state.get_planet() as usize]
+                    .campaign_rules
+                    .legacy_launch_pads))
+            && pad.cooldown <= 0.0
+            && building.efficiency > 0.0
+            && building.items.as_ref().unwrap().total() == 0
+        {
+            let available = if fake {
+                true
+            } else {
+                let sector = frame.state.rules.sector.unwrap();
+                SectorInfo::get_sector_import_rate(
+                    sector,
+                    frame.services.planets,
+                    frame.state,
+                    world.item_count,
+                    item,
+                ) > 0.0
+                    && frame.services.planets[sector.planet as usize].sectors[sector.id as usize]
+                        .info
+                        .import_cooldown_timers
+                        .get(&item)
+                        .copied()
+                        .unwrap_or(0.0)
+                        >= 1.0
+            };
+            if available {
+                let position = building.tile;
+                if fake {
+                    call_landed(world, combat, frame, Some(position))?;
+                } else {
+                    let item = world.items[item as usize].reference();
+                    world
+                        .logistics
+                        .landing_queue
+                        .waiting
+                        .get_or_insert_with(item, Vec::new)
+                        .push(source);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn unlock_item(
+    world: &mut World,
+    combat: &mut CombatWorld,
+    access: &mut UnitCombatAccess<'_>,
+    frame: &mut UnitFrameContext<'_, '_>,
+    item: ContentId,
+) -> io::Result<()> {
+    let mut event = None;
+    world.items[item as usize].unlock(&mut RuntimeUnlockContext {
+        state: frame.state,
+        network_client: frame.services.net.client(),
+        settings: frame.services.settings,
+        unlocked_event: |content| event = Some(UnlockEvent::new(content)),
+    });
+    if let Some(mut event) = event {
+        frame.fire_combat_event(world, access, combat, &mut event, None, None, None)?;
+    }
+    Ok(())
+}
+
+fn definition<'a>(world: &'a World, units: &UnitWorld, source: &BuildingRef) -> &'a LandingPad {
+    let block = world.resolve_building_ref(units, source, None).block;
+    let LogisticsBlock::LandingPad(config) = &world.logistics.definitions[&block] else {
+        unreachable!()
+    };
+    config
+}
+fn with_pad<R>(
+    world: &mut World,
+    units: &mut UnitWorld,
+    source: &BuildingRef,
+    action: impl FnOnce(&mut Building, &mut LandingPadBuild) -> R,
+) -> R {
+    building_ref::with_building_ref(world, units, source, |target, world, _| {
+        let (building, state) = match target {
+            BuildingRefTarget::Live(id) => {
+                let building = world.buildings.get_mut(&id).unwrap();
+                let state = world
+                    .logistics
+                    .states
+                    .get_ref_mut(&building.reference)
+                    .unwrap();
+                (building, state)
+            }
+            BuildingRefTarget::Payload(payload) => (
+                &mut payload.build,
+                payload.logistics.as_deref_mut().unwrap(),
+            ),
+        };
+        let LogisticsState::LandingPad(pad) = state else {
+            unreachable!()
+        };
+        action(building, pad)
+    })
+}
+fn effect(combat: &mut CombatWorld, name: &str, x: f32, y: f32, rotation: f32, color: Color) {
+    combat.events.push(CombatEvent::Effect {
+        name: name.into(),
+        x,
+        y,
+        rotation,
+        color,
+    });
+}

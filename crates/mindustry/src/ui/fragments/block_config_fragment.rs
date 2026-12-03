@@ -1,25 +1,180 @@
-// Source: core/src/mindustry/ui/fragments/BlockConfigFragment.java
-//! Configuration actor lifecycle connected to the actual sorter/unloader runtimes and shared item picker.
-//! Other block-specific buildConfiguration actors and non-uniform scene transforms remain pending.
-use crate::ui::{
-    Bundle, Styles, UiInput,
-    item_selection::{ItemSelection, SelectableContent},
-};
+// Source: reference/Mindustry/core/src/mindustry/ui/fragments/BlockConfigFragment.java
+// Source: reference/Mindustry/core/src/mindustry/world/blocks/units/UnitFactory.java
+// Source: reference/Mindustry/core/src/mindustry/world/blocks/units/Reconstructor.java
+// Source: reference/Mindustry/core/src/mindustry/world/blocks/defense/TargetDummy.java
+// Source: reference/Mindustry/core/src/mindustry/world/blocks/power/LightBlock.java
+// Source: reference/Mindustry/core/src/mindustry/world/blocks/storage/CoreBlock.java
+// Source: reference/Mindustry/core/src/mindustry/world/blocks/payloads/Constructor.java
+// Source: reference/Mindustry/core/src/mindustry/world/blocks/payloads/PayloadRouter.java
+// Source: reference/Mindustry/core/src/mindustry/world/blocks/payloads/PayloadSource.java
+// Source: reference/Mindustry/core/src/mindustry/world/blocks/logic/LogicBlock.java
+// Source: reference/Mindustry/core/src/mindustry/world/blocks/logic/CanvasBlock.java
+// Source: reference/Mindustry/core/src/mindustry/world/blocks/logic/MessageBlock.java
+// Source: reference/Mindustry/core/src/mindustry/world/blocks/logic/SwitchBlock.java
+// Source: reference/Mindustry/core/src/mindustry/world/blocks/distribution/Sorter.java
+// Source: reference/Mindustry/core/src/mindustry/world/blocks/distribution/DuctRouter.java
+// Source: reference/Mindustry/core/src/mindustry/world/blocks/distribution/DirectionalUnloader.java
+// Source: reference/Mindustry/core/src/mindustry/world/blocks/storage/Unloader.java
+// Source: reference/Mindustry/core/src/mindustry/world/blocks/units/UnitCargoUnloadPoint.java
+// Source: reference/Mindustry/core/src/mindustry/world/blocks/sandbox/ItemSource.java
+// Source: reference/Mindustry/core/src/mindustry/world/blocks/sandbox/LiquidSource.java
+// Source: reference/Mindustry/core/src/mindustry/world/blocks/campaign/LaunchPad.java
+// Source: reference/Mindustry/core/src/mindustry/world/blocks/campaign/LandingPad.java
 use crate::{
     ContentId, EntityId,
     core::World,
-    ctype::UnlockContext,
-    graphics::draw::DrawList,
-    world::{TILE_SIZE, blocks::distribution::runtime::LogisticsState},
+    ctype::{ContentKey, ContentType, UnlockContext},
+    entities::UnitWorld,
+    game::{GameState, Team},
+    graphics::draw::{DrawList, FontKind, align},
+    io::type_io::Object,
+    ui::{
+        Bundle, Styles, UiInput,
+        dialogs::campaign_build_config::{CampaignBuildAction, CampaignBuildConfigCommand},
+        element::{Bounds, TextMetrics, WHITE, rgba},
+        item_selection::{ItemSelection, SelectableContent},
+    },
+    world::{
+        TILE_SIZE,
+        blocks::{
+            campaign::landing_pad::LandingPadBuild,
+            defense::{runtime::DefenseState, target_dummy::TargetDummy},
+            logic::{LogicBlock, MessageBlock, SwitchBlock},
+            payloads::{PayloadDefinition, PayloadState},
+            units::{UnitDefinition, UnitState},
+        },
+        meta::VisibilityContext,
+    },
 };
+
+pub struct BuildingConfigContext<'a> {
+    pub units: &'a UnitWorld,
+    pub game: &'a GameState,
+    pub visibility: &'a VisibilityContext,
+    pub advanced_launch_pad_unlocked: bool,
+    pub planet: ContentId,
+    pub sun: ContentId,
+}
+/// The configuration actor emits a value; only the Net tileConfig entry applies it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum BuildingConfigValue {
+    Clear,
+    Integer(i32),
+    Boolean(bool),
+    Content(ContentKey),
+    Ints(Vec<i32>),
+    UnitCommand(ContentId),
+    Text(String),
+    Bytes(Vec<u8>),
+}
+impl BuildingConfigValue {
+    pub fn into_object(self) -> Object {
+        match self {
+            Self::Clear => Object::Null,
+            Self::Integer(value) => Object::Integer(value),
+            Self::Boolean(value) => Object::Boolean(value),
+            Self::Content(key) => Object::Content(key.content_type, key.id),
+            Self::Ints(values) => Object::Ints(values),
+            Self::UnitCommand(command) => Object::UnitCommand(command as u16),
+            Self::Text(text) => Object::String(text),
+            Self::Bytes(bytes) => Object::Bytes(bytes),
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq)]
+pub enum BuildingConfigCommand {
+    Configure {
+        building: EntityId,
+        value: BuildingConfigValue,
+    },
+    ConfigureRef {
+        building: crate::world::BuildingRef,
+        value: BuildingConfigValue,
+    },
+    ConfigureWithSound {
+        building: crate::world::BuildingRef,
+        value: BuildingConfigValue,
+        sound: String,
+    },
+    AcceptMessage {
+        building: crate::world::BuildingRef,
+        text: Vec<u16>,
+    },
+    OpenLogic {
+        building: EntityId,
+    },
+    OpenCanvas {
+        building: EntityId,
+    },
+    EditMessage {
+        building: EntityId,
+    },
+    PickLightColor {
+        building: EntityId,
+        color: i32,
+    },
+    Campaign {
+        building: EntityId,
+        command: CampaignBuildConfigCommand,
+    },
+    PlaySound {
+        building: EntityId,
+        sound: String,
+    },
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Panel {
+    Items,
+    Liquids,
+    Constructor,
+    PayloadRouter,
+    PayloadSource,
+    Factory,
+    Reconstructor,
+    Logic,
+    Canvas,
+    Message,
+    Light,
+    Dummy,
+    Core,
+    Campaign,
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Hit {
+    Pencil,
+    Command(ContentId),
+    Team(crate::TeamId),
+    Dummy(usize),
+    Campaign(usize),
+}
 
 pub struct BlockConfigFragment {
     pub selected: Option<EntityId>,
     pub visible: bool,
     pub scale_x: f32,
+    actor_building: Option<EntityId>,
+    actor_ref: Option<crate::world::BuildingRef>,
+    panel: Option<Panel>,
     selector: Option<ItemSelection>,
     hiding: bool,
     elapsed: f32,
+    animation_start: f32,
+    display_holder: Option<ContentKey>,
+    pointer: [f32; 2],
+    bounds: Bounds,
+    scale: f32,
+    pressed: Option<Hit>,
+    dummy_focus: Option<usize>,
+    dummy_text: [String; 3],
+    factory_columns: usize,
+    factory_has_units: bool,
+    dummy_cursor: usize,
+    dummy_selection: Option<usize>,
+    dummy_advances: [Vec<f32>; 3],
+    dummy_offsets: [f32; 3],
+    dummy_dragging: bool,
+    campaign_actions: Vec<CampaignBuildAction>,
+    actions: Vec<BuildingConfigCommand>,
 }
 impl Default for BlockConfigFragment {
     fn default() -> Self {
@@ -27,93 +182,558 @@ impl Default for BlockConfigFragment {
             selected: None,
             visible: false,
             scale_x: 1.0,
+            actor_building: None,
+            actor_ref: None,
+            panel: None,
             selector: None,
             hiding: false,
             elapsed: 0.0,
+            animation_start: 1.0,
+            display_holder: None,
+            pointer: [0.0; 2],
+            bounds: Bounds::default(),
+            scale: 1.0,
+            pressed: None,
+            dummy_focus: None,
+            dummy_text: std::array::from_fn(|_| String::new()),
+            factory_columns: 2,
+            factory_has_units: false,
+            actions: Vec::new(),
+            dummy_cursor: 0,
+            dummy_selection: None,
+            dummy_advances: std::array::from_fn(|_| Vec::new()),
+            dummy_offsets: [0.0; 3],
+            dummy_dragging: false,
+            campaign_actions: Vec::new(),
         }
     }
 }
 impl BlockConfigFragment {
-    fn holder(state: Option<&LogisticsState>) -> Option<Option<ContentId>> {
-        match state {
-            Some(LogisticsState::Sorter(state)) => Some(state.sort_item),
-            Some(LogisticsState::DuctRouter(state)) => Some(state.sort_item),
-            Some(LogisticsState::StackRouter(state)) => Some(state.router.sort_item),
-            Some(LogisticsState::Unloader(state)) => Some(state.sort_item),
-            Some(LogisticsState::DirectionalUnloader(state)) => Some(state.unload_item),
-            _ => None,
+    pub fn take_actions(&mut self) -> Vec<BuildingConfigCommand> {
+        std::mem::take(&mut self.actions)
+    }
+    pub fn has_keyboard_focus(&self) -> bool {
+        self.is_shown()
+            && (self.dummy_focus.is_some()
+                || self
+                    .selector
+                    .as_ref()
+                    .is_some_and(ItemSelection::has_keyboard_focus))
+    }
+    pub fn set_campaign_actions(&mut self, building: EntityId, actions: Vec<CampaignBuildAction>) {
+        if self.actor_building == Some(building) {
+            self.campaign_actions = actions;
+        }
+    }
+    pub fn layout_text(&mut self, metrics: &impl TextMetrics) {
+        if let Some(selector) = &mut self.selector {
+            selector.layout_text(metrics);
+        }
+        if self.panel == Some(Panel::Dummy) {
+            for index in 0..3 {
+                self.dummy_advances[index] = (0..=self.dummy_text[index].len())
+                    .map(|end| {
+                        metrics.width(
+                            &self.dummy_text[index][..end],
+                            FontKind::Default,
+                            self.scale,
+                        )
+                    })
+                    .collect();
+                if self.dummy_focus == Some(index + 2) {
+                    let cursor = self.dummy_advances[index][self.dummy_cursor];
+                    let width = self.dummy_cell(index + 2).width - 8.0 * self.scale;
+                    if cursor < self.dummy_offsets[index] {
+                        self.dummy_offsets[index] = cursor;
+                    }
+                    if cursor > self.dummy_offsets[index] + width {
+                        self.dummy_offsets[index] = cursor - width;
+                    }
+                }
+            }
         }
     }
     pub fn force_hide(&mut self) {
         self.visible = false;
         self.selected = None;
+        self.actor_building = None;
+        self.actor_ref = None;
         self.selector = None;
+        self.panel = None;
         self.hiding = false;
     }
     pub fn is_shown(&self) -> bool {
         self.visible && self.selected.is_some()
     }
+    /// BuildingComp.onConfigureBuildTapped and the pencil-provider overrides.
+    /// A false result consumes the tap without switching the selected configuration actor.
+    pub fn on_configure_build_tapped(
+        &mut self,
+        world: &World,
+        other: EntityId,
+        context: &BuildingConfigContext<'_>,
+    ) -> bool {
+        let Some(id) = self.selected else {
+            return true;
+        };
+        let building = &world.buildings[&id];
+        let other = &world.buildings[&other];
+        let block = &world.blocks[building.block as usize];
+        let same = building.reference == other.reference;
+        match block.subclass.as_deref() {
+            Some("LogicBlock") => {
+                if same || !LogicBlock::accessible(block, &context.game.rules) {
+                    self.hide_config();
+                    return false;
+                }
+                let crate::world::blocks::logic::runtime::LogicDefinition::Processor(definition) =
+                    &world.processors.definitions[&building.block]
+                else {
+                    unreachable!()
+                };
+                if definition.valid_link(building, world, Some(other), &context.game.rules) {
+                    self.configure(id, BuildingConfigValue::Integer(other.tile));
+                    return false;
+                }
+            }
+            Some("MessageBlock") => {
+                if same || !MessageBlock::accessible(block, &context.game.rules) {
+                    self.hide_config();
+                    return false;
+                }
+                return true;
+            }
+            Some("CanvasBlock" | "LightBlock") => {
+                if same {
+                    self.hide_config();
+                    return false;
+                }
+                return true;
+            }
+            Some("LandingPad") => {
+                if same || !LandingPadBuild::accessible(building, context.game) {
+                    self.hide_config();
+                    return false;
+                }
+            }
+            _ => {}
+        }
+        if block.clear_on_double_tap && same {
+            self.hide_config();
+            self.configure(id, BuildingConfigValue::Clear);
+            return false;
+        }
+        !same
+    }
     pub fn hide_config(&mut self) {
+        self.animation_start = self.scale_x;
         self.selected = None;
         self.hiding = true;
         self.elapsed = 0.0;
     }
-    /// Returns false for block configuration actors not implemented here; no empty success panel is created.
     pub fn show_config(
         &mut self,
         world: &World,
         id: EntityId,
         unlocks: &impl UnlockContext,
-        planet: ContentId,
-        sun: ContentId,
+        context: &BuildingConfigContext<'_>,
     ) -> bool {
         let build = &world.buildings[&id];
-        if Self::holder(world.logistics.states.get(&build.tile)).is_none() {
+        let block = &world.blocks[build.block as usize];
+        if block.subclass.as_deref() == Some("SwitchBlock") {
+            if SwitchBlock::accessible(block, &context.game.rules) {
+                self.actions
+                    .push(BuildingConfigCommand::ConfigureWithSound {
+                        building: build.reference.clone(),
+                        value: BuildingConfigValue::Boolean(!build.enabled),
+                        sound: "click".into(),
+                    });
+            }
             return false;
         }
-        let block = &world.blocks[build.block as usize];
-        let use_defaults = matches!(
-            world.logistics.states.get(&build.tile),
+        let panel = match block.subclass.as_deref() {
             Some(
-                LogisticsState::DuctRouter(_)
-                    | LogisticsState::StackRouter(_)
-                    | LogisticsState::DirectionalUnloader(_)
-            )
-        );
-        let mut selector = if use_defaults {
-            ItemSelection::new(5, 4, true)
-        } else {
-            ItemSelection::new(
-                block.selection_rows as usize,
-                block.selection_columns as usize,
-                true,
-            )
+                "Sorter"
+                | "DuctRouter"
+                | "StackRouter"
+                | "Unloader"
+                | "DirectionalUnloader"
+                | "UnitCargoUnloadPoint"
+                | "ItemSource",
+            ) => Panel::Items,
+            Some("LandingPad") if LandingPadBuild::accessible(build, context.game) => Panel::Items,
+            Some("LiquidSource") => Panel::Liquids,
+            Some("Constructor") => Panel::Constructor,
+            Some("PayloadRouter") => Panel::PayloadRouter,
+            Some("PayloadSource") => Panel::PayloadSource,
+            Some("UnitFactory") => Panel::Factory,
+            Some("Reconstructor") => {
+                let PayloadDefinition::Units(UnitDefinition::Reconstructor(definition)) =
+                    &world.payloads.definitions[&build.block]
+                else {
+                    unreachable!()
+                };
+                let PayloadState::Units(UnitState::Reconstructor(state)) =
+                    &world.payloads.states[&id]
+                else {
+                    unreachable!()
+                };
+                if !state.can_set_command(definition, build.team, context.units, context.game) {
+                    return false;
+                }
+                Panel::Reconstructor
+            }
+            Some("LogicBlock") if LogicBlock::accessible(block, &context.game.rules) => {
+                Panel::Logic
+            }
+            Some("MessageBlock") if MessageBlock::accessible(block, &context.game.rules) => {
+                Panel::Message
+            }
+            Some("CanvasBlock") => Panel::Canvas,
+            Some("LightBlock") => Panel::Light,
+            Some("TargetDummy") => Panel::Dummy,
+            Some("LaunchPad") if context.game.is_campaign() && !unlocks.is_client() => {
+                Panel::Campaign
+            }
+            Some("CoreBlock") => {
+                if !context.game.rules.core_build_and_config
+                    || (build.team == context.game.rules.default_team
+                        && context.game.teams.cores(build.team).len() == 1)
+                {
+                    self.hide_config();
+                    return false;
+                }
+                Panel::Core
+            }
+            _ => return false,
         };
-        let items: Vec<_> = world
-            .items
-            .iter()
-            .map(|item| SelectableContent {
-                content: &item.unlockable,
-                hidden: item.hidden,
-            })
-            .collect();
-        selector.rebuild(&items, unlocks, planet, sun);
-        selector.scroll = block.select_scroll;
         self.selected = Some(id);
+        self.actor_building = Some(id);
+        self.actor_ref = Some(build.reference.clone());
+        self.panel = Some(panel);
         self.visible = true;
-        self.selector = Some(selector);
         self.hiding = false;
         self.elapsed = 0.0;
         self.scale_x = 0.0;
+        self.animation_start = 0.0;
+        self.pressed = None;
+        self.dummy_focus = None;
+        self.dummy_selection = None;
+        self.dummy_offsets = [0.0; 3];
+        self.dummy_dragging = false;
+        self.campaign_actions.clear();
+        if panel == Panel::Campaign {
+            self.campaign_actions.push(CampaignBuildAction {
+                label: String::new(),
+                icon: Some("upOpen"),
+                enabled: true,
+                command: CampaignBuildConfigCommand::ChooseLaunchDestination {
+                    source: context.game.rules.sector.unwrap(),
+                },
+            });
+        }
+        if panel == Panel::Dummy {
+            let DefenseState::TargetDummy(state) = &world.defense.states[&id] else {
+                unreachable!()
+            };
+            self.dummy_text = [
+                (state.unit_armor as i32).to_string(),
+                crate::arc::util::strings::auto_fixed(state.reset_time / 60.0, 2),
+                (state.dummy_size / TILE_SIZE).to_string(),
+            ];
+        }
+        if panel == Panel::Factory {
+            let PayloadDefinition::Units(UnitDefinition::Factory(factory)) =
+                &world.payloads.definitions[&build.block]
+            else {
+                unreachable!()
+            };
+            let count = factory
+                .plans
+                .iter()
+                .map(|plan| context.units.unit_type(plan.unit))
+                .filter(|unit| {
+                    unit.unlocked_now(unlocks) && !context.game.rules.is_unit_banned(unit.id)
+                })
+                .count();
+            self.factory_columns = count.min(block.selection_columns as usize).max(2);
+            self.factory_has_units = count != 0;
+        }
+        self.selector = if matches!(
+            panel,
+            Panel::Items
+                | Panel::Liquids
+                | Panel::Constructor
+                | Panel::PayloadRouter
+                | Panel::PayloadSource
+                | Panel::Factory
+        ) {
+            let defaults = matches!(
+                block.subclass.as_deref(),
+                Some(
+                    "DuctRouter"
+                        | "StackRouter"
+                        | "DirectionalUnloader"
+                        | "UnitCargoUnloadPoint"
+                        | "PayloadRouter"
+                )
+            );
+            let mut selector = if defaults {
+                ItemSelection::new(5, 4, true)
+            } else {
+                ItemSelection::new(
+                    block.selection_rows as usize,
+                    block.selection_columns as usize,
+                    true,
+                )
+            };
+            selector.rebuild(
+                &self.contents(world, context),
+                unlocks,
+                context.planet,
+                context.sun,
+            );
+            selector.scroll = block.select_scroll;
+            Some(selector)
+        } else {
+            None
+        };
+        self.display_holder = self.holder(world);
         true
+    }
+    fn contents<'a>(
+        &self,
+        world: &'a World,
+        context: &'a BuildingConfigContext<'_>,
+    ) -> Vec<SelectableContent<'a>> {
+        let building = &world.buildings[&self.actor_building.unwrap()];
+        let rules = &context.game.rules;
+        let visible = |block: &crate::world::Block| {
+            block.is_visible(
+                rules,
+                Some(context.visibility),
+                context.advanced_launch_pad_unlocked,
+            )
+        };
+        let select_block = |block: &'a crate::world::Block| SelectableContent {
+            content: &block.content,
+            hidden: block.is_hidden(
+                rules,
+                Some(context.visibility),
+                context.advanced_launch_pad_unlocked,
+            ),
+        };
+        match self.panel.unwrap() {
+            Panel::Items => world
+                .items
+                .iter()
+                .map(|item| SelectableContent {
+                    content: &item.unlockable,
+                    hidden: item.hidden,
+                })
+                .collect(),
+            Panel::Liquids => world
+                .liquids
+                .iter()
+                .map(|liquid| SelectableContent {
+                    content: &liquid.unlockable,
+                    hidden: liquid.hidden,
+                })
+                .collect(),
+            Panel::Factory => {
+                let PayloadDefinition::Units(UnitDefinition::Factory(factory)) =
+                    &world.payloads.definitions[&building.block]
+                else {
+                    unreachable!()
+                };
+                factory
+                    .plans
+                    .iter()
+                    .map(|plan| context.units.unit_type(plan.unit))
+                    .filter(|unit| !rules.is_unit_banned(unit.id))
+                    .map(|unit| SelectableContent {
+                        content: &unit.unlockable,
+                        hidden: unit.is_hidden(),
+                    })
+                    .collect()
+            }
+            Panel::Constructor => {
+                let PayloadDefinition::Constructor(constructor) =
+                    &world.payloads.definitions[&building.block]
+                else {
+                    unreachable!()
+                };
+                if constructor.filter.is_empty() {
+                    world
+                        .blocks
+                        .iter()
+                        .filter(|block| {
+                            constructor.can_produce(
+                                block,
+                                visible(block),
+                                rules.is_block_banned(block.id),
+                                block.environment_buildable(Some(context.planet), context.sun),
+                            )
+                        })
+                        .map(select_block)
+                        .collect()
+                } else {
+                    constructor
+                        .filter
+                        .iter()
+                        .map(|&id| select_block(&world.blocks[id as usize]))
+                        .collect()
+                }
+            }
+            Panel::PayloadRouter | Panel::PayloadSource => {
+                let source = self.panel == Some(Panel::PayloadSource);
+                let size = world.blocks[building.block as usize].size;
+                let mut contents: Vec<_> = world
+                    .blocks
+                    .iter()
+                    .filter(|block| {
+                        visible(block)
+                            && !rules.is_block_banned(block.id)
+                            && block.environment_buildable(Some(context.planet), context.sun)
+                            && if source {
+                                !block.removed && block.size < size && block.allowed_in_payloads
+                            } else {
+                                block.size <= size && block.subclass.as_deref() != Some("CoreBlock")
+                            }
+                    })
+                    .map(select_block)
+                    .collect();
+                contents.extend(
+                    context
+                        .units
+                        .unit_types
+                        .values()
+                        .filter(|unit| {
+                            (!source || !unit.removed)
+                                && !unit.is_hidden()
+                                && !rules.is_unit_banned(unit.id)
+                                && unit.supports_env(rules.env)
+                        })
+                        .map(|unit| SelectableContent {
+                            content: &unit.unlockable,
+                            hidden: unit.is_hidden(),
+                        }),
+                );
+                contents
+            }
+            _ => Vec::new(),
+        }
+    }
+    fn holder(&self, world: &World) -> Option<ContentKey> {
+        let id = self.actor_building.unwrap();
+        if self.panel == Some(Panel::Factory) {
+            let PayloadDefinition::Units(UnitDefinition::Factory(factory)) =
+                &world.payloads.definitions[&world.buildings[&id].block]
+            else {
+                unreachable!()
+            };
+            let PayloadState::Units(UnitState::Factory(state)) = &world.payloads.states[&id] else {
+                unreachable!()
+            };
+            state.unit_type(factory).map(|id| ContentKey {
+                content_type: ContentType::Unit,
+                id,
+            })
+        } else if matches!(
+            self.panel,
+            Some(
+                Panel::Items
+                    | Panel::Liquids
+                    | Panel::Constructor
+                    | Panel::PayloadRouter
+                    | Panel::PayloadSource
+            )
+        ) {
+            match world
+                .building_configuration(id)
+                .expect("registered content configuration provider")
+            {
+                Object::Content(content_type, id) => Some(ContentKey { content_type, id }),
+                Object::Null => None,
+                _ => unreachable!("content selection owns a content configuration"),
+            }
+        } else {
+            None
+        }
+    }
+    fn commands(
+        &self,
+        world: &World,
+        context: &BuildingConfigContext<'_>,
+    ) -> (Vec<ContentId>, Option<ContentId>, usize, f32) {
+        let id = self.actor_building.unwrap();
+        let building = &world.buildings[&id];
+        match self.panel.unwrap() {
+            Panel::Factory => {
+                if !self.factory_has_units {
+                    return (Vec::new(), None, self.factory_columns, 40.0);
+                }
+                let PayloadDefinition::Units(UnitDefinition::Factory(factory)) =
+                    &world.payloads.definitions[&building.block]
+                else {
+                    unreachable!()
+                };
+                let PayloadState::Units(UnitState::Factory(state)) = &world.payloads.states[&id]
+                else {
+                    unreachable!()
+                };
+                if !state.can_set_command(factory, context.units) {
+                    return (Vec::new(), None, self.factory_columns, 40.0);
+                }
+                let unit = context.units.unit_type(state.unit_type(factory).unwrap());
+                (
+                    unit.commands.clone(),
+                    state.command.or(unit.default_command),
+                    self.factory_columns,
+                    40.0,
+                )
+            }
+            Panel::Reconstructor => {
+                let PayloadDefinition::Units(UnitDefinition::Reconstructor(definition)) =
+                    &world.payloads.definitions[&building.block]
+                else {
+                    unreachable!()
+                };
+                let PayloadState::Units(UnitState::Reconstructor(state)) =
+                    &world.payloads.states[&id]
+                else {
+                    unreachable!()
+                };
+                let unit = state
+                    .output_unit(definition, building.team, context.units, context.game)
+                    .map(|id| context.units.unit_type(id));
+                (
+                    unit.map_or_else(
+                        || {
+                            world
+                                .unit_commands
+                                .iter()
+                                .map(|command| command.id)
+                                .collect()
+                        },
+                        |unit| unit.commands.clone(),
+                    ),
+                    state
+                        .command
+                        .or_else(|| unit.and_then(|unit| unit.default_command)),
+                    5,
+                    44.0,
+                )
+            }
+            _ => (Vec::new(), None, 1, 40.0),
+        }
     }
     pub fn update(
         &mut self,
         delta_seconds: f32,
         world: &World,
         unlocks: &impl UnlockContext,
-        planet: ContentId,
-        sun: ContentId,
+        context: &BuildingConfigContext<'_>,
         scale: f32,
         margins: [f32; 2],
         world_to_screen: impl Fn(f32, f32) -> [f32; 2],
@@ -124,14 +744,10 @@ impl BlockConfigFragment {
         self.elapsed += delta_seconds;
         let progress = (self.elapsed / if self.hiding { 0.06 } else { 0.07 }).clamp(0.0, 1.0);
         let interpolation = 1.0 - (1.0 - progress).powi(3);
-        self.scale_x = if self.hiding {
-            1.0 - interpolation
-        } else {
-            interpolation
-        };
+        let target = if self.hiding { 0.0 } else { 1.0 };
+        self.scale_x = self.animation_start + (target - self.animation_start) * interpolation;
         if self.hiding && progress >= 1.0 {
-            self.visible = false;
-            self.selector = None;
+            self.force_hide();
             return;
         }
         let Some(id) = self.selected else {
@@ -142,111 +758,781 @@ impl BlockConfigFragment {
             return;
         };
         let block = &world.blocks[build.block as usize];
-        if block.is_air()
+        if build.reference != *self.actor_ref.as_ref().unwrap()
+            || block.is_air()
             || build.dead
             || world
                 .tile_at(build.tile)
                 .is_none_or(|tile| tile.build != Some(id))
+            || (self.panel == Some(Panel::Core) && !context.game.rules.core_build_and_config)
         {
             self.hide_config();
             return;
         }
-        let position =
-            world_to_screen(build.x, build.y - block.size as f32 * TILE_SIZE / 2.0 - 1.0);
-        let selector = self.selector.as_mut().unwrap();
-        let items: Vec<_> = world
-            .items
-            .iter()
-            .map(|item| SelectableContent {
-                content: &item.unlockable,
-                hidden: item.hidden,
-            })
-            .collect();
-        let count = selector.filtered(&items, unlocks, planet, sun).len();
-        selector.set_bounds(
-            position[0] - margins[0] - selector.columns as f32 * 20.0 * scale,
-            position[1] - margins[1],
-            scale,
-            count,
-        );
+        self.display_holder = self.holder(world);
+        self.scale = scale;
+        let point = world_to_screen(build.x, build.y - block.size as f32 * TILE_SIZE / 2.0 - 1.0);
+        let center = point[0] - margins[0];
+        let top = point[1] - margins[1];
+        let (commands, _, columns, cell) = self.commands(world, context);
+        let command_height = commands.len().div_ceil(columns) as f32 * cell * scale;
+        let contents = self.contents(world, context);
+        let count = self.selector.as_ref().map_or(0, |selector| {
+            selector
+                .filtered(&contents, unlocks, context.planet, context.sun)
+                .len()
+        });
+        let (width, height) = match self.panel.unwrap() {
+            Panel::Dummy => (360.0 * scale, 188.0 * scale),
+            Panel::Core => (96.0 * scale, 64.0 * scale),
+            Panel::Reconstructor => (commands.len().min(5) as f32 * cell * scale, command_height),
+            Panel::Factory if !self.factory_has_units => (80.0 * scale, 40.0 * scale),
+            Panel::Logic | Panel::Canvas | Panel::Message | Panel::Light => {
+                (40.0 * scale, 40.0 * scale)
+            }
+            Panel::Campaign => (
+                self.campaign_actions.len() as f32 * 40.0 * scale,
+                40.0 * scale,
+            ),
+            _ => {
+                let selector = self.selector.as_mut().unwrap();
+                let width = selector.columns as f32 * 40.0 * scale;
+                selector.set_bounds(center - width / 2.0, top, scale, count);
+                (
+                    width,
+                    selector.bounds().height
+                        + command_height
+                        + if commands.is_empty() {
+                            0.0
+                        } else {
+                            4.0 * scale
+                        }
+                        + if self.campaign_actions.is_empty() {
+                            0.0
+                        } else {
+                            40.0 * scale
+                        },
+                )
+            }
+        };
+        self.bounds = Bounds::new(center - width / 2.0, top - height, width, height);
     }
     pub fn has_config_mouse(&self, point: [f32; 2]) -> bool {
-        self.visible
-            && self
-                .selector
-                .as_ref()
-                .is_some_and(|selector| selector.bounds().contains(point[0], point[1]))
+        self.visible && self.scale_x != 0.0 && {
+            let point = self.actor_point(point);
+            self.bounds.contains(point[0], point[1])
+        }
+    }
+    fn actor_point(&self, point: [f32; 2]) -> [f32; 2] {
+        let origin = self.bounds.x + self.bounds.width / 2.0;
+        [(point[0] - origin) / self.scale_x + origin, point[1]]
+    }
+    fn command_cell(&self, index: usize, columns: usize, size: f32, count: usize) -> Bounds {
+        let size = size * self.scale;
+        Bounds::new(
+            self.bounds.x + (index % columns) as f32 * size,
+            self.bounds.y + (count.div_ceil(columns) - index / columns - 1) as f32 * size,
+            size,
+            size,
+        )
+    }
+    fn dummy_cell(&self, index: usize) -> Bounds {
+        Bounds::new(
+            self.bounds.x + (if index < 2 { 8.0 } else { 120.0 }) * self.scale,
+            self.bounds.y + self.bounds.height
+                - (index as f32 + 1.0) * 34.0 * self.scale
+                - 8.0 * self.scale,
+            (if index < 2 { 344.0 } else { 200.0 }) * self.scale,
+            32.0 * self.scale,
+        )
+    }
+    fn hit(
+        &self,
+        point: [f32; 2],
+        world: &World,
+        context: &BuildingConfigContext<'_>,
+    ) -> Option<Hit> {
+        let contains = |bounds: Bounds| bounds.contains(point[0], point[1]);
+        if let Some((index, _)) =
+            self.campaign_actions
+                .iter()
+                .enumerate()
+                .find(|(index, action)| {
+                    action.enabled
+                        && contains(self.command_cell(
+                            *index,
+                            self.campaign_actions.len(),
+                            40.0,
+                            self.campaign_actions.len(),
+                        ))
+                })
+        {
+            return Some(Hit::Campaign(index));
+        }
+        match self.panel.unwrap() {
+            Panel::Logic | Panel::Canvas | Panel::Message | Panel::Light => {
+                contains(self.bounds).then_some(Hit::Pencil)
+            }
+            Panel::Factory | Panel::Reconstructor => {
+                let (commands, _, columns, size) = self.commands(world, context);
+                commands
+                    .iter()
+                    .enumerate()
+                    .find(|(index, _)| {
+                        contains(self.command_cell(*index, columns, size, commands.len()))
+                    })
+                    .map(|(_, command)| Hit::Command(*command))
+            }
+            Panel::Core => Team::base_teams()
+                .iter()
+                .enumerate()
+                .find(|(index, _)| contains(self.command_cell(*index, 3, 32.0, 6)))
+                .map(|(_, team)| Hit::Team(team.id)),
+            Panel::Dummy => (0..5)
+                .find(|&index| contains(self.dummy_cell(index)))
+                .map(Hit::Dummy),
+            _ => None,
+        }
+    }
+    fn configure(&mut self, building: EntityId, value: BuildingConfigValue) {
+        self.actions
+            .push(BuildingConfigCommand::Configure { building, value });
     }
     pub fn input(
         &mut self,
         event: UiInput,
         world: &mut World,
         unlocks: &impl UnlockContext,
-        planet: ContentId,
-        sun: ContentId,
+        context: &BuildingConfigContext<'_>,
     ) -> bool {
         let Some(id) = self.selected else {
             return false;
         };
-        let build = &world.buildings[&id];
-        let position = build.tile;
-        let block = build.block;
-        let Some(holder) = Self::holder(world.logistics.states.get(&position)) else {
+        if let UiInput::PointerMoved { x, y } = event {
+            self.pointer = [x, y];
+        }
+        if self.scale_x == 0.0 {
+            return false;
+        }
+        let keyboard = matches!(
+            event,
+            UiInput::Text(_)
+                | UiInput::KeyBackspace
+                | UiInput::KeyDelete
+                | UiInput::KeyLeft
+                | UiInput::KeyRight
+                | UiInput::KeyHome
+                | UiInput::KeyEnd
+                | UiInput::KeyUp
+                | UiInput::KeyDown
+                | UiInput::KeyTab
+                | UiInput::SelectAll
+                | UiInput::KeyEnter
+                | UiInput::KeyShiftEnter
+        );
+        let captured = if keyboard {
+            self.has_keyboard_focus()
+        } else {
+            matches!(
+                event,
+                UiInput::PointerMoved { .. }
+                    | UiInput::PointerDown
+                    | UiInput::PointerUp
+                    | UiInput::Scroll { .. }
+            ) && self.has_config_mouse(self.pointer)
+        };
+        let point = self.actor_point(self.pointer);
+        if matches!(event, UiInput::PointerMoved { .. }) && self.dummy_dragging {
+            let index = self.dummy_focus.unwrap();
+            let x = point[0] - self.dummy_cell(index).x - 4.0 * self.scale
+                + self.dummy_offsets[index - 2];
+            self.dummy_cursor = self.dummy_advances[index - 2]
+                .iter()
+                .enumerate()
+                .min_by(|(_, a), (_, b)| (*a - x).abs().total_cmp(&(*b - x).abs()))
+                .map_or(0, |(index, _)| index);
+        }
+        let block = world.buildings[&id].block;
+        let before = self.actions.len();
+        if self.selector.is_some() {
+            let holder = self.holder(world);
+            let items = self.contents(world, context);
+            let selector = self.selector.as_mut().unwrap();
+            selector.input(
+                UiInput::PointerMoved {
+                    x: point[0],
+                    y: point[1],
+                },
+                holder,
+                &items,
+                unlocks,
+                context.planet,
+                context.sun,
+            );
+            let forwarded = if matches!(event, UiInput::PointerMoved { .. }) {
+                UiInput::PointerMoved {
+                    x: point[0],
+                    y: point[1],
+                }
+            } else {
+                event.clone()
+            };
+            let change = selector.input(
+                forwarded,
+                holder,
+                &items,
+                unlocks,
+                context.planet,
+                context.sun,
+            );
+            let close = selector.close_select;
+            let scroll = selector.scroll;
+            world.blocks[block as usize].select_scroll = scroll;
+            if let Some(content) = change {
+                let value = if self.panel == Some(Panel::Factory) {
+                    let PayloadDefinition::Units(UnitDefinition::Factory(factory)) =
+                        &world.payloads.definitions[&block]
+                    else {
+                        unreachable!()
+                    };
+                    BuildingConfigValue::Integer(content.map_or(-1, |content| {
+                        factory
+                            .plans
+                            .iter()
+                            .position(|plan| plan.unit == content.id)
+                            .unwrap() as i32
+                    }))
+                } else {
+                    content.map_or(BuildingConfigValue::Clear, BuildingConfigValue::Content)
+                };
+                self.configure(id, value);
+                if close {
+                    self.hide_config();
+                }
+                return true;
+            }
+        }
+        match event {
+            UiInput::PointerDown => {
+                self.pressed = self.hit(point, world, context);
+                self.dummy_focus = match self.pressed {
+                    Some(Hit::Dummy(index @ 2..=4)) => Some(index),
+                    _ => None,
+                };
+                self.dummy_selection = None;
+                if let Some(index) = self.dummy_focus {
+                    let x = point[0] - self.dummy_cell(index).x - 4.0 * self.scale
+                        + self.dummy_offsets[index - 2];
+                    self.dummy_cursor = self.dummy_advances[index - 2]
+                        .iter()
+                        .enumerate()
+                        .min_by(|(_, a), (_, b)| (*a - x).abs().total_cmp(&(*b - x).abs()))
+                        .map_or(0, |(index, _)| index);
+                    self.dummy_selection = Some(self.dummy_cursor);
+                    self.dummy_dragging = true;
+                }
+            }
+            UiInput::PointerUp => {
+                self.dummy_dragging = false;
+                let pressed = self.pressed.take();
+                if pressed == self.hit(point, world, context) {
+                    match pressed {
+                        Some(Hit::Pencil) => {
+                            self.actions.push(match self.panel.unwrap() {
+                                Panel::Logic => BuildingConfigCommand::OpenLogic { building: id },
+                                Panel::Canvas => BuildingConfigCommand::OpenCanvas { building: id },
+                                Panel::Message => {
+                                    BuildingConfigCommand::EditMessage { building: id }
+                                }
+                                Panel::Light => {
+                                    let Object::Integer(color) = world
+                                        .building_configuration(id)
+                                        .expect("light configuration provider")
+                                    else {
+                                        unreachable!()
+                                    };
+                                    BuildingConfigCommand::PickLightColor {
+                                        building: id,
+                                        color,
+                                    }
+                                }
+                                _ => unreachable!(),
+                            });
+                            if matches!(self.panel, Some(Panel::Message | Panel::Light)) {
+                                self.hide_config();
+                            }
+                        }
+                        Some(Hit::Command(command)) => {
+                            self.configure(id, BuildingConfigValue::UnitCommand(command));
+                            if self.panel == Some(Panel::Reconstructor) {
+                                self.hide_config();
+                            }
+                        }
+                        Some(Hit::Team(team)) if team != world.buildings[&id].team => {
+                            self.configure(id, BuildingConfigValue::Integer(team as i32))
+                        }
+                        Some(Hit::Dummy(index @ 0..=1)) => {
+                            let DefenseState::TargetDummy(state) = &world.defense.states[&id]
+                            else {
+                                unreachable!()
+                            };
+                            let mut values = state.config(world.buildings[&id].team);
+                            values[index] = 1 - values[index];
+                            self.configure(id, BuildingConfigValue::Ints(values.to_vec()));
+                        }
+                        Some(Hit::Campaign(index)) => {
+                            self.actions.push(BuildingConfigCommand::Campaign {
+                                building: id,
+                                command: self.campaign_actions[index].command.clone(),
+                            })
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            UiInput::Text(text) if self.dummy_focus.is_some() => {
+                let index = self.dummy_focus.unwrap();
+                self.erase_dummy_selection(index);
+                let field = &mut self.dummy_text[index - 2];
+                for character in text.chars() {
+                    if character.is_ascii_digit()
+                        || (index != 2 && character == '.' && !field.contains('.'))
+                    {
+                        field.insert(self.dummy_cursor, character);
+                        self.dummy_cursor += 1;
+                    }
+                }
+                self.submit_dummy(world, id, index);
+            }
+            UiInput::KeyBackspace if self.dummy_focus.is_some() => {
+                let index = self.dummy_focus.unwrap();
+                if !self.erase_dummy_selection(index) && self.dummy_cursor > 0 {
+                    self.dummy_cursor -= 1;
+                    self.dummy_text[index - 2].remove(self.dummy_cursor);
+                }
+                self.submit_dummy(world, id, index);
+            }
+            UiInput::KeyDelete if self.dummy_focus.is_some() => {
+                let index = self.dummy_focus.unwrap();
+                if !self.erase_dummy_selection(index)
+                    && self.dummy_cursor < self.dummy_text[index - 2].len()
+                {
+                    self.dummy_text[index - 2].remove(self.dummy_cursor);
+                }
+                self.submit_dummy(world, id, index);
+            }
+            UiInput::SelectAll if self.dummy_focus.is_some() => {
+                self.dummy_selection = Some(0);
+                self.dummy_cursor = self.dummy_text[self.dummy_focus.unwrap() - 2].len();
+            }
+            UiInput::KeyHome if self.dummy_focus.is_some() => {
+                self.dummy_selection = None;
+                self.dummy_cursor = 0;
+            }
+            UiInput::KeyEnd if self.dummy_focus.is_some() => {
+                self.dummy_selection = None;
+                self.dummy_cursor = self.dummy_text[self.dummy_focus.unwrap() - 2].len();
+            }
+            UiInput::KeyLeft if self.dummy_focus.is_some() => {
+                self.dummy_selection = None;
+                self.dummy_cursor = self.dummy_cursor.saturating_sub(1);
+            }
+            UiInput::KeyRight if self.dummy_focus.is_some() => {
+                self.dummy_selection = None;
+                self.dummy_cursor = (self.dummy_cursor + 1)
+                    .min(self.dummy_text[self.dummy_focus.unwrap() - 2].len());
+            }
+            _ => {}
+        }
+        self.actions.len() != before || captured
+    }
+    fn erase_dummy_selection(&mut self, index: usize) -> bool {
+        let Some(anchor) = self.dummy_selection.take() else {
             return false;
         };
-        let items: Vec<_> = world
-            .items
-            .iter()
-            .map(|item| SelectableContent {
-                content: &item.unlockable,
-                hidden: item.hidden,
-            })
-            .collect();
-        let selector = self.selector.as_mut().unwrap();
-        let change = selector.input(event, holder, &items, unlocks, planet, sun);
-        world.blocks[block as usize].select_scroll = selector.scroll;
-        if let Some(item) = change {
-            let close = selector.close_select;
-            let applied = world.configure_sorter(position, item);
-            if close {
-                self.hide_config();
-            }
-            return applied;
+        let start = anchor.min(self.dummy_cursor);
+        let end = anchor.max(self.dummy_cursor);
+        self.dummy_text[index - 2].replace_range(start..end, "");
+        self.dummy_cursor = start;
+        start != end
+    }
+    fn dummy_value(&self, index: usize) -> Option<i32> {
+        let text = &self.dummy_text[index - 2];
+        match index {
+            2 => text.parse::<i32>().ok().filter(|&value| value < 100_000),
+            3 => text
+                .parse::<f32>()
+                .ok()
+                .filter(|value| *value >= 0.0)
+                .map(|value| (value * 60.0) as i32),
+            4 => text
+                .parse::<f32>()
+                .ok()
+                .filter(|value| *value >= 0.1 && *value <= TargetDummy::MAX_DUMMY_SIZE)
+                .map(|value| (value * TILE_SIZE).to_bits() as i32),
+            _ => unreachable!(),
         }
-        false
+    }
+    fn submit_dummy(&mut self, world: &World, id: EntityId, index: usize) {
+        if let Some(value) = self.dummy_value(index) {
+            let DefenseState::TargetDummy(state) = &world.defense.states[&id] else {
+                unreachable!()
+            };
+            self.configure(
+                id,
+                BuildingConfigValue::Ints(
+                    state
+                        .configure_int(world.buildings[&id].team, index, value)
+                        .to_vec(),
+                ),
+            );
+        }
+    }
+    pub fn tooltip(
+        &self,
+        world: &World,
+        unlocks: &impl UnlockContext,
+        context: &BuildingConfigContext<'_>,
+        bundle: &Bundle,
+    ) -> Option<String> {
+        if !self.is_shown() || self.scale_x == 0.0 {
+            return None;
+        }
+        if let Some(Hit::Command(command)) =
+            self.hit(self.actor_point(self.pointer), world, context)
+        {
+            return Some(
+                world.unit_commands[command as usize]
+                    .localized(bundle)
+                    .to_string(),
+            );
+        }
+        if let Some(Hit::Campaign(index)) = self.hit(self.actor_point(self.pointer), world, context)
+        {
+            return (!self.campaign_actions[index].label.is_empty())
+                .then(|| self.campaign_actions[index].label.clone());
+        }
+        self.selector.as_ref().and_then(|selector| {
+            selector.tooltip(
+                &self.contents(world, context),
+                unlocks,
+                context.planet,
+                context.sun,
+            )
+        })
     }
     pub fn draw(
         &self,
         list: &mut DrawList,
         world: &World,
         unlocks: &impl UnlockContext,
-        planet: ContentId,
-        sun: ContentId,
+        context: &BuildingConfigContext<'_>,
         bundle: &Bundle,
         styles: &Styles,
     ) {
-        let Some(id) = self.selected else {
-            return;
-        };
         if !self.visible {
             return;
         }
-        let build = &world.buildings[&id];
-        let Some(holder) = Self::holder(world.logistics.states.get(&build.tile)) else {
+        let id = self.actor_building.unwrap();
+        if !world
+            .buildings
+            .get(&id)
+            .is_some_and(|build| build.reference == *self.actor_ref.as_ref().unwrap())
+        {
             return;
-        };
-        let items: Vec<_> = world
-            .items
-            .iter()
-            .map(|item| SelectableContent {
-                content: &item.unlockable,
-                hidden: item.hidden,
-            })
-            .collect();
+        }
         list.z = crate::graphics::Layer::MAX + 1.0;
-        self.selector
-            .as_ref()
-            .unwrap()
-            .draw(list, holder, &items, unlocks, planet, sun, bundle, styles);
+        let origin = self.bounds.x + self.bounds.width / 2.0;
+        list.push_transform(crate::arc::math::Mat::from_values([
+            self.scale_x,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            origin * (1.0 - self.scale_x),
+            0.0,
+            1.0,
+        ]));
+        let point = if self.scale_x == 0.0 {
+            self.pointer
+        } else {
+            self.actor_point(self.pointer)
+        };
+        let button = |list: &mut DrawList, bounds: Bounds, checked: bool, hit: Hit, style: &str| {
+            let state = if self.pressed == Some(hit) {
+                "down"
+            } else if checked {
+                "checked"
+            } else if bounds.contains(point[0], point[1]) {
+                "over"
+            } else {
+                "up"
+            };
+            styles
+                .get(style)
+                .drawable(state)
+                .unwrap()
+                .draw(list, bounds, self.scale, 1.0);
+        };
+        if let Some(selector) = &self.selector {
+            let items = self.contents(world, context);
+            if self.panel == Some(Panel::Factory) && !self.factory_has_units {
+                styles.drawables["black3"].draw(list, self.bounds, self.scale, 1.0);
+                list.color = rgba(0xbfbfbfff);
+                list.text(
+                    bundle.resolve("@none"),
+                    [origin, self.bounds.y + self.bounds.height / 2.0],
+                    self.scale,
+                    0.0,
+                    align::CENTER,
+                    FontKind::Default,
+                );
+            } else {
+                selector.draw(
+                    list,
+                    self.display_holder,
+                    &items,
+                    unlocks,
+                    context.planet,
+                    context.sun,
+                    bundle,
+                    styles,
+                );
+            }
+        }
+        if !self.campaign_actions.is_empty() {
+            styles.drawables["black6"].draw(
+                list,
+                Bounds::new(
+                    self.bounds.x,
+                    self.bounds.y,
+                    self.bounds.width,
+                    40.0 * self.scale,
+                ),
+                self.scale,
+                1.0,
+            );
+            for (index, action) in self.campaign_actions.iter().enumerate() {
+                let bounds = self.command_cell(
+                    index,
+                    self.campaign_actions.len(),
+                    40.0,
+                    self.campaign_actions.len(),
+                );
+                button(list, bounds, false, Hit::Campaign(index), "clearNonei");
+                if let Some(icon) = action.icon {
+                    crate::ui::styles::Drawable::Icon(icon).draw(
+                        list,
+                        bounds,
+                        self.scale,
+                        if action.enabled { 1.0 } else { 0.3 },
+                    );
+                }
+            }
+        }
+        match self.panel.unwrap() {
+            Panel::Factory | Panel::Reconstructor => {
+                let (commands, checked, columns, cell) = self.commands(world, context);
+                if !commands.is_empty() {
+                    let height = commands.len().div_ceil(columns) as f32 * cell * self.scale;
+                    let bounds = Bounds::new(
+                        self.bounds.x,
+                        self.bounds.y,
+                        if self.panel == Some(Panel::Factory) {
+                            self.bounds.width
+                        } else {
+                            columns as f32 * cell * self.scale
+                        },
+                        height,
+                    );
+                    styles.drawables["black6"].draw(list, bounds, self.scale, 1.0);
+                    if self.panel == Some(Panel::Factory) {
+                        list.color = rgba(0x7f7f7fff);
+                        list.rect(
+                            bounds.x,
+                            bounds.y + bounds.height,
+                            bounds.width,
+                            4.0 * self.scale,
+                        );
+                    }
+                    for (index, command) in commands.iter().enumerate() {
+                        let bounds = self.command_cell(index, columns, cell, commands.len());
+                        button(
+                            list,
+                            bounds,
+                            checked == Some(*command),
+                            Hit::Command(*command),
+                            "clearNoneTogglei",
+                        );
+                        world.unit_commands[*command as usize]
+                            .get_icon()
+                            .draw(list, bounds, self.scale, 1.0);
+                    }
+                }
+            }
+            Panel::Logic | Panel::Canvas | Panel::Message | Panel::Light => {
+                button(list, self.bounds, false, Hit::Pencil, "cleari");
+                crate::ui::styles::Drawable::Icon("pencil").draw(
+                    list,
+                    self.bounds,
+                    self.scale,
+                    1.0,
+                );
+            }
+            Panel::Core => {
+                for (index, team) in Team::base_teams().iter().enumerate() {
+                    let bounds = self.command_cell(index, 3, 32.0, 6);
+                    button(
+                        list,
+                        bounds,
+                        world.buildings[&id].team == team.id,
+                        Hit::Team(team.id),
+                        "clearTogglei",
+                    );
+                    list.color = team.color;
+                    list.rect(
+                        bounds.x + 4.0 * self.scale,
+                        bounds.y + 4.0 * self.scale,
+                        24.0 * self.scale,
+                        24.0 * self.scale,
+                    );
+                }
+            }
+            Panel::Dummy => {
+                let DefenseState::TargetDummy(state) = &world.defense.states[&id] else {
+                    unreachable!()
+                };
+                styles.drawables["black6"].draw(list, self.bounds, self.scale, 1.0);
+                for (index, label) in [
+                    "@rules.enemyteam",
+                    "@stat.flying",
+                    "@stat.armor",
+                    "@stat.resettime",
+                    "@stat.hitsize",
+                ]
+                .iter()
+                .enumerate()
+                {
+                    let cell = self.dummy_cell(index);
+                    if index < 2 {
+                        let checked = if index == 0 {
+                            state.unit_team != world.buildings[&id].team
+                        } else {
+                            state.boosting
+                        };
+                        styles
+                            .get("defaultCheck")
+                            .drawable(if checked { "checkboxOn" } else { "checkboxOff" })
+                            .unwrap()
+                            .draw(
+                                list,
+                                Bounds::new(
+                                    cell.x,
+                                    cell.y + 4.0 * self.scale,
+                                    24.0 * self.scale,
+                                    24.0 * self.scale,
+                                ),
+                                self.scale,
+                                1.0,
+                            );
+                    } else {
+                        styles
+                            .get("defaultField")
+                            .drawable(if self.dummy_value(index).is_some() {
+                                "background"
+                            } else {
+                                "invalidBackground"
+                            })
+                            .unwrap()
+                            .draw(list, cell, self.scale, 1.0);
+                        list.push_clip(cell.rect());
+                        if self.dummy_focus == Some(index) {
+                            if let Some(anchor) = self.dummy_selection {
+                                let start = anchor.min(self.dummy_cursor);
+                                let end = anchor.max(self.dummy_cursor);
+                                let positions = &self.dummy_advances[index - 2];
+                                styles
+                                    .get("defaultField")
+                                    .drawable("selection")
+                                    .unwrap()
+                                    .draw(
+                                        list,
+                                        Bounds::new(
+                                            cell.x + 4.0 * self.scale + positions[start]
+                                                - self.dummy_offsets[index - 2],
+                                            cell.y + 4.0 * self.scale,
+                                            positions[end] - positions[start],
+                                            cell.height - 8.0 * self.scale,
+                                        ),
+                                        self.scale,
+                                        1.0,
+                                    );
+                            }
+                        }
+                        list.color = WHITE;
+                        list.text(
+                            &self.dummy_text[index - 2],
+                            [
+                                cell.x + 4.0 * self.scale - self.dummy_offsets[index - 2],
+                                cell.y + cell.height / 2.0,
+                            ],
+                            self.scale,
+                            0.0,
+                            align::LEFT,
+                            FontKind::Default,
+                        );
+                        if self.dummy_focus == Some(index) {
+                            styles.get("defaultField").drawable("cursor").unwrap().draw(
+                                list,
+                                Bounds::new(
+                                    cell.x
+                                        + 4.0 * self.scale
+                                        + self.dummy_advances[index - 2][self.dummy_cursor]
+                                        - self.dummy_offsets[index - 2],
+                                    cell.y + 4.0 * self.scale,
+                                    self.scale,
+                                    cell.height - 8.0 * self.scale,
+                                ),
+                                self.scale,
+                                1.0,
+                            );
+                        }
+                        list.pop_clip();
+                    }
+                    list.color = WHITE;
+                    list.text(
+                        bundle.resolve(label),
+                        [
+                            self.bounds.x + (if index < 2 { 40.0 } else { 8.0 }) * self.scale,
+                            cell.y + cell.height / 2.0,
+                        ],
+                        self.scale,
+                        0.0,
+                        align::LEFT,
+                        FontKind::Default,
+                    );
+                    if index >= 3 {
+                        list.text(
+                            bundle.resolve(if index == 3 {
+                                "@unit.seconds"
+                            } else {
+                                "@unit.blocks"
+                            }),
+                            [
+                                cell.x + cell.width + 8.0 * self.scale,
+                                cell.y + cell.height / 2.0,
+                            ],
+                            self.scale,
+                            0.0,
+                            align::LEFT,
+                            FontKind::Default,
+                        );
+                    }
+                }
+            }
+            _ => {}
+        }
+        list.pop_transform();
     }
 }

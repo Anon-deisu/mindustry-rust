@@ -10,15 +10,14 @@ use crate::{
         geom::{Geometry, Point2},
     },
     content::Blocks,
-    core::World,
+    core::{World, runtime_context::UnitFrameContext},
     ctype::{ContentKey, ContentType},
-    entities::UnitWorld,
-    game::{GameState, Rules, Schematics, fog_control::FogControl},
+    entities::{CombatWorld, UnitCombatAccess, UnitWorld},
+    game::{GameState, Schematics},
     io::type_io::Object,
-    type_::Sector,
+    type_::SectorId,
     world::{
         Block, TILE_SIZE,
-        build::BuildEnvironment,
         meta::{Attribute, BuildVisibility, VisibilityContext},
     },
 };
@@ -27,24 +26,10 @@ use std::rc::Rc;
 /// Non-state services used to validate a schematic placement. GameState is
 /// borrowed only for the actual placement, allowing loadouts to register cores.
 pub struct GenerationEnvironment<'a> {
-    pub units: &'a UnitWorld,
-    pub fog: &'a FogControl,
     pub visibility: &'a VisibilityContext,
     pub advanced_launch_pad_unlocked: bool,
     pub sun_id: ContentId,
     pub planet_id: ContentId,
-}
-
-impl GenerationEnvironment<'_> {
-    pub fn build_environment<'a>(&'a self, state: &'a GameState) -> BuildEnvironment<'a> {
-        BuildEnvironment {
-            state,
-            fog: self.fog,
-            visibility: self.visibility,
-            advanced_launch_pad_unlocked: self.advanced_launch_pad_unlocked,
-            sun_id: self.sun_id,
-        }
-    }
 }
 
 /// The Java overload accepts either Mathf.rand or a concrete generator Rand.
@@ -81,8 +66,14 @@ impl GenerationRandom<'_> {
 
 pub type PointConfigCallback<'a, E> =
     dyn FnMut(ContentId, &Object, &mut dyn FnMut(&mut Point2)) -> Result<Object, E> + 'a;
-pub type ConfigureCallback<'a, E> =
-    dyn FnMut(&mut World, EntityId, &Object, &Rules) -> Result<(), E> + 'a;
+pub type ConfigureCallback<'a, E> = dyn FnMut(
+        &mut World,
+        EntityId,
+        &Object,
+        &UnitCombatAccess<'_>,
+        &UnitFrameContext<'_, '_>,
+    ) -> Result<(), E>
+    + 'a;
 pub type PlacedCallback<'a, E> = dyn FnMut(&mut World, EntityId) -> Result<(), E> + 'a;
 
 pub struct BaseGeneratorCallbacks<'a, E> {
@@ -129,16 +120,18 @@ impl BaseGenerator {
             .id
     }
 
-    pub fn generate<E>(
+    pub fn generate<E: From<std::io::Error>>(
         &mut self,
         world: &mut World,
-        state: &mut GameState,
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
         environment: &GenerationEnvironment<'_>,
         bases: &mut BaseRegistry,
         cores: &[(i32, i32)],
         spawn: (i32, i32),
         team: TeamId,
-        sector: &Sector,
+        sector: SectorId,
         difficulty: f32,
         darkness: &impl Fn(&World, i32, i32) -> f32,
         callbacks: &mut BaseGeneratorCallbacks<'_, E>,
@@ -149,7 +142,7 @@ impl BaseGenerator {
         if bases.cores.is_empty() {
             return Ok(());
         }
-        world.rng.set_seed(sector.key.id as i64);
+        world.rng.set_seed(sector.id as i64);
         world.rng.next_double();
 
         let base_chance = Mathf::lerp(0.7, 2.1, difficulty);
@@ -172,13 +165,15 @@ impl BaseGenerator {
             Schematics::place_loadout(
                 &part.schematic.borrow(),
                 world,
-                state,
+                combat,
+                access,
+                frame,
                 x,
                 y,
                 team,
                 false,
-                |world, building, config, rules| {
-                    (callbacks.configure)(world, building, config, rules)
+                |world, building, config, access, frame| {
+                    (callbacks.configure)(world, building, config, access, frame)
                 },
             )?;
             let building = world
@@ -231,7 +226,9 @@ impl BaseGenerator {
                         let part = Rc::clone(get_frac(parts, fraction).unwrap());
                         Self::try_place(
                             world,
-                            state,
+                            combat,
+                            access,
+                            frame,
                             environment,
                             bases,
                             &part,
@@ -252,7 +249,9 @@ impl BaseGenerator {
                     );
                     Self::try_place(
                         world,
-                        state,
+                        combat,
+                        access,
+                        frame,
                         environment,
                         bases,
                         &part,
@@ -295,7 +294,7 @@ impl BaseGenerator {
                         && !is_wall(block)
                         && block.subclass.as_deref() != Some("ShockMine")
                     {
-                        world.set_block(x, y, wall, team, 0);
+                        world.set_block(x, y, wall, team, 0, combat, access, frame)?;
                         break;
                     }
                 }
@@ -318,7 +317,7 @@ impl BaseGenerator {
                 }
             }
             if count >= 3 {
-                world.set_block(x, y, wall_large, team, 0);
+                world.set_block(x, y, wall_large, team, 0, combat, access, frame)?;
             }
         }
 
@@ -333,7 +332,8 @@ impl BaseGenerator {
                     spawn,
                     |_, tile| {
                         let coordinates = (tile.x as i32, tile.y as i32);
-                        if tile_team(world, coordinates.0, coordinates.1) == state.rules.wave_team
+                        if tile_team(world, coordinates.0, coordinates.1)
+                            == frame.state.rules.wave_team
                             && !within_tiles(world, coordinates, core, 10.0 * 8.0)
                         {
                             100000.0
@@ -350,15 +350,15 @@ impl BaseGenerator {
                 .collect();
             for (x, y) in path {
                 if !within_tiles(world, (x, y), core, 10.0 * 8.0) {
-                    if tile_team(world, x, y) == state.rules.wave_team {
-                        world.set_block(x, y, Blocks::AIR, 0, 0);
+                    if tile_team(world, x, y) == frame.state.rules.wave_team {
+                        world.set_block(x, y, Blocks::AIR, 0, 0, combat, access, frame)?;
                     }
                     for offset in Geometry::D8 {
                         let (nx, ny) = (x + offset.x, y + offset.y);
                         if world.tile(nx, ny).is_some()
-                            && tile_team(world, nx, ny) == state.rules.wave_team
+                            && tile_team(world, nx, ny) == frame.state.rules.wave_team
                         {
-                            world.set_block(nx, ny, Blocks::AIR, 0, 0);
+                            world.set_block(nx, ny, Blocks::AIR, 0, 0, combat, access, frame)?;
                         }
                     }
                 }
@@ -370,7 +370,8 @@ impl BaseGenerator {
     pub fn post_generate<E>(
         &self,
         world: &mut World,
-        state: &GameState,
+        access: &UnitCombatAccess<'_>,
+        frame: &UnitFrameContext<'_, '_>,
         callbacks: &mut BaseGeneratorCallbacks<'_, E>,
     ) -> Result<(), E> {
         if !self.initialized {
@@ -382,7 +383,7 @@ impl BaseGenerator {
                 continue;
             };
             let building = &world.buildings[&id];
-            if building.tile != tile.pos() || building.team != state.rules.wave_team {
+            if building.tile != tile.pos() || building.team != frame.state.rules.wave_team {
                 continue;
             }
             let block = world.block(tile.block);
@@ -390,7 +391,7 @@ impl BaseGenerator {
                 block.subclass.as_deref(),
                 Some("PowerNode" | "LongPowerNode" | "PowerSource")
             ) {
-                (callbacks.configure)(world, id, &Object::Point2Array(Vec::new()), &state.rules)?;
+                (callbacks.configure)(world, id, &Object::Point2Array(Vec::new()), access, frame)?;
                 (callbacks.placed)(world, id)?;
             } else if block.subclass.as_deref() == Some("Battery") {
                 world
@@ -420,9 +421,11 @@ impl BaseGenerator {
         coordinates
     }
 
-    pub fn try_place<E>(
+    pub fn try_place<E: From<std::io::Error>>(
         world: &mut World,
-        state: &GameState,
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
         environment: &GenerationEnvironment<'_>,
         bases: &BaseRegistry,
         part: &BasePart,
@@ -455,7 +458,7 @@ impl BaseGenerator {
         let result = result.borrow();
         for tile in &result.tiles {
             let (x, y) = (tile.x as i32 + cx, tile.y as i32 + cy);
-            if Self::is_taken(world, state, tile.block, x, y, darkness)
+            if Self::is_taken(world, frame.state, access.world, tile.block, x, y, darkness)
                 || (tile.block == Blocks::OIL_EXTRACTOR
                     && sum_oil(world, world.block(tile.block), x, y) <= 0.001)
             {
@@ -501,17 +504,19 @@ impl BaseGenerator {
                 }
             }
         }
-        let build_environment = environment.build_environment(state);
         Schematics::place(
             &result,
             world,
-            environment.units,
-            &build_environment,
+            combat,
+            access,
+            frame,
             cx + result.width / 2,
             cy + result.height / 2,
             team,
             false,
-            |world, building, config, rules| (callbacks.configure)(world, building, config, rules),
+            |world, building, config, access, frame| {
+                (callbacks.configure)(world, building, config, access, frame)
+            },
         )?;
         if let Some(ContentKey {
             content_type: ContentType::Item,
@@ -536,6 +541,7 @@ impl BaseGenerator {
     pub fn is_taken(
         world: &World,
         state: &GameState,
+        units: &UnitWorld,
         block: ContentId,
         x: i32,
         y: i32,
@@ -549,6 +555,7 @@ impl BaseGenerator {
             state.rules.enemy_core_build_radius + TILE_SIZE,
             &state.rules,
             world,
+            units,
         ) {
             return true;
         }

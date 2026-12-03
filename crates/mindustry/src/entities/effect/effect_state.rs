@@ -58,13 +58,20 @@ impl EffectState {
     pub fn draw(
         &mut self,
         effect: &Effect,
+        world: &crate::core::World,
+        units: &crate::entities::UnitWorld,
+        assets: &dyn super::EffectRenderAssets,
         draw: &mut DrawList,
         lights: &mut LightRenderer,
         lighting: &Lighting,
         delta: f32,
         paused: bool,
+        animate_shields: bool,
     ) {
         let mut container = EffectContainer {
+            world,
+            units,
+            assets,
             id: self.id,
             x: self.position.x,
             y: self.position.y,
@@ -73,8 +80,10 @@ impl EffectState {
             rotation: self.rotation,
             color: self.color,
             data: self.data.clone(),
+            definition_data: effect.definition_data.clone(),
             delta,
             paused,
+            animate_shields,
         };
         self.timed.lifetime = effect.render(&mut container, draw, lights, lighting);
     }

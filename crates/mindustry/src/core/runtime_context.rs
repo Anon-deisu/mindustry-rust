@@ -1,0 +1,302 @@
+// Source: core/src/mindustry/core/Logic.java
+// Source: core/src/mindustry/entities/comp/UnitComp.java
+// Source: core/src/mindustry/entities/comp/BuildingComp.java
+//! Borrowed application services for one synchronous simulation operation.
+//! These references never own a second World, Rules, content registry or Net.
+
+use crate::{
+    EntityId,
+    ai::{WaveSpawner, WorldPathfinder},
+    arc::settings::Settings,
+    content::ContentRegistry,
+    core::{
+        net_server::NetServer,
+        simulation_events::{ActiveGameService, SimulationEventBus},
+    },
+    entities::{PlayerWorld, effect::EffectSystem},
+    game::{FogControl, GameState, Universe},
+    graphics::draw::RegionSource,
+    io::player_serialization::PlayerUnitResolver,
+    net::Net,
+    service::AchievementContext,
+    type_::{Planet, SectorPreset},
+};
+
+/// The application supplies its one set of external services. A missing
+/// service means it was not activated/registered. A missing atlas is the
+/// source headless branch, not a synthesized texture provider.
+pub struct RuntimeServices<'a> {
+    pub events: SimulationEventBus,
+    pub net: &'a mut Net,
+    pub net_server: &'a mut NetServer,
+    pub net_client: Option<&'a mut crate::core::net_client::NetClient>,
+    pub planets: &'a mut [Planet],
+    pub presets: &'a [SectorPreset],
+    pub universe: &'a mut Universe,
+    pub registry: &'a ContentRegistry,
+    pub settings: &'a mut Settings,
+    pub service: Option<&'a mut ActiveGameService>,
+    pub achievement: AchievementContext<'a>,
+    pub regions: Option<&'a dyn RegionSource>,
+    pub blocks: Option<&'a mut crate::graphics::BlockRenderer>,
+    pub fog_renderer: Option<&'a mut crate::graphics::fog_renderer::FogRenderer>,
+    pub minimap: Option<&'a mut crate::graphics::minimap_renderer::MinimapRenderer>,
+    pub player_units: &'a mut dyn PlayerUnitResolver,
+    /// None is the headless application without Control's local Player.
+    /// Its current team is read from frame.players when a listener executes.
+    pub local_player_id: Option<EntityId>,
+    pub headless: bool,
+    pub effect_viewport: Option<crate::graphics::Viewport>,
+}
+
+/// World, UnitWorld and CombatWorld remain separate canonical field borrows at
+/// the caller. Rules/BuildEnvironment are short reborrows of this mutable state;
+/// no Rules reference is retained while synchronous listeners mutate GameState.
+pub struct UnitFrameContext<'frame, 'services> {
+    pub state: &'frame mut GameState,
+    pub paths: &'frame mut WorldPathfinder,
+    pub fog: &'frame mut FogControl,
+    pub players: &'frame mut PlayerWorld,
+    pub effects: &'frame mut EffectSystem,
+    pub spawner: &'frame mut WaveSpawner,
+    pub unit_physics: &'frame mut crate::asyncs::PhysicsProcess,
+    pub services: &'frame mut RuntimeServices<'services>,
+}
+
+impl UnitFrameContext<'_, '_> {
+    pub fn set_player_unit(
+        &mut self,
+        world: &mut crate::core::World,
+        units: &mut crate::entities::UnitWorld,
+        player: &crate::entities::entity_pool::EntityHandle,
+        next: Option<crate::entities::unit_ref::UnitRef>,
+    ) -> std::io::Result<()> {
+        let changed = self
+            .players
+            .resolve_handle_mut(player)
+            .set_unit(next.clone(), world, units, &self.state.rules)
+            .map_err(std::io::Error::other)?;
+        if changed {
+            self.fire_event(
+                world,
+                units,
+                &mut crate::game::event_type::UnitChangeEvent::new(player.clone(), next),
+                None,
+                None,
+            )?;
+        }
+        Ok(())
+    }
+
+    pub fn check_player_spawn(
+        &mut self,
+        world: &mut crate::core::World,
+        units: &mut crate::entities::UnitWorld,
+        combat: &mut crate::entities::CombatWorld,
+        player: &crate::entities::entity_pool::EntityHandle,
+    ) -> std::io::Result<()> {
+        if let Some(core) = self
+            .players
+            .resolve_handle(player)
+            .best_core(self.state, world, units)
+        {
+            crate::world::blocks::storage::CoreBlock::request_spawn(
+                world, units, combat, self, &core, player,
+            )?;
+        }
+        Ok(())
+    }
+
+    // Source: core/src/mindustry/entities/Effect.java
+    /// Effect.at(Position): a position-only effect has no data or parent object.
+    pub fn emit_position_effect(
+        &mut self,
+        world: &crate::core::World,
+        name: &str,
+        x: f32,
+        y: f32,
+        rotation: f32,
+        color: crate::arc::graphics::Color,
+    ) {
+        if self.services.headless {
+            return;
+        }
+        let effect = self.effects.find(name).unwrap().id;
+        self.effects.create(
+            crate::entities::effect::EffectSpawn {
+                effect,
+                x,
+                y,
+                rotation,
+                color,
+                data: None,
+                parent: None,
+            },
+            self.services.effect_viewport.unwrap(),
+            false,
+            self.services.settings.get_bool_or("effects", true),
+            &world.timers,
+            |_| None,
+        );
+    }
+
+    pub fn recache_building(
+        &mut self,
+        world: &crate::core::World,
+        building: &crate::world::Building,
+    ) {
+        if !self.services.headless && world.block(building.block).draw_cached {
+            self.services
+                .blocks
+                .as_deref_mut()
+                .unwrap()
+                .floor
+                .recache_tile(building.tile_x(), building.tile_y());
+        }
+    }
+
+    pub fn force_fog_update(&mut self, building: &crate::world::Building, radius: f32) {
+        let player_team = self
+            .services
+            .local_player_id
+            .map(|id| self.players.player(id).team);
+        let headless = self.services.headless;
+        let renderer = &mut self.services.fog_renderer;
+        self.fog.force_update(
+            building.team,
+            crate::game::fog_control::FogEvent::new(
+                building.tile_x(),
+                building.tile_y(),
+                crate::arc::math::Mathf::round(radius),
+                building.team,
+            ),
+            &self.state.rules,
+            player_team,
+            |event| {
+                if !headless {
+                    renderer.as_deref_mut().unwrap().handle_event(event);
+                }
+            },
+        );
+    }
+}
+
+/// Stateless dispatch into the canonical ControlBlock implementations.
+/// Neither this adapter nor the wire codec owns a second proxy Unit.
+pub struct RuntimePlayerUnitResolver;
+
+impl RuntimePlayerUnitResolver {
+    pub const fn new() -> Self {
+        Self
+    }
+
+    pub fn control_block_unit_ref(
+        &mut self,
+        world: &mut crate::core::World,
+        units: &mut crate::entities::UnitWorld,
+        reference: &crate::world::BuildingRef,
+        rules: &crate::game::Rules,
+        detached_unit: Option<&mut crate::entities::Unit>,
+        detached_building: Option<&mut crate::world::Building>,
+    ) -> std::io::Result<Option<crate::entities::unit_ref::UnitRef>> {
+        let block_id = {
+            let access = crate::entities::UnitCombatAccess::new(units);
+            crate::world::blocks::defense::block_unit_world::resolve_building(
+                world,
+                &access,
+                reference,
+                detached_unit.as_deref(),
+                detached_building.as_deref(),
+            )
+            .block
+        };
+        if world.defense.turrets.is_control_block(block_id) {
+            return Ok(Some(
+                crate::world::blocks::defense::turrets::runtime::TurretRuntime::control_unit_ref_with_detached(
+                    world, units, reference, detached_unit, detached_building,
+                ),
+            ));
+        }
+        if matches!(
+            world.logistics.definitions.get(&block_id),
+            Some(crate::world::blocks::distribution::runtime::LogisticsBlock::Router(_))
+        ) {
+            return world
+                .router_control_unit_with_detached(
+                    units,
+                    reference,
+                    rules,
+                    detached_unit,
+                    detached_building,
+                )
+                .map(Some);
+        }
+        if world.block(block_id).subclass.as_deref() == Some("BuildTurret") {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "BuildTurret ControlBlock runtime is not registered",
+            ));
+        }
+        Ok(None)
+    }
+
+    pub fn controllable_block_unit(
+        &mut self,
+        world: &mut crate::core::World,
+        units: &mut crate::entities::UnitWorld,
+        building: EntityId,
+        rules: &crate::game::Rules,
+    ) -> std::io::Result<Option<crate::entities::unit_ref::UnitRef>> {
+        let block_id = world.buildings[&building].block;
+        let can_control = if let Some(value) = world.defense.turrets.can_control(block_id) {
+            value
+        } else if matches!(
+            world.logistics.definitions.get(&block_id),
+            Some(crate::world::blocks::distribution::runtime::LogisticsBlock::Router(_))
+        ) {
+            crate::world::blocks::distribution::router::RouterBuild::can_control(
+                world.block(block_id).size,
+            )
+        } else if world.block(block_id).subclass.as_deref() == Some("BuildTurret") {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "BuildTurret ControlBlock runtime is not registered",
+            ));
+        } else {
+            false
+        };
+        if can_control {
+            self.control_block_unit(world, units, building, rules)
+        } else {
+            Ok(None)
+        }
+    }
+}
+
+impl PlayerUnitResolver for RuntimePlayerUnitResolver {
+    fn block_unit_tile(
+        &self,
+        world: &crate::core::World,
+        units: &crate::entities::UnitWorld,
+        unit: &crate::entities::unit_ref::UnitRef,
+    ) -> std::io::Result<crate::TilePosition> {
+        let building = units.unit_block_building(unit).ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "BlockUnit has no bound building",
+            )
+        })?;
+        Ok(world.resolve_building_ref(units, &building, None).tile)
+    }
+
+    fn control_block_unit(
+        &mut self,
+        world: &mut crate::core::World,
+        units: &mut crate::entities::UnitWorld,
+        building: EntityId,
+        rules: &crate::game::Rules,
+    ) -> std::io::Result<Option<crate::entities::unit_ref::UnitRef>> {
+        let reference = world.buildings[&building].object_ref();
+        self.control_block_unit_ref(world, units, &reference, rules, None, None)
+    }
+}

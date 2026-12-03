@@ -1,7 +1,59 @@
 // Source: core/src/mindustry/ctype/Content.java
 use super::ContentType;
 use crate::ContentId;
-use std::path::PathBuf;
+use std::{
+    hash::{Hash, Hasher},
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+};
+
+static NEXT_CONTENT_OBJECT: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Debug)]
+struct ContentIdentity {
+    object_id: u64,
+}
+
+/// Strong identity token for a canonical content object. The lookup key is not its hash or equality.
+#[derive(Clone, Debug)]
+pub struct ContentRef {
+    key: ContentKey,
+    identity: Arc<ContentIdentity>,
+}
+impl ContentRef {
+    pub fn key(&self) -> ContentKey {
+        self.key
+    }
+    pub fn id(&self) -> ContentId {
+        self.key.id
+    }
+    pub fn object_id(&self) -> u64 {
+        self.identity.object_id
+    }
+    /// Native object identity hash. Java does not specify the numeric value across runtimes.
+    pub fn identity_hash(&self) -> i32 {
+        self.identity.object_id as i32
+    }
+}
+impl PartialEq for ContentRef {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.identity, &other.identity)
+    }
+}
+impl Eq for ContentRef {}
+impl Hash for ContentRef {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.identity.object_id.hash(state);
+    }
+}
+impl crate::arc::structs::object_set::JavaHash for ContentRef {
+    fn java_hash_code(&self) -> i32 {
+        self.identity_hash()
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct ContentKey {
@@ -30,6 +82,7 @@ pub struct Content {
     pub content_type: ContentType,
     pub minfo: ModContentInfo,
     pub removed: bool,
+    identity: Arc<ContentIdentity>,
 }
 
 impl Content {
@@ -40,12 +93,21 @@ impl Content {
             content_type,
             minfo: ModContentInfo::default(),
             removed: false,
+            identity: Arc::new(ContentIdentity {
+                object_id: NEXT_CONTENT_OBJECT.fetch_add(1, Ordering::Relaxed),
+            }),
         }
     }
     pub fn key(&self) -> ContentKey {
         ContentKey {
             content_type: self.content_type,
             id: self.id,
+        }
+    }
+    pub fn reference(&self) -> ContentRef {
+        ContentRef {
+            key: self.key(),
+            identity: self.identity.clone(),
         }
     }
     pub fn has_errored(&self) -> bool {

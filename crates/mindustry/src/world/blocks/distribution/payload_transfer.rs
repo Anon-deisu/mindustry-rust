@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/world/blocks/payloads/PayloadLoader.java
+use crate::world::ItemContext;
 // Source: core/src/mindustry/world/blocks/storage/StorageBlock.java
 // Source: core/src/mindustry/world/blocks/distribution/Conveyor.java
 // Source: core/src/mindustry/world/blocks/distribution/Duct.java
@@ -18,9 +19,38 @@ impl LogisticsState {
         world: &World,
         build: &Building,
         item: ContentId,
+        _item_context: ItemContext<'_>,
     ) -> Result<bool, &'static str> {
         let block = world.block(build.block);
         Ok(match self {
+            Self::StackConveyor(state) => {
+                state.accepts_stack_item(build, item)
+                    && build.items.as_ref().unwrap().total() < block.item_capacity
+            }
+            Self::LandingPad(state) => state.accept_item(),
+            Self::Accelerator(state) => {
+                let LogisticsBlock::Accelerator(config) =
+                    &world.logistics.definitions[&build.block]
+                else {
+                    unreachable!()
+                };
+                state.accept_item(config, world.block(config.launch_block), build, item)
+            }
+            Self::MassDriver(state) => {
+                let LogisticsBlock::MassDriver(config) = &world.logistics.definitions[&build.block]
+                else {
+                    unreachable!()
+                };
+                build.items.as_ref().unwrap().total() < block.item_capacity
+                    && state.link_valid_building(config, world, build)
+            }
+            Self::LaunchPad(state) => {
+                let LogisticsBlock::LaunchPad(config) = &world.logistics.definitions[&build.block]
+                else {
+                    unreachable!("LaunchPadBuild owns LaunchPad");
+                };
+                state.accept_item(config, block, build, item)
+            }
             Self::Storage { linked_core: None } => {
                 build.items.as_ref().unwrap().get(item) < block.item_capacity
             }
@@ -77,6 +107,8 @@ impl LogisticsState {
             | Self::SolarGenerator(_)
             | Self::ThermalGenerator(_)
             | Self::ConsumeGenerator(_)
+            | Self::NuclearReactor(_)
+            | Self::ImpactReactor(_)
             | Self::Unloader(_)
             | Self::DirectionalUnloader(_) => build.accept_item(block, item),
         })
@@ -84,10 +116,29 @@ impl LogisticsState {
 
     pub fn payload_handle_item(
         &mut self,
+        world: &mut World,
         build: &mut Building,
         item: ContentId,
+        _item_context: ItemContext<'_>,
     ) -> Result<(), &'static str> {
         match self {
+            Self::StackConveyor(state) => {
+                if state.handle_item(build, item) {
+                    let LogisticsBlock::StackConveyor(config) =
+                        &world.logistics.definitions[&build.block]
+                    else {
+                        unreachable!("StackConveyor owns StackConveyorBuild");
+                    };
+                    world.logistics.power_events.push(
+                        crate::world::blocks::power::PowerEvent::Effect {
+                            position: build.tile,
+                            name: config.load_effect.clone(),
+                            x: build.x,
+                            y: build.y,
+                        },
+                    );
+                }
+            }
             Self::Conveyor(state) => {
                 if state.len >= CAPACITY {
                     return Ok(());
@@ -153,6 +204,10 @@ impl LogisticsState {
             // All these subclasses inherit Building.handleItem, including
             // detached StorageBuild's linkedCore == null branch.
             Self::Storage { linked_core: None }
+            | Self::LaunchPad(_)
+            | Self::LandingPad(_)
+            | Self::Accelerator(_)
+            | Self::MassDriver(_)
             | Self::DuctBridge(_)
             | Self::DirectionLiquidBridge(_)
             | Self::ItemBridge(_)
@@ -167,6 +222,8 @@ impl LogisticsState {
             | Self::SolarGenerator(_)
             | Self::ThermalGenerator(_)
             | Self::ConsumeGenerator(_)
+            | Self::NuclearReactor(_)
+            | Self::ImpactReactor(_)
             | Self::Unloader(_)
             | Self::DirectionalUnloader(_) => build.handle_item(item),
         }
@@ -199,6 +256,11 @@ impl LogisticsState {
             }
             // No acceptLiquid override exists on these subclasses.
             Self::DuctBridge(_)
+            | Self::StackConveyor(_)
+            | Self::LaunchPad(_)
+            | Self::LandingPad(_)
+            | Self::Accelerator(_)
+            | Self::MassDriver(_)
             | Self::Conveyor(_)
             | Self::Router(_)
             | Self::Junction(_)
@@ -218,6 +280,8 @@ impl LogisticsState {
             | Self::SolarGenerator(_)
             | Self::ThermalGenerator(_)
             | Self::ConsumeGenerator(_)
+            | Self::NuclearReactor(_)
+            | Self::ImpactReactor(_)
             | Self::Unloader(_)
             | Self::DirectionalUnloader(_) => build.accept_liquid(world.block(build.block), liquid),
         })
@@ -226,5 +290,74 @@ impl LogisticsState {
     /// None of the current logistics subclasses overrides handleLiquid.
     pub fn payload_handle_liquid(&mut self, build: &mut Building, liquid: ContentId, amount: f32) {
         build.handle_liquid(liquid, amount);
+    }
+    pub fn payload_remove_stack(
+        &mut self,
+        world: &mut World,
+        build: &mut Building,
+        item: ContentId,
+        amount: i32,
+    ) -> Result<i32, &'static str> {
+        Ok(match self {
+            Self::StackConveyor(state) => {
+                let (removed, poof) = state.remove_stack(build, item, amount);
+                if poof {
+                    let LogisticsBlock::StackConveyor(config) =
+                        &world.logistics.definitions[&build.block]
+                    else {
+                        unreachable!("StackConveyor owns StackConveyorBuild");
+                    };
+                    world.logistics.power_events.push(
+                        crate::world::blocks::power::PowerEvent::Effect {
+                            position: build.tile,
+                            name: config.unload_effect.clone(),
+                            x: build.x,
+                            y: build.y,
+                        },
+                    );
+                }
+                removed
+            }
+            Self::Conveyor(state) => state.remove_stack_from_building(build, item, amount),
+            Self::Router(state) => state.remove_stack_from_building(build, item, amount),
+            Self::Duct(state) => state.remove_stack_from_building(build, item, amount),
+            Self::DuctRouter(state) => state.remove_stack_from_building(build, item, amount),
+            Self::StackRouter(state) => {
+                state.router.remove_stack_from_building(build, item, amount)
+            }
+            Self::DuctJunction(state) => state.remove_stack_from_building(build, item, amount),
+            Self::OverflowDuct(state) => state.remove_stack_from_building(build, item, amount),
+            Self::Core(_)
+            | Self::Storage {
+                linked_core: Some(_),
+            } => return Err("core-linked removeStack campaign accounting is not ported"),
+            // No removeStack override exists on these subclasses.
+            Self::Storage { linked_core: None }
+            | Self::LaunchPad(_)
+            | Self::LandingPad(_)
+            | Self::Accelerator(_)
+            | Self::MassDriver(_)
+            | Self::DuctBridge(_)
+            | Self::DirectionLiquidBridge(_)
+            | Self::ItemBridge(_)
+            | Self::BufferedItemBridge(_)
+            | Self::LiquidBridge(_)
+            | Self::Junction(_)
+            | Self::OverflowGate
+            | Self::Sorter(_)
+            | Self::Conduit(_)
+            | Self::LiquidRouter
+            | Self::LiquidJunction
+            | Self::PowerNode
+            | Self::PowerDiode
+            | Self::Battery
+            | Self::SolarGenerator(_)
+            | Self::ThermalGenerator(_)
+            | Self::ConsumeGenerator(_)
+            | Self::NuclearReactor(_)
+            | Self::ImpactReactor(_)
+            | Self::Unloader(_)
+            | Self::DirectionalUnloader(_) => build.remove_stack(item, amount),
+        })
     }
 }

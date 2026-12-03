@@ -1,18 +1,13 @@
 // Source: core/src/mindustry/game/Schematics.java
-use super::{GameState, Rules, Schematic, SchematicHandle, Schematics};
+use super::{Schematic, SchematicHandle, Schematics};
 use crate::{
     ContentId, EntityId, TeamId,
     arc::math::geom::Point2,
     content::Blocks,
-    core::World,
-    entities::{UnitWorld, units::build_plan::BuildPlan},
+    core::{World, runtime_context::UnitFrameContext},
+    entities::{CombatWorld, UnitCombatAccess, units::build_plan::BuildPlan},
     io::type_io::Object,
-    type_::ItemSeq,
-    world::{
-        Block, TILE_SIZE,
-        build::{Build, BuildEnvironment},
-        meta::BlockFlag,
-    },
+    world::{Block, TILE_SIZE, build::Build, meta::BlockFlag},
 };
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
@@ -87,24 +82,34 @@ impl Schematics {
         Ok(input)
     }
 
-    pub fn place<E>(
+    pub fn place<E: From<std::io::Error>>(
         schematic: &Schematic,
         world: &mut World,
-        units: &UnitWorld,
-        environment: &BuildEnvironment<'_>,
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
         x: i32,
         y: i32,
         team: TeamId,
         overwrite: bool,
-        mut configure: impl FnMut(&mut World, EntityId, &Object, &Rules) -> Result<(), E>,
+        mut configure: impl FnMut(
+            &mut World,
+            EntityId,
+            &Object,
+            &UnitCombatAccess<'_>,
+            &UnitFrameContext<'_, '_>,
+        ) -> Result<(), E>,
     ) -> Result<(), E> {
         let (ox, oy) = (x - schematic.width / 2, y - schematic.height / 2);
         for tile in &schematic.tiles {
             let (x, y) = (tile.x as i32 + ox, tile.y as i32 + oy);
+            let visibility = crate::core::logic::frame_build_visibility(world, frame);
+            let environment =
+                crate::core::logic::frame_build_environment(world, frame, &visibility);
             if world.tile(x, y).is_none()
                 || (!overwrite
                     && !Build::valid_place(
-                        &environment.context(world, units),
+                        &environment.context(world, access.world),
                         tile.block,
                         team,
                         x,
@@ -116,23 +121,40 @@ impl Schematics {
             {
                 continue;
             }
-            let building = world.set_block(x, y, tile.block, team, tile.rotation as i32);
+            let building = world.set_block(
+                x,
+                y,
+                tile.block,
+                team,
+                tile.rotation as i32,
+                combat,
+                access,
+                frame,
+            )?;
             if let Some(building) = building {
-                configure(world, building, &tile.config, &environment.state.rules)?;
+                configure(world, building, &tile.config, access, frame)?;
             }
         }
         Ok(())
     }
 
-    pub fn place_loadout<E>(
+    pub fn place_loadout<E: From<std::io::Error>>(
         schematic: &Schematic,
         world: &mut World,
-        state: &mut GameState,
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
         x: i32,
         y: i32,
         team: TeamId,
         check: bool,
-        mut configure: impl FnMut(&mut World, EntityId, &Object, &Rules) -> Result<(), E>,
+        mut configure: impl FnMut(
+            &mut World,
+            EntityId,
+            &Object,
+            &UnitCombatAccess<'_>,
+            &UnitFrameContext<'_, '_>,
+        ) -> Result<(), E>,
     ) -> Result<(), E> {
         let core = schematic
             .tiles
@@ -165,50 +187,64 @@ impl Schematics {
                             .tile(wx, wy)
                             .is_some_and(|tile| tile.block != Blocks::AIR)
                         {
-                            world.set_block(wx, wy, Blocks::AIR, 0, 0);
+                            world.set_block(wx, wy, Blocks::AIR, 0, 0, combat, access, frame)?;
                         }
                     }
                 }
             }
-            if let Some(building) = world.set_block(x, y, tile.block, team, tile.rotation as i32) {
-                configure(world, building, &tile.config, &state.rules)?;
-                let building = &world.buildings[&building];
-                if world.blocks[building.block as usize]
-                    .flags
-                    .contains(&BlockFlag::Core)
-                {
-                    state
-                        .teams
-                        .register_core(building.team, building.tile, &state.rules);
-                }
+            if let Some(building) = world.set_block(
+                x,
+                y,
+                tile.block,
+                team,
+                tile.rotation as i32,
+                combat,
+                access,
+                frame,
+            )? {
+                configure(world, building, &tile.config, access, frame)?;
             }
         }
         Ok(())
     }
 
     /// The loadout and resources are the actual Universe values, not regenerated copies.
-    pub fn place_launch_loadout<E>(
+    pub fn place_launch_loadout<E: From<std::io::Error>>(
         loadout: &SchematicHandle,
-        resources: &ItemSeq,
         world: &mut World,
-        state: &mut GameState,
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
         x: i32,
         y: i32,
-        configure: impl FnMut(&mut World, EntityId, &Object, &Rules) -> Result<(), E>,
+        configure: impl FnMut(
+            &mut World,
+            EntityId,
+            &Object,
+            &UnitCombatAccess<'_>,
+            &UnitFrameContext<'_, '_>,
+        ) -> Result<(), E>,
     ) -> Result<(), E> {
         Self::place_loadout(
             &loadout.borrow(),
             world,
-            state,
+            combat,
+            access,
+            frame,
             x,
             y,
-            state.rules.default_team,
+            frame.state.rules.default_team,
             true,
             configure,
         )?;
         let building = world
             .build_mut(x, y)
             .expect("No core at loadout coordinates!");
+        let resources = frame
+            .services
+            .universe
+            .get_launch_resources(frame.services.settings, frame.services.registry)
+            .map_err(std::io::Error::other)?;
         resources.each(|item, amount| building.items.as_mut().unwrap().add(item, amount));
         Ok(())
     }

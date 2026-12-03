@@ -186,13 +186,24 @@ impl PowerNode {
         result
     }
     pub fn laser_endpoints(a: &Building, b: &Building, size_a: i32, size_b: i32) -> [[f32; 2]; 2] {
-        let angle = (b.y - a.y).atan2(b.x - a.x);
-        let (sin, cos) = angle.sin_cos();
+        Self::laser_endpoints_at(a.x, a.y, b.x, b.y, size_a, size_b)
+    }
+    pub fn laser_endpoints_at(
+        x1: f32,
+        y1: f32,
+        x2: f32,
+        y2: f32,
+        size_a: i32,
+        size_b: i32,
+    ) -> [[f32; 2]; 2] {
+        let angle = crate::arc::math::Angles::angle_between(x1, y1, x2, y2);
+        let cos = crate::arc::math::Mathf::cos_deg(angle);
+        let sin = crate::arc::math::Mathf::sin_deg(angle);
         let length_a = size_a as f32 * TILE_SIZE / 2.0 - 1.5;
         let length_b = size_b as f32 * TILE_SIZE / 2.0 - 1.5;
         [
-            [a.x + cos * length_a, a.y + sin * length_a],
-            [b.x - cos * length_b, b.y - sin * length_b],
+            [x1 + cos * length_a, y1 + sin * length_a],
+            [x2 - cos * length_b, y2 - sin * length_b],
         ]
     }
 }

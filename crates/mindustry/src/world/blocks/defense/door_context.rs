@@ -1,0 +1,446 @@
+// Source: core/src/mindustry/world/blocks/defense/Door.java
+// Source: core/src/mindustry/world/blocks/defense/AutoDoor.java
+// Source: core/src/mindustry/entities/Units.java (anyEntities)
+// Source: core/src/mindustry/entities/comp/BuildingComp.java (configure, recache)
+use super::{
+    auto_door::{AutoDoor, AutoDoorBuild, AutoDoorContext},
+    block_unit_world::BlockUnitWorldContext,
+    door::{DoorBuild, DoorChainContext, DoorContext},
+    runtime::{DefenseBlock, DefenseState},
+};
+use crate::{
+    ContentId, TeamId,
+    arc::{graphics::Color, math::Rect},
+    core::{World, runtime_context::UnitFrameContext},
+    entities::{CombatWorld, combat_world::CombatEvent},
+    io::type_io::Object,
+    net::{rpc::RpcPacket, rpc_schema::RpcId},
+    world::{Building, BuildingRef},
+};
+use std::io;
+
+/// Proximity callbacks need only World and the actual removed door, not Frame services.
+pub struct DoorProximityContext<'a> {
+    pub world: &'a mut World,
+    pub detached: Option<(&'a mut Building, &'a mut DoorBuild)>,
+}
+impl DoorChainContext for DoorProximityContext<'_> {
+    fn door_mut(&mut self, reference: &BuildingRef) -> &mut DoorBuild {
+        if let Some((building, state)) = &mut self.detached {
+            if building.reference == *reference {
+                return state;
+            }
+        }
+        let DefenseState::Door(state) = self.world.defense.states.get_mut(&reference.id()).unwrap()
+        else {
+            unreachable!("Proximity chain contains DoorBuild objects");
+        };
+        state
+    }
+    fn adjacent_doors(&self, reference: &BuildingRef) -> Vec<BuildingRef> {
+        let building = match &self.detached {
+            Some((building, _)) if building.reference == *reference => &**building,
+            _ => &self.world.buildings[&reference.id()],
+        };
+        building
+            .proximity
+            .iter()
+            .filter_map(|&position| {
+                let id = self.world.tile_at(position).and_then(|tile| tile.build)?;
+                let other = match &self.detached {
+                    Some((building, _)) if building.id == id => &**building,
+                    _ => &self.world.buildings[&id],
+                };
+                matches!(
+                    self.world.defense.blocks.get(&other.block),
+                    Some(DefenseBlock::Door(_))
+                )
+                .then(|| other.object_ref())
+            })
+            .collect()
+    }
+}
+
+pub struct DoorRuntimeContext<'a, 'b, 'frame, 'services> {
+    pub core: &'a mut BlockUnitWorldContext<'b, 'frame, 'services>,
+    /// onProximityRemoved can run after the owner left World but before its final retirement.
+    pub detached: Option<(&'a mut Building, &'a mut DoorBuild)>,
+}
+impl DoorRuntimeContext<'_, '_, '_, '_> {
+    fn building(&self, reference: &BuildingRef) -> &Building {
+        self.core.world.resolve_building_ref(
+            self.core.units,
+            reference,
+            self.detached.as_ref().map(|(building, _)| &**building),
+        )
+    }
+    fn building_mut(&mut self, reference: &BuildingRef) -> &mut Building {
+        self.core.world.resolve_building_ref_mut(
+            self.core.units,
+            reference,
+            self.detached.as_mut().map(|(building, _)| &mut **building),
+        )
+    }
+}
+impl DoorContext for DoorRuntimeContext<'_, '_, '_, '_> {
+    fn door(&self, reference: &BuildingRef) -> &DoorBuild {
+        if let Some((building, state)) = &self.detached {
+            if building.reference == *reference {
+                return state;
+            }
+        }
+        let state = if self
+            .core
+            .world
+            .buildings
+            .get(&reference.id())
+            .is_some_and(|building| building.reference == *reference)
+        {
+            &self.core.world.defense.states[&reference.id()]
+        } else {
+            self.core
+                .world
+                .building_ref_parts(self.core.units)
+                .find_payload(reference)
+                .unwrap()
+                .defense
+                .as_ref()
+                .unwrap()
+                .defense
+                .as_ref()
+                .unwrap()
+        };
+        let DefenseState::Door(state) = state else {
+            unreachable!("Door reference must retain its DoorBuild state");
+        };
+        state
+    }
+    fn any_entities(&self, reference: &BuildingRef) -> bool {
+        let building = self.building(reference);
+        let tile = super::block_unit_world::source_tile(building);
+        let position = tile.position();
+        let block = self.core.world.block(tile.block(self.core.world));
+        let side = block.size as f32 * 8.0;
+        let x = (position >> 16) as i16 as f32 * 8.0 + block.offset;
+        let y = position as i16 as f32 * 8.0 + block.offset;
+        let rectangle = Rect::new(x - side / 2.0, y - side / 2.0, side, side);
+        self.core
+            .units
+            .units_in_rect(self.core.world, None, rectangle)
+            .into_iter()
+            .any(|reference| {
+                let unit = self
+                    .core
+                    .units
+                    .resolve_ref(self.core.world, &reference, None);
+                unit.is_grounded()
+                    && !self.core.units.unit_type(unit.type_id).allow_leg_step
+                    && unit.hitbox.hitbox_tile(unit.x, unit.y).overlaps(rectangle)
+            })
+    }
+    fn generating(&self) -> bool {
+        self.core.world.is_generating()
+    }
+    fn client(&self) -> bool {
+        self.core.frame.services.net.client()
+    }
+    fn timer(&mut self, reference: &BuildingRef, timer: i32, interval: f32) -> bool {
+        let time = self.core.world.time;
+        self.building_mut(reference)
+            .timer(timer as usize, interval, time)
+    }
+    fn effect(&mut self, reference: &BuildingRef) {
+        let building = self.building(reference);
+        let DefenseBlock::Door(config) = &self.core.world.defense.blocks[&building.block] else {
+            unreachable!("DoorBuild uses Door effects");
+        };
+        let name = if self.door(reference).open {
+            config.closefx.clone()
+        } else {
+            config.openfx.clone()
+        };
+        let (x, y, size) = (building.x, building.y, config.wall.block.size);
+        self.core.combat.events.push(CombatEvent::Effect {
+            name,
+            x,
+            y,
+            rotation: size as f32,
+            color: Color::WHITE,
+        });
+    }
+    fn door_sound(&mut self, reference: &BuildingRef, sound: &str) {
+        let building = self.building(reference);
+        let (x, y) = (building.x, building.y);
+        door_sound(
+            self.core.world,
+            self.core.combat,
+            self.core.frame.services.headless,
+            sound,
+            x,
+            y,
+        );
+    }
+    fn recache(&mut self, reference: &BuildingRef) {
+        let building = self.core.world.resolve_building_ref(
+            self.core.units,
+            reference,
+            self.detached.as_ref().map(|(building, _)| &**building),
+        );
+        self.core.frame.recache_building(self.core.world, building);
+    }
+    fn update_pathfinder(&mut self, reference: &BuildingRef) {
+        let solid = !self.door(reference).open;
+        let parts = crate::world::building_ref::BuildingRefParts {
+            buildings: &self.core.world.buildings,
+            retired_buildings: &self.core.world.retired_buildings,
+            payloads: &self.core.world.payloads.states,
+            units: &self.core.units.units,
+            block_units: &self.core.units.block_units,
+            retired_units: &self.core.units.retired_units,
+        };
+        let detached = self.detached.as_ref().map(|(building, _)| &**building);
+        let building = parts.resolve(reference, detached.as_slice(), &[], &[]);
+        update_pathfinder(
+            self.core.world,
+            &self.core.units.status_effects,
+            &mut self.core.units.ai.control_pathfinder,
+            self.core.frame,
+            building,
+            solid,
+        );
+    }
+    fn configure(&mut self, reference: &BuildingRef, open: bool, any: bool) -> io::Result<()> {
+        let value = Object::Boolean(open);
+        let player = if any {
+            None
+        } else {
+            let block = self.building(reference).block;
+            self.core.world.blocks[block as usize].last_config =
+                Some(std::rc::Rc::new(value.clone()));
+            self.core.frame.services.local_player_id
+        };
+        crate::net::input_calls::tile_config(
+            self.core.frame,
+            self.core.world,
+            self.core.units,
+            self.core.combat,
+            player,
+            Some(reference),
+            &value,
+        )
+    }
+}
+
+pub struct AutoDoorRuntimeContext<'a, 'b, 'frame, 'services> {
+    pub core: &'a mut BlockUnitWorldContext<'b, 'frame, 'services>,
+}
+impl AutoDoorContext for AutoDoorRuntimeContext<'_, '_, '_, '_> {
+    fn client(&self) -> bool {
+        self.core.frame.services.net.client()
+    }
+    fn time(&self) -> f32 {
+        self.core.world.time
+    }
+    fn ground_units_in_rect(&self, team: TeamId, x: f32, y: f32, width: f32, height: f32) -> bool {
+        self.core
+            .units
+            .units_in_rect(self.core.world, Some(team), Rect::new(x, y, width, height))
+            .into_iter()
+            .any(|reference| {
+                let unit = self
+                    .core
+                    .units
+                    .resolve_ref(self.core.world, &reference, None);
+                unit.is_grounded() && !self.core.units.unit_type(unit.type_id).allow_leg_step
+            })
+    }
+    fn toggle(
+        &mut self,
+        building: &Building,
+        block: &AutoDoor,
+        state: &mut AutoDoorBuild,
+        open: bool,
+    ) -> io::Result<()> {
+        // CallGenerator evaluates the local body before serializing/sending the reliable RPC.
+        if self
+            .core
+            .frame
+            .services
+            .net
+            .invokes_locally(RpcId::AutoDoorToggle)
+        {
+            state.set_open(building, block, open, self);
+        }
+        if self
+            .core
+            .frame
+            .services
+            .net
+            .transmits(RpcId::AutoDoorToggle)
+        {
+            self.core.frame.services.net.send_rpc(&RpcPacket::new(
+                RpcId::AutoDoorToggle,
+                |out| {
+                    out.write_i32(building.tile)?;
+                    out.write_bool(open)
+                },
+            )?)?;
+        }
+        Ok(())
+    }
+    fn update_pathfinder(&mut self, building: &Building, solid: bool) {
+        update_pathfinder(
+            self.core.world,
+            &self.core.units.status_effects,
+            &mut self.core.units.ai.control_pathfinder,
+            self.core.frame,
+            building,
+            solid,
+        );
+    }
+    fn effect(&mut self, building: &Building, name: &str, size: i32) {
+        self.core.combat.events.push(CombatEvent::Effect {
+            name: name.into(),
+            x: building.x,
+            y: building.y,
+            rotation: size as f32,
+            color: Color::WHITE,
+        });
+    }
+    fn sound(&mut self, building: &Building, name: &str) {
+        door_sound(
+            self.core.world,
+            self.core.combat,
+            self.core.frame.services.headless,
+            name,
+            building.x,
+            building.y,
+        );
+    }
+    fn recache(&mut self, building: &Building) {
+        self.core.frame.recache_building(self.core.world, building);
+    }
+}
+
+fn door_sound(
+    world: &mut World,
+    combat: &mut CombatWorld,
+    headless: bool,
+    name: &str,
+    x: f32,
+    y: f32,
+) {
+    if headless {
+        return;
+    }
+    let pitch = world.rng.random(0.9, 1.1);
+    combat.events.push(CombatEvent::Sound {
+        name: name.into(),
+        x,
+        y,
+        pitch,
+        volume: 1.0,
+    });
+}
+
+fn update_pathfinder(
+    world: &World,
+    status_effects: &[crate::type_::StatusEffect],
+    control: &mut crate::ai::ControlPathfinder,
+    frame: &mut UnitFrameContext<'_, '_>,
+    building: &Building,
+    solid: bool,
+) {
+    let status_damage = |status: ContentId| status_effects[status as usize].damage;
+    let building_solid = |other: &Building| {
+        if other.reference == building.reference {
+            solid
+        } else {
+            match world.defense.states.get(&other.id) {
+                Some(DefenseState::Door(state)) => state.check_solid(),
+                Some(DefenseState::AutoDoor(state)) => state.check_solid(),
+                _ => other.check_solid(),
+            }
+        }
+    };
+    let adapter = crate::ai::WorldPathAdapter {
+        world,
+        rules: &frame.state.rules,
+        status_damage: &status_damage,
+        building_solid: &building_solid,
+    };
+    frame.paths.update_source_tile(
+        &adapter,
+        super::block_unit_world::source_tile(building),
+        building,
+        control,
+        frame.services.net.client(),
+    );
+}
+
+impl DoorChainContext for DoorRuntimeContext<'_, '_, '_, '_> {
+    fn door_mut(&mut self, reference: &BuildingRef) -> &mut DoorBuild {
+        if let Some((building, state)) = &mut self.detached {
+            if building.reference == *reference {
+                return state;
+            }
+        }
+        let state = if self
+            .core
+            .world
+            .buildings
+            .get(&reference.id())
+            .is_some_and(|building| building.reference == *reference)
+        {
+            self.core
+                .world
+                .defense
+                .states
+                .get_mut(&reference.id())
+                .unwrap()
+        } else {
+            self.core
+                .world
+                .building_ref_parts_mut(self.core.units)
+                .find_payload(reference, None, None)
+                .unwrap()
+                .defense
+                .as_mut()
+                .unwrap()
+                .defense
+                .as_mut()
+                .unwrap()
+        };
+        let DefenseState::Door(state) = state else {
+            unreachable!("Door reference must retain its DoorBuild state");
+        };
+        state
+    }
+    fn adjacent_doors(&self, reference: &BuildingRef) -> Vec<BuildingRef> {
+        self.building(reference)
+            .proximity
+            .iter()
+            .filter_map(|&position| {
+                let id = self
+                    .core
+                    .world
+                    .tile_at(position)
+                    .and_then(|tile| tile.build)?;
+                let building = if let Some((building, _)) = &self.detached {
+                    if building.id == id {
+                        &**building
+                    } else {
+                        &self.core.world.buildings[&id]
+                    }
+                } else {
+                    &self.core.world.buildings[&id]
+                };
+                matches!(
+                    self.core.world.defense.blocks.get(&building.block),
+                    Some(DefenseBlock::Door(_))
+                )
+                .then(|| building.object_ref())
+            })
+            .collect()
+    }
+}

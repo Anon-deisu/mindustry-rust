@@ -1,6 +1,6 @@
 //! Rendering submission shared by the source-level graphics and scene ports.
 //! Positions use Arc's bottom-left coordinate system; angles are degrees.
-use crate::arc::graphics::Color;
+use crate::arc::{graphics::Color, math::Mat};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum BlendMode {
@@ -51,6 +51,25 @@ pub enum Primitive {
         time: f32,
         alpha: f32,
     },
+    /// Shaders.UnitBuildShader: progress alpha and source sinusoidal scan tint.
+    UnitBuild {
+        region: String,
+        center: [f32; 2],
+        size: [f32; 2],
+        rotation: f32,
+        progress: f32,
+        time: f32,
+        color: Color,
+    },
+    /// Shaders.UnitArmorShader, using the current batch tint and original scan.
+    UnitArmor {
+        region: String,
+        center: [f32; 2],
+        size: [f32; 2],
+        rotation: f32,
+        progress: f32,
+        time: f32,
+    },
     Polygon(Vec<[f32; 2]>),
     Polyline {
         points: Vec<[f32; 2]>,
@@ -85,6 +104,10 @@ pub enum Primitive {
         rotation: f32,
         align: i32,
         font: FontKind,
+        integer_positions: bool,
+        markup: bool,
+        /// Some preserves FontCache.setRotation's original alignment pivot.
+        rotation_alignment: Option<i32>,
     },
     TextWrapped {
         text: String,
@@ -93,6 +116,14 @@ pub enum Primitive {
         scale: f32,
         align: i32,
         font: FontKind,
+        integer_positions: bool,
+        markup: bool,
+    },
+    /// Fonts.getGlyph Drawable: intrinsic glyph bitmap, centered in bounds.
+    GlyphDrawable {
+        character: char,
+        font: FontKind,
+        bounds: [f32; 4],
     },
     PushClip([f32; 4]),
     PopClip,
@@ -104,7 +135,31 @@ pub struct DrawCommand {
     pub color: Color,
     pub mix: Color,
     pub blend: BlendMode,
+    /// Batch transform captured at submission, independent of Z sort order.
+    pub transform: Mat,
     pub primitive: Primitive,
+}
+
+/// Draw.zTransform source mapping, applied when a draw is submitted, while
+/// DrawList.z remains the untransformed value returned by Draw.z().
+#[derive(Clone, Copy, Debug)]
+pub enum ZTransform {
+    BuildPayload { base_z: f32 },
+}
+impl ZTransform {
+    fn apply(self, z: f32) -> f32 {
+        match self {
+            Self::BuildPayload { base_z } => {
+                if z >= super::Layer::FLYING_UNIT_LOW + 1.0 {
+                    z
+                } else {
+                    0.0011
+                        + (((z - base_z) / 100.0).clamp(-0.0009, 0.9) + base_z)
+                            .min(super::Layer::FLYING_UNIT_LOW - 1.0)
+                }
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -117,6 +172,12 @@ pub struct DrawList {
     pub blend: BlendMode,
     pub stroke: f32,
     pub scale: [f32; 2],
+    pub transform: Mat,
+    /// UI.loadSync enables integer glyph geometry; world font helpers opt out.
+    pub text_integer_positions: bool,
+    pub text_markup: bool,
+    transform_stack: Vec<Mat>,
+    z_transform: Option<ZTransform>,
 }
 
 impl Default for DrawList {
@@ -135,6 +196,11 @@ impl Default for DrawList {
             blend: BlendMode::Normal,
             stroke: 1.0,
             scale: [1.0, 1.0],
+            transform: Mat::new(),
+            text_integer_positions: true,
+            text_markup: true,
+            transform_stack: Vec::new(),
+            z_transform: None,
         }
     }
 }
@@ -145,12 +211,27 @@ impl DrawList {
     }
     pub fn push(&mut self, primitive: Primitive) {
         self.commands.push(DrawCommand {
-            z: self.z,
+            z: self
+                .z_transform
+                .map_or(self.z, |transform| transform.apply(self.z)),
             color: self.color,
             mix: self.mix,
             blend: self.blend,
+            transform: self.transform,
             primitive,
         });
+    }
+    pub fn set_z_transform(&mut self, transform: Option<ZTransform>) {
+        self.z_transform = transform;
+    }
+    /// Group.applyTransform composes the parent's transform with its local
+    /// affine transform. Commands keep that matrix when later sorted by Z.
+    pub fn push_transform(&mut self, local: Mat) {
+        self.transform_stack.push(self.transform);
+        self.transform.mul(&local);
+    }
+    pub fn pop_transform(&mut self) {
+        self.transform = self.transform_stack.pop().unwrap();
     }
     pub fn reset(&mut self) {
         self.color = Color {
@@ -257,6 +338,13 @@ impl DrawList {
             rotation,
         });
     }
+    pub fn glyph_drawable(&mut self, character: char, font: FontKind, bounds: [f32; 4]) {
+        self.push(Primitive::GlyphDrawable {
+            character,
+            font,
+            bounds,
+        });
+    }
     pub fn push_clip(&mut self, rect: [f32; 4]) {
         self.push(Primitive::PushClip(rect));
     }
@@ -272,6 +360,18 @@ impl DrawList {
         align: i32,
         font: FontKind,
     ) {
+        self.text_with_rotation_alignment(text, position, scale, rotation, align, font, None);
+    }
+    pub fn text_with_rotation_alignment(
+        &mut self,
+        text: impl Into<String>,
+        position: [f32; 2],
+        scale: f32,
+        rotation: f32,
+        align: i32,
+        font: FontKind,
+        rotation_alignment: Option<i32>,
+    ) {
         self.push(Primitive::Text {
             text: text.into(),
             position,
@@ -279,6 +379,9 @@ impl DrawList {
             rotation,
             align,
             font,
+            integer_positions: self.text_integer_positions,
+            markup: self.text_markup,
+            rotation_alignment,
         });
     }
     pub fn text_wrapped(
@@ -297,13 +400,27 @@ impl DrawList {
             scale,
             align,
             font,
+            integer_positions: self.text_integer_positions,
+            markup: self.text_markup,
         });
+    }
+}
+
+/// Atlas object identity is independent of its name and pixel contents.
+/// Clones retain identity; a new region allocation receives a fresh identity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct RegionIdentity(u64);
+impl RegionIdentity {
+    pub fn fresh() -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        Self(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
     }
 }
 
 /// Texture metadata passed to Drawf helpers. Atlas lookup owns the UVs/page.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextureRegion {
+    pub identity: RegionIdentity,
     pub name: String,
     pub width: f32,
     pub height: f32,
@@ -313,7 +430,16 @@ pub struct TextureRegion {
 
 impl TextureRegion {
     pub fn new(name: impl Into<String>, width: f32, height: f32) -> Self {
+        Self::with_identity(name, width, height, RegionIdentity::fresh())
+    }
+    pub fn with_identity(
+        name: impl Into<String>,
+        width: f32,
+        height: f32,
+        identity: RegionIdentity,
+    ) -> Self {
         Self {
+            identity,
             name: name.into(),
             width,
             height,
@@ -326,4 +452,6 @@ impl TextureRegion {
 pub trait RegionSource {
     fn region(&self, name: &str) -> TextureRegion;
     fn has_region(&self, name: &str) -> bool;
+    /// Arc TextureAtlas.isFound compares the object with the atlas error region.
+    fn is_found(&self, region: &TextureRegion) -> bool;
 }

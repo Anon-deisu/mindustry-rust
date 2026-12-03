@@ -1,6 +1,15 @@
 // Source: core/src/mindustry/mod/Mods.java
+use crate::{
+    arc::settings::{SettingValue, Settings},
+    core::{FileTree, Version},
+    ctype::{ContentKey, ContentType},
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
 
 /// Arc Json converts scalar values when the destination field is a String.
 pub(super) fn optional_string<'de, D: serde::Deserializer<'de>>(
@@ -164,7 +173,7 @@ impl ModMeta {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ModState {
     Enabled,
@@ -279,4 +288,855 @@ pub fn resolve_dependencies(
         }
     }
     result
+}
+
+#[derive(Debug, Clone)]
+pub struct ModContentError {
+    pub file: PathBuf,
+    pub content: Option<ContentKey>,
+    pub message: String,
+}
+
+/// `root` is the resolved directory, including persistent ZIP materialization.
+#[derive(Debug, Clone)]
+pub struct LoadedMod {
+    pub file: PathBuf,
+    pub root: PathBuf,
+    pub name: String,
+    pub meta: ModMeta,
+    pub state: ModState,
+    pub dependencies: Vec<String>,
+    pub soft_dependencies: Vec<String>,
+    pub missing_dependencies: Vec<String>,
+    pub missing_soft_dependencies: Vec<String>,
+    pub errored_content: Vec<ModContentError>,
+    pub java_entrypoint: Option<String>,
+    pub workshop_id: Option<String>,
+}
+
+impl LoadedMod {
+    pub fn enabled(&self) -> bool {
+        matches!(self.state, ModState::Enabled | ModState::ContentErrors)
+    }
+    pub fn is_java(&self) -> bool {
+        self.meta.java || self.meta.main.is_some() || self.java_entrypoint.is_some()
+    }
+    pub fn should_be_enabled(&self, settings: &Settings) -> bool {
+        settings.get_bool_or(&format!("mod-{}-enabled", self.name), true)
+    }
+    pub fn failed(&self, settings: &Settings) -> bool {
+        settings.get_bool_or(&format!("mod-{}-failed", self.name), false)
+    }
+    pub fn is_outdated(&self) -> bool {
+        self.meta.min_major() < if self.is_java() { 154 } else { 136 }
+            && !self.meta.legacy_compatible
+    }
+    pub fn is_supported(&self, version: &Version, headless: bool) -> bool {
+        headless
+            || (!self.is_outdated()
+                && !self.meta.is_blacklisted()
+                && version.is_at_least(self.meta.min_game_version.as_deref()))
+    }
+    pub fn has_content_errors(&self) -> bool {
+        !self.errored_content.is_empty()
+    }
+    pub fn has_unmet_dependencies(&self) -> bool {
+        !self.missing_dependencies.is_empty()
+    }
+    pub fn repo<'a>(&'a self, settings: &'a Settings) -> Option<&'a str> {
+        match settings.get(&format!("mod-{}-repo", self.name)) {
+            Some(SettingValue::String(repo)) => Some(repo),
+            _ => self.meta.repo.as_deref(),
+        }
+    }
+    pub fn set_repo(&self, settings: &mut Settings, repo: String) {
+        settings.put(
+            format!("mod-{}-repo", self.name),
+            SettingValue::String(repo),
+        );
+    }
+    pub fn main_script(&self) -> io::Result<Option<PathBuf>> {
+        let directory = self.root.join("scripts");
+        if !directory.is_dir() {
+            return Ok(None);
+        }
+        let mut scripts: Vec<_> = super::mod_source::files_recursive(&directory)?
+            .into_iter()
+            .filter(|path| extension(path, "js"))
+            .collect();
+        let main = if scripts.len() == 1 {
+            scripts.remove(0)
+        } else {
+            directory.join("main.js")
+        };
+        if main.is_file() {
+            Ok(Some(main))
+        } else {
+            Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("No main.js found for mod {}", self.name),
+            ))
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct ModLoadFailure {
+    pub file: PathBuf,
+    pub message: String,
+}
+
+#[derive(Default, Debug)]
+pub struct ModLoadReport {
+    pub failures: Vec<ModLoadFailure>,
+    pub warnings: Vec<String>,
+}
+
+pub struct ModLoadOptions<'a> {
+    pub version: &'a Version,
+    pub headless: bool,
+    pub failed_to_launch: bool,
+    pub skip_mod_code: bool,
+    pub workshop_files: &'a [PathBuf],
+}
+
+#[derive(Debug, Clone)]
+pub struct ContentLoadRun {
+    pub mod_name: String,
+    pub content_type: ContentType,
+    pub file: PathBuf,
+}
+
+pub struct Mods {
+    pub directory: PathBuf,
+    pub cache_directory: PathBuf,
+    pub mods: Vec<LoadedMod>,
+    pub bundles: HashMap<String, Vec<PathBuf>>,
+    research: Vec<super::content_research::PendingResearch>,
+    requires_reload: bool,
+}
+
+impl Mods {
+    pub fn new(directory: PathBuf, cache_directory: PathBuf) -> Self {
+        Self {
+            directory,
+            cache_directory,
+            mods: Vec::new(),
+            bundles: HashMap::new(),
+            research: Vec::new(),
+            requires_reload: false,
+        }
+    }
+    pub fn get_mod(&self, name: &str) -> Option<&LoadedMod> {
+        self.mods.iter().find(|loaded| loaded.name == name)
+    }
+    pub fn locate_mod(&self, name: &str) -> Option<&LoadedMod> {
+        self.mods
+            .iter()
+            .find(|loaded| loaded.enabled() && loaded.name == name)
+    }
+    pub fn config_folder(&self, name: &str) -> io::Result<PathBuf> {
+        let folder = self.directory.join(name);
+        fs::create_dir_all(&folder)?;
+        Ok(folder)
+    }
+    pub fn config(&self, name: &str) -> io::Result<PathBuf> {
+        Ok(self.config_folder(name)?.join("config.json"))
+    }
+    pub fn requires_reload(&self) -> bool {
+        self.requires_reload
+    }
+    pub fn has_content_errors(&self) -> bool {
+        self.mods.iter().any(LoadedMod::has_content_errors)
+    }
+    pub fn has_scripts(&self) -> bool {
+        self.mods
+            .iter()
+            .any(|loaded| loaded.enabled() && loaded.root.join("scripts").is_dir())
+    }
+    pub fn mod_strings(&self) -> Vec<String> {
+        let mut values: Vec<_> = self
+            .mods
+            .iter()
+            .filter(|loaded| loaded.enabled() && !loaded.meta.hidden)
+            .map(|loaded| {
+                format!(
+                    "{}:{}",
+                    loaded.name,
+                    loaded.meta.version.as_deref().unwrap_or("0")
+                )
+            })
+            .collect();
+        values.sort();
+        values
+    }
+    pub fn set_enabled(
+        &mut self,
+        name: &str,
+        enabled: bool,
+        settings: &mut Settings,
+    ) -> Result<(), String> {
+        let loaded = self
+            .mods
+            .iter_mut()
+            .find(|loaded| loaded.name == name)
+            .ok_or_else(|| format!("Unknown mod '{name}'"))?;
+        if loaded.enabled() == enabled {
+            return Ok(());
+        }
+        settings.put(format!("mod-{name}-enabled"), SettingValue::Bool(enabled));
+        settings.put(format!("mod-{name}-failed"), SettingValue::Bool(false));
+        loaded.state = if enabled {
+            ModState::Enabled
+        } else {
+            ModState::Disabled
+        };
+        self.requires_reload = true;
+        self.update_dependencies();
+        self.mods
+            .sort_by(|a, b| a.state.cmp(&b.state).then_with(|| a.name.cmp(&b.name)));
+        Ok(())
+    }
+    fn update_dependencies(&mut self) {
+        let available: HashSet<_> = self
+            .mods
+            .iter()
+            .filter(|loaded| loaded.enabled())
+            .map(|loaded| loaded.name.clone())
+            .collect();
+        for loaded in &mut self.mods {
+            loaded.dependencies = loaded
+                .meta
+                .dependencies
+                .iter()
+                .filter(|name| available.contains(*name))
+                .cloned()
+                .collect();
+            loaded.soft_dependencies = loaded
+                .meta
+                .soft_dependencies
+                .iter()
+                .filter(|name| available.contains(*name))
+                .cloned()
+                .collect();
+            loaded.missing_dependencies = loaded
+                .meta
+                .dependencies
+                .iter()
+                .filter(|name| !available.contains(*name))
+                .cloned()
+                .collect();
+            loaded.missing_soft_dependencies = loaded
+                .meta
+                .soft_dependencies
+                .iter()
+                .filter(|name| !available.contains(*name))
+                .cloned()
+                .collect();
+        }
+    }
+    pub fn incompatibility(&self, remote: &mut Vec<String>) -> Vec<String> {
+        let mut local = self.mod_strings();
+        local.retain(|name| {
+            if let Some(index) = remote.iter().position(|other| other == name) {
+                remote.remove(index);
+                false
+            } else {
+                true
+            }
+        });
+        local
+    }
+    /// External imports are archives; directory mods are discovered by load().
+    pub fn import_mod(
+        &mut self,
+        file: &Path,
+        force_enable: bool,
+        settings: &mut Settings,
+    ) -> Result<String, String> {
+        if file.is_dir() {
+            return Err("Importing mod folders is not supported".into());
+        }
+        let root =
+            super::mod_source::open_root(file, &self.cache_directory).map_err(|e| e.to_string())?;
+        let meta = Self::find_meta(&root)?.ok_or("Invalid file: No mod.json found.")?;
+        let name = meta
+            .internal_name
+            .clone()
+            .ok_or("Mod metadata has no name")?;
+        if self
+            .get_mod(&name)
+            .is_some_and(|loaded| loaded.workshop_id.is_some())
+        {
+            return Err(format!(
+                "A Workshop mod with the name '{name}' is already imported."
+            ));
+        }
+        let camel = meta.name.as_ref().unwrap().replace(' ', "");
+        let main = meta
+            .main
+            .clone()
+            .unwrap_or_else(|| format!("{}.{}Mod", camel.to_lowercase(), camel));
+        let java_entrypoint = (meta.java
+            || root
+                .join(format!("{}.class", main.replace('.', "/")))
+                .is_file())
+        .then_some(main);
+        fs::create_dir_all(&self.directory).map_err(|e| e.to_string())?;
+        let base = file
+            .file_stem()
+            .unwrap()
+            .to_string_lossy()
+            .replace([':', ' '], "_");
+        let mut destination = self.directory.join(format!("{base}.zip"));
+        let mut count = 1;
+        while destination.exists() {
+            destination = self.directory.join(format!("{base}{count}.zip"));
+            count += 1;
+        }
+        fs::copy(file, &destination).map_err(|e| e.to_string())?;
+        if self.get_mod(&name).is_some() {
+            self.remove_mod(&name)?;
+        }
+        settings.put(format!("mod-{name}-failed"), SettingValue::Bool(false));
+        if force_enable {
+            settings.put(format!("mod-{name}-enabled"), SettingValue::Bool(true));
+        }
+        let state = if java_entrypoint.is_some() {
+            ModState::Unsupported
+        } else if settings.get_bool_or(&format!("mod-{name}-enabled"), true) {
+            ModState::Enabled
+        } else {
+            ModState::Disabled
+        };
+        self.mods.push(LoadedMod {
+            file: destination,
+            root,
+            name: name.clone(),
+            meta,
+            state,
+            dependencies: Vec::new(),
+            soft_dependencies: Vec::new(),
+            missing_dependencies: Vec::new(),
+            missing_soft_dependencies: Vec::new(),
+            errored_content: Vec::new(),
+            java_entrypoint,
+            workshop_id: None,
+        });
+        self.requires_reload = true;
+        self.update_dependencies();
+        self.mods
+            .sort_by(|a, b| a.state.cmp(&b.state).then_with(|| a.name.cmp(&b.name)));
+        Ok(name)
+    }
+    pub fn remove_mod(&mut self, name: &str) -> Result<(), String> {
+        let index = self
+            .mods
+            .iter()
+            .position(|loaded| loaded.name == name)
+            .ok_or_else(|| format!("Unknown mod '{name}'"))?;
+        let loaded = &self.mods[index];
+        if loaded.workshop_id.is_some() {
+            return Err("Workshop mods must be unsubscribed through the Workshop provider".into());
+        }
+        let directory = fs::canonicalize(&self.directory).map_err(|e| e.to_string())?;
+        let file = fs::canonicalize(&loaded.file).map_err(|e| e.to_string())?;
+        if !file.starts_with(&directory) || file == directory {
+            return Err("Mod source is not inside the mod directory".into());
+        }
+        if file.is_dir() {
+            fs::remove_dir_all(file).map_err(|e| e.to_string())?;
+        } else {
+            fs::remove_file(file).map_err(|e| e.to_string())?;
+        }
+        if loaded.state != ModState::Disabled {
+            self.requires_reload = true;
+        }
+        self.mods.remove(index);
+        self.update_dependencies();
+        Ok(())
+    }
+    pub fn find_meta(root: &Path) -> Result<Option<ModMeta>, String> {
+        for name in META_FILES {
+            let file = root.join(name);
+            if file.is_file() {
+                let json = crate::io::json_reader::parse_hjson(
+                    &fs::read_to_string(&file).map_err(|e| e.to_string())?,
+                )
+                .map_err(|e| format!("{}: {e}", file.display()))?;
+                let mut meta: ModMeta =
+                    serde_json::from_value(json).map_err(|e| format!("{}: {e}", file.display()))?;
+                meta.cleanup();
+                if let Some(version) = &mut meta.version {
+                    if let Some(line) = version.find('\n') {
+                        version.truncate(line);
+                    }
+                }
+                return Ok(Some(meta));
+            }
+        }
+        Ok(None)
+    }
+    /// Discovery reports individual malformed mods; none of their errors are discarded.
+    pub fn load(
+        &mut self,
+        settings: &mut Settings,
+        options: &ModLoadOptions<'_>,
+    ) -> io::Result<ModLoadReport> {
+        fs::create_dir_all(&self.directory)?;
+        let mut report = ModLoadReport::default();
+        let mut candidates = Vec::new();
+        for entry in fs::read_dir(&self.directory)? {
+            let file = entry?.path();
+            if extension(&file, "jar") || extension(&file, "zip") || file.is_dir() {
+                candidates.push(file);
+            }
+        }
+        candidates.sort();
+        candidates.extend_from_slice(options.workshop_files);
+        let skip_loading =
+            options.failed_to_launch && settings.get_bool_or("modcrashdisable", true);
+        self.mods.clear();
+        self.research.clear();
+        for file in candidates {
+            let loaded = (|| -> Result<Option<LoadedMod>, String> {
+                let root = super::mod_source::open_root(&file, &self.cache_directory)
+                    .map_err(|e| e.to_string())?;
+                let Some(meta) = Self::find_meta(&root)? else {
+                    if file.is_dir() {
+                        return Ok(None);
+                    }
+                    return Err("Invalid file: No mod.json found.".into());
+                };
+                let name = meta
+                    .internal_name
+                    .clone()
+                    .ok_or("Mod metadata has no name")?;
+                if self.get_mod(&name).is_some() {
+                    return Err(format!("A mod with the name '{name}' is already imported."));
+                }
+                let camel = meta.name.as_ref().unwrap().replace(' ', "");
+                let main = meta
+                    .main
+                    .clone()
+                    .unwrap_or_else(|| format!("{}.{}Mod", camel.to_lowercase(), camel));
+                let java_entrypoint = (meta.java
+                    || root
+                        .join(format!("{}.class", main.replace('.', "/")))
+                        .is_file())
+                .then_some(main);
+                if skip_loading {
+                    let enabled = settings.get_bool_or(&format!("mod-{name}-enabled"), true);
+                    settings.put(format!("mod-{name}-enabled"), SettingValue::Bool(false));
+                    settings.put(format!("mod-{name}-failed"), SettingValue::Bool(enabled));
+                }
+                Ok(Some(LoadedMod {
+                    workshop_id: options
+                        .workshop_files
+                        .contains(&file)
+                        .then(|| file.file_name().unwrap().to_string_lossy().into_owned()),
+                    file: file.clone(),
+                    root,
+                    name,
+                    meta,
+                    state: ModState::Enabled,
+                    dependencies: Vec::new(),
+                    soft_dependencies: Vec::new(),
+                    missing_dependencies: Vec::new(),
+                    missing_soft_dependencies: Vec::new(),
+                    errored_content: Vec::new(),
+                    java_entrypoint,
+                }))
+            })();
+            match loaded {
+                Ok(Some(loaded)) => self.mods.push(loaded),
+                Ok(None) => {}
+                Err(message) => report.failures.push(ModLoadFailure { file, message }),
+            }
+        }
+        let states = resolve_dependencies(
+            &self
+                .mods
+                .iter()
+                .map(|loaded| loaded.meta.clone())
+                .collect::<Vec<_>>(),
+            |name| settings.get_bool_or(&format!("mod-{name}-enabled"), true),
+        );
+        for (name, state) in states {
+            self.mods
+                .iter_mut()
+                .find(|loaded| loaded.name == name)
+                .unwrap()
+                .state = state;
+        }
+        for loaded in &mut self.mods {
+            if loaded.state == ModState::Enabled {
+                if !loaded.is_supported(options.version, options.headless) {
+                    loaded.state = ModState::Unsupported;
+                } else if !loaded.should_be_enabled(settings) {
+                    loaded.state = ModState::Disabled;
+                } else if loaded.java_entrypoint.is_some() && !options.skip_mod_code {
+                    loaded.state = ModState::Unsupported;
+                    report.failures.push(ModLoadFailure {
+                        file: loaded.file.clone(),
+                        message: format!(
+                            "Java bytecode entrypoint '{}' requires a JVM mod provider",
+                            loaded.java_entrypoint.as_ref().unwrap()
+                        ),
+                    });
+                }
+            }
+        }
+        // A native-provider failure has the same dependency consequences as a disabled mod.
+        let enabled: HashSet<_> = self
+            .mods
+            .iter()
+            .filter(|loaded| loaded.enabled())
+            .map(|loaded| loaded.name.clone())
+            .collect();
+        let states = resolve_dependencies(
+            &self
+                .mods
+                .iter()
+                .filter(|loaded| loaded.enabled())
+                .map(|loaded| loaded.meta.clone())
+                .collect::<Vec<_>>(),
+            |name| enabled.contains(name),
+        );
+        for (name, state) in states {
+            if state != ModState::Enabled {
+                self.mods
+                    .iter_mut()
+                    .find(|loaded| loaded.name == name)
+                    .unwrap()
+                    .state = state;
+            }
+        }
+        self.update_dependencies();
+        self.mods
+            .sort_by(|a, b| a.state.cmp(&b.state).then_with(|| a.name.cmp(&b.name)));
+        self.requires_reload = false;
+        Ok(report)
+    }
+    pub fn ordered_mods(&self) -> Vec<&LoadedMod> {
+        let metas: Vec<_> = self
+            .mods
+            .iter()
+            .filter(|loaded| loaded.enabled())
+            .map(|loaded| loaded.meta.clone())
+            .collect();
+        resolve_dependencies(&metas, |_| true)
+            .into_iter()
+            .filter(|(_, state)| *state == ModState::Enabled)
+            .map(|(name, _)| self.get_mod(&name).unwrap())
+            .collect()
+    }
+    pub fn build_files(&mut self, tree: &mut FileTree) -> io::Result<()> {
+        let mut bundles: HashMap<String, Vec<PathBuf>> = HashMap::new();
+        for loaded in self.ordered_mods() {
+            for entry in fs::read_dir(&loaded.root)? {
+                let entry = entry?;
+                let name = entry.file_name();
+                if entry.file_type()?.is_dir()
+                    && !["bundles", "sprites", "sprites-override", ".git"]
+                        .contains(&name.to_string_lossy().as_ref())
+                {
+                    for file in super::mod_source::files_recursive(&entry.path())? {
+                        let relative = file
+                            .strip_prefix(&loaded.root)
+                            .unwrap()
+                            .to_string_lossy()
+                            .replace('\\', "/");
+                        tree.add_file(&relative, file);
+                    }
+                }
+            }
+            let directory = loaded.root.join("bundles");
+            if directory.is_dir() {
+                for entry in fs::read_dir(directory)? {
+                    let file = entry?.path();
+                    if extension(&file, "properties")
+                        && file
+                            .file_name()
+                            .unwrap()
+                            .to_string_lossy()
+                            .starts_with("bundle")
+                    {
+                        bundles
+                            .entry(file.file_stem().unwrap().to_string_lossy().into_owned())
+                            .or_default()
+                            .push(file);
+                    }
+                }
+            }
+        }
+        self.bundles = bundles;
+        Ok(())
+    }
+    pub fn content_load_runs(&self) -> io::Result<(Vec<ContentLoadRun>, Vec<String>)> {
+        let mut runs = Vec::new();
+        let mut warnings = Vec::new();
+        for loaded in self.ordered_mods() {
+            let mut unordered = Vec::new();
+            let mut ordered = HashMap::new();
+            for content_type in ContentType::ALL {
+                let lower = content_type.name().to_lowercase();
+                let old = if lower.ends_with('s') {
+                    lower
+                } else {
+                    format!("{lower}s")
+                };
+                let mut folders = vec![content_type.folder_name()];
+                if old != content_type.folder_name() {
+                    folders.insert(0, &old);
+                }
+                for folder in folders {
+                    let directory = loaded.root.join("content").join(folder);
+                    if !directory.is_dir() {
+                        continue;
+                    }
+                    for file in super::mod_source::files_recursive(&directory)? {
+                        if !extension(&file, "json") && !extension(&file, "hjson") {
+                            continue;
+                        }
+                        let name = file.file_stem().unwrap().to_string_lossy().into_owned();
+                        let run = ContentLoadRun {
+                            mod_name: loaded.name.clone(),
+                            content_type,
+                            file,
+                        };
+                        if loaded
+                            .meta
+                            .content_order
+                            .as_ref()
+                            .is_some_and(|order| order.contains(&name))
+                        {
+                            ordered.insert(name, run);
+                        } else {
+                            unordered.push(run);
+                        }
+                    }
+                }
+            }
+            if let Some(order) = &loaded.meta.content_order {
+                for name in order {
+                    if let Some(run) = ordered.get(name) {
+                        runs.push(run.clone());
+                    } else {
+                        warnings.push(format!(
+                            "Cannot find content defined in contentOrder: {name}"
+                        ));
+                    }
+                }
+            }
+            unordered.sort_by(|a, b| a.file.file_name().cmp(&b.file.file_name()));
+            runs.extend(unordered);
+        }
+        Ok((runs, warnings))
+    }
+    pub fn load_content(
+        &mut self,
+        world: &mut crate::core::World,
+        units: Option<&mut crate::entities::UnitWorld>,
+        registry: &mut crate::content::ContentRegistry,
+    ) -> io::Result<ModLoadReport> {
+        self.load_content_with_bundle(world, units, registry, None)
+    }
+    pub fn load_content_with_bundle(
+        &mut self,
+        world: &mut crate::core::World,
+        mut units: Option<&mut crate::entities::UnitWorld>,
+        registry: &mut crate::content::ContentRegistry,
+        mut bundle: Option<&mut crate::ui::Bundle>,
+    ) -> io::Result<ModLoadReport> {
+        use super::content_parser::{ContentParser, initialize, unlockable_mut};
+        let (runs, warnings) = self.content_load_runs()?;
+        let mut report = ModLoadReport {
+            warnings,
+            failures: Vec::new(),
+        };
+        let mut pending = Vec::new();
+        for run in runs {
+            let result = fs::read_to_string(&run.file)
+                .map_err(|e| e.to_string())
+                .and_then(|json| {
+                    ContentParser::declare_mod_with_bundle(
+                        self.get_mod(&run.mod_name).unwrap(),
+                        &run.file,
+                        run.content_type,
+                        json,
+                        world,
+                        units.as_deref_mut(),
+                        registry,
+                        bundle.as_deref_mut(),
+                    )
+                });
+            match result {
+                Ok(content) => pending.push((run, content)),
+                Err(message) => {
+                    self.content_error(&run, None, message.clone());
+                    report.failures.push(ModLoadFailure {
+                        file: run.file,
+                        message,
+                    });
+                }
+            }
+        }
+        let mut initialized = Vec::new();
+        for (run, mut content) in pending {
+            let research = content
+                .fields
+                .iter()
+                .position(|(key, _)| key == "research")
+                .map(|index| content.fields.remove(index).1);
+            match ContentParser::finish_mod_content(
+                &content,
+                &run.mod_name,
+                world,
+                units.as_deref_mut(),
+                registry,
+            ) {
+                Ok(()) => {
+                    if let Some(value) = research {
+                        self.research
+                            .push(super::content_research::PendingResearch {
+                                run: run.clone(),
+                                content: content.key,
+                                value,
+                            });
+                    }
+                    initialized.push((run, content));
+                }
+                Err(message) => {
+                    let value = unlockable_mut(world, units.as_deref_mut(), content.key)
+                        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+                    value.minfo.error = Some(format!("{}: {message}", run.file.display()));
+                    value.minfo.base_error = Some(message.clone());
+                    self.content_error(&run, Some(content.key), message.clone());
+                    report.failures.push(ModLoadFailure {
+                        file: run.file,
+                        message,
+                    });
+                }
+            }
+        }
+        for (run, content) in initialized {
+            if let Err(message) = initialize(world, units.as_deref_mut(), content.key) {
+                self.content_error(&run, Some(content.key), message.clone());
+                report.failures.push(ModLoadFailure {
+                    file: run.file,
+                    message,
+                });
+            }
+        }
+        // Content is loaded before live buildings exist. Their fixed-size
+        // modules and the consumer filters must see the final item/liquid set.
+        world.item_count = world.items.len();
+        world.liquid_count = world.liquids.len();
+        for block in &mut world.blocks {
+            block.init_consumers(&world.items, &world.liquids);
+        }
+        for index in 0..world.blocks.len() {
+            super::data_patcher::refresh_block_views(world, index as crate::ContentId);
+        }
+        world.processors.register_blocks(&world.blocks, registry);
+        Ok(report)
+    }
+    /// Applies files to their matching locale layer, in dependency override order.
+    /// Call build_files first and merge bundles before declaring content.
+    pub fn load_bundles(&self, root: &mut crate::ui::Bundle) -> ModLoadReport {
+        let mut report = ModLoadReport::default();
+        let mut current = Some(root);
+        while let Some(bundle) = current {
+            let name = if bundle.locale().is_empty() {
+                "bundle".into()
+            } else {
+                format!("bundle_{}", bundle.locale())
+            };
+            if let Some(files) = self.bundles.get(&name) {
+                for file in files {
+                    let result = fs::read_to_string(file)
+                        .map_err(|e| e.to_string())
+                        .and_then(|text| bundle.overlay(&text));
+                    if let Err(message) = result {
+                        report.failures.push(ModLoadFailure {
+                            file: file.clone(),
+                            message,
+                        });
+                    }
+                }
+            }
+            current = bundle.parent_mut();
+        }
+        report
+    }
+    /// Invoked between runtime_context::load_tech_tree and initialize_progression.
+    /// All nodes are declared before any parent lookup, preserving forward references.
+    pub fn finish_research(
+        &mut self,
+        tree: &mut crate::content::TechTree,
+        context: &mut dyn crate::content::TechTreeContext,
+        registry: &crate::content::ContentRegistry,
+    ) -> ModLoadReport {
+        let mut report = ModLoadReport::default();
+        let mut nodes = Vec::new();
+        for pending in std::mem::take(&mut self.research) {
+            let run = pending.run.clone();
+            let key = pending.content;
+            match pending.declare(tree, context, registry) {
+                Ok(node) => nodes.push(node),
+                Err(message) => {
+                    self.content_error(&run, Some(key), message.clone());
+                    context.content_mut(key).minfo.error =
+                        Some(format!("{}: {message}", run.file.display()));
+                    context.content_mut(key).minfo.base_error = Some(message.clone());
+                    report.failures.push(ModLoadFailure {
+                        file: run.file,
+                        message,
+                    });
+                }
+            }
+        }
+        for node in nodes {
+            match node.finish(tree, context, registry) {
+                Ok(warnings) => report.warnings.extend(warnings),
+                Err(message) => {
+                    let run = &node.pending.run;
+                    let key = node.pending.content;
+                    self.content_error(run, Some(key), message.clone());
+                    context.content_mut(key).minfo.error =
+                        Some(format!("{}: {message}", run.file.display()));
+                    context.content_mut(key).minfo.base_error = Some(message.clone());
+                    report.failures.push(ModLoadFailure {
+                        file: run.file.clone(),
+                        message,
+                    });
+                }
+            }
+        }
+        report
+    }
+    fn content_error(
+        &mut self,
+        run: &ContentLoadRun,
+        content: Option<ContentKey>,
+        message: String,
+    ) {
+        let loaded = self
+            .mods
+            .iter_mut()
+            .find(|loaded| loaded.name == run.mod_name)
+            .unwrap();
+        loaded.errored_content.push(ModContentError {
+            file: run.file.clone(),
+            content,
+            message,
+        });
+        loaded.state = ModState::ContentErrors;
+    }
+}
+
+fn extension(path: &Path, expected: &str) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension.to_string_lossy().eq_ignore_ascii_case(expected))
 }

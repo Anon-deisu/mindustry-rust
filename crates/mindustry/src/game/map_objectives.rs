@@ -193,13 +193,8 @@ impl MapObjectiveKind {
                 };
                 if let Some(key) = template.strip_prefix('@') {
                     if let Some(localized) = context.map_locale(key) {
-                        match context.format_raw(localized, &[time.clone()]) {
-                            Ok(text) => return Some(text),
-                            Err(_) => {
-                                template.clear();
-                                return None;
-                            }
-                        }
+                        // MapLocales.getFormatted replaces '@', not bundle's brace formatter.
+                        return Some(localized.replacen('@', &time, 1));
                     }
                     context.format(
                         if key == "objective.enemyescelating" {
@@ -398,7 +393,12 @@ pub trait MapObjectiveUpdateContext {
     fn run_logic_script(&mut self, script: Option<&str>);
 }
 
-pub trait MapObjectiveContext: MapObjectiveUpdateContext {
+pub trait MapObjectiveContext {
+    fn core_items(&self, item: ContentId) -> i32;
+    fn stats(&self) -> &GameStats;
+    fn unit_count(&self, unit: ContentId) -> i32;
+    fn timer_multiplier(&self) -> f32;
+    fn building_at(&self, x: i32, y: i32) -> Option<(TeamId, ContentId)>;
     fn content_emoji(&self, content: ContentKey) -> &str;
     fn content_localized_name(&self, content: ContentKey) -> &str;
     fn map_locale(&self, key: &str) -> Option<&str>;

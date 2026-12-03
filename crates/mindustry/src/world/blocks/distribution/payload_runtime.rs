@@ -5,6 +5,37 @@ use super::runtime::LogisticsState;
 use crate::{TilePosition, core::World, world::Building};
 
 impl World {
+    pub fn logistics_dropped(&mut self, position: TilePosition) {
+        let block = self.build_at(position).unwrap().block;
+        if matches!(
+            self.logistics.definitions.get(&block),
+            Some(super::runtime::LogisticsBlock::StackConveyor(_))
+        ) {
+            let id = self.build_at(position).unwrap().id;
+            let LogisticsState::StackConveyor(state) =
+                self.logistics.states.get_mut(&position).unwrap()
+            else {
+                unreachable!("StackConveyor owns StackConveyorBuild");
+            };
+            state.dropped(&self.buildings[&id]);
+        }
+        if matches!(
+            self.logistics.definitions.get(&block),
+            Some(super::runtime::LogisticsBlock::PowerNode(_))
+        ) {
+            self.build_at_mut(position)
+                .unwrap()
+                .power
+                .as_mut()
+                .unwrap()
+                .links
+                .clear();
+            for other in crate::world::blocks::power::PowerWorld::power_connections(self, position)
+            {
+                self.merge_power_graphs(other, position);
+            }
+        }
+    }
     pub fn can_pickup_logistics(&self, position: TilePosition) -> bool {
         let b = self.build_at(position).unwrap();
         match self.logistics.states.get(&position) {
@@ -52,9 +83,14 @@ impl World {
         &mut self,
         position: TilePosition,
         state: Option<LogisticsState>,
+        access: &mut crate::entities::UnitCombatAccess<'_>,
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
     ) {
         if let Some(state) = state {
-            self.logistics.states.insert(position, state);
+            let reference = self.build_at(position).unwrap().object_ref();
+            self.logistics
+                .states
+                .insert_for(&reference, position, state);
         }
         if matches!(
             self.logistics.states.get(&position),
@@ -68,6 +104,6 @@ impl World {
                 .links
                 .clear();
         }
-        self.logistics_proximity_changed(position);
+        self.logistics_proximity_changed(position, access, frame);
     }
 }

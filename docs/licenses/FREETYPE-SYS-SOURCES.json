@@ -1,0 +1,29 @@
+{
+  "crate": "freetype-sys",
+  "version": "0.23.0",
+  "archive_url": "https://static.crates.io/crates/freetype-sys/freetype-sys-0.23.0.crate",
+  "archive_sha256": "eab537ce43cab850c64b4cdc390ce7e4f47f877485ddc323208e268280c308ae",
+  "vcs_commit": "9040df60c41b76aeaa19c231d488e79d91e666fe",
+  "files": {
+    "LICENSE": {
+      "source_sha256": "8911cb953a89daca54f0ab96616f5e447e2b1399fba7ec098872cfdacde5354b",
+      "rust_path": "crates/native/freetype-sys/LICENSE",
+      "current_sha256": "8911cb953a89daca54f0ab96616f5e447e2b1399fba7ec098872cfdacde5354b",
+      "modification": "unchanged"
+    },
+    "src/lib.rs": {
+      "source_sha256": "248c6b1f070d01bbeaa197bf209cb88d48cba2f95882f14e0dd4bfd29d9af401",
+      "rust_path": "crates/native/freetype-sys/src/lib.rs",
+      "current_sha256": "8e276b942fcc0b472730a6e8dec02035a3df7529555ae80bb2bbda55c19d4e34",
+      "modification": "Source provenance comments prepended; declarations unchanged"
+    },
+    "src/tt_tables.rs": {
+      "source_sha256": "6ba0700a2ba708e0e1907887bf19e61a3b02b4f8038ffa639bb0372fb21553a8",
+      "rust_path": "crates/native/freetype-sys/src/tt_tables.rs",
+      "current_sha256": "f13447fcc634d7aa126459daf30a299b4682ecefd29e299ea84650191f358075",
+      "modification": "Source provenance comments prepended; declarations unchanged"
+    }
+  },
+  "native_engine_source": "vendor/freetype-2.14.3/source-lock.json",
+  "build_scope": "Only the Rust FFI source is reused from this crate. The local build script compiles pinned FreeType 2.14.3, not the crate archive's bundled engine or a system library."
+}

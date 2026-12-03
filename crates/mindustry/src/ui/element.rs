@@ -3,11 +3,26 @@
 use crate::arc::graphics::Color;
 use crate::graphics::draw::FontKind;
 
+/// Arc TextField.updateDisplayText's glyph layout. The caller has already projected each
+/// Java UTF-16 code unit to a supported BMP glyph (or the source space/password character).
+/// `positions` includes the initial zero and one boundary for every projected code unit.
+#[derive(Clone, Debug)]
+pub struct TextFieldLayout {
+    pub positions: Vec<f32>,
+    pub font_offset: f32,
+    pub cursor_x: f32,
+    pub cap_height: f32,
+    pub descent: f32,
+    pub line_height: f32,
+}
+
 /// Glyph measurements supplied by the same font backend that executes DrawList text.
 pub trait TextMetrics {
     fn width(&self, text: &str, font: FontKind, scale: f32) -> f32;
     fn line_height(&self, font: FontKind, scale: f32) -> f32;
     fn wrapped_height(&self, text: &str, font: FontKind, scale: f32, width: f32) -> f32;
+    fn has_glyph(&self, character: u16, font: FontKind) -> bool;
+    fn text_field_layout(&self, text: &[u16], font: FontKind, scale: f32) -> TextFieldLayout;
 }
 
 pub const WHITE: Color = Color {

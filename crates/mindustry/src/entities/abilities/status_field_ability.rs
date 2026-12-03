@@ -1,12 +1,24 @@
 // Source: core/src/mindustry/entities/abilities/StatusFieldAbility.java
 use super::{AbilityData, AbilityUnit, AbilityWorld};
-use crate::{ContentId, EntityId, arc::{graphics::Color, math::Angles}, graphics::pal::Pal};
+use crate::{
+    ContentId,
+    arc::{graphics::Color, math::Angles},
+    entities::UnitRef,
+    graphics::pal::Pal,
+};
 
-pub trait StatusFieldUnit: AbilityUnit { fn is_shooting(&self) -> bool; }
+pub trait StatusFieldUnit: AbilityUnit {
+    fn is_shooting(&self) -> bool;
+}
 pub trait StatusFieldWorld: AbilityWorld {
-    type Unit: StatusFieldUnit;
     /// The owner is passed separately because it is temporarily removed from the canonical unit map during its update.
-    fn apply_status(&mut self, owner: &mut Self::Unit, target: EntityId, effect: ContentId, duration: f32);
+    fn apply_status(
+        &mut self,
+        owner: &mut Self::Unit,
+        target: &UnitRef,
+        effect: ContentId,
+        duration: f32,
+    );
 }
 
 #[derive(Clone, Debug)]
@@ -27,26 +39,75 @@ pub struct StatusFieldAbility {
     pub timer: f32,
 }
 impl Default for StatusFieldAbility {
-    fn default() -> Self { Self { base: AbilityData::default(), effect: None, duration: 60.0, reload: 100.0,
-        range: 20.0, on_shoot: false, apply_effect: "none".into(), active_effect: "overdriveWave".into(),
-        effect_x: 0.0, effect_y: 0.0, parentize_effects: false, effect_size_param: true, color: Pal::ACCENT, timer: 0.0 } }
+    fn default() -> Self {
+        Self {
+            base: AbilityData::default(),
+            effect: None,
+            duration: 60.0,
+            reload: 100.0,
+            range: 20.0,
+            on_shoot: false,
+            apply_effect: "none".into(),
+            active_effect: "overdriveWave".into(),
+            effect_x: 0.0,
+            effect_y: 0.0,
+            parentize_effects: false,
+            effect_size_param: true,
+            color: Pal::ACCENT,
+            timer: 0.0,
+        }
+    }
 }
 impl StatusFieldAbility {
     pub fn new(effect: ContentId, duration: f32, reload: f32, range: f32) -> Self {
-        Self { effect: Some(effect), duration, reload, range, ..Self::default() }
+        Self {
+            effect: Some(effect),
+            duration,
+            reload,
+            range,
+            ..Self::default()
+        }
     }
-    pub fn update<W: StatusFieldWorld>(&mut self, unit: &mut W::Unit, world: &mut W, delta: f32) {
+    pub fn update<W: StatusFieldWorld>(&mut self, unit: &mut W::Unit, world: &mut W, delta: f32)
+    where
+        W::Unit: StatusFieldUnit,
+    {
         self.timer += delta;
         if self.timer >= self.reload && (!self.on_shoot || unit.is_shooting()) {
             let (x, y) = unit.position();
-            for other in world.nearby_allied(unit.team(), x, y, self.range) {
-                world.apply_status(unit, other.id, self.effect.unwrap(), self.duration);
-                world.effect(&self.apply_effect, other.x, other.y, 0.0, if self.parentize_effects { Some(other.id) } else { None });
+            for other in world.nearby_allied(unit, unit.team(), x, y, self.range) {
+                world.apply_status(unit, &other.reference, self.effect.unwrap(), self.duration);
+                world.effect(
+                    &self.apply_effect,
+                    other.x,
+                    other.y,
+                    0.0,
+                    if self.parentize_effects {
+                        Some(other.id)
+                    } else {
+                        None
+                    },
+                );
             }
             let x = x + Angles::trnsx_xy(unit.rotation(), self.effect_y, self.effect_x);
             let y = y + Angles::trnsy_xy(unit.rotation(), self.effect_y, self.effect_x);
-            world.colored_effect(&self.active_effect, x, y, if self.effect_size_param { self.range } else { unit.rotation() },
-                self.color, if self.parentize_effects { Some(unit.id()) } else { None }, None);
+            world.colored_effect(
+                &self.active_effect,
+                x,
+                y,
+                if self.effect_size_param {
+                    self.range
+                } else {
+                    unit.rotation()
+                },
+                self.color,
+                if self.parentize_effects {
+                    Some(unit.id())
+                } else {
+                    None
+                },
+                None,
+            );
             self.timer = 0.0;
         }
     }

@@ -1,12 +1,42 @@
 // Source: core/src/mindustry/maps/Maps.java
+use super::{
+    Map,
+    filters::{Filter, FilterKind, OreFilter, ScatterFilter},
+};
+use crate::{
+    content::{Blocks, ContentRegistry},
+    core::World,
+    io::data::{Reads, Writes},
+};
 use std::io::{self, Read, Write};
-use crate::{content::{Blocks, ContentRegistry}, core::World, io::data::{Reads, Writes}};
-use super::{Map, filters::{Filter, FilterKind, OreFilter, ScatterFilter}};
 
-pub const DEFAULT_MAP_NAMES: [&str; 18] = ["maze", "fortress", "labyrinth", "islands", "tendrils", "caldera", "wasteland", "shattered", "fork", "triad", "mudFlats", "moltenLake", "archipelago", "debrisField", "domain", "veins", "glacier", "passage"];
+pub const DEFAULT_MAP_NAMES: [&str; 18] = [
+    "maze",
+    "fortress",
+    "labyrinth",
+    "islands",
+    "tendrils",
+    "caldera",
+    "wasteland",
+    "shattered",
+    "fork",
+    "triad",
+    "mudFlats",
+    "moltenLake",
+    "archipelago",
+    "debrisField",
+    "domain",
+    "veins",
+    "glacier",
+    "passage",
+];
 pub const PVP_MAPS: [&str; 3] = ["veins", "glacier", "passage"];
 
-pub fn read_filters(serialized: &str, world: &World, registry: &ContentRegistry) -> Result<Vec<Filter>, String> {
+pub fn read_filters(
+    serialized: &str,
+    world: &World,
+    registry: &ContentRegistry,
+) -> Result<Vec<Filter>, String> {
     if serialized.is_empty() {
         let mut filters = Vec::new();
         for block in &world.blocks {
@@ -25,7 +55,12 @@ pub fn read_filters(serialized: &str, world: &World, registry: &ContentRegistry)
         Ok(filters)
     } else {
         let value = crate::io::json_reader::parse(serialized).map_err(|error| error.to_string())?;
-        value.as_array().ok_or("Generation filters must be an array")?.iter().map(|value| Filter::from_json(value, registry)).collect()
+        value
+            .as_array()
+            .ok_or("Generation filters must be an array")?
+            .iter()
+            .map(|value| Filter::from_json(value, registry))
+            .collect()
     }
 }
 
@@ -43,7 +78,10 @@ pub fn add_default_ores(filters: &mut Vec<Filter>, world: &World) {
 }
 
 pub fn write_filters(filters: &[Filter], registry: &ContentRegistry) -> Result<String, String> {
-    let values = filters.iter().map(|filter| filter.to_json(registry)).collect::<Result<Vec<_>, _>>()?;
+    let values = filters
+        .iter()
+        .map(|filter| filter.to_json(registry))
+        .collect::<Result<Vec<_>, _>>()?;
     serde_json::to_string(&serde_json::Value::Array(values)).map_err(|error| error.to_string())
 }
 
@@ -52,7 +90,9 @@ pub fn write_cache(map: &Map, output: &mut impl Write) -> io::Result<()> {
     output.write_u8(0)?;
     output.write_i32(map.spawns)?;
     output.write_u8(map.teams.len() as u8)?;
-    for team in &map.teams { output.write_u8(*team as u8)?; }
+    for team in &map.teams {
+        output.write_u8(*team as u8)?;
+    }
     Ok(())
 }
 
@@ -61,6 +101,112 @@ pub fn read_cache(map: &mut Map, input: &mut impl Read) -> io::Result<()> {
     let _version = input.read_u8()?;
     map.spawns = input.read_i32()?;
     let teams = input.read_i8()?;
-    for _ in 0..teams { map.teams.insert(input.read_u8()? as i32); }
+    for _ in 0..teams {
+        map.teams.insert(input.read_u8()? as i32);
+    }
     Ok(())
+}
+
+/// Prepare Maps.saveMap metadata before borrowing the SaveRuntime. The UI owns
+/// the source checks for blank display names and overwriting built-in maps.
+pub fn prepare_save(
+    maps: &[Map],
+    base_tags: &std::collections::HashMap<String, String>,
+    world: &World,
+    custom_map_directory: &std::path::Path,
+) -> io::Result<Map> {
+    let name = base_tags.get("name").ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Can't save a map with no name. How did this happen?",
+        )
+    })?;
+    let file = if let Some(other) = maps.iter().find(|map| map.name() == name) {
+        other.file.clone()
+    } else {
+        find_file(custom_map_directory, name)
+    };
+    Ok(Map::new(
+        file,
+        world.width(),
+        world.height(),
+        base_tags.clone(),
+        true,
+        -1,
+        -1,
+    ))
+}
+
+/// Arc Fi's parent creation and MapIO.writeMap's SaveOptions, backed by the live
+/// SaveIO writer. This writes the canonical entities and block runtime data.
+pub fn write_map<H: crate::io::save_runtime::SaveRuntimeHooks>(
+    runtime: &mut crate::io::save_runtime::SaveRuntime<'_, H>,
+    map: &mut Map,
+    embed_assets: bool,
+) -> io::Result<()> {
+    use crate::game::saves::SaveBackend;
+    std::fs::create_dir_all(map.file.parent().unwrap())?;
+    runtime.logic.fog.reset_fog();
+    runtime.write(
+        &map.file,
+        &crate::io::SaveOptions {
+            embed_assets,
+            extra_tags: Some(
+                map.tags
+                    .iter()
+                    .map(|(key, value)| (key.clone(), value.clone()))
+                    .collect(),
+            ),
+        },
+    )?;
+    refresh_attributes(map, &runtime.logic.world);
+    Ok(())
+}
+
+/// Complete the collection update only after the runtime writer has finished.
+/// Client preview/texture replacement is owned by the UI's actual renderer.
+pub fn finish_save(maps: &mut Vec<Map>, map: Map) {
+    if let Some(index) = maps.iter().position(|other| other.name() == map.name()) {
+        maps.remove(index);
+    }
+    maps.push(map);
+    maps.sort_by(Map::compare_to);
+}
+
+pub fn refresh_attributes(map: &mut Map, world: &World) {
+    map.teams.clear();
+    map.spawns = 0;
+    for x in 0..map.width {
+        for y in 0..map.height {
+            let tile = world.tiles.getn(x, y);
+            if world.blocks[tile.block as usize]
+                .flags
+                .contains(&crate::world::meta::BlockFlag::Core)
+            {
+                map.teams.insert(world.build(x, y).unwrap().team as i32);
+            }
+            if tile.overlay == Blocks::SPAWN {
+                map.spawns += 1;
+            }
+        }
+    }
+}
+
+/// Original Maps.findFile sanitization and collision suffix order.
+pub fn find_file(directory: &std::path::Path, unsanitized_name: &str) -> std::path::PathBuf {
+    let name = crate::ui::file_chooser::sanitize_filename(unsanitized_name);
+    let name = if name.is_empty() { "blank" } else { &name };
+    let mut index = 0;
+    loop {
+        let filename = if index == 0 {
+            format!("{name}.msav")
+        } else {
+            format!("{name}_{index}.msav")
+        };
+        let file = directory.join(filename);
+        if !file.exists() {
+            return file;
+        }
+        index += 1;
+    }
 }

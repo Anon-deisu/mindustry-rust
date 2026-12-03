@@ -1,8 +1,8 @@
 // Source: core/src/mindustry/world/blocks/environment/Floor.java
 use crate::{
-    ContentId,
     arc::math::Mathf,
     world::{Block, BlockKind},
+    ContentId,
 };
 
 #[derive(Clone, Debug)]
@@ -60,6 +60,7 @@ impl Floor {
         block.instant_build = true;
         block.ignore_build_darkness = true;
         block.obstructs_light = false;
+        block.place_effect = "rotateBlock".into();
         Self {
             block,
             edge: "stone".into(),

@@ -2,7 +2,7 @@
 use super::{
     ConsumeCoolant, ConsumeItemEfficiency, ConsumeItemExplosive, ConsumeItemFilter,
     ConsumeItemFlammable, ConsumeItemRadioactive, ConsumeItems, ConsumeLiquid, ConsumeLiquidFilter,
-    ConsumeLiquidFlammable, ConsumeLiquids, ConsumePower,
+    ConsumeLiquidFlammable, ConsumeLiquids, ConsumePower, LandingPadLiquid,
 };
 use crate::world::{Block, Building};
 use crate::{
@@ -84,6 +84,7 @@ impl ConsumptionState {
 
 #[derive(Clone, Debug)]
 pub enum Consumer {
+    LandingPadLiquid(LandingPadLiquid),
     Power(ConsumePower),
     Items(ConsumeItems),
     Liquid(ConsumeLiquid),
@@ -106,6 +107,7 @@ impl Consumer {
             Stat::INPUT
         };
         match self {
+            Self::LandingPadLiquid(c) => c.display(stats),
             Self::Power(c) => {
                 if c.buffered {
                     stats.add_value(Stat::POWER_CAPACITY, c.capacity);
@@ -187,6 +189,7 @@ impl Consumer {
     }
     pub fn base(&self) -> &Consume {
         match self {
+            Self::LandingPadLiquid(c) => &c.liquid.base,
             Self::Power(c) => &c.base,
             Self::Items(c) => &c.base,
             Self::Liquid(c) => &c.base,
@@ -206,6 +209,7 @@ impl Consumer {
     }
     pub fn base_mut(&mut self) -> &mut Consume {
         match self {
+            Self::LandingPadLiquid(c) => &mut c.liquid.base,
             Self::Power(c) => &mut c.base,
             Self::Items(c) => &mut c.base,
             Self::Liquid(c) => &mut c.base,
@@ -225,6 +229,7 @@ impl Consumer {
     }
     pub fn apply(&self, block: &mut Block, content: ConsumerContext<'_>) {
         match self {
+            Self::LandingPadLiquid(c) => c.liquid.apply(block),
             Self::Power(c) => c.apply(block),
             Self::Items(c) => c.apply(block),
             Self::Liquid(c) => c.apply(block),
@@ -247,6 +252,7 @@ impl Consumer {
         content: ConsumerContext<'_>,
     ) -> f32 {
         match self {
+            Self::LandingPadLiquid(c) => c.efficiency(build),
             Self::Power(c) => c.efficiency(build),
             Self::Items(c) => c.efficiency(build, state.trigger_valid),
             Self::Liquid(c) => c.efficiency(build, delta, state.efficiency_scale),
@@ -266,6 +272,7 @@ impl Consumer {
     }
     pub fn update(&self, build: &mut Building, delta: f32, content: ConsumerContext<'_>) {
         match self {
+            Self::LandingPadLiquid(c) => c.liquid.update(build, delta),
             Self::Liquid(c) => c.update(build, delta),
             Self::Liquids(c) => c.update(build, delta),
             Self::LiquidFilter(c) => c.update(build, delta, content.liquids),

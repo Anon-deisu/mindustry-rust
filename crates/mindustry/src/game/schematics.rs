@@ -29,6 +29,23 @@ pub enum SchematicBlockKind {
     LinkConfig,
     Light,
 }
+impl SchematicBlockKind {
+    /// Fixed-source block class hierarchy used by Schematics.mapConfig.
+    pub fn for_block(block: &crate::world::Block) -> Self {
+        match block.subclass.as_deref() {
+            Some("LegacyBlock" | "LegacyCommandCenter" | "LegacyMechPad" | "LegacyUnitFactory") => {
+                Self::Legacy
+            }
+            Some("Sorter" | "Unloader" | "ItemSource") => Self::ItemConfig,
+            Some("LiquidSource") => Self::LiquidConfig,
+            Some("MassDriver" | "ItemBridge" | "BufferedItemBridge" | "LiquidBridge") => {
+                Self::LinkConfig
+            }
+            Some("LightBlock") => Self::Light,
+            _ => Self::Other,
+        }
+    }
+}
 
 pub struct Schematics;
 impl Schematics {

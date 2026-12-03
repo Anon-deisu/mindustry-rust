@@ -1,16 +1,20 @@
 // Source: core/src/mindustry/ai/types/MinerAI.java
 use super::AiContext;
 use crate::{
-    ContentId, EntityId, TilePosition,
+    ContentId, TilePosition,
     ai::unit_stance::{StanceBits, UnitStance, UnitStances},
     arc::math::Vec2,
-    entities::{comp::unit_comp::Unit, units::ai_controller::AIController},
+    entities::{
+        comp::{miner_comp::core_accept_stack, unit_comp::Unit},
+        units::ai_controller::AIController,
+    },
     type_::UnitType,
+    world::BuildingRef,
 };
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct MinerTransfer {
-    pub building: EntityId,
+    pub building: BuildingRef,
     pub item: ContentId,
     pub amount: i32,
     pub x: f32,
@@ -54,10 +58,11 @@ impl MinerAI {
         command_stances: Option<(&StanceBits, &UnitStances)>,
     ) -> Option<MinerTransfer> {
         let world = context.world;
-        let core = context
-            .state
-            .teams
-            .closest_core(unit.x, unit.y, unit.team, world);
+        let core =
+            context
+                .state
+                .teams
+                .closest_core(unit.x, unit.y, unit.team, world, context.units);
         if !unit.can_mine_any(definition, &context.state.rules) || core.is_none() {
             return None;
         }
@@ -107,10 +112,18 @@ impl MinerAI {
                         .map(|stance| stance.stance.id)
                 });
             }
-            if self
-                .target_item
-                .is_some_and(|item| world.accept_stack(core.tile, item, 1, Some(unit.team)) == 0)
-            {
+            if self.target_item.is_some_and(|item| {
+                core_accept_stack(
+                    world,
+                    context.units,
+                    &context.state.rules,
+                    core,
+                    item,
+                    1,
+                    unit.team,
+                    Some(unit),
+                ) == 0
+            }) {
                 unit.clear_item();
                 unit.mine_tile = None;
                 return None;
@@ -163,15 +176,19 @@ impl MinerAI {
                 return None;
             }
             if unit.within(core.x, core.y, definition.range) {
-                if world.accept_stack(
-                    core.tile,
+                if core_accept_stack(
+                    world,
+                    context.units,
+                    &context.state.rules,
+                    core,
                     unit.stack.item,
                     unit.stack.amount,
-                    Some(unit.team),
+                    unit.team,
+                    Some(unit),
                 ) > 0
                 {
                     transfer = Some(MinerTransfer {
-                        building: core.id,
+                        building: core.object_ref(),
                         item: unit.stack.item,
                         amount: unit.stack.amount,
                         x: unit.x,

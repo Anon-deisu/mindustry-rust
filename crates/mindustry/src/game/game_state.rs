@@ -39,6 +39,7 @@ pub struct GameState {
     pub map_locales: MapLocales,
     pub env_attrs: Attributes,
     pub teams: Teams,
+    pub data: crate::modding::data_manager::DataManagerHandle,
     pub enemies: i32,
     pub playtesting_map: Option<Map>,
     state: State,
@@ -62,6 +63,9 @@ impl Default for GameState {
             map_locales: MapLocales::default(),
             env_attrs: Attributes::default(),
             teams: Teams::default(),
+            data: std::rc::Rc::new(std::cell::RefCell::new(
+                crate::modding::data_manager::DataManager::default(),
+            )),
             enemies: 0,
             playtesting_map: None,
             state: State::Menu,
@@ -70,6 +74,10 @@ impl Default for GameState {
 }
 
 impl GameState {
+    /// Final source assignment; the canonical Logic dispatcher fires StateChangeEvent first.
+    pub(crate) fn set_state_value(&mut self, state: State) {
+        self.state = state;
+    }
     pub fn boss(&self) -> Option<EntityId> {
         self.teams.bosses.first().copied()
     }

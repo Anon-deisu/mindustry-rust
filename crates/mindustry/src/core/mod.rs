@@ -1,5 +1,11 @@
 pub mod file_tree;
 pub mod content_loader;
+pub mod net_client;
+pub mod net_server;
+pub mod runtime_context;
+pub mod simulation_events;
+pub mod sector_loader;
+pub use sector_loader::{SectorLoadEnvironment, SectorLoader};
 pub mod logic;
 pub mod perf_counter;
 pub mod version;

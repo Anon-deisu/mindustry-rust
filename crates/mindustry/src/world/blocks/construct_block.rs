@@ -1,10 +1,11 @@
 // Source: core/src/mindustry/world/blocks/ConstructBlock.java
 use crate::{
-    ContentId, EntityId, TeamId, TilePosition,
-    core::{World, WorldEvent},
+    core::{runtime_context::UnitFrameContext, World, WorldEvent},
+    entities::{CombatWorld, UnitCombatAccess},
     game::Rules,
     io::type_io::Object,
-    world::{Block, Building, modules::ItemModule},
+    world::{modules::ItemModule, Block, Building},
+    ContentId, EntityId, TeamId, TilePosition,
 };
 use std::{
     collections::BTreeMap,
@@ -156,7 +157,11 @@ impl ConstructState {
         self.progress.clamp(0.0, 1.0) as f64
     }
     pub fn sensed_breaking(&self) -> f64 {
-        if self.active_deconstruct { 1.0 } else { 0.0 }
+        if self.active_deconstruct {
+            1.0
+        } else {
+            0.0
+        }
     }
     pub fn update_tile(&mut self, delta: f32) {
         self.construct_color += (if self.active_deconstruct { 1.0 } else { 0.0 }
@@ -574,9 +579,12 @@ impl ConstructRuntime {
         tile: TilePosition,
         block: ContentId,
         builder: Option<EntityId>,
-    ) {
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) -> std::io::Result<()> {
         let Some(existing) = world.tile_at(tile) else {
-            return;
+            return Ok(());
         };
         let (x, y, entity) = (existing.x as i32, existing.y as i32, existing.build);
         let team = entity.map_or(0, |id| world.buildings[&id].team);
@@ -598,10 +606,11 @@ impl ConstructRuntime {
         });
         if let Some(id) = entity {
             world.construction.states.remove(&id);
-            world.remove_building(id);
+            world.remove_building_with_context(id, combat, access, frame, None)?;
         } else {
-            world.set_block(x, y, 0, 0, 0);
+            world.set_block(x, y, 0, 0, 0, combat, access, frame)?;
         }
+        Ok(())
     }
 
     pub fn begin_construct(
@@ -613,25 +622,29 @@ impl ConstructRuntime {
         rotation: i32,
         previous: ContentId,
         prev_build: Vec<Building>,
-        rules: &Rules,
-    ) -> EntityId {
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) -> std::io::Result<EntityId> {
         let size = world.block(target).size;
         let construction = ConstructBlock::get(world, size);
-        let id = world.set_block(x, y, construction, team, rotation).unwrap();
+        let id = world
+            .set_block(x, y, construction, team, rotation, combat, access, frame)?
+            .unwrap();
         let mut state = ConstructState::default();
         let previous = if world.block(previous).size == size {
             previous
         } else {
             0
         };
-        state.set_construct(previous, world.block(target), rules);
+        state.set_construct(previous, world.block(target), &frame.state.rules);
         state.prev_build = prev_build;
         world.construction.states.insert(id, state);
         world
             .construction
             .events
             .push(ConstructEvent::PathChanged(world.buildings[&id].tile));
-        id
+        Ok(id)
     }
     pub fn begin_deconstruct(
         world: &mut World,
@@ -642,12 +655,16 @@ impl ConstructRuntime {
         rotation: i32,
         prev_build: Vec<Building>,
         health_fraction: f32,
-        rules: &Rules,
-    ) -> EntityId {
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) -> std::io::Result<EntityId> {
         let construction = ConstructBlock::get(world, world.block(previous).size);
-        let id = world.set_block(x, y, construction, team, rotation).unwrap();
+        let id = world
+            .set_block(x, y, construction, team, rotation, combat, access, frame)?
+            .unwrap();
         let mut state = ConstructState::default();
-        state.set_deconstruct(world.block(previous), rules);
+        state.set_deconstruct(world.block(previous), &frame.state.rules);
         state.prev_build = prev_build;
         world.construction.states.insert(id, state);
         let build = world.buildings.get_mut(&id).unwrap();
@@ -656,13 +673,20 @@ impl ConstructRuntime {
             .construction
             .events
             .push(ConstructEvent::PathChanged(build.tile));
-        id
+        Ok(id)
     }
-    pub fn update_one(world: &mut World, id: EntityId, delta: f32) {
+    pub fn update_one(
+        world: &mut World,
+        id: EntityId,
+        delta: f32,
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) -> std::io::Result<()> {
         if world.construction.states[&id].current == 0 {
-            world.remove_building(id);
+            world.remove_building_with_context(id, combat, access, frame, None)?;
             world.construction.states.remove(&id);
-            return;
+            return Ok(());
         }
         world
             .construction
@@ -670,6 +694,7 @@ impl ConstructRuntime {
             .get_mut(&id)
             .unwrap()
             .update_tile(delta);
+        Ok(())
     }
     pub fn construct(
         world: &mut World,
@@ -678,10 +703,12 @@ impl ConstructRuntime {
         core: Option<EntityId>,
         amount: f32,
         config: Option<Rc<Object>>,
-        rules: &Rules,
         over_placement_limit: bool,
         is_client: bool,
-    ) -> bool {
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) -> std::io::Result<bool> {
         let team = world.buildings[&id].team;
         let mut state = world.construction.states.remove(&id).unwrap();
         let block = &world.blocks[state.current as usize];
@@ -701,14 +728,24 @@ impl ConstructRuntime {
             inventory,
             amount,
             config.clone(),
-            rules,
+            &frame.state.rules,
             over_placement_limit,
         );
         world.construction.states.insert(id, state);
         if finished && !is_client {
-            Self::finish_construct(world, id, Some(actor), actor.team, config, true);
+            Self::finish_construct(
+                world,
+                id,
+                Some(actor),
+                actor.team,
+                config,
+                true,
+                combat,
+                access,
+                frame,
+            )?;
         }
-        finished
+        Ok(finished)
     }
     pub fn deconstruct(
         world: &mut World,
@@ -717,9 +754,11 @@ impl ConstructRuntime {
         core: Option<EntityId>,
         core_capacity: i32,
         amount: f32,
-        rules: &Rules,
         unlocked_items: &[bool],
-    ) -> bool {
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) -> std::io::Result<bool> {
         let mut state = world.construction.states.remove(&id).unwrap();
         let block = &world.blocks[state.current as usize];
         let inventory = core.map(|id| {
@@ -737,16 +776,23 @@ impl ConstructRuntime {
             inventory,
             core_capacity,
             amount,
-            rules,
+            &frame.state.rules,
             unlocked_items,
         );
         world.construction.states.insert(id, state);
         if finished {
-            Self::finish_deconstruct(world, id, Some(actor.id));
+            Self::finish_deconstruct(world, id, Some(actor.id), combat, access, frame)?;
         }
-        finished
+        Ok(finished)
     }
-    pub fn finish_deconstruct(world: &mut World, id: EntityId, builder: Option<EntityId>) {
+    pub fn finish_deconstruct(
+        world: &mut World,
+        id: EntityId,
+        builder: Option<EntityId>,
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) -> std::io::Result<()> {
         let state = world.construction.states.remove(&id).unwrap();
         let building = &world.buildings[&id];
         let tile = building.tile;
@@ -767,7 +813,8 @@ impl ConstructRuntime {
             breaking: true,
             config: None,
         });
-        world.remove_building(id);
+        world.remove_building_with_context(id, combat, access, frame, None)?;
+        Ok(())
     }
     pub fn finish_construct(
         world: &mut World,
@@ -776,7 +823,10 @@ impl ConstructRuntime {
         team: TeamId,
         config: Option<Rc<Object>>,
         call_placed: bool,
-    ) -> Option<EntityId> {
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) -> std::io::Result<Option<EntityId>> {
         let mut state = world.construction.states.remove(&id).unwrap();
         let building = &world.buildings[&id];
         let tile = building.tile;
@@ -803,9 +853,13 @@ impl ConstructRuntime {
             config.clone(),
             Some(&mut state.prev_build),
             player_placed,
-        );
+            combat,
+            access,
+            frame,
+        )?;
         if call_placed {
             if let Some(id) = new_id {
+                world.defense.turrets.placed(&world.buildings[&id]);
                 world.construction.events.push(ConstructEvent::Placed(id));
             }
         }
@@ -813,7 +867,7 @@ impl ConstructRuntime {
             .construction
             .events
             .push(ConstructEvent::PathChanged(tile));
-        new_id
+        Ok(new_id)
     }
     pub fn finish_at(
         world: &mut World,
@@ -827,7 +881,10 @@ impl ConstructRuntime {
         config: Option<Rc<Object>>,
         previous: Option<&mut Vec<Building>>,
         player_placed: bool,
-    ) -> Option<EntityId> {
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) -> std::io::Result<Option<EntityId>> {
         let kind = world.block(block).kind;
         let new_id = match kind {
             crate::world::BlockKind::OverlayFloor | crate::world::BlockKind::OreBlock => {
@@ -842,7 +899,9 @@ impl ConstructRuntime {
                 }
                 None
             }
-            crate::world::BlockKind::Block => world.set_block(x, y, block, team, rotation),
+            crate::world::BlockKind::Block => {
+                world.set_block(x, y, block, team, rotation, combat, access, frame)?
+            }
         };
         if let Some(id) = new_id {
             let health = world.block(block).health as f32 * health_fraction;
@@ -884,6 +943,9 @@ impl ConstructRuntime {
                 team,
                 breaking: false,
             });
+        if let Some(id) = new_id {
+            world.defense.turrets.place_ended(&world.buildings[&id]);
+        }
         world.construction.events.push(ConstructEvent::PlaceEnded {
             tile,
             block,
@@ -899,7 +961,7 @@ impl ConstructRuntime {
             config,
         });
         world.events.push(WorldEvent::TileChanged(tile));
-        new_id
+        Ok(new_id)
     }
 }
 fn round(value: f32) -> i32 {

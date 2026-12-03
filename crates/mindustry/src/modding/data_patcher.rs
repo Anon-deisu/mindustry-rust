@@ -79,7 +79,8 @@ impl PatchContext<'_> {
         })
     }
     fn field(&mut self, key: ContentKey, path: &[String]) -> Result<Field<'_>, String> {
-        let registry = self.registry.clone();
+        let mut registry = self.registry.clone();
+        registry.set_current_mod(Some("dp".into()));
         let mut field = self.root(key)?;
         for part in path {
             field = field.child(part, &registry)?;
@@ -269,7 +270,8 @@ impl DataPatcher {
                 }
             }
         }
-        let registry = context.registry.clone();
+        let mut registry = context.registry.clone();
+        registry.set_current_mod(Some("dp".into()));
         for value in &pending {
             let object = super::content_parser::definition_mut(
                 context.world,
@@ -325,7 +327,7 @@ impl DataPatcher {
             )
         }) {
             fix_content_arrays(context.world, context.editor && !context.headless);
-            context.world.processors.registry = registry.clone();
+            context.world.processors.registry = context.registry.clone();
         }
         let mut index = 0;
         while index < patches.len() {
@@ -488,6 +490,15 @@ impl DataPatcher {
             .combat
             .as_deref()
             .and_then(|combat| combat.special_bullets);
+        let headless = context.headless;
+        let sound_assets: HashSet<_> = context
+            .world
+            .processors
+            .globals
+            .vars
+            .keys()
+            .filter_map(|name| name.strip_prefix("@sfx-").map(str::to_owned))
+            .collect();
         let field = match context.field(key, &path) {
             Ok(field) => field,
             Err(error) => {
@@ -561,12 +572,17 @@ impl DataPatcher {
             });
         }
         let result = if append {
-            field.append_with_bullets(value, registry, bullets)
+            field
+                .append_with_bullets(value, registry, bullets)
+                .map(|()| None)
         } else {
-            field.assign_with_bullets(value, registry, bullets)
+            field.assign_with_assets(value, registry, bullets, &sound_assets, headless)
         };
         match result {
-            Ok(()) => {
+            Ok(warning) => {
+                if let Some(warning) = warning {
+                    report.warnings.push(warning);
+                }
                 report.assignments += 1;
                 Ok(())
             }
@@ -683,7 +699,7 @@ fn fix_content_arrays(world: &mut World, editor: bool) {
     }
 }
 
-fn refresh_block_views(world: &mut World, id: crate::ContentId) {
+pub(crate) fn refresh_block_views(world: &mut World, id: crate::ContentId) {
     let block = &world.blocks[id as usize];
     world.production.refresh_block_base(id, block);
     world.defense.refresh_block_base(id, block);

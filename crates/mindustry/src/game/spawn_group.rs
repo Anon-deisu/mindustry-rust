@@ -82,41 +82,52 @@ impl SpawnGroup {
         y: f32,
         rotation: f32,
         wave: i32,
-        wave_team: TeamId,
-        random: &mut crate::arc::math::Rand,
-        customize: impl FnMut(
+        context: &mut crate::entities::unit_creation::UnitCreateContext<'_, '_, '_>,
+        customize: &mut dyn FnMut(
             &mut crate::entities::unit_world::UnitWorld,
             crate::EntityId,
-            &mut crate::arc::math::Rand,
-        ),
-    ) -> crate::EntityId {
-        use crate::type_::UnitEntityKind;
-        let id = units.spawn_with_rng(self.unit_type, team, x, y, rotation, random, customize);
-        if let Some(effect) = self.effect {
-            units.apply_status(id, effect, 999999.0, wave_team, random);
-        }
-        if let Some(items) = self.items {
-            let definition = &units.unit_types[&self.unit_type];
-            units
-                .units
-                .get_mut(&id)
-                .unwrap()
-                .add_item(items.item, items.amount, definition);
-        }
-        units.units.get_mut(&id).unwrap().shield_comp.shield = self.get_shield(wave);
-        if let Some(payloads) = &self.payloads {
-            if matches!(
-                units.unit_types[&self.unit_type].constructor,
-                UnitEntityKind::Payload | UnitEntityKind::BuildingTetherPayload
-            ) {
-                let payload_team = units.units[&id].team;
-                for &payload in payloads {
-                    let unit = units.create_detached_with_rng(payload, payload_team, random);
-                    units.units.get_mut(&id).unwrap().pickup_unit(unit);
-                }
-            }
-        }
-        id
+            &mut crate::entities::unit_creation::UnitCreateContext<'_, '_, '_>,
+        ) -> std::io::Result<()>,
+    ) -> std::io::Result<crate::EntityId> {
+        create_from(
+            GroupSource::Independent(self),
+            units,
+            team,
+            x,
+            y,
+            rotation,
+            wave,
+            context,
+            customize,
+        )
+    }
+    /// Wave callbacks may modify canonical Rules; fields after spawn are read after those callbacks.
+    pub fn create_registered_unit(
+        index: usize,
+        units: &mut crate::entities::UnitWorld,
+        team: TeamId,
+        x: f32,
+        y: f32,
+        rotation: f32,
+        wave: i32,
+        context: &mut crate::entities::unit_creation::UnitCreateContext<'_, '_, '_>,
+        customize: &mut dyn FnMut(
+            &mut crate::entities::UnitWorld,
+            crate::EntityId,
+            &mut crate::entities::unit_creation::UnitCreateContext<'_, '_, '_>,
+        ) -> std::io::Result<()>,
+    ) -> std::io::Result<crate::EntityId> {
+        create_from(
+            GroupSource::Registered(index),
+            units,
+            team,
+            x,
+            y,
+            rotation,
+            wave,
+            context,
+            customize,
+        )
     }
     pub fn to_json(&self, registry: &ContentRegistry) -> Result<Value, String> {
         let mut out = Map::new();
@@ -230,6 +241,140 @@ impl SpawnGroup {
     pub fn from_json(value: &Value, registry: &ContentRegistry) -> Result<Self, String> {
         Self::from_json_with_units(value, registry, |name| registry.id(ContentType::Unit, name))
     }
+}
+
+enum GroupSource<'a> {
+    Independent(&'a SpawnGroup),
+    Registered(usize),
+}
+impl GroupSource<'_> {
+    fn get<'a>(&'a self, state: &'a super::GameState) -> &'a SpawnGroup {
+        match self {
+            Self::Independent(group) => group,
+            Self::Registered(index) => &state.rules.spawns[*index],
+        }
+    }
+}
+fn create_from(
+    source: GroupSource<'_>,
+    units: &mut crate::entities::UnitWorld,
+    team: TeamId,
+    x: f32,
+    y: f32,
+    rotation: f32,
+    wave: i32,
+    context: &mut crate::entities::unit_creation::UnitCreateContext<'_, '_, '_>,
+    customize: &mut dyn FnMut(
+        &mut crate::entities::UnitWorld,
+        crate::EntityId,
+        &mut crate::entities::unit_creation::UnitCreateContext<'_, '_, '_>,
+    ) -> std::io::Result<()>,
+) -> std::io::Result<crate::EntityId> {
+    use crate::{
+        arc::graphics::Color,
+        entities::units::weapon_mount::WeaponEvent,
+        entities::{UnitEvent, unit_creation::DetachedUnit},
+        type_::UnitEntityKind,
+        world::blocks::payloads::{Payload, UnitPayload},
+    };
+    let unit_type = source.get(context.frame.state).unit_type;
+    let mut reference = None;
+    units.spawn_with(
+        unit_type,
+        team,
+        x,
+        y,
+        rotation,
+        context,
+        &mut |units, id, context| {
+            if reference.is_none() {
+                reference = Some(units.units[&id].unit_ref());
+            }
+            customize(units, id, context)
+        },
+    )?;
+    let reference = reference.unwrap();
+    if let Some(effect) = source.get(context.frame.state).effect {
+        let wave_team = context.frame.state.rules.wave_team;
+        units.apply_status_ref(context.world, &reference, effect, 999999.0, wave_team, None);
+    }
+    if let Some(items) = source.get(context.frame.state).items {
+        let def = units.unit_type_ref(units.resolve_ref(context.world, &reference, None).type_id);
+        units
+            .resolve_ref_mut(context.world, &reference, None)
+            .add_item(items.item, items.amount, &def);
+    }
+    units
+        .resolve_ref_mut(context.world, &reference, None)
+        .shield_comp
+        .shield = source.get(context.frame.state).get_shield(wave);
+    let is_payload = matches!(
+        units
+            .resolve_ref(context.world, &reference, None)
+            .entity_kind,
+        UnitEntityKind::Payload | UnitEntityKind::BuildingTetherPayload
+    );
+    if is_payload {
+        let mut index = 0;
+        loop {
+            let payload = source
+                .get(context.frame.state)
+                .payloads
+                .as_ref()
+                .and_then(|payloads| payloads.get(index))
+                .copied();
+            let Some(payload) = payload else {
+                break;
+            };
+            let team = units.resolve_ref(context.world, &reference, None).team;
+            let DetachedUnit { unit, controller } =
+                units.create_detached(payload, team, &context.frame.state.rules, context.world)?;
+            let child = unit.unit_ref();
+            let (id, x, y) = (unit.id, unit.x, unit.y);
+            let mut payload = UnitPayload::new(unit);
+            payload.controller_state = Some(Box::new(controller));
+            units
+                .resolve_ref_mut(context.world, &reference, None)
+                .payloads
+                .push(Payload::Unit(payload));
+            units.events.push(UnitEvent::Effect {
+                unit: id,
+                name: "unitPickup".into(),
+                x,
+                y,
+                rotation: 0.0,
+                color: Color::WHITE,
+                parentize: false,
+            });
+            if context.frame.services.net.client() {
+                context
+                    .frame
+                    .services
+                    .net_client
+                    .as_deref_mut()
+                    .unwrap()
+                    .clear_removed_entity(id);
+            }
+            let carrier = units.resolve_ref(context.world, &reference, None);
+            let (x, y) = (carrier.x, carrier.y);
+            units.weapon_events.push(WeaponEvent::Sound {
+                name: "payloadPickup".into(),
+                x,
+                y,
+                pitch: context.world.rng.random(0.9, 1.1),
+                volume: 1.0,
+            });
+            context.frame.fire_event(
+                context.world,
+                units,
+                &mut super::event_type::PickupEvent::new(reference.clone(), Some(child), None),
+                None,
+                None,
+            )?;
+            index += 1;
+        }
+    }
+    Ok(reference.id())
 }
 
 fn content_name(

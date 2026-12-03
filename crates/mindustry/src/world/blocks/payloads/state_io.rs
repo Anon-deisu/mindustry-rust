@@ -65,6 +65,14 @@ impl PayloadRuntime {
                 write_block(&state.loader.base, output, write_payload)?;
                 output.write_all(&[state.loader.exporting as u8])?;
             }
+            PayloadState::Extra(state) => {
+                write_block(state.base(), output, write_payload)?;
+                state.write_extra(output, write_payload)?;
+            }
+            PayloadState::Units(state) => {
+                write_block(state.base(), output, write_payload)?;
+                state.write_extra(output)?;
+            }
         }
         Ok(true)
     }
@@ -116,6 +124,8 @@ impl PayloadRuntime {
             PayloadDefinition::Unloader(_) => {
                 PayloadState::Unloader(super::payload_unloader::PayloadUnloaderState::default())
             }
+            PayloadDefinition::Units(config) => PayloadState::Units(config.create_state()),
+            PayloadDefinition::Extra(config) => PayloadState::Extra(config.create_state()),
         };
         match &mut state {
             PayloadState::Block(state) | PayloadState::Void(state) => {
@@ -169,6 +179,14 @@ impl PayloadRuntime {
                 if revision >= 1 {
                     state.loader.exporting = read_i8(input)? != 0;
                 }
+            }
+            PayloadState::Extra(state) => {
+                read_block(state.base_mut(), input, read_payload)?;
+                state.read_extra(input, revision as u8, read_payload, map_content)?;
+            }
+            PayloadState::Units(state) => {
+                read_block(state.base_mut(), input, read_payload)?;
+                state.read_extra(input, revision as u8, map_content)?;
             }
         }
         Ok(Some(state))

@@ -204,6 +204,7 @@ impl Universe {
         presets: &[SectorPreset],
         state: &mut GameState,
         world: &mut crate::core::World,
+        units: &mut crate::entities::UnitWorld,
         settings: &mut Settings,
         registry: &ContentRegistry,
         random: &mut Rand,
@@ -221,6 +222,7 @@ impl Universe {
                     presets,
                     state,
                     world,
+                    units,
                     settings,
                     registry,
                     random,
@@ -267,6 +269,7 @@ impl Universe {
         presets: &[SectorPreset],
         state: &mut GameState,
         world: &mut crate::core::World,
+        units: &mut crate::entities::UnitWorld,
         settings: &mut Settings,
         registry: &ContentRegistry,
         random: &mut Rand,
@@ -318,6 +321,7 @@ impl Universe {
                         &items,
                         state,
                         world,
+                        units,
                         network_client,
                         settings,
                         registry,
@@ -462,21 +466,21 @@ fn add_sector_items(
     items: &ItemSeq,
     state: &GameState,
     world: &mut crate::core::World,
+    units: &mut crate::entities::UnitWorld,
     network_client: bool,
     settings: &mut Settings,
     registry: &ContentRegistry,
 ) -> io::Result<()> {
-    let position = if sector.is_being_played(state, network_client) {
-        state.teams.cores(state.rules.default_team).first().copied()
+    let reference = if sector.is_being_played(state, network_client) {
+        state.teams.cores(state.rules.default_team).first()
     } else {
         None
     };
-    let core = position.map(|position| {
-        let capacity = super::sector_info::core_storage_capacity(world, position);
+    let core = reference.map(|reference| {
+        let capacity = super::sector_info::core_storage_capacity(world, units, reference);
         (
             world
-                .build_at_mut(position)
-                .unwrap()
+                .resolve_building_ref_mut(units, reference, None)
                 .items
                 .as_mut()
                 .unwrap(),

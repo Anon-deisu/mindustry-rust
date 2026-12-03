@@ -2,13 +2,19 @@
 use super::payload_loader::{PayloadLoader, PayloadLoaderState};
 use super::{Payload, PayloadBlock};
 use crate::{
-    core::World,
+    ContentId,
+    core::{World, runtime_context::UnitFrameContext},
+    entities::{CombatWorld, Unit, UnitCombatAccess},
     world::{
-        blocks::{distribution::ItemWorld, liquid::LiquidWorld},
-        Block, Building,
+        Block, Building, BuildingRef,
+        blocks::{
+            defense::block_unit_world::resolve_building,
+            distribution::transfer_refs::dump_accumulate_ref,
+            liquid::transfer_refs::dump_liquid_ref,
+        },
     },
-    ContentId, EntityId,
 };
+use std::io;
 
 #[derive(Clone, Debug)]
 pub struct PayloadUnloader {
@@ -106,19 +112,50 @@ impl PayloadUnloader {
             *status -= unloaded / power.capacity;
         }
     }
-    pub fn dump_contents(&self, world: &mut World, id: EntityId, delta: f32) {
-        let base = &world.buildings[&id];
-        let position = base.tile;
-        let liquid = base.liquids.as_ref().unwrap().current();
-        LiquidWorld::dump_liquid(world, position, liquid);
+    /// Executes the original dump tail on the retained allocation, including
+    /// live, carried and retired receivers. Transfer callbacks resolve that
+    /// same reference again before continuing the source operation.
+    pub fn dump_contents(
+        &self,
+        world: &mut World,
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+        receiver: &BuildingRef,
+        delta: f32,
+        mut detached: Option<&mut Unit>,
+    ) -> io::Result<()> {
+        let liquid = resolve_building(world, access, receiver, detached.as_deref(), None)
+            .liquids
+            .as_ref()
+            .unwrap()
+            .current();
+        dump_liquid_ref(
+            world,
+            combat,
+            access,
+            frame,
+            receiver,
+            liquid,
+            2.0,
+            -1,
+            detached.as_deref_mut(),
+            None,
+        )?;
         for _ in 0..self.offload_speed {
-            let building = world.buildings.get_mut(&id).unwrap();
-            building.dump_accum += building.delta(delta);
-            while world.buildings[&id].dump_accum >= 1.0 {
-                dump_item(world, id);
-                world.buildings.get_mut(&id).unwrap().dump_accum -= 1.0;
-            }
+            dump_accumulate_ref(
+                world,
+                combat,
+                access,
+                frame,
+                receiver,
+                None,
+                delta,
+                detached.as_deref_mut(),
+                None,
+            )?;
         }
+        Ok(())
     }
 }
 #[derive(Default)]
@@ -141,35 +178,4 @@ impl PayloadUnloaderState {
             && (!self.loader.has_battery(blocks)
                 || payload.build.power.as_ref().unwrap().status <= 0.0000001)
     }
-}
-fn dump_item(world: &mut World, id: EntityId) -> bool {
-    let building = &world.buildings[&id];
-    if building.items.as_ref().unwrap().total() == 0 || building.proximity.is_empty() {
-        return false;
-    }
-    let position = building.tile;
-    let proximity = building.proximity.clone();
-    let dump = building.cdump as usize;
-    for index in 0..proximity.len() {
-        let other = proximity[(index + dump) % proximity.len()];
-        for item in 0..world.item_count {
-            let item = item as ContentId;
-            if world.buildings[&id].items.as_ref().unwrap().get(item) > 0
-                && ItemWorld::accept_item(world, other, position, item)
-            {
-                ItemWorld::handle_item(world, other, position, item);
-                let building = world.buildings.get_mut(&id).unwrap();
-                building.items.as_mut().unwrap().remove(item, 1);
-                if !building.proximity.is_empty() {
-                    building.cdump = (building.cdump + 1) % building.proximity.len() as i32;
-                }
-                return true;
-            }
-        }
-        let building = world.buildings.get_mut(&id).unwrap();
-        if !building.proximity.is_empty() {
-            building.cdump = (building.cdump + 1) % building.proximity.len() as i32;
-        }
-    }
-    false
 }

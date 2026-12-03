@@ -4,13 +4,13 @@ use crate::{ContentId, EntityId, TeamId};
 use std::rc::Rc;
 pub type VarRef = Rc<std::cell::RefCell<LVar>>;
 
-/// References to game objects remain IDs; they do not duplicate the world model.
+/// Unit references share canonical object identity; buildings retain their entity reference.
 /// Java strings are UTF-16 code units, including unpaired surrogate characters.
 #[derive(Clone, Debug, PartialEq)]
 pub enum LogicObject {
     String(Rc<[u16]>),
     Building(EntityId),
-    Unit(EntityId),
+    Unit(crate::entities::unit_ref::UnitRef),
     Team(TeamId),
     Content { kind: u8, id: ContentId },
     Access(LAccess),

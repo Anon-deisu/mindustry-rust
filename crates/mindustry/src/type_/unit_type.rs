@@ -24,6 +24,13 @@ impl UnitTypeClass {
     }
 }
 
+/// UnitTypes.java's concrete drawBody override, independent of the entity class.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum UnitBodyDraw {
+    Default,
+    SpinSprite,
+}
+
 /// Exact generated entity families selected by UnitTypes.java @EntityDef declarations.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UnitEntityKind {
@@ -96,6 +103,7 @@ impl UnitEngine {
 pub struct UnitType {
     pub unlockable: UnlockableContent,
     pub(super) type_class: UnitTypeClass,
+    pub body_draw: UnitBodyDraw,
     pub env_required: i32,
     pub env_enabled: i32,
     pub env_disabled: i32,
@@ -318,10 +326,10 @@ pub struct UnitType {
     pub tread_rects: Vec<crate::arc::math::geom::Rect>,
     pub segment_unit: Option<ContentId>,
     pub segment_end_unit: Option<ContentId>,
-    pub build_time: f32,
-    pub total_requirements: Option<Vec<ItemStack>>,
-    pub cached_requirements: Option<Vec<ItemStack>>,
-    pub first_requirements: Option<Vec<ItemStack>>,
+    pub build_time: std::cell::Cell<f32>,
+    pub total_requirements: std::cell::RefCell<Option<Vec<ItemStack>>>,
+    pub cached_requirements: std::cell::RefCell<Option<Vec<ItemStack>>>,
+    pub first_requirements: std::cell::RefCell<Option<Vec<ItemStack>>>,
     pub base_region: Option<crate::graphics::draw::TextureRegion>,
     pub leg_region: Option<crate::graphics::draw::TextureRegion>,
     pub region: Option<crate::graphics::draw::TextureRegion>,
@@ -387,6 +395,7 @@ impl UnitType {
         Self {
             unlockable,
             type_class: UnitTypeClass::Unit,
+            body_draw: UnitBodyDraw::Default,
             env_required: 0,
             env_enabled: env::TERRESTRIAL,
             env_disabled: env::SCORCHING,
@@ -613,10 +622,10 @@ impl UnitType {
             tread_rects: Vec::new(),
             segment_unit: None,
             segment_end_unit: None,
-            build_time: -1.0,
-            total_requirements: None,
-            cached_requirements: None,
-            first_requirements: None,
+            build_time: std::cell::Cell::new(-1.0),
+            total_requirements: std::cell::RefCell::new(None),
+            cached_requirements: std::cell::RefCell::new(None),
+            first_requirements: std::cell::RefCell::new(None),
             base_region: None,
             leg_region: None,
             region: None,
@@ -683,6 +692,54 @@ impl UnitType {
     pub fn allow_command(&self, command: ContentId) -> bool {
         self.commands.contains(&command)
     }
+    /// `current_command` is present only for the unit's actual CommandAI controller.
+    pub fn get_unit_stances(
+        &self,
+        unit: &crate::entities::Unit,
+        current_command: Option<&crate::ai::UnitCommand>,
+        world: &crate::core::World,
+        out: &mut Vec<ContentId>,
+    ) {
+        use crate::ai::{UnitCommand, UnitStance};
+        let Some(current) = current_command else {
+            return;
+        };
+        if current.id == UnitCommand::MINE {
+            out.push(UnitStance::MINE_AUTO);
+            for &item in world.block_indexer.all_present_ores() {
+                if unit.can_mine(Some(&world.items[item as usize]), self)
+                    && ((self.mine_floor && world.block_indexer.has_ore(item))
+                        || (self.mine_walls && world.block_indexer.has_wall_ore(item)))
+                {
+                    if let Some(stance) = world.unit_stances.get_by_item(Some(item)) {
+                        out.push(stance.id);
+                    }
+                }
+            }
+        } else {
+            for &stance in &self.stances {
+                if world.unit_stances.all[stance as usize].is_compatible(Some(current)) {
+                    out.push(stance);
+                }
+            }
+        }
+        // Source permits duplicates when a command adds one of the unit's regular stances.
+        out.extend_from_slice(&current.extra_stances);
+    }
+    pub fn allow_stance(
+        &self,
+        unit: &crate::entities::Unit,
+        current_command: Option<&crate::ai::UnitCommand>,
+        world: &crate::core::World,
+        stance: ContentId,
+    ) -> bool {
+        if stance == crate::ai::UnitStance::STOP {
+            return true;
+        }
+        let mut available = Vec::new();
+        self.get_unit_stances(unit, current_command, world, &mut available);
+        available.contains(&stance)
+    }
     pub fn post_init(&mut self) {
         if self.database_tag.as_deref().is_none_or(str::is_empty) {
             self.database_tag = Some(
@@ -699,9 +756,9 @@ impl UnitType {
         self.unlockable.post_init();
     }
     pub fn before_parse(&mut self) {
-        self.total_requirements = None;
-        self.cached_requirements = None;
-        self.first_requirements = None;
+        *self.total_requirements.get_mut() = None;
+        *self.cached_requirements.get_mut() = None;
+        *self.first_requirements.get_mut() = None;
     }
     pub fn after_patch(&mut self) {
         self.unlockable.after_patch();
@@ -710,28 +767,6 @@ impl UnitType {
         self.path_cost = None;
         self.path_cost_id = -1;
         self.init_path_type();
-    }
-    /// The factory/reconstructor/assembler owner supplies getRequirements' source-order result.
-    pub fn research_requirements(&mut self, requirements: Option<&[ItemStack]>) -> &[ItemStack] {
-        if self.cached_requirements.is_none() {
-            if let Some(requirements) = requirements {
-                self.cached_requirements = Some(
-                    requirements
-                        .iter()
-                        .map(|stack| {
-                            ItemStack::new(
-                                stack.item,
-                                crate::ui::format::round_amount(
-                                    (stack.amount as f32 * self.research_cost_multiplier) as i32,
-                                ),
-                            )
-                        })
-                        .filter(|stack| stack.amount > 0)
-                        .collect(),
-                );
-            }
-        }
-        self.cached_requirements.as_deref().unwrap_or(&[])
     }
     pub fn set_engines_mirror(&mut self, engines: &[UnitEngine]) {
         for &engine in engines {
@@ -866,7 +901,7 @@ impl UnitType {
         self.path_cost_id = self.path_cost.unwrap() as i32;
     }
     /// The simulation-dependent portion of UnitType.init. Call once after weapon and bullet registration.
-    pub fn init_gameplay(&mut self, bullet_types: &[crate::entities::bullet::BulletDefinition]) {
+    pub fn init_gameplay(&mut self, combat: &mut crate::entities::CombatWorld) {
         use crate::arc::math::Mathf;
         self.allow_leg_step = matches!(
             self.constructor,
@@ -929,15 +964,19 @@ impl UnitType {
                 if !weapon.use_attack_range {
                     continue;
                 }
-                self.range = self.range.min(weapon.range(bullet_types) - margin);
-                self.max_range = self.max_range.max(weapon.range(bullet_types) - margin);
+                self.range = self.range.min(weapon.range(&combat.bullet_types) - margin);
+                self.max_range = self
+                    .max_range
+                    .max(weapon.range(&combat.bullet_types) - margin);
             }
         }
         if self.max_range < 0.0 {
             self.max_range = 0.0f32.max(self.range);
             for weapon in &self.weapons {
                 if weapon.use_attack_range {
-                    self.max_range = self.max_range.max(weapon.range(bullet_types) - margin);
+                    self.max_range = self
+                        .max_range
+                        .max(weapon.range(&combat.bullet_types) - margin);
                 }
             }
         }
@@ -980,6 +1019,9 @@ impl UnitType {
         if self.mine_beam_offset == f32::NEG_INFINITY {
             self.mine_beam_offset = self.hit_size / 2.0;
         }
+        for ability in &mut self.abilities {
+            ability.init();
+        }
         let mut mapped = Vec::new();
         for mut weapon in std::mem::take(&mut self.weapons) {
             if weapon.recoil_time < 0.0 {
@@ -1003,11 +1045,12 @@ impl UnitType {
         self.weapons = mapped;
         for weapon in &mut self.weapons {
             weapon.init();
+            weapon.init_behavior(combat);
         }
         self.can_heal = self
             .weapons
             .iter()
-            .any(|w| bullet_types[w.bullet as usize].heals());
+            .any(|w| combat.bullet_types[w.bullet as usize].heals());
         self.can_attack = self.weapons.iter().any(|w| !w.no_attack);
         if self.commands.is_empty() {
             self.commands.push(crate::ai::UnitCommand::MOVE);

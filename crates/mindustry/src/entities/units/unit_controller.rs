@@ -7,6 +7,8 @@ use crate::{
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum UnitControllerKind {
+    /// Generated network constructors leave controller null until afterSync/afterRead.
+    Uninitialized,
     #[default]
     Ai,
     Ground,
@@ -29,6 +31,7 @@ impl UnitControllerKind {
     }
     pub fn projectile_shooter(self, owner: EntityId) -> Option<EntityId> {
         match self {
+            Self::Uninitialized => panic!("Uninitialized unit controller used before afterSync"),
             Self::Missile { shooter } => shooter,
             _ => Some(owner),
         }

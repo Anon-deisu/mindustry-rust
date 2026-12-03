@@ -1,0 +1,595 @@
+// Source: core/src/mindustry/net/Net.java
+use super::{
+    arc_net_provider::{ArcNetProvider, ConnectionId, DisconnectReason, Frame, TransportEvent},
+    host::Host,
+    net_connection::NetConnection,
+    packet::{PRIORITY_HIGH, PRIORITY_LOW, PacketCodec},
+    packets::{ConnectPacket, KickReason, StreamBegin, StreamChunk},
+    rpc::RpcPacket,
+    rpc_schema::{RpcId, RpcLocation},
+    streamable::{IncrementalStream, StreamBuilder, Streamable},
+};
+use crate::io::{
+    data::{Reads, Writes},
+    type_io,
+};
+use std::{
+    collections::{HashMap, VecDeque},
+    io,
+    net::SocketAddr,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+pub const PACKET_ID_STREAM_BEGIN: u8 = 0;
+pub const PACKET_ID_STREAM_CHUNK: u8 = 1;
+pub const PACKET_ID_WORLD_STREAM: u8 = 2;
+pub const PACKET_ID_CONNECT: u8 = 3;
+pub const PACKET_ID_ASSET_REQUIREMENT_STREAM: u8 = 4;
+pub const PACKET_ID_ASSET_STREAM: u8 = 5;
+pub const PACKET_ID_TEXTURE_STREAM: u8 = 6;
+
+pub enum NetEvent {
+    DosBlacklisted {
+        connection: ConnectionId,
+        addresses: Vec<String>,
+    },
+    ConnectFailed {
+        host: String,
+        port: u16,
+        error: io::Error,
+    },
+    Connected {
+        connection: ConnectionId,
+        address: SocketAddr,
+        server: bool,
+    },
+    Disconnected {
+        connection: ConnectionId,
+        reason: DisconnectReason,
+        server: bool,
+    },
+    ConnectPacket {
+        connection: ConnectionId,
+        packet: ConnectPacket,
+    },
+    Rpc {
+        connection: Option<ConnectionId>,
+        packet: RpcPacket,
+    },
+    StreamBegin {
+        begin: StreamBegin,
+        incremental: Option<IncrementalStream>,
+    },
+    StreamProgress {
+        id: i32,
+        progress: f32,
+    },
+    Stream(Streamable),
+    ProtocolError {
+        connection: Option<ConnectionId>,
+        address: SocketAddr,
+        error: io::Error,
+        server: bool,
+    },
+}
+
+pub struct Net {
+    pub provider: ArcNetProvider,
+    pub connections: HashMap<ConnectionId, NetConnection>,
+    /// ArcNetProvider caches this Config value on the application update thread.
+    pub packet_spam_limit: i32,
+    active: bool,
+    server: bool,
+    client_loaded: bool,
+    packet_queue: VecDeque<RpcPacket>,
+    streams: HashMap<i32, StreamBuilder>,
+    current_stream: Option<i32>,
+    transport_pending: VecDeque<TransportEvent>,
+    event_pending: VecDeque<NetEvent>,
+}
+impl Default for Net {
+    fn default() -> Self {
+        Self::new(ArcNetProvider::new())
+    }
+}
+impl Net {
+    pub fn new(provider: ArcNetProvider) -> Self {
+        Self {
+            provider,
+            connections: HashMap::new(),
+            packet_spam_limit: 300,
+            active: false,
+            server: false,
+            client_loaded: false,
+            packet_queue: VecDeque::new(),
+            streams: HashMap::new(),
+            current_stream: None,
+            transport_pending: VecDeque::new(),
+            event_pending: VecDeque::new(),
+        }
+    }
+    pub fn active(&self) -> bool {
+        self.active
+    }
+    pub fn server(&self) -> bool {
+        self.server && self.active
+    }
+    pub fn client(&self) -> bool {
+        !self.server && self.active
+    }
+    pub fn client_loaded(&self) -> bool {
+        self.client_loaded
+    }
+    /// Retires one completed server session, including a transport notification
+    /// already queued when sync() discovered the closed connection first.
+    pub fn complete_disconnection(&mut self, id: ConnectionId) {
+        self.provider.complete_server_disconnection(id);
+        self.transport_pending.retain(|event| !matches!(event, TransportEvent::Disconnected { id: pending, server: true, .. } if *pending == id));
+        self.event_pending.retain(|event| !matches!(event, NetEvent::Disconnected { connection, server: true, .. } if *connection == id));
+        self.connections.remove(&id);
+    }
+    /// Validation failures are rejected actions; other handler failures close the
+    /// transport after the second error within two seconds, as ArcConnection does.
+    pub fn handle_server_error(&mut self, id: ConnectionId, error: &io::Error) -> io::Result<bool> {
+        if error
+            .get_ref()
+            .is_some_and(|error| error.is::<super::validate_exception::ValidateException>())
+        {
+            return Ok(false);
+        }
+        let connection = self.connections.get_mut(&id).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotConnected,
+                "Packet error has no connection",
+            )
+        })?;
+        let now = now_millis();
+        if now - connection.last_error_time < 2000 {
+            self.provider.disconnect(id, DisconnectReason::Error)?;
+            return Ok(true);
+        }
+        connection.last_error_time = now;
+        Ok(false)
+    }
+    pub fn current_stream(&self) -> Option<&StreamBuilder> {
+        self.current_stream.and_then(|id| self.streams.get(&id))
+    }
+    pub fn set_client_loaded(&mut self, loaded: bool) -> Vec<NetEvent> {
+        self.client_loaded = loaded;
+        if loaded {
+            self.packet_queue
+                .drain(..)
+                .map(|packet| NetEvent::Rpc {
+                    connection: None,
+                    packet,
+                })
+                .collect()
+        } else {
+            self.packet_queue.clear();
+            Vec::new()
+        }
+    }
+    pub fn set_client_connected(&mut self) {
+        self.active = true;
+        self.server = false;
+    }
+    pub fn connect(&mut self, address: SocketAddr) -> io::Result<()> {
+        self.connect_host(address.ip().to_string(), address.port())
+    }
+    pub fn connect_host(&mut self, host: String, port: u16) -> io::Result<()> {
+        if self.active {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "alreadyconnected",
+            ));
+        }
+        self.streams.clear();
+        self.current_stream = None;
+        self.provider.connect_host(host, port)?;
+        self.active = true;
+        self.server = false;
+        Ok(())
+    }
+    pub fn host(&mut self, address: SocketAddr, host: Host) -> io::Result<SocketAddr> {
+        let bound = self.provider.host_server(address, host)?;
+        self.active = true;
+        self.server = true;
+        Ok(bound)
+    }
+    pub fn send(&mut self, frame: &Frame, reliable: bool) -> io::Result<()> {
+        if self.server() {
+            self.provider.send_all(frame, reliable)
+        } else {
+            self.provider.send_client(frame, reliable)
+        }
+    }
+    pub fn send_to(&mut self, id: ConnectionId, frame: &Frame, reliable: bool) -> io::Result<()> {
+        self.provider.send_to(id, frame, reliable)
+    }
+    pub fn send_rpc(&mut self, packet: &RpcPacket) -> io::Result<()> {
+        self.send(&packet.frame(), packet.schema().reliable)
+    }
+    pub fn send_rpc_to(&mut self, id: ConnectionId, packet: &RpcPacket) -> io::Result<()> {
+        self.provider
+            .send_to(id, &packet.frame(), packet.schema().reliable)
+    }
+    pub fn invokes_locally(&self, id: RpcId) -> bool {
+        let called = id.schema().called;
+        called != RpcLocation::None
+            && (!self.active
+                || called == RpcLocation::Both
+                || (self.server() && called == RpcLocation::Server)
+                || (self.client() && called == RpcLocation::Client))
+    }
+    pub fn transmits(&self, id: RpcId) -> bool {
+        let targets = id.schema().targets;
+        self.active
+            && (targets == RpcLocation::Both
+                || (self.server() && targets == RpcLocation::Server)
+                || (self.client() && targets == RpcLocation::Client))
+    }
+    /// Generated Call builds and serializes its packet only after the local body,
+    /// and does not touch serializers at all for an offline invocation.
+    pub fn generated_call(
+        &mut self,
+        id: RpcId,
+        local_body: impl FnOnce() -> io::Result<()>,
+        encode: impl FnOnce() -> io::Result<RpcPacket>,
+    ) -> io::Result<()> {
+        if self.invokes_locally(id) {
+            local_body()?;
+        }
+        if self.transmits(id) {
+            self.send_rpc(&encode()?)?;
+        }
+        Ok(())
+    }
+    /// The local body runs before the socket send, preserving CallGenerator order.
+    pub fn call(
+        &mut self,
+        packet: &RpcPacket,
+        local_body: impl FnOnce() -> io::Result<()>,
+    ) -> io::Result<()> {
+        if self.invokes_locally(packet.id) {
+            local_body()?;
+        }
+        if self.transmits(packet.id) {
+            self.send_rpc(packet)?;
+        }
+        Ok(())
+    }
+    /// Called after the canonical action validates and executes; `packet` includes
+    /// its canonical caller Player argument, serialized for server-to-client delivery.
+    pub fn forward_rpc(&mut self, sender: ConnectionId, packet: &RpcPacket) -> io::Result<()> {
+        let schema = packet.schema();
+        if !schema.forward {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "RPC is not declared forwardable",
+            ));
+        }
+        if matches!(schema.called, RpcLocation::Client | RpcLocation::Both) {
+            self.provider
+                .send_except(sender, &packet.frame(), schema.reliable)
+        } else {
+            self.provider.send_all(&packet.frame(), schema.reliable)
+        }
+    }
+    pub fn send_connect(&mut self, packet: &ConnectPacket, build: i32) -> io::Result<()> {
+        let mut output = Writes::new(Vec::new());
+        packet.write_with_build(&mut output, build)?;
+        self.provider.send_client(
+            &Frame::Packet {
+                id: PACKET_ID_CONNECT,
+                payload: output.into_inner(),
+            },
+            true,
+        )
+    }
+    pub fn kick(&mut self, id: ConnectionId, reason: KickReason) -> io::Result<()> {
+        let packet = RpcPacket::new(RpcId::Kick2, |output| output.write_u8(reason as u8))?;
+        self.send_rpc_to(id, &packet)?;
+        self.connections.get_mut(&id).unwrap().kicked = true;
+        self.provider.disconnect(id, DisconnectReason::Closed)
+    }
+    pub fn kick_message(&mut self, id: ConnectionId, reason: &str) -> io::Result<()> {
+        let packet = RpcPacket::new(RpcId::Kick, |output| {
+            type_io::write_string(output, Some(reason))
+        })?;
+        self.send_rpc_to(id, &packet)?;
+        self.connections.get_mut(&id).unwrap().kicked = true;
+        self.provider.disconnect(id, DisconnectReason::Closed)
+    }
+    pub fn close_server(&mut self) -> io::Result<()> {
+        let ids = self
+            .provider
+            .connections()
+            .map(|connection| connection.id)
+            .collect::<Vec<_>>();
+        let kick = RpcPacket::new(RpcId::Kick2, |output| {
+            output.write_u8(KickReason::ServerClose as u8)
+        })?;
+        let sent = self.provider.send_selected(&ids, &kick.frame(), true);
+        let closed = self.provider.close_server();
+        self.server = false;
+        self.active = false;
+        sent.and(closed)
+    }
+    pub fn disconnect(&mut self) -> io::Result<()> {
+        self.server = false;
+        self.active = false;
+        for stream in self.streams.values() {
+            stream.close();
+        }
+        self.current_stream = None;
+        self.provider.disconnect_client()
+    }
+    pub fn dispose(&mut self) -> io::Result<()> {
+        self.server = false;
+        self.active = false;
+        for stream in self.streams.values() {
+            stream.close();
+        }
+        self.streams.clear();
+        self.current_stream = None;
+        self.provider.dispose()
+    }
+    /// Delivers one application event before decoding the next packet. A world
+    /// reload or connect-confirm handler can change priority gates between frames.
+    pub fn poll_next(&mut self) -> io::Result<Option<NetEvent>> {
+        if let Some(event) = self.event_pending.pop_front() {
+            return Ok(Some(event));
+        }
+        if self.transport_pending.is_empty() {
+            self.transport_pending.extend(self.provider.poll()?);
+        }
+        while let Some(event) = self.transport_pending.pop_front() {
+            let mut events = Vec::new();
+            match event {
+                TransportEvent::FrameworkReceived { id, server } => {
+                    if server {
+                        self.check_packet_rate(id, &mut events)?;
+                    }
+                }
+                TransportEvent::ConnectFailed { host, port, error } => {
+                    self.active = false;
+                    self.server = false;
+                    events.push(NetEvent::ConnectFailed { host, port, error });
+                }
+                TransportEvent::Connected {
+                    id,
+                    address,
+                    server,
+                } => {
+                    if server {
+                        self.connections.insert(
+                            id,
+                            NetConnection::new(id, address.ip().to_string(), now_millis()),
+                        );
+                    }
+                    events.push(NetEvent::Connected {
+                        connection: id,
+                        address,
+                        server,
+                    });
+                }
+                TransportEvent::Disconnected { id, reason, server } => {
+                    events.push(NetEvent::Disconnected {
+                        connection: id,
+                        reason,
+                        server,
+                    })
+                }
+                TransportEvent::ProtocolError {
+                    id,
+                    address,
+                    error,
+                    server,
+                } => events.push(NetEvent::ProtocolError {
+                    connection: id,
+                    address,
+                    error,
+                    server,
+                }),
+                TransportEvent::Received {
+                    id,
+                    frame,
+                    address,
+                    server,
+                    ..
+                } => {
+                    if server && !self.check_packet_rate(id, &mut events)? {
+                        self.event_pending.extend(events);
+                        return Ok(self.event_pending.pop_front());
+                    }
+                    if let Err(error) = self.handle_received(id, frame, server, &mut events) {
+                        if server {
+                            self.provider.disconnect(id, DisconnectReason::Error)?;
+                        } else {
+                            self.provider.disconnect_client()?;
+                        }
+                        events.push(NetEvent::ProtocolError {
+                            connection: Some(id),
+                            address,
+                            error,
+                            server,
+                        });
+                    }
+                }
+            }
+            self.event_pending.extend(events);
+            if let Some(event) = self.event_pending.pop_front() {
+                return Ok(Some(event));
+            }
+        }
+        Ok(None)
+    }
+    fn check_packet_rate(
+        &mut self,
+        id: ConnectionId,
+        events: &mut Vec<NetEvent>,
+    ) -> io::Result<bool> {
+        if self.packet_spam_limit > 0 {
+            let connection = self.connections.get_mut(&id).ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::NotConnected,
+                    "Packet has no registered server session",
+                )
+            })?;
+            if !connection
+                .packet_rate
+                .allow(now_millis(), 3000, self.packet_spam_limit)
+            {
+                let mut addresses = vec![connection.address.clone()];
+                if let Some(address) = self
+                    .provider
+                    .connection_info(id)
+                    .and_then(|connection| connection.address_udp)
+                {
+                    addresses.push(address.ip().to_string());
+                }
+                self.provider.disconnect(id, DisconnectReason::Closed)?;
+                self.transport_pending.retain(|event| !matches!(event,
+                    TransportEvent::Received { id: pending, server: true, .. }
+                    | TransportEvent::FrameworkReceived { id: pending, server: true } if *pending == id));
+                events.push(NetEvent::DosBlacklisted {
+                    connection: id,
+                    addresses,
+                });
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+    /// Batch drain for consumers that do not execute state-changing handlers.
+    /// Application loops use poll_next and handle each event before the next call.
+    pub fn poll(&mut self) -> io::Result<Vec<NetEvent>> {
+        let mut events = Vec::new();
+        while let Some(event) = self.poll_next()? {
+            events.push(event);
+        }
+        Ok(events)
+    }
+    fn handle_received(
+        &mut self,
+        sender: ConnectionId,
+        frame: Frame,
+        server: bool,
+        events: &mut Vec<NetEvent>,
+    ) -> io::Result<()> {
+        let Frame::Packet { id, payload } = frame else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Framework packet escaped Arc transport",
+            ));
+        };
+        let mut input = Reads::new(payload.as_slice());
+        match id {
+            PACKET_ID_STREAM_BEGIN if !server => {
+                let begin = StreamBegin::read(&mut input)?;
+                if !matches!(
+                    begin.type_id as u8,
+                    PACKET_ID_WORLD_STREAM
+                        | PACKET_ID_ASSET_REQUIREMENT_STREAM
+                        | PACKET_ID_ASSET_STREAM
+                        | PACKET_ID_TEXTURE_STREAM
+                ) {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "StreamBegin type is not a registered Streamable",
+                    ));
+                }
+                let mut builder =
+                    StreamBuilder::new(begin, begin.type_id as u8 == PACKET_ID_ASSET_STREAM);
+                let incremental = builder.take_incremental_stream();
+                self.current_stream = Some(begin.id);
+                self.streams.insert(begin.id, builder);
+                events.push(NetEvent::StreamBegin { begin, incremental });
+            }
+            PACKET_ID_STREAM_CHUNK if !server => {
+                let chunk = StreamChunk::read(&mut input)?;
+                let builder = self.streams.get_mut(&chunk.id).ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "Received stream chunk without a StreamBegin beforehand",
+                    )
+                })?;
+                builder.add(&chunk.data);
+                events.push(NetEvent::StreamProgress {
+                    id: builder.id,
+                    progress: builder.progress(),
+                });
+                if builder.is_done() {
+                    let builder = self.streams.remove(&chunk.id).unwrap();
+                    if builder.incremental {
+                        builder.finish();
+                    } else {
+                        events.push(NetEvent::Stream(builder.build()));
+                        self.current_stream = None;
+                    }
+                }
+            }
+            PACKET_ID_CONNECT if server => {
+                events.push(NetEvent::ConnectPacket {
+                    connection: sender,
+                    packet: ConnectPacket::read(&mut input)?,
+                });
+            }
+            0..=6 => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("Invalid built-in packet {id} for endpoint"),
+                ));
+            }
+            _ => {
+                let id = RpcId::from_packet_id(id)?;
+                let schema = id.schema();
+                if !schema.allow(server) {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("Invalid RPC {} for endpoint", schema.signature),
+                    ));
+                }
+                let packet = RpcPacket { id, data: payload };
+                if server {
+                    let connection = self.connections.get(&sender).ok_or_else(|| {
+                        io::Error::new(
+                            io::ErrorKind::NotConnected,
+                            "RPC has no registered connection",
+                        )
+                    })?;
+                    if (connection.has_connected || schema.priority == PRIORITY_HIGH)
+                        && connection.player.is_some()
+                        && !connection.kicked
+                    {
+                        events.push(NetEvent::Rpc {
+                            connection: Some(sender),
+                            packet,
+                        });
+                    }
+                } else if self.client_loaded || schema.priority == PRIORITY_HIGH {
+                    events.push(NetEvent::Rpc {
+                        connection: None,
+                        packet,
+                    });
+                } else if schema.priority != PRIORITY_LOW {
+                    self.packet_queue.push_back(packet);
+                }
+                return Ok(());
+            }
+        }
+        if input.position() as usize != payload.len() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Trailing built-in packet bytes",
+            ));
+        }
+        Ok(())
+    }
+}
+pub fn now_millis() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64
+}

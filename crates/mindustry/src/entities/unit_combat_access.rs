@@ -5,81 +5,346 @@
 use crate::{
     ContentId, EntityId, TeamId,
     arc::math::{Angles, Rand, Vec2},
-    entities::{
-        Unit, UnitWorld,
-        comp::{ShieldDamage, unit_comp::UnitEvent},
-        entity_group::{EntityIdGroup, check_next_id, next_id},
-        units::unit_controller::{UnitControllerKind, assign_kind},
-    },
+    entities::{Unit, UnitWorld, comp::ShieldDamage, units::unit_controller::UnitControllerKind},
     game::Rules,
-    type_::{StatusEffect, UnitType},
+    type_::UnitType,
 };
-use std::collections::BTreeMap;
 pub struct UnitCombatAccess<'a> {
-    pub units: &'a mut BTreeMap<EntityId, Unit>,
-    pub block_units: &'a mut BTreeMap<EntityId, super::comp::block_unit_comp::BlockUnitComp>,
-    pub unit_types: &'a BTreeMap<ContentId, std::sync::Arc<UnitType>>,
-    pub status_effects: &'a [StatusEffect],
-    pub rules: &'a Rules,
-    pub unit_group: EntityIdGroup,
-    pub events: &'a mut Vec<UnitEvent>,
-    pub unit_index: &'a super::unit_world::UnitSpatialIndex,
+    pub world: &'a mut UnitWorld,
+}
+impl std::ops::Deref for UnitCombatAccess<'_> {
+    type Target = UnitWorld;
+    fn deref(&self) -> &Self::Target {
+        self.world
+    }
+}
+impl std::ops::DerefMut for UnitCombatAccess<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.world
+    }
 }
 impl<'a> UnitCombatAccess<'a> {
-    pub fn new(world: &'a mut UnitWorld, rules: &'a Rules) -> Self {
-        Self {
-            units: &mut world.units,
-            block_units: &mut world.block_units,
-            unit_types: &world.unit_types,
-            status_effects: &world.status_effects,
-            rules,
-            unit_group: world.unit_group.clone(),
-            events: &mut world.events,
-            unit_index: &world.unit_index,
-        }
+    pub fn new(world: &'a mut UnitWorld) -> Self {
+        Self { world }
     }
     pub fn reborrow(&mut self) -> UnitCombatAccess<'_> {
         UnitCombatAccess {
-            units: self.units,
-            block_units: self.block_units,
-            unit_types: self.unit_types,
-            status_effects: self.status_effects,
-            rules: self.rules,
-            unit_group: self.unit_group.clone(),
-            events: self.events,
-            unit_index: self.unit_index,
+            world: &mut *self.world,
         }
     }
     pub fn units_in_rect(
         &self,
+        world: &crate::core::World,
         team: Option<TeamId>,
         rectangle: crate::arc::math::geom::Rect,
         detached: Option<&Unit>,
-    ) -> Vec<EntityId> {
-        self.unit_index.intersect_with(team, rectangle, |id| {
-            let unit = if detached.is_some_and(|unit| unit.id == id) {
-                detached
-            } else {
-                self.units.get(&id)
-            };
-            unit.map(|unit| unit.hitbox.hitbox(unit.x, unit.y))
-        })
+    ) -> Vec<super::unit_ref::UnitRef> {
+        self.world
+            .unit_index
+            .intersect_with(team, rectangle, |reference| {
+                let unit = self.resolve_ref(world, reference, detached);
+                unit.hitbox.hitbox(unit.x, unit.y)
+            })
+    }
+    pub fn resolve_ref<'b>(
+        &'b self,
+        world: &'b crate::core::World,
+        reference: &super::unit_ref::UnitRef,
+        detached: Option<&'b Unit>,
+    ) -> &'b Unit {
+        super::unit_ref::resolve_parts(
+            &self.world.units,
+            &self.world.block_units,
+            &self.world.retired_units,
+            &world.payloads.states,
+            &world.retired_buildings,
+            reference,
+            detached,
+        )
+    }
+    pub fn resolve_ref_mut<'b>(
+        &'b mut self,
+        world: &'b mut crate::core::World,
+        reference: &super::unit_ref::UnitRef,
+        detached: Option<&'b mut Unit>,
+    ) -> &'b mut Unit {
+        super::unit_ref::resolve_parts_mut(
+            &mut self.world.units,
+            &mut self.world.block_units,
+            &mut self.world.retired_units,
+            &mut world.payloads.states,
+            &mut world.retired_buildings,
+            reference,
+            detached,
+        )
+    }
+    pub fn damage_ref(
+        &mut self,
+        world: &mut crate::core::World,
+        reference: &super::unit_ref::UnitRef,
+        amount: f32,
+        rules: &Rules,
+        detached: Option<&mut Unit>,
+    ) -> ShieldDamage {
+        let unit = super::unit_ref::resolve_parts_mut(
+            &mut self.world.units,
+            &mut self.world.block_units,
+            &mut self.world.retired_units,
+            &mut world.payloads.states,
+            &mut world.retired_buildings,
+            reference,
+            detached,
+        );
+        unit.damage(amount, &self.world.unit_types[&unit.type_id], rules)
+    }
+    /// ShieldComp damage -> virtual rawDamage -> synchronous kill RPC. None
+    /// armor multiplier is damagePierce; Some(multiplier) applies the source armor path.
+    pub fn damage_ref_frame(
+        &mut self,
+        world: &mut crate::core::World,
+        combat: &mut crate::entities::CombatWorld,
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+        reference: &super::unit_ref::UnitRef,
+        amount: f32,
+        armor_multiplier: Option<f32>,
+        with_effect: bool,
+        mut detached: Option<&mut Unit>,
+    ) -> std::io::Result<ShieldDamage> {
+        use crate::entities::comp::{HealthEvent, unit_comp::UnitEvent};
+        let unit = self.resolve_ref(world, reference, detached.as_deref());
+        let definition = self.world.unit_type_ref(unit.type_id);
+        let previous_hit_time = unit.hit_time;
+        let armor = if unit.armor_override >= 0.0 {
+            unit.armor_override
+        } else {
+            unit.shield_comp.armor
+        };
+        let scaled = armor_multiplier.map_or(amount, |mult| {
+            super::damage::apply_armor(amount, armor * mult)
+        }) / unit.health_multiplier
+            / frame.state.rules.unit_health(unit.team);
+        if unit.entity_kind == crate::type_::UnitEntityKind::TargetDummy {
+            if let Some(building) = unit.target_dummy_building.clone() {
+                crate::world::building_ref::with_building_ref_detached(
+                    world,
+                    self.world,
+                    &building,
+                    detached.as_deref_mut(),
+                    |target, world, _, _| {
+                        use crate::world::{
+                            blocks::defense::runtime::{DefenseBlock, DefenseState},
+                            building_ref::BuildingRefTarget,
+                        };
+                        let (block, state) = match target {
+                            BuildingRefTarget::Live(id) => (
+                                world.buildings[&id].block,
+                                world.defense.states.get_mut(&id),
+                            ),
+                            BuildingRefTarget::Payload(payload) => (
+                                payload.build.block,
+                                payload
+                                    .defense
+                                    .as_mut()
+                                    .and_then(|state| state.defense.as_mut()),
+                            ),
+                        };
+                        if matches!(
+                            world.defense.blocks.get(&block),
+                            Some(DefenseBlock::TargetDummy(_))
+                        ) {
+                            let DefenseState::TargetDummy(dummy) =
+                                state.expect("TargetDummy building retains its subclass state")
+                            else {
+                                unreachable!("TargetDummy type and subclass state agree");
+                            };
+                            dummy.dummy_hit(scaled)
+                        }
+                    },
+                );
+            }
+            return Ok(ShieldDamage {
+                health_event: HealthEvent::Unchanged,
+                shield_broken: false,
+            });
+        }
+        let had_shields = unit.shield_comp.shield > 0.0001;
+        let remainder = if scaled.is_nan() || unit.shield_comp.shield.is_nan() {
+            f32::NAN
+        } else {
+            scaled - unit.shield_comp.shield.max(0.0).min(scaled)
+        };
+        let unit = self.resolve_ref_mut(world, reference, detached.as_deref_mut());
+        let mut result =
+            unit.shield_comp
+                .raw_damage(&mut unit.health_comp, scaled, definition.killable);
+        if result.health_event == HealthEvent::Killed {
+            self.kill_ref(world, combat, frame, reference, detached.as_deref_mut())?;
+        }
+        let unit = self.resolve_ref_mut(world, reference, detached.as_deref_mut());
+        result.shield_broken = remainder > 0.0
+            && definition.killable
+            && had_shields
+            && unit.shield_comp.shield <= 0.0001;
+        if result.shield_broken {
+            unit.events.push(UnitEvent::ShieldBreak(unit.id));
+        }
+        if !with_effect {
+            unit.hit_time = previous_hit_time;
+        }
+        Ok(result)
+    }
+    pub fn controller_hit_ref(
+        &mut self,
+        world: &mut crate::core::World,
+        reference: &super::unit_ref::UnitRef,
+        bullet: &crate::entities::comp::Bullet,
+        frame: &crate::core::runtime_context::UnitFrameContext<'_, '_>,
+        detached: Option<&Unit>,
+        detached_controller: Option<&mut crate::ai::types::ControllerState>,
+    ) {
+        use crate::{ai::types::ControllerState, entities::units::weapon_mount::WeaponTargetId};
+        let unit = self.resolve_ref(world, reference, detached);
+        if !matches!(unit.controller, UnitControllerKind::Command) {
+            return;
+        }
+        let unit_team = unit.team;
+        let definition = self.world.unit_type(unit.type_id);
+        let (owner, team, check_target) = if let Some(owner) = &bullet.owner_unit {
+            let owner = self.resolve_ref(world, owner, detached);
+            (
+                WeaponTargetId::Unit(owner.id),
+                owner.team,
+                owner.check_target(definition.target_air, definition.target_ground),
+            )
+        } else if let Some(owner) = &bullet.owner_building {
+            let owner = world.resolve_building_ref_with_detached(
+                self.world,
+                owner,
+                &[],
+                detached.as_slice(),
+                &[],
+            );
+            (WeaponTargetId::Building(owner.id), owner.team, true)
+        } else {
+            return;
+        };
+        let time = world.time;
+        let controller = match detached_controller {
+            Some(controller) => controller,
+            None => self
+                .world
+                .controller_ref_mut(world, reference, detached)
+                .expect("Command unit has its canonical controller"),
+        };
+        let ControllerState::Command(command) = controller else {
+            unreachable!("Command unit controller kind and body agree");
+        };
+        command.hit_owner_fields(
+            owner,
+            team,
+            check_target,
+            unit_team,
+            &frame.state.rules,
+            frame.state.is_campaign(),
+            time,
+        );
+    }
+    pub fn damage_ref_pierce(
+        &mut self,
+        world: &mut crate::core::World,
+        reference: &super::unit_ref::UnitRef,
+        amount: f32,
+        with_effect: bool,
+        rules: &Rules,
+        detached: Option<&mut Unit>,
+    ) -> ShieldDamage {
+        let unit = super::unit_ref::resolve_parts_mut(
+            &mut self.world.units,
+            &mut self.world.block_units,
+            &mut self.world.retired_units,
+            &mut world.payloads.states,
+            &mut world.retired_buildings,
+            reference,
+            detached,
+        );
+        unit.damage_pierce(
+            amount,
+            with_effect,
+            &self.world.unit_types[&unit.type_id],
+            rules,
+        )
+    }
+    pub fn damage_ref_armor_mult(
+        &mut self,
+        world: &mut crate::core::World,
+        reference: &super::unit_ref::UnitRef,
+        amount: f32,
+        mult: f32,
+        with_effect: bool,
+        rules: &Rules,
+        detached: Option<&mut Unit>,
+    ) -> ShieldDamage {
+        let unit = super::unit_ref::resolve_parts_mut(
+            &mut self.world.units,
+            &mut self.world.block_units,
+            &mut self.world.retired_units,
+            &mut world.payloads.states,
+            &mut world.retired_buildings,
+            reference,
+            detached,
+        );
+        unit.damage_armor_mult(
+            amount,
+            mult,
+            with_effect,
+            &self.world.unit_types[&unit.type_id],
+            rules,
+        )
+    }
+    pub fn apply_status_ref(
+        &mut self,
+        world: &mut crate::core::World,
+        reference: &super::unit_ref::UnitRef,
+        effect: ContentId,
+        duration: f32,
+        wave_team: TeamId,
+        detached: Option<&mut Unit>,
+    ) {
+        let unit = super::unit_ref::resolve_parts_mut(
+            &mut self.world.units,
+            &mut self.world.block_units,
+            &mut self.world.retired_units,
+            &mut world.payloads.states,
+            &mut world.retired_buildings,
+            reference,
+            detached,
+        );
+        unit.apply_status(
+            effect,
+            duration,
+            &self.world.unit_types[&unit.type_id],
+            &self.world.status_effects,
+            wave_team,
+            &mut world.rng,
+        );
     }
     pub fn enemy_units_in_rect(
         &self,
+        world: &crate::core::World,
         team: TeamId,
         rectangle: crate::arc::math::geom::Rect,
         detached: Option<&Unit>,
-    ) -> Vec<EntityId> {
-        self.unit_index
+    ) -> Vec<super::unit_ref::UnitRef> {
+        self.world
+            .unit_index
             .present
             .iter()
             .copied()
             .filter(|&other| other != team)
-            .flat_map(|other| self.units_in_rect(Some(other), rectangle, detached))
+            .flat_map(|other| self.units_in_rect(world, Some(other), rectangle, detached))
             .collect()
     }
-    /// BulletType.create uses UnitType.create + add, not the segmented spawn path.
+    /// BulletType.spawnUnit is create + add, not UnitType's segmented spawn.
     pub fn spawn_projectile(
         &mut self,
         type_id: ContentId,
@@ -88,131 +353,89 @@ impl<'a> UnitCombatAccess<'a> {
         y: f32,
         angle: f32,
         shooter: Option<EntityId>,
-        random: &mut Rand,
-    ) -> EntityId {
-        let def = &self.unit_types[&type_id];
-        let mut unit = self.create_detached(type_id, team, random);
-        unit.x = x;
-        unit.y = y;
-        unit.rotation = angle;
-        if def.missile_accel_time <= 0.0 {
-            unit.vel = Vec2::new(
-                Angles::trnsx(angle, def.speed),
-                Angles::trnsy(angle, def.speed),
+        context: &mut super::unit_creation::UnitCreateContext<'_, '_, '_>,
+    ) -> std::io::Result<EntityId> {
+        let definition = self.world.unit_type_ref(type_id);
+        let mut detached =
+            self.world
+                .create_detached(type_id, team, &context.frame.state.rules, context.world)?;
+        detached.unit.x = x;
+        detached.unit.y = y;
+        detached.unit.rotation = angle;
+        if definition.missile_accel_time <= 0.0 {
+            detached.unit.vel = Vec2::new(
+                Angles::trnsx(angle, definition.speed),
+                Angles::trnsy(angle, definition.speed),
             );
         }
-        if let UnitControllerKind::Missile { shooter: owner } = &mut unit.controller {
+        if let UnitControllerKind::Missile { shooter: owner } = &mut detached.unit.controller {
             *owner = shooter;
         }
-        self.add(unit, random)
-    }
-    fn create_detached(&self, type_id: ContentId, team: TeamId, random: &mut Rand) -> Unit {
-        let def = &self.unit_types[&type_id];
-        let mut unit = Unit::new(next_id(), def, team);
-        unit.controller = assign_kind(def, team, self.rules);
-        unit.rule_health_multiplier = self.rules.unit_health(team);
-        unit.initialize_abilities(self.rules.unit_health(team));
-        unit.resupply_time = random.random_max(10.0);
-        unit
-    }
-    fn add(&mut self, mut unit: Unit, random: &mut Rand) -> EntityId {
-        let def = &self.unit_types[&unit.type_id];
-        let id = unit.id;
-        check_next_id(id);
-        unit.added = true;
-        unit.hitbox.last_x = unit.x;
-        unit.hitbox.last_y = unit.y;
-        if let Some(legs) = &mut unit.legs {
-            legs.reset(unit.x, unit.y, unit.rotation, def, def.leg_length, random);
-        }
-        self.units.insert(id, unit);
-        self.unit_group.add(id);
-        self.events.push(UnitEvent::Created(id));
-        id
-    }
-    /// UnitType.spawn, including the source's extra child-segment loop.
-    pub fn spawn(
-        &mut self,
-        type_id: ContentId,
-        team: TeamId,
-        x: f32,
-        y: f32,
-        rotation: f32,
-        random: &mut Rand,
-    ) -> EntityId {
-        let def = &self.unit_types[&type_id];
-        let segmented =
-            def.segment_units > 1 && def.constructor == crate::type_::UnitEntityKind::Segment;
-        let (segments, spacing, segment_type, end_type) = (
-            def.segment_units,
-            def.segment_spacing,
-            def.segment_unit,
-            def.segment_end_unit,
-        );
-        let offset = if segmented {
-            Vec2::new(
-                Angles::trnsx(rotation, spacing * segments as f32 / 2.0),
-                Angles::trnsy(rotation, spacing * segments as f32 / 2.0),
-            )
-        } else {
-            Vec2::ZERO
-        };
-        let mut unit = self.create_detached(type_id, team, random);
-        unit.x = x + offset.x;
-        unit.y = y + offset.y;
-        unit.rotation = rotation;
-        let id = self.add(unit, random);
-        if segmented {
-            let mut last = id;
-            for index in 0..segments {
-                let next_type = if index == segments - 1 {
-                    end_type.unwrap_or(segment_type.unwrap_or(type_id))
-                } else {
-                    segment_type.unwrap_or(type_id)
-                };
-                let mut next = self.create_detached(next_type, team, random);
-                next.x = x - Angles::trnsx(rotation, spacing * (index + 1) as f32) + offset.x;
-                next.y = y - Angles::trnsy(rotation, spacing * (index + 1) as f32) + offset.y;
-                next.rotation = rotation;
-                next.parent_segment = Some(last);
-                next.head_segment = Some(id);
-                next.segment_index = index + 1;
-                let next_id = self.add(next, random);
-                self.units.get_mut(&last).unwrap().child_segment = Some(next_id);
-                last = next_id;
-            }
-        }
-        id
+        self.world.add_detached(detached, context)
     }
     pub fn unit_type(&self, id: ContentId) -> &UnitType {
-        &self.unit_types[&id]
+        &self.world.unit_types[&id]
+    }
+    /// UnitComp.kill dispatches the real unitDeath RPC synchronously, not a kill flag.
+    pub fn kill_ref(
+        &mut self,
+        world: &mut crate::core::World,
+        combat: &mut crate::entities::CombatWorld,
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+        reference: &super::unit_ref::UnitRef,
+        detached: Option<&mut Unit>,
+    ) -> std::io::Result<()> {
+        let unit = self
+            .world
+            .resolve_ref(world, reference, detached.as_deref());
+        if unit.dead || frame.services.net.client() || !self.world.unit_type(unit.type_id).killable
+        {
+            return Ok(());
+        }
+        let id = unit.id;
+        crate::net::call::unit_death_parts(world, self.world, combat, frame, id, detached)
+    }
+    pub fn unit_block_building(
+        &self,
+        reference: &super::unit_ref::UnitRef,
+    ) -> Option<crate::world::BuildingRef> {
+        self.world
+            .block_units
+            .values()
+            .find(|proxy| &proxy.unit.reference == reference)
+            .and_then(|proxy| proxy.tile.clone())
     }
     pub fn unit(&self, id: EntityId) -> Option<&Unit> {
-        self.units
+        self.world
+            .units
             .get(&id)
-            .or_else(|| self.block_units.get(&id).map(|proxy| &proxy.unit))
+            .or_else(|| self.world.block_units.get(&id).map(|proxy| &proxy.unit))
     }
     pub fn unit_mut(&mut self, id: EntityId) -> Option<&mut Unit> {
-        self.units
-            .get_mut(&id)
-            .or_else(|| self.block_units.get_mut(&id).map(|proxy| &mut proxy.unit))
+        self.world.units.get_mut(&id).or_else(|| {
+            self.world
+                .block_units
+                .get_mut(&id)
+                .map(|proxy| &mut proxy.unit)
+        })
     }
-    pub fn damage_unit(&mut self, id: EntityId, amount: f32) -> ShieldDamage {
-        let unit = self.units.get_mut(&id).unwrap();
-        unit.damage(amount, &self.unit_types[&unit.type_id], self.rules)
+    pub fn damage_unit(&mut self, id: EntityId, amount: f32, rules: &Rules) -> ShieldDamage {
+        let unit = self.world.units.get_mut(&id).unwrap();
+        unit.damage(amount, &self.world.unit_types[&unit.type_id], rules)
     }
     pub fn damage_unit_pierce(
         &mut self,
         id: EntityId,
         amount: f32,
         with_effect: bool,
+        rules: &Rules,
     ) -> ShieldDamage {
-        let unit = self.units.get_mut(&id).unwrap();
+        let unit = self.world.units.get_mut(&id).unwrap();
         unit.damage_pierce(
             amount,
             with_effect,
-            &self.unit_types[&unit.type_id],
-            self.rules,
+            &self.world.unit_types[&unit.type_id],
+            rules,
         )
     }
     pub fn damage_unit_armor_mult(
@@ -221,14 +444,15 @@ impl<'a> UnitCombatAccess<'a> {
         amount: f32,
         mult: f32,
         with_effect: bool,
+        rules: &Rules,
     ) -> ShieldDamage {
-        let unit = self.units.get_mut(&id).unwrap();
+        let unit = self.world.units.get_mut(&id).unwrap();
         unit.damage_armor_mult(
             amount,
             mult,
             with_effect,
-            &self.unit_types[&unit.type_id],
-            self.rules,
+            &self.world.unit_types[&unit.type_id],
+            rules,
         )
     }
     pub fn apply_status(
@@ -239,18 +463,18 @@ impl<'a> UnitCombatAccess<'a> {
         wave_team: TeamId,
         random: &mut Rand,
     ) {
-        let unit = self.units.get_mut(&id).unwrap();
+        let unit = self.world.units.get_mut(&id).unwrap();
         unit.apply_status(
             effect,
             duration,
-            &self.unit_types[&unit.type_id],
-            self.status_effects,
+            &self.world.unit_types[&unit.type_id],
+            &self.world.status_effects,
             wave_team,
             random,
         );
     }
     pub fn kill_unit(&mut self, id: EntityId) {
-        let unit = self.units.get_mut(&id).unwrap();
-        unit.kill(&self.unit_types[&unit.type_id]);
+        let unit = self.world.units.get_mut(&id).unwrap();
+        unit.kill(&self.world.unit_types[&unit.type_id]);
     }
 }

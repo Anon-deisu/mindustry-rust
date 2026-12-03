@@ -24,6 +24,7 @@ impl MissileAI {
         Self {
             base: AIController {
                 unit_id: Some(unit),
+                bound_object: None,
                 timers: [time - 5.0, 0.0, 0.0, 0.0],
                 no_target_time: 0.0,
                 target: None,

@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/entities/pattern/ShootMulti.java
-use super::{Pattern, Shot, ShotHandler, ShootPattern};
+use super::{Pattern, ShootPattern, Shot, ShotHandler, TryShotHandler};
 use crate::arc::math::Rand;
 use std::rc::Rc;
 
@@ -30,12 +30,32 @@ impl ShootMulti {
         handler: &mut ShotHandler<'_>,
         increment: Option<&mut dyn FnMut()>,
     ) {
-        self.source.shoot(
+        match self.try_shoot(
+            total_shots,
+            random,
+            &mut |shot, random| {
+                handler(shot, random);
+                Ok::<(), std::convert::Infallible>(())
+            },
+            increment,
+        ) {
+            Ok(()) => (),
+            Err(never) => match never {},
+        }
+    }
+    pub fn try_shoot<E>(
+        &self,
+        total_shots: i32,
+        random: &mut Rand,
+        handler: &mut TryShotHandler<'_, E>,
+        increment: Option<&mut dyn FnMut()>,
+    ) -> Result<(), E> {
+        self.source.try_shoot(
             total_shots,
             random,
             &mut |source, random| {
                 for pattern in &self.dest {
-                    pattern.shoot(
+                    pattern.try_shoot(
                         total_shots,
                         random,
                         &mut |dest, random| {
@@ -56,13 +76,14 @@ impl ShootMulti {
                                     }
                                 })),
                             };
-                            handler(shot, random);
+                            handler(shot, random)
                         },
                         None,
-                    );
+                    )?;
                 }
+                Ok(())
             },
             increment,
-        );
+        )
     }
 }

@@ -9,3 +9,6 @@ pub use operation_stack::OperationStack;
 pub use map_editor::{EditorInvalidations, MapEditor};
 pub use world_operation_target::WorldOperationTarget;
 pub use editor_tile::EditorTile;
+
+pub mod editor_tool;
+pub use editor_tool::EditorTool;

@@ -2,9 +2,12 @@
 // Source: core/src/mindustry/world/blocks/logic/MemoryBlock.java
 // Source: core/src/mindustry/world/blocks/logic/MessageBlock.java
 // Source: core/src/mindustry/world/blocks/logic/LogicDisplay.java
+// Source: core/src/mindustry/world/blocks/logic/CanvasBlock.java
+// Source: core/src/mindustry/world/blocks/logic/TileableLogicDisplay.java
+// Source: core/src/mindustry/world/blocks/power/LightBlock.java
 use super::{
     LogicBuild, LogicDisplayBuild, MemoryBuild, MessageBuild,
-    runtime::{LogicDefinition, LogicState},
+    runtime::{LogicDefinition, LogicRuntime, LogicState},
 };
 use crate::{
     ContentId, EntityId, TilePosition,
@@ -26,6 +29,13 @@ impl LogicDefinition {
         globals: &GlobalVars,
     ) -> LogicState {
         match self {
+            Self::Canvas(definition) => LogicState::Canvas(super::CanvasBuild::new(definition)),
+            Self::TileableDisplay(_) => {
+                LogicState::TileableDisplay(super::TileableLogicDisplayBuild::new(id, -1))
+            }
+            Self::Light(_) => {
+                LogicState::Light(crate::world::blocks::power::light_block::LightBuild::default())
+            }
             Self::Processor(definition) => {
                 LogicState::Processor(LogicBuild::new(definition, privileged, globals))
             }
@@ -38,9 +48,74 @@ impl LogicDefinition {
     }
 }
 
+impl LogicRuntime {
+    /// SaveVersion.allBuildings retains the objects in read order, including
+    /// objects subsequently removed by a map filter. Finish their same states.
+    pub fn after_read_building_refs(
+        &mut self,
+        world: &mut World,
+        units: &mut crate::entities::UnitWorld,
+        rules: &Rules,
+        references: &[crate::world::building_ref::BuildingRef],
+        content: &impl Fn(ContentType, ContentId) -> Option<ContentId>,
+    ) -> io::Result<()> {
+        use crate::world::building_ref::{BuildingRefTarget, with_building_ref};
+        self.rules = rules.clone();
+        for reference in references {
+            let result =
+                with_building_ref(
+                    world,
+                    units,
+                    reference,
+                    |target, world, units| match target {
+                        BuildingRefTarget::Live(id) => {
+                            let base = &world.buildings[&id];
+                            let Some(definition) = self.definitions.get(&base.block) else {
+                                return Ok(());
+                            };
+                            let mut state = self.states.remove(&id).unwrap();
+                            let result = state.finish_read(
+                                definition,
+                                base,
+                                world,
+                                rules,
+                                &self.globals,
+                                content,
+                                &|id| units.unit_ref(id),
+                            );
+                            self.states.insert(id, state);
+                            result
+                        }
+                        BuildingRefTarget::Payload(payload) => {
+                            let Some(definition) = self.definitions.get(&payload.build.block)
+                            else {
+                                return Ok(());
+                            };
+                            payload.logic.as_mut().unwrap().finish_read(
+                                definition,
+                                &payload.build,
+                                world,
+                                rules,
+                                &self.globals,
+                                content,
+                                &|id| units.unit_ref(id),
+                            )
+                        }
+                    },
+                );
+            result.map_err(|error: AssembleError| {
+                io::Error::new(io::ErrorKind::InvalidData, error)
+            })?;
+        }
+        Ok(())
+    }
+}
+
 impl LogicState {
     pub fn version(&self) -> u8 {
         match self {
+            Self::Canvas(_) | Self::Light(_) => 0,
+            Self::TileableDisplay(_) => LogicDisplayBuild::VERSION,
             Self::Processor(_) => LogicBuild::VERSION,
             Self::Memory(_) => MemoryBuild::VERSION,
             Self::Message(_) => 0,
@@ -56,6 +131,11 @@ impl LogicState {
         revision: u8,
     ) -> io::Result<()> {
         match (self, definition) {
+            (Self::Canvas(state), LogicDefinition::Canvas(_)) => state.read_saved(input),
+            (Self::Light(state), LogicDefinition::Light(_)) => state.read_saved(input),
+            (Self::TileableDisplay(state), LogicDefinition::TileableDisplay(_)) => {
+                state.read(input, revision)
+            }
             (Self::Processor(state), LogicDefinition::Processor(definition)) => {
                 state.read_saved(input, revision, definition, block.privileged)
             }
@@ -74,6 +154,11 @@ impl LogicState {
         building_position: &impl Fn(EntityId) -> Option<TilePosition>,
     ) -> io::Result<()> {
         match (self, definition) {
+            (Self::Canvas(state), LogicDefinition::Canvas(_)) => state.write_saved(output),
+            (Self::Light(state), LogicDefinition::Light(_)) => state.write_saved(output),
+            (Self::TileableDisplay(state), LogicDefinition::TileableDisplay(_)) => {
+                state.write(output)
+            }
             (Self::Processor(state), LogicDefinition::Processor(definition)) => {
                 state.write_saved(output, definition, privileged, building_position)
             }
@@ -94,7 +179,7 @@ impl LogicState {
         rules: &Rules,
         globals: &GlobalVars,
         content: &impl Fn(ContentType, ContentId) -> Option<ContentId>,
-        unit_exists: &impl Fn(EntityId) -> bool,
+        unit_exists: &impl Fn(EntityId) -> Option<crate::entities::unit_ref::UnitRef>,
     ) -> Result<(), AssembleError> {
         match (self, definition) {
             (Self::Processor(state), LogicDefinition::Processor(definition)) => state.finish_read(
@@ -115,7 +200,10 @@ impl LogicState {
                 Ok(())
             }
             (Self::Message(_), LogicDefinition::Message(_))
-            | (Self::Display(_), LogicDefinition::Display(_)) => Ok(()),
+            | (Self::Display(_), LogicDefinition::Display(_))
+            | (Self::Canvas(_), LogicDefinition::Canvas(_))
+            | (Self::Light(_), LogicDefinition::Light(_))
+            | (Self::TileableDisplay(_), LogicDefinition::TileableDisplay(_)) => Ok(()),
             _ => unreachable!("logic state belongs to its block definition"),
         }
     }

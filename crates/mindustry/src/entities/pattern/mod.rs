@@ -11,7 +11,7 @@ pub use shoot_alternate::ShootAlternate;
 pub use shoot_barrel::ShootBarrel;
 pub use shoot_helix::ShootHelix;
 pub use shoot_multi::ShootMulti;
-pub use shoot_pattern::{Pattern, ShootPattern, Shot, ShotHandler};
+pub use shoot_pattern::{Pattern, ShootPattern, Shot, ShotHandler, TryShotHandler};
 pub use shoot_sine::ShootSine;
 pub use shoot_spread::ShootSpread;
 pub use shoot_summon::ShootSummon;

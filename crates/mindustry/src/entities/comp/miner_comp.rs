@@ -3,16 +3,54 @@
 use super::unit_comp::{Unit, UnitEvent};
 use crate::{
     ContentId, EntityId, TeamId,
-    core::World,
-    entities::unit_world::UnitWorld,
+    core::{World, runtime_context::UnitFrameContext},
+    entities::{CombatWorld, UnitCombatAccess, unit_ref::UnitRef, unit_world::UnitWorld},
     game::Rules,
     type_::{Item, UnitType},
-    world::{Tile, blocks::payloads::Payload, meta::BlockFlag},
+    world::{BuildingRef, Tile},
 };
-use std::{collections::BTreeMap, sync::Arc};
 
 pub const MINE_TRANSFER_RANGE: f32 = 220.0;
 pub const ITEM_TRANSFER_LIFETIME: f32 = 12.0;
+
+/// Read-only CoreBuild.acceptStack used by mining AI. This path needs Rules and
+/// canonical owners, not a mutable combat frame merely to inspect capacity.
+pub(crate) fn core_accept_stack(
+    world: &World,
+    units: &UnitWorld,
+    rules: &Rules,
+    core: &crate::world::Building,
+    item: ContentId,
+    amount: i32,
+    source_team: TeamId,
+    detached: Option<&Unit>,
+) -> i32 {
+    use crate::world::{blocks::distribution::runtime::LogisticsState, building_ref::find_in_unit};
+    let reference = core.object_ref();
+    let state = world
+        .logistics
+        .states
+        .get_ref(&reference)
+        .or_else(|| {
+            detached
+                .and_then(|unit| find_in_unit(unit, &reference))
+                .or_else(|| world.building_ref_parts(units).find_payload(&reference))
+                .and_then(|payload| payload.logistics.as_deref())
+        })
+        .expect("CoreBuild retains its canonical logistics state");
+    let LogisticsState::Core(state) = state else {
+        unreachable!("Teams.cores contains CoreBuild objects");
+    };
+    let current = core.items.as_ref().unwrap().get(item);
+    if state.accept_item(current, rules.core_incinerates)
+        && world.block(core.block).has_items
+        && source_team == core.team
+    {
+        (state.maximum_accepted(rules.core_incinerates) - current).min(amount)
+    } else {
+        0
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MiningTransferTarget {
     Unit(EntityId),
@@ -44,7 +82,7 @@ pub enum MiningEvent {
 #[derive(Clone, Debug)]
 pub enum MiningTask {
     AddItem {
-        object: u64,
+        unit: UnitRef,
         item: ContentId,
     },
     TransferEffect {
@@ -138,20 +176,23 @@ impl MiningRuntime {
         }
     }
     pub fn transfer_to_building(
-        &mut self,
         unit: &mut Unit,
         world: &mut World,
         item: ContentId,
         amount: i32,
         x: f32,
         y: f32,
-        building: EntityId,
-    ) {
-        let build = &world.buildings[&building];
+        building: &BuildingRef,
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) -> std::io::Result<()> {
+        let build = world.resolve_building_ref_with_detached(
+            access.world, building, &[], &[&*unit], &[],
+        );
         if build.items.is_none() {
-            return;
+            return Ok(());
         }
-        let position = build.tile;
         if unit.stack.item == item {
             unit.stack.amount = (unit.stack.amount - amount).max(0);
         }
@@ -164,14 +205,26 @@ impl MiningRuntime {
                         amount,
                         x,
                         y,
-                        target: MiningTransferTarget::Building(building),
+                        target: MiningTransferTarget::Building(building.current_id()),
                     },
                 ),
             );
         }
         if amount > 0 {
-            world.handle_stack(position, item, amount, Some(unit.team));
+            crate::world::blocks::distribution::stack_refs::handle_stack_ref(
+                world,
+                combat,
+                access,
+                frame,
+                building,
+                item,
+                amount,
+                Some(unit.team),
+                Some(unit),
+                None,
+            )?;
         }
+        Ok(())
     }
     pub fn transfer_to_unit(
         &mut self,
@@ -192,7 +245,7 @@ impl MiningRuntime {
         world.timers.run(
             ITEM_TRANSFER_LIFETIME,
             crate::entities::simulation_timers::SimulationTask::Mining(MiningTask::AddItem {
-                object: unit.object_id,
+                unit: unit.unit_ref(),
                 item,
             }),
         );
@@ -202,44 +255,59 @@ impl MiningRuntime {
         unit: &mut Unit,
         world: &mut World,
         definition: &UnitType,
-        rules: &Rules,
-        network_client: bool,
-        headless: bool,
-        editor: bool,
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
         delta: f32,
-    ) {
+    ) -> std::io::Result<()> {
+        let network_client = access.network_client;
+        let headless = access.headless;
+        let editor = frame.state.rules.editor;
         let Some(position) = unit.mine_tile else {
-            return;
+            return Ok(());
         };
-        let core = world
-            .buildings
-            .values()
-            .filter(|building| {
-                building.team == unit.team
-                    && world.block(building.block).flags.contains(&BlockFlag::Core)
-            })
-            .min_by(|a, b| {
-                crate::arc::math::Mathf::dst2(unit.x, unit.y, a.x, a.y)
-                    .total_cmp(&crate::arc::math::Mathf::dst2(unit.x, unit.y, b.x, b.y))
-            })
-            .map(|core| (core.id, core.tile, core.x, core.y));
+        let core = frame
+            .state
+            .teams
+            .closest_core(unit.x, unit.y, unit.team, world, access.world)
+            .map(|core| core.object_ref());
         let item = unit.get_mine_result(world.tile_at(position), definition, world);
-        if let (Some((id, core_position, cx, cy)), Some(item)) = (core, item) {
+        if let (Some(reference), Some(item)) = (core.as_ref(), item) {
+            let core = world.resolve_building_ref_with_detached(
+                access.world, reference, &[], &[&*unit], &[],
+            );
             if !unit.accepts_item(item, definition)
-                && unit.within(cx, cy, MINE_TRANSFER_RANGE)
+                && unit.within(core.x, core.y, MINE_TRANSFER_RANGE)
                 && !unit.offload_immediately()
             {
-                let accepted = world.accept_stack(
-                    core_position,
+                let accepted = crate::world::blocks::distribution::stack_refs::accept_stack_ref(
+                    world,
+                    access,
+                    frame,
+                    reference,
                     unit.stack.item,
                     unit.stack.amount,
                     Some(unit.team),
+                    Some(unit),
+                    None,
                 );
                 if accepted > 0 {
                     let tile = world.tile_at(position).unwrap();
                     let (x, y) = (tile.worldx(), tile.worldy());
                     let (x, y) = (x + world.rng.range(4.0), y + world.rng.range(4.0));
-                    self.transfer_to_building(unit, world, unit.stack.item, accepted, x, y, id);
+                    let transferred_item = unit.stack.item;
+                    Self::transfer_to_building(
+                        unit,
+                        world,
+                        transferred_item,
+                        accepted,
+                        x,
+                        y,
+                        reference,
+                        combat,
+                        access,
+                        frame,
+                    )?;
                     unit.clear_item();
                 }
             }
@@ -249,9 +317,10 @@ impl MiningRuntime {
         {
             unit.mine_tile = None;
             unit.mine_timer = 0.0;
-        } else if unit.mining(definition, world, rules, editor) {
+        } else if unit.mining(definition, world, &frame.state.rules, editor) {
             if let Some(item) = item {
-                let rate = delta * definition.mine_speed * rules.unit_mine_speed(unit.team);
+                let rate =
+                    delta * definition.mine_speed * frame.state.rules.unit_mine_speed(unit.team);
                 unit.mine_timer += rate;
                 let tile = world.tile_at(position).unwrap();
                 let (x, y) = (tile.worldx(), tile.worldy());
@@ -275,24 +344,41 @@ impl MiningRuntime {
                         }
                 {
                     unit.mine_timer = 0.0;
-                    if rules.sector.is_some() && unit.team == rules.default_team {
+                    if frame.state.rules.sector.is_some()
+                        && unit.team == frame.state.rules.default_team
+                    {
                         self.events.push(MiningEvent::Produced {
                             team: unit.team,
                             item,
                             amount: 1,
                         });
                     }
-                    let direct = core.filter(|(_, core_position, cx, cy)| {
-                        unit.within(*cx, *cy, MINE_TRANSFER_RANGE)
-                            && world.accept_stack(*core_position, item, 1, Some(unit.team)) == 1
+                    let direct = core.as_ref().filter(|reference| {
+                        let core = world.resolve_building_ref_with_detached(
+                            access.world, reference, &[], &[&*unit], &[],
+                        );
+                        unit.within(core.x, core.y, MINE_TRANSFER_RANGE)
+                            && crate::world::blocks::distribution::stack_refs::accept_stack_ref(
+                                world,
+                                access,
+                                frame,
+                                reference,
+                                item,
+                                1,
+                                Some(unit.team),
+                                Some(unit),
+                                None,
+                            ) == 1
                             && unit.offload_immediately()
                     });
-                    if let Some((id, _, _, _)) = direct {
+                    if let Some(reference) = direct {
                         if unit.stack.item == item && !network_client {
                             unit.add_item(item, 1, definition);
                         }
                         let (x, y) = (x + world.rng.range(4.0), y + world.rng.range(4.0));
-                        self.transfer_to_building(unit, world, item, 1, x, y, id);
+                        Self::transfer_to_building(
+                            unit, world, item, 1, x, y, reference, combat, access, frame,
+                        )?;
                     } else if unit.accepts_item(item, definition) {
                         let (x, y) = (x + world.rng.range(4.0), y + world.rng.range(4.0));
                         self.transfer_to_unit(unit, world, item, x, y);
@@ -312,60 +398,18 @@ impl MiningRuntime {
                 }
             }
         }
+        Ok(())
     }
 }
-fn deliver_unit(
-    unit: &mut Unit,
-    target: u64,
-    item: ContentId,
-    definitions: &BTreeMap<ContentId, Arc<UnitType>>,
-) -> bool {
-    if unit.object_id == target {
-        unit.add_item(item, 1, &definitions[&unit.type_id]);
-        true
-    } else {
-        unit.payloads
-            .iter_mut()
-            .any(|payload| deliver_payload(payload, target, item, definitions))
-    }
-}
-fn deliver_payload(
-    payload: &mut Payload,
-    target: u64,
-    item: ContentId,
-    definitions: &BTreeMap<ContentId, Arc<UnitType>>,
-) -> bool {
-    match payload {
-        Payload::Unit(payload) => deliver_unit(&mut payload.unit, target, item, definitions),
-        Payload::Build(payload) => payload
-            .payloads
-            .as_mut()
-            .and_then(|state| state.payload_mut())
-            .is_some_and(|payload| deliver_payload(payload, target, item, definitions)),
-    }
-}
-
 /// Invoked by the single simulation-wide Time.update queue in insertion order.
 pub fn run_task(world: &mut World, units: &mut UnitWorld, task: MiningTask) {
     match task {
-        MiningTask::AddItem { object, item } => {
-            let mut delivered = false;
-            for unit in units.units.values_mut() {
-                if deliver_unit(unit, object, item, &units.unit_types) {
-                    delivered = true;
-                    break;
-                }
-            }
-            if !delivered {
-                for state in world.payloads.states.values_mut() {
-                    if state.payload_mut().is_some_and(|payload| {
-                        deliver_payload(payload, object, item, &units.unit_types)
-                    }) {
-                        break;
-                    }
-                }
-            }
-            // A destroyed target's captured object no longer has an observable inventory.
+        MiningTask::AddItem { unit, item } => {
+            let type_id = units.resolve_ref(world, &unit, None).type_id;
+            let definition = units.unit_type_ref(type_id);
+            units
+                .resolve_ref_mut(world, &unit, None)
+                .add_item(item, 1, &definition);
         }
         MiningTask::TransferEffect {
             item,

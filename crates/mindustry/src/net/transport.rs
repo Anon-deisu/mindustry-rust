@@ -1,0 +1,1194 @@
+// Source: core/src/mindustry/net/ArcNetProvider.java
+// Source: Arc/extensions/arcnet/src/arc/net/Client.java
+// Source: Arc/extensions/arcnet/src/arc/net/Server.java
+// Source: Arc/extensions/arcnet/src/arc/net/Connection.java
+// Source: Arc/extensions/arcnet/src/arc/net/TcpConnection.java
+// Source: Arc/extensions/arcnet/src/arc/net/UdpConnection.java
+// Source: Arc/extensions/arcnet/src/arc/net/NetSerializer.java
+// Source: Arc/extensions/arcnet/src/arc/net/InputStreamSender.java
+// Source: Arc/extensions/arcnet/src/arc/net/TcpIdleSender.java
+// Source: Arc/extensions/arcnet/src/arc/net/DcReason.java
+//! Socket ownership remains on the caller's network loop; `poll` performs the
+//! same nonblocking reads, queued writes, registration and timers as Arc.update.
+use super::{Frame, FrameworkMessage, read_frame, write_frame};
+use crate::io::data::{Reads, Writes};
+use crate::net::{
+    Host, network_io,
+    packet::PacketCodec,
+    packets::{StreamBegin, StreamChunk},
+};
+use std::{
+    collections::{HashMap, VecDeque},
+    io::{self, Read, Write},
+    net::{
+        IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket,
+    },
+    sync::mpsc::{self, Receiver},
+    thread,
+    time::{Duration, Instant},
+};
+
+pub type ConnectionId = i32;
+pub const CLIENT_READ_BUFFER_SIZE: usize = 25_000;
+pub const CLIENT_WRITE_BUFFER_SIZE: usize = 16_384;
+pub const SERVER_READ_BUFFER_SIZE: usize = 16_384;
+pub const SERVER_WRITE_BUFFER_SIZE: usize = CLIENT_READ_BUFFER_SIZE + 16_000;
+pub const MULTICAST_GROUP: Ipv4Addr = Ipv4Addr::new(227, 2, 7, 7);
+pub const MULTICAST_PORT: u16 = 20_151;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DisconnectReason {
+    Timeout,
+    Closed,
+    Error,
+}
+impl DisconnectReason {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Timeout => "timeout",
+            Self::Closed => "closed",
+            Self::Error => "error",
+        }
+    }
+}
+#[derive(Debug)]
+pub enum TransportEvent {
+    FrameworkReceived {
+        id: ConnectionId,
+        server: bool,
+    },
+    ConnectFailed {
+        host: String,
+        port: u16,
+        error: io::Error,
+    },
+    Connected {
+        id: ConnectionId,
+        address: SocketAddr,
+        server: bool,
+    },
+    Disconnected {
+        id: ConnectionId,
+        reason: DisconnectReason,
+        server: bool,
+    },
+    Received {
+        id: ConnectionId,
+        frame: Frame,
+        reliable: bool,
+        server: bool,
+        address: SocketAddr,
+    },
+    ProtocolError {
+        id: Option<ConnectionId>,
+        address: SocketAddr,
+        error: io::Error,
+        server: bool,
+    },
+}
+#[derive(Clone, Copy, Debug)]
+pub struct ConnectionInfo {
+    pub id: ConnectionId,
+    pub address_tcp: SocketAddr,
+    pub address_udp: Option<SocketAddr>,
+    pub return_trip_time: Duration,
+    pub queued_tcp_bytes: usize,
+}
+
+/// Arc's two-byte unsigned big-endian TCP object envelope, independent of LZ4.
+pub fn write_tcp_frame(frame: &Frame) -> io::Result<Vec<u8>> {
+    let body = write_frame(frame, matches!(frame, Frame::Packet { id: 1, .. }))?;
+    let length = u16::try_from(body.len()).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Arc TCP object exceeds unsigned short length",
+        )
+    })?;
+    let mut bytes = Vec::with_capacity(body.len() + 2);
+    bytes.extend_from_slice(&length.to_be_bytes());
+    bytes.extend_from_slice(&body);
+    Ok(bytes)
+}
+
+pub struct TcpFrameDecoder {
+    buffer: Vec<u8>,
+    read_limit: usize,
+}
+impl TcpFrameDecoder {
+    pub fn new(read_limit: usize) -> Self {
+        Self {
+            buffer: Vec::new(),
+            read_limit,
+        }
+    }
+    pub fn push(&mut self, bytes: &[u8]) -> io::Result<Vec<Frame>> {
+        self.buffer.extend_from_slice(bytes);
+        let mut frames = Vec::new();
+        let mut position = 0;
+        while self.buffer.len() - position >= 2 {
+            let length =
+                u16::from_be_bytes([self.buffer[position], self.buffer[position + 1]]) as usize;
+            if length == 0 || length > self.read_limit {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!(
+                        "Invalid Arc TCP object length: {length}, read buffer {}",
+                        self.read_limit
+                    ),
+                ));
+            }
+            if self.buffer.len() - position < length + 2 {
+                break;
+            }
+            if let Some(frame) = read_frame(&self.buffer[position + 2..position + 2 + length])? {
+                frames.push(frame);
+            }
+            position += length + 2;
+        }
+        self.buffer.drain(..position);
+        Ok(frames)
+    }
+    pub fn buffered_bytes(&self) -> usize {
+        self.buffer.len()
+    }
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Registration {
+    AwaitTcp,
+    AwaitUdp,
+    Connected,
+}
+struct OutgoingStream {
+    begin: StreamBegin,
+    data: Vec<u8>,
+    position: usize,
+    started: bool,
+}
+struct Peer {
+    id: ConnectionId,
+    server: bool,
+    address: SocketAddr,
+    udp_address: Option<SocketAddr>,
+    socket: TcpStream,
+    decoder: TcpFrameDecoder,
+    write_buffer: VecDeque<u8>,
+    write_limit: usize,
+    registration: Registration,
+    last_read: Instant,
+    last_write: Instant,
+    last_udp: Instant,
+    started: Instant,
+    last_registration: Option<Instant>,
+    ping_id: i32,
+    pending_ping: Option<(i32, Instant)>,
+    rtt: Duration,
+    streams: VecDeque<OutgoingStream>,
+}
+impl Peer {
+    fn new(socket: TcpStream, id: ConnectionId, server: bool) -> io::Result<Self> {
+        socket.set_nodelay(true)?;
+        socket.set_nonblocking(true)?;
+        let address = socket.peer_addr()?;
+        let now = Instant::now();
+        Ok(Self {
+            id,
+            server,
+            address,
+            udp_address: None,
+            socket,
+            decoder: TcpFrameDecoder::new(if server {
+                SERVER_READ_BUFFER_SIZE
+            } else {
+                CLIENT_READ_BUFFER_SIZE
+            }),
+            write_buffer: VecDeque::new(),
+            write_limit: if server {
+                SERVER_WRITE_BUFFER_SIZE
+            } else {
+                CLIENT_WRITE_BUFFER_SIZE
+            },
+            registration: if server {
+                Registration::AwaitUdp
+            } else {
+                Registration::AwaitTcp
+            },
+            last_read: now,
+            last_write: now,
+            last_udp: now,
+            started: now,
+            last_registration: None,
+            ping_id: 0,
+            pending_ping: None,
+            rtt: Duration::ZERO,
+            streams: VecDeque::new(),
+        })
+    }
+    fn info(&self) -> ConnectionInfo {
+        ConnectionInfo {
+            id: self.id,
+            address_tcp: self.address,
+            address_udp: self.udp_address,
+            return_trip_time: self.rtt,
+            queued_tcp_bytes: self.write_buffer.len(),
+        }
+    }
+    fn send_tcp_bytes(&mut self, bytes: &[u8]) -> io::Result<()> {
+        if self.write_buffer.len() + bytes.len() > self.write_limit {
+            return Err(io::Error::new(
+                io::ErrorKind::OutOfMemory,
+                "Arc TCP write buffer overflow",
+            ));
+        }
+        self.write_buffer.extend(bytes);
+        self.last_write = Instant::now();
+        self.flush()
+    }
+    fn send_tcp(&mut self, frame: &Frame) -> io::Result<()> {
+        self.send_tcp_bytes(&write_tcp_frame(frame)?)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        while !self.write_buffer.is_empty() {
+            match self.socket.write(self.write_buffer.as_slices().0) {
+                Ok(0) => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::WriteZero,
+                        "Arc TCP connection closed while writing",
+                    ));
+                }
+                Ok(count) => {
+                    self.write_buffer.drain(..count);
+                    self.last_write = Instant::now();
+                }
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
+    }
+    fn receive(&mut self) -> io::Result<(Vec<Frame>, bool)> {
+        let mut frames = Vec::new();
+        let mut bytes = [0; 8192];
+        loop {
+            match self.socket.read(&mut bytes) {
+                Ok(0) => return Ok((frames, true)),
+                Ok(count) => {
+                    self.last_read = Instant::now();
+                    frames.extend(self.decoder.push(&bytes[..count])?);
+                }
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    return Ok((frames, false));
+                }
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error),
+            }
+        }
+    }
+    fn idle_streams(&mut self) -> io::Result<()> {
+        while self.write_buffer.len() * 10 < self.write_limit {
+            let Some(stream) = self.streams.front_mut() else {
+                break;
+            };
+            let frame = if !stream.started {
+                stream.started = true;
+                packet_frame(0, &stream.begin)?
+            } else if stream.position < stream.data.len() {
+                let end = (stream.position + 1024).min(stream.data.len());
+                let chunk = StreamChunk {
+                    id: stream.begin.id,
+                    data: stream.data[stream.position..end].to_vec(),
+                };
+                stream.position = end;
+                packet_frame(1, &chunk)?
+            } else {
+                self.streams.pop_front();
+                continue;
+            };
+            self.send_tcp(&frame)?;
+        }
+        Ok(())
+    }
+    fn received(
+        &mut self,
+        frame: Frame,
+        reliable: bool,
+        events: &mut Vec<TransportEvent>,
+    ) -> io::Result<()> {
+        if matches!(&frame, Frame::Framework(_)) {
+            events.push(TransportEvent::FrameworkReceived {
+                id: self.id,
+                server: self.server,
+            });
+        }
+        match frame {
+            Frame::Framework(FrameworkMessage::Ping { id, is_reply }) => {
+                if is_reply {
+                    if let Some((expected, time)) = self.pending_ping {
+                        if expected == id {
+                            self.rtt = time.elapsed();
+                            self.pending_ping = None;
+                        }
+                    }
+                } else {
+                    self.send_tcp(&Frame::Framework(FrameworkMessage::Ping {
+                        id,
+                        is_reply: true,
+                    }))?;
+                }
+            }
+            Frame::Framework(FrameworkMessage::KeepAlive) => {}
+            Frame::Framework(message) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("Unexpected Arc framework message after registration: {message:?}"),
+                ));
+            }
+            frame => events.push(TransportEvent::Received {
+                id: self.id,
+                frame,
+                reliable,
+                server: self.server,
+                address: self.address,
+            }),
+        }
+        Ok(())
+    }
+}
+
+pub fn packet_frame<P: PacketCodec>(id: u8, packet: &P) -> io::Result<Frame> {
+    let mut output = Writes::new(Vec::new());
+    packet.write(&mut output)?;
+    Ok(Frame::Packet {
+        id,
+        payload: output.into_inner(),
+    })
+}
+
+struct ServerSockets {
+    listener: TcpListener,
+    udp: UdpSocket,
+    multicast: Option<UdpSocket>,
+    discovery: Vec<u8>,
+}
+struct ClientSockets {
+    udp: UdpSocket,
+    peer: Peer,
+    udp_errors: VecDeque<Instant>,
+}
+struct PendingClient {
+    host: String,
+    port: u16,
+    result: Receiver<io::Result<(TcpStream, Instant)>>,
+}
+pub struct ArcNetProvider {
+    server: Option<ServerSockets>,
+    client: Option<ClientSockets>,
+    pending_client: Option<PendingClient>,
+    peers: HashMap<ConnectionId, Peer>,
+    events: Vec<TransportEvent>,
+    connect_filter: Option<Box<dyn Fn(IpAddr) -> bool + Send + Sync>>,
+}
+impl Default for ArcNetProvider {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+impl ArcNetProvider {
+    pub fn new() -> Self {
+        Self {
+            server: None,
+            client: None,
+            pending_client: None,
+            peers: HashMap::new(),
+            events: Vec::new(),
+            connect_filter: None,
+        }
+    }
+    pub fn set_connect_filter(
+        &mut self,
+        filter: Option<Box<dyn Fn(IpAddr) -> bool + Send + Sync>>,
+    ) {
+        self.connect_filter = filter;
+    }
+    pub fn connect_filter(&self) -> Option<&(dyn Fn(IpAddr) -> bool + Send + Sync)> {
+        self.connect_filter.as_deref()
+    }
+    pub fn is_server(&self) -> bool {
+        self.server.is_some()
+    }
+    pub fn is_client(&self) -> bool {
+        self.client.is_some() || self.pending_client.is_some()
+    }
+    pub fn local_addr(&self) -> io::Result<SocketAddr> {
+        if let Some(server) = &self.server {
+            server.listener.local_addr()
+        } else if let Some(client) = &self.client {
+            client.peer.socket.local_addr()
+        } else {
+            Err(io::Error::new(
+                io::ErrorKind::NotConnected,
+                "Arc endpoint is not bound",
+            ))
+        }
+    }
+    pub fn connections(&self) -> impl Iterator<Item = ConnectionInfo> + '_ {
+        self.peers
+            .values()
+            .filter(|peer| peer.registration == Registration::Connected)
+            .map(Peer::info)
+    }
+    pub fn client_connection(&self) -> Option<ConnectionInfo> {
+        self.client
+            .as_ref()
+            .filter(|client| client.peer.registration == Registration::Connected)
+            .map(|client| client.peer.info())
+    }
+    pub fn connection_info(&self, id: ConnectionId) -> Option<ConnectionInfo> {
+        self.peers.get(&id).map(Peer::info).or_else(|| {
+            self.client
+                .as_ref()
+                .filter(|client| client.peer.id == id)
+                .map(|client| client.peer.info())
+        })
+    }
+    pub fn host_server(&mut self, address: SocketAddr, mut host: Host) -> io::Result<SocketAddr> {
+        self.close_server()?;
+        let listener = TcpListener::bind(address)?;
+        listener.set_nonblocking(true)?;
+        let bound = listener.local_addr()?;
+        let udp = UdpSocket::bind(bound)?;
+        udp.set_nonblocking(true)?;
+        let multicast = if bound.port() != MULTICAST_PORT {
+            let socket = socket2::Socket::new(
+                socket2::Domain::IPV4,
+                socket2::Type::DGRAM,
+                Some(socket2::Protocol::UDP),
+            )?;
+            socket.set_reuse_address(true)?;
+            socket.bind(&SocketAddr::from((Ipv4Addr::UNSPECIFIED, MULTICAST_PORT)).into())?;
+            let socket: UdpSocket = socket.into();
+            socket.join_multicast_v4(&MULTICAST_GROUP, &Ipv4Addr::UNSPECIFIED)?;
+            socket.set_nonblocking(true)?;
+            Some(socket)
+        } else {
+            None
+        };
+        host.port = bound.port() as i32;
+        self.server = Some(ServerSockets {
+            listener,
+            udp,
+            multicast,
+            discovery: network_io::write_server_data(&host)?,
+        });
+        Ok(bound)
+    }
+    pub fn set_server_data(&mut self, host: &Host) -> io::Result<()> {
+        let server = self
+            .server
+            .as_mut()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotConnected, "Server is not bound"))?;
+        server.discovery = network_io::write_server_data(host)?;
+        Ok(())
+    }
+    /// The worker owns only a connecting TCP socket. The provider installs its
+    /// result in poll and emits Connected only after the real UDP registration.
+    pub fn connect_client(&mut self, address: SocketAddr) -> io::Result<()> {
+        self.connect_host(address.ip().to_string(), address.port())
+    }
+    pub fn connect_host(&mut self, host: String, port: u16) -> io::Result<()> {
+        self.disconnect_client()?;
+        let (sender, result) = mpsc::channel();
+        let worker_host = host.clone();
+        thread::Builder::new()
+            .name("Net Client Connect".into())
+            .spawn(move || {
+                let connect = || {
+                    let address = (worker_host.as_str(), port)
+                        .to_socket_addrs()?
+                        .next()
+                        .ok_or_else(|| {
+                            io::Error::new(
+                                io::ErrorKind::NotFound,
+                                format!("Unknown host {worker_host}"),
+                            )
+                        })?;
+                    let started = Instant::now();
+                    Ok((
+                        TcpStream::connect_timeout(&address, Duration::from_secs(5))?,
+                        started,
+                    ))
+                };
+                // A canceled attempt has no receiver; dropping its send result also
+                // closes any just-connected socket. It can never install a stale peer.
+                let _ = sender.send(connect());
+            })?;
+        self.pending_client = Some(PendingClient { host, port, result });
+        Ok(())
+    }
+    fn install_client(&mut self, socket: TcpStream, started: Instant) -> io::Result<()> {
+        let address = socket.peer_addr()?;
+        let mut peer = Peer::new(socket, -1, false)?;
+        peer.started = started;
+        let udp = UdpSocket::bind(SocketAddr::new(
+            if address.is_ipv4() {
+                Ipv4Addr::UNSPECIFIED.into()
+            } else {
+                std::net::Ipv6Addr::UNSPECIFIED.into()
+            },
+            0,
+        ))?;
+        udp.connect(address)?;
+        udp.set_nonblocking(true)?;
+        self.client = Some(ClientSockets {
+            udp,
+            peer,
+            udp_errors: VecDeque::new(),
+        });
+        Ok(())
+    }
+    pub fn send_to(&mut self, id: ConnectionId, frame: &Frame, reliable: bool) -> io::Result<()> {
+        let result = {
+            let peer = self.peers.get_mut(&id).ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::NotConnected,
+                    format!("Unknown connection {id}"),
+                )
+            })?;
+            if reliable {
+                peer.send_tcp(frame)
+            } else {
+                let address = peer.udp_address.ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::NotConnected,
+                        "Connection is not registered via UDP",
+                    )
+                })?;
+                let bytes = write_frame(frame, matches!(frame, Frame::Packet { id: 1, .. }))?;
+                send_datagram(
+                    &self.server.as_ref().unwrap().udp,
+                    &bytes,
+                    address,
+                    SERVER_READ_BUFFER_SIZE,
+                )
+            }
+        };
+        if result.is_err() {
+            self.disconnect(id, DisconnectReason::Error)?;
+        }
+        result
+    }
+    pub fn send_client(&mut self, frame: &Frame, reliable: bool) -> io::Result<()> {
+        let client = self
+            .client
+            .as_mut()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotConnected, "Client is disconnected"))?;
+        if client.peer.registration != Registration::Connected {
+            return Err(io::Error::new(
+                io::ErrorKind::NotConnected,
+                "Client registration is incomplete",
+            ));
+        }
+        let result = if reliable {
+            client.peer.send_tcp(frame)
+        } else {
+            let bytes = write_frame(frame, matches!(frame, Frame::Packet { id: 1, .. }))?;
+            client.peer.last_udp = Instant::now();
+            send_datagram(
+                &client.udp,
+                &bytes,
+                client.peer.address,
+                CLIENT_READ_BUFFER_SIZE,
+            )
+        };
+        if result.is_err() {
+            self.close_client(DisconnectReason::Error)?;
+        }
+        result
+    }
+    pub fn send_all(&mut self, frame: &Frame, reliable: bool) -> io::Result<()> {
+        let ids = self.connections().map(|peer| peer.id).collect::<Vec<_>>();
+        self.send_selected(&ids, frame, reliable)
+    }
+    pub fn send_except(
+        &mut self,
+        except: ConnectionId,
+        frame: &Frame,
+        reliable: bool,
+    ) -> io::Result<()> {
+        let ids = self
+            .connections()
+            .filter(|peer| peer.id != except)
+            .map(|peer| peer.id)
+            .collect::<Vec<_>>();
+        self.send_selected(&ids, frame, reliable)
+    }
+    pub fn send_selected(
+        &mut self,
+        ids: &[ConnectionId],
+        frame: &Frame,
+        reliable: bool,
+    ) -> io::Result<()> {
+        let bytes = if reliable {
+            write_tcp_frame(frame)?
+        } else {
+            write_frame(frame, matches!(frame, Frame::Packet { id: 1, .. }))?
+        };
+        let mut failures = Vec::new();
+        for id in ids {
+            let peer = self.peers.get_mut(id).ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::NotConnected,
+                    format!("Unknown connection {id}"),
+                )
+            })?;
+            let result = if reliable {
+                peer.send_tcp_bytes(&bytes)
+            } else {
+                let address = peer.udp_address.ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::NotConnected,
+                        "Connection is not registered via UDP",
+                    )
+                })?;
+                send_datagram(
+                    &self.server.as_ref().unwrap().udp,
+                    &bytes,
+                    address,
+                    SERVER_READ_BUFFER_SIZE,
+                )
+            };
+            if let Err(error) = result {
+                failures.push((*id, error));
+            }
+        }
+        let mut result = Ok(());
+        for (id, error) in failures {
+            self.disconnect(id, DisconnectReason::Error)?;
+            result = Err(error);
+        }
+        result
+    }
+    pub fn send_stream(&mut self, id: ConnectionId, type_id: u8, data: Vec<u8>) -> io::Result<()> {
+        let total = i32::try_from(data.len()).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Stream exceeds Java integer size",
+            )
+        })?;
+        let peer = self.peers.get_mut(&id).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotConnected,
+                format!("Unknown connection {id}"),
+            )
+        })?;
+        peer.streams.push_back(OutgoingStream {
+            begin: StreamBegin::new(total, type_id as i8),
+            data,
+            position: 0,
+            started: false,
+        });
+        Ok(())
+    }
+    pub fn update_return_trip_time(&mut self, id: ConnectionId) -> io::Result<()> {
+        let peer = if let Some(client) = self.client.as_mut().filter(|client| client.peer.id == id)
+        {
+            &mut client.peer
+        } else {
+            self.peers.get_mut(&id).ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::NotConnected,
+                    format!("Unknown connection {id}"),
+                )
+            })?
+        };
+        let ping = peer.ping_id;
+        peer.ping_id = peer.ping_id.wrapping_add(1);
+        peer.pending_ping = Some((ping, Instant::now()));
+        peer.send_tcp(&Frame::Framework(FrameworkMessage::Ping {
+            id: ping,
+            is_reply: false,
+        }))
+    }
+    pub fn disconnect(&mut self, id: ConnectionId, reason: DisconnectReason) -> io::Result<()> {
+        if let Some(peer) = self.peers.remove(&id) {
+            self.events.push(TransportEvent::Disconnected {
+                id,
+                reason,
+                server: true,
+            });
+            drop(peer);
+        }
+        Ok(())
+    }
+    pub fn complete_server_disconnection(&mut self, id: ConnectionId) {
+        self.events.retain(|event| !matches!(event, TransportEvent::Disconnected { id: pending, server: true, .. } if *pending == id));
+    }
+    fn close_client(&mut self, reason: DisconnectReason) -> io::Result<()> {
+        if let Some(client) = self.client.take() {
+            self.events.push(TransportEvent::Disconnected {
+                id: client.peer.id,
+                reason,
+                server: false,
+            });
+            drop(client);
+        }
+        Ok(())
+    }
+    pub fn disconnect_client(&mut self) -> io::Result<()> {
+        self.pending_client = None;
+        self.close_client(DisconnectReason::Closed)
+    }
+    pub fn close_server(&mut self) -> io::Result<()> {
+        self.server = None;
+        let peers = std::mem::take(&mut self.peers);
+        for (id, peer) in peers {
+            self.events.push(TransportEvent::Disconnected {
+                id,
+                reason: DisconnectReason::Closed,
+                server: true,
+            });
+            drop(peer);
+        }
+        Ok(())
+    }
+    pub fn dispose(&mut self) -> io::Result<()> {
+        let client = self.disconnect_client();
+        let server = self.close_server();
+        client.and(server)
+    }
+    pub fn poll(&mut self) -> io::Result<Vec<TransportEvent>> {
+        if let Some(pending) = &self.pending_client {
+            let result = match pending.result.try_recv() {
+                Ok(result) => Some(result),
+                Err(mpsc::TryRecvError::Empty) => None,
+                Err(mpsc::TryRecvError::Disconnected) => Some(Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "TCP connection worker ended without a result",
+                ))),
+            };
+            if let Some(result) = result {
+                let pending = self.pending_client.take().unwrap();
+                let result =
+                    result.and_then(|(socket, started)| self.install_client(socket, started));
+                if let Err(error) = result {
+                    self.events.push(TransportEvent::ConnectFailed {
+                        host: pending.host,
+                        port: pending.port,
+                        error,
+                    });
+                }
+            }
+        }
+        if self.server.is_some() {
+            self.poll_server()?;
+        }
+        if self.client.is_some() {
+            self.poll_client()?;
+        }
+        Ok(std::mem::take(&mut self.events))
+    }
+    fn poll_server(&mut self) -> io::Result<()> {
+        let server = self.server.as_ref().unwrap();
+        loop {
+            match server.listener.accept() {
+                Ok((socket, address)) => {
+                    if self
+                        .connect_filter
+                        .as_ref()
+                        .is_some_and(|filter| !filter(address.ip()))
+                    {
+                        socket.shutdown(Shutdown::Both)?;
+                        continue;
+                    }
+                    let mut random = crate::arc::math::Rand::default();
+                    let id = loop {
+                        let id = random.next_int();
+                        if !self.peers.contains_key(&id) {
+                            break id;
+                        }
+                    };
+                    let mut peer = Peer::new(socket, id, true)?;
+                    peer.send_tcp(&Frame::Framework(FrameworkMessage::RegisterTcp {
+                        connection_id: id,
+                    }))?;
+                    self.peers.insert(id, peer);
+                }
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        let mut buffer = [0; SERVER_READ_BUFFER_SIZE];
+        loop {
+            match server.udp.recv_from(&mut buffer) {
+                Ok((length, address)) => {
+                    let id = self
+                        .peers
+                        .values()
+                        .find(|peer| peer.udp_address == Some(address))
+                        .map(|peer| peer.id);
+                    match read_frame(&buffer[..length]) {
+                        Ok(Some(Frame::Framework(FrameworkMessage::DiscoverHost))) => {
+                            send_datagram(&server.udp, &server.discovery, address, 512)?;
+                        }
+                        Ok(Some(Frame::Framework(FrameworkMessage::RegisterUdp {
+                            connection_id,
+                        }))) => {
+                            if let Some(peer) = self
+                                .peers
+                                .get_mut(&connection_id)
+                                .filter(|peer| peer.registration == Registration::AwaitUdp)
+                            {
+                                peer.udp_address = Some(address);
+                                peer.registration = Registration::Connected;
+                                peer.send_tcp(&Frame::Framework(FrameworkMessage::RegisterUdp {
+                                    connection_id: 0,
+                                }))?;
+                                self.events.push(TransportEvent::Connected {
+                                    id: peer.id,
+                                    address: peer.address,
+                                    server: true,
+                                });
+                            }
+                        }
+                        Ok(Some(frame)) => {
+                            if let Some(id) = id {
+                                let peer = self.peers.get_mut(&id).unwrap();
+                                if let Err(error) = peer.received(frame, false, &mut self.events) {
+                                    self.events.push(TransportEvent::ProtocolError {
+                                        id: Some(id),
+                                        address,
+                                        error,
+                                        server: true,
+                                    });
+                                }
+                            }
+                        }
+                        Ok(None) => {}
+                        Err(error) => self.events.push(TransportEvent::ProtocolError {
+                            id,
+                            address,
+                            error,
+                            server: true,
+                        }),
+                    }
+                }
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        if let Some(multicast) = &server.multicast {
+            let mut discovery = [0; 512];
+            loop {
+                match multicast.recv_from(&mut discovery) {
+                    Ok((_, address)) => {
+                        // DiscoveryReceiver sends ByteBuffer.array(), not only its limit.
+                        let mut reply = server.discovery.clone();
+                        reply.resize(500, 0);
+                        send_datagram(multicast, &reply, address, 512)?;
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
+                    Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+        let mut closed = Vec::new();
+        for peer in self.peers.values_mut() {
+            let result = (|| {
+                peer.flush()?;
+                let (frames, eof) = peer.receive()?;
+                for frame in frames {
+                    if peer.registration == Registration::Connected {
+                        peer.received(frame, true, &mut self.events)?;
+                    }
+                }
+                if eof {
+                    return Ok(Some(DisconnectReason::Closed));
+                }
+                if peer.registration == Registration::Connected {
+                    if peer.last_read.elapsed() > Duration::from_secs(12) {
+                        return Ok(Some(DisconnectReason::Timeout));
+                    }
+                    if peer.last_write.elapsed() > Duration::from_secs(8) {
+                        peer.send_tcp(&Frame::Framework(FrameworkMessage::KeepAlive))?;
+                    }
+                    peer.idle_streams()?;
+                }
+                Ok(None)
+            })();
+            match result {
+                Ok(Some(reason)) => closed.push((peer.id, reason)),
+                Ok(None) => {}
+                Err(error) => {
+                    self.events.push(TransportEvent::ProtocolError {
+                        id: Some(peer.id),
+                        address: peer.address,
+                        error,
+                        server: true,
+                    });
+                    closed.push((peer.id, DisconnectReason::Error));
+                }
+            }
+        }
+        for (id, reason) in closed {
+            self.disconnect(id, reason)?;
+        }
+        Ok(())
+    }
+    fn poll_client(&mut self) -> io::Result<()> {
+        let client = self.client.as_mut().unwrap();
+        let peer = &mut client.peer;
+        let result = (|| {
+            peer.flush()?;
+            let (frames, eof) = peer.receive()?;
+            for frame in frames {
+                match peer.registration {
+                    Registration::AwaitTcp => {
+                        let Frame::Framework(FrameworkMessage::RegisterTcp { connection_id }) =
+                            frame
+                        else {
+                            return Err(io::Error::new(
+                                io::ErrorKind::InvalidData,
+                                "Expected Arc RegisterTCP",
+                            ));
+                        };
+                        peer.id = connection_id;
+                        peer.registration = Registration::AwaitUdp;
+                    }
+                    Registration::AwaitUdp => {
+                        let Frame::Framework(FrameworkMessage::RegisterUdp { .. }) = frame else {
+                            return Err(io::Error::new(
+                                io::ErrorKind::InvalidData,
+                                "Expected Arc RegisterUDP confirmation",
+                            ));
+                        };
+                        peer.registration = Registration::Connected;
+                        peer.udp_address = Some(peer.address);
+                        self.events.push(TransportEvent::Connected {
+                            id: peer.id,
+                            address: peer.address,
+                            server: false,
+                        });
+                    }
+                    Registration::Connected => peer.received(frame, true, &mut self.events)?,
+                }
+            }
+            if eof {
+                return Ok(Some(DisconnectReason::Closed));
+            }
+            if peer.registration != Registration::Connected {
+                if peer.started.elapsed() > Duration::from_secs(5) {
+                    return Ok(Some(DisconnectReason::Timeout));
+                }
+                if peer.registration == Registration::AwaitUdp
+                    && peer
+                        .last_registration
+                        .is_none_or(|time| time.elapsed() >= Duration::from_millis(100))
+                {
+                    send_datagram(
+                        &client.udp,
+                        &write_frame(
+                            &Frame::Framework(FrameworkMessage::RegisterUdp {
+                                connection_id: peer.id,
+                            }),
+                            false,
+                        )?,
+                        peer.address,
+                        CLIENT_READ_BUFFER_SIZE,
+                    )?;
+                    peer.last_registration = Some(Instant::now());
+                }
+                return Ok(None);
+            }
+            let mut buffer = [0; CLIENT_READ_BUFFER_SIZE];
+            loop {
+                match client.udp.recv(&mut buffer) {
+                    Ok(length) => {
+                        peer.last_udp = Instant::now();
+                        match read_frame(&buffer[..length]) {
+                            Ok(Some(frame)) => peer.received(frame, false, &mut self.events)?,
+                            Ok(None) => {}
+                            Err(error) => {
+                                let now = Instant::now();
+                                while client.udp_errors.front().is_some_and(|time| {
+                                    now.duration_since(*time) >= Duration::from_secs(5)
+                                }) {
+                                    client.udp_errors.pop_front();
+                                }
+                                client.udp_errors.push_back(now);
+                                if client.udp_errors.len() > 5 {
+                                    return Err(error);
+                                }
+                                self.events.push(TransportEvent::ProtocolError {
+                                    id: Some(peer.id),
+                                    address: peer.address,
+                                    error,
+                                    server: false,
+                                });
+                            }
+                        }
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
+                    Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(error) => return Err(error),
+                }
+            }
+            if peer.last_read.elapsed() > Duration::from_secs(12) {
+                return Ok(Some(DisconnectReason::Timeout));
+            }
+            if peer.last_write.elapsed() > Duration::from_secs(8) {
+                peer.send_tcp(&Frame::Framework(FrameworkMessage::KeepAlive))?;
+            }
+            if peer.last_udp.elapsed() > Duration::from_secs(19) {
+                send_datagram(
+                    &client.udp,
+                    &write_frame(&Frame::Framework(FrameworkMessage::KeepAlive), false)?,
+                    peer.address,
+                    CLIENT_READ_BUFFER_SIZE,
+                )?;
+                peer.last_udp = Instant::now();
+            }
+            Ok(None)
+        })();
+        match result {
+            Ok(Some(reason)) => self.close_client(reason)?,
+            Ok(None) => {}
+            Err(error) => {
+                self.events.push(TransportEvent::ProtocolError {
+                    id: Some(peer.id),
+                    address: peer.address,
+                    error,
+                    server: false,
+                });
+                self.close_client(DisconnectReason::Error)?;
+            }
+        }
+        Ok(())
+    }
+}
+fn send_datagram(
+    socket: &UdpSocket,
+    bytes: &[u8],
+    address: SocketAddr,
+    limit: usize,
+) -> io::Result<()> {
+    if bytes.len() > limit {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Arc UDP write buffer overflow",
+        ));
+    }
+    let count = socket.send_to(bytes, address)?;
+    if count != bytes.len() {
+        return Err(io::Error::new(
+            io::ErrorKind::WriteZero,
+            "Incomplete Arc UDP datagram",
+        ));
+    }
+    Ok(())
+}
+
+pub fn ping_host(address: SocketAddr) -> io::Result<Host> {
+    let socket = UdpSocket::bind(SocketAddr::new(
+        if address.is_ipv4() {
+            Ipv4Addr::UNSPECIFIED.into()
+        } else {
+            std::net::Ipv6Addr::UNSPECIFIED.into()
+        },
+        0,
+    ))?;
+    socket.set_read_timeout(Some(Duration::from_secs(2)))?;
+    let started = Instant::now();
+    send_datagram(&socket, &[254, 1], address, 512)?;
+    let mut buffer = [0; 512];
+    let (length, from) = socket.recv_from(&mut buffer)?;
+    let mut host = network_io::read_server_data(
+        &mut Reads::new(&buffer[..length]),
+        started.elapsed().as_millis() as i32,
+        from.ip().to_string(),
+    )?;
+    host.port = address.port() as i32;
+    Ok(host)
+}
+#[derive(Debug)]
+pub enum DiscoveryEvent {
+    Host(Host),
+    Error(io::Error),
+    Done,
+}
+/// Broadcast and multicast discovery share a response socket; events are consumed
+/// on the application thread, matching Core.app.post in ArcNetProvider.
+pub fn discover_servers(port: u16, timeout: Duration) -> io::Result<Receiver<DiscoveryEvent>> {
+    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
+    socket.set_broadcast(true)?;
+    send_datagram(
+        &socket,
+        &[254, 1],
+        SocketAddr::from((Ipv4Addr::BROADCAST, port)),
+        512,
+    )?;
+    send_datagram(
+        &socket,
+        &[254, 1],
+        SocketAddr::from((MULTICAST_GROUP, MULTICAST_PORT)),
+        512,
+    )?;
+    let (sender, receiver) = mpsc::channel();
+    thread::Builder::new()
+        .name("Discover Mindustry servers".into())
+        .spawn(move || {
+            let started = Instant::now();
+            let mut addresses = Vec::new();
+            let mut buffer = [0; 512];
+            while let Some(remaining) = timeout
+                .checked_sub(started.elapsed())
+                .filter(|duration| !duration.is_zero())
+            {
+                if let Err(error) = socket.set_read_timeout(Some(remaining)) {
+                    let _ = sender.send(DiscoveryEvent::Error(error));
+                    break;
+                }
+                match socket.recv_from(&mut buffer) {
+                    Ok((length, from)) => {
+                        if addresses.contains(&from.ip()) {
+                            continue;
+                        }
+                        match network_io::read_server_data(
+                            &mut Reads::new(&buffer[..length]),
+                            started.elapsed().as_millis() as i32,
+                            from.ip().to_string(),
+                        ) {
+                            Ok(host) => {
+                                addresses.push(from.ip());
+                                if sender.send(DiscoveryEvent::Host(host)).is_err() {
+                                    return;
+                                }
+                            }
+                            Err(error) => {
+                                if sender.send(DiscoveryEvent::Error(error)).is_err() {
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                    Err(error)
+                        if matches!(
+                            error.kind(),
+                            io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+                        ) =>
+                    {
+                        break;
+                    }
+                    Err(error) => {
+                        let _ = sender.send(DiscoveryEvent::Error(error));
+                        break;
+                    }
+                }
+            }
+            let _ = sender.send(DiscoveryEvent::Done);
+        })?;
+    Ok(receiver)
+}

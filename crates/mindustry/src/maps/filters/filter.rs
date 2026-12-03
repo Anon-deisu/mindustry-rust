@@ -1,37 +1,131 @@
 // Source: core/src/mindustry/maps/Maps.java
 // Source: core/src/mindustry/io/JsonIO.java
 // Rust dispatch for the Java GenerateFilter class hierarchy and class tags.
-use std::collections::HashSet;
-use serde_json::{Map as JsonObject, Value};
-use crate::{ContentId, TeamId, content::{Blocks, ContentRegistry}, core::World,
-    ctype::ContentType, world::meta::BlockFlag};
 use super::*;
+use crate::{
+    ContentId, TeamId,
+    content::{Blocks, ContentRegistry},
+    core::{World, runtime_context::UnitFrameContext},
+    ctype::ContentType,
+    entities::{CombatWorld, UnitCombatAccess},
+    world::meta::BlockFlag,
+};
+use serde_json::{Map as JsonObject, Value};
+use std::collections::HashSet;
 
 #[derive(Clone, Debug)]
 pub enum FilterKind {
-    Noise(NoiseFilter), Scatter(ScatterFilter), Terrain(TerrainFilter), Distort(DistortFilter),
-    RiverNoise(RiverNoiseFilter), Ore(OreFilter), OreMedian(OreMedianFilter), Median(MedianFilter),
-    Blend(BlendFilter), Mirror(MirrorFilter), Clear(ClearFilter), CoreSpawn(CoreSpawnFilter),
-    EnemySpawn(EnemySpawnFilter), SpawnPath(SpawnPathFilter), Logic(LogicFilter), RandomItem(RandomItemFilter),
+    Noise(NoiseFilter),
+    Scatter(ScatterFilter),
+    Terrain(TerrainFilter),
+    Distort(DistortFilter),
+    RiverNoise(RiverNoiseFilter),
+    Ore(OreFilter),
+    OreMedian(OreMedianFilter),
+    Median(MedianFilter),
+    Blend(BlendFilter),
+    Mirror(MirrorFilter),
+    Clear(ClearFilter),
+    CoreSpawn(CoreSpawnFilter),
+    EnemySpawn(EnemySpawnFilter),
+    SpawnPath(SpawnPathFilter),
+    Logic(LogicFilter),
+    RandomItem(RandomItemFilter),
 }
 
 #[derive(Clone, Debug)]
-pub struct Filter { pub seed: i32, pub kind: FilterKind }
+pub struct Filter {
+    pub seed: i32,
+    pub kind: FilterKind,
+}
 
 impl Filter {
-    pub const ALL_TYPES: [&'static str; 15] = ["noise", "scatter", "terrain", "distort", "riverNoise", "ore", "oreMedian", "median", "blend", "mirror", "clear", "coreSpawn", "enemySpawn", "spawnPath", "logic"];
+    pub const ALL_TYPES: [&'static str; 15] = [
+        "noise",
+        "scatter",
+        "terrain",
+        "distort",
+        "riverNoise",
+        "ore",
+        "oreMedian",
+        "median",
+        "blend",
+        "mirror",
+        "clear",
+        "coreSpawn",
+        "enemySpawn",
+        "spawnPath",
+        "logic",
+    ];
 
-    pub fn new(kind: FilterKind) -> Self { Self { seed: 0, kind } }
-    pub fn is_post(&self) -> bool { matches!(self.kind, FilterKind::CoreSpawn(_) | FilterKind::EnemySpawn(_) | FilterKind::SpawnPath(_) | FilterKind::Logic(_) | FilterKind::RandomItem(_)) }
-    pub fn randomize(&mut self, random: &mut crate::arc::math::Rand) { self.seed = random.random_int_max(999_999_999); }
+    pub fn default_type(class: &str) -> Self {
+        Self::new(match class {
+            "noise" => FilterKind::Noise(NoiseFilter::new(
+                Blocks::STONE,
+                Blocks::STONE_WALL,
+                Blocks::AIR,
+            )),
+            "scatter" => FilterKind::Scatter(ScatterFilter::new(Blocks::AIR)),
+            "terrain" => FilterKind::Terrain(TerrainFilter::new(Blocks::AIR, Blocks::STONE_WALL)),
+            "distort" => FilterKind::Distort(DistortFilter::default()),
+            "riverNoise" => FilterKind::RiverNoise(RiverNoiseFilter::new(
+                Blocks::WATER,
+                Blocks::DEEPWATER,
+                Blocks::SAND_WALL,
+                Blocks::AIR,
+            )),
+            "ore" => FilterKind::Ore(OreFilter::new(Blocks::ORE_COPPER, Blocks::AIR)),
+            "oreMedian" => FilterKind::OreMedian(OreMedianFilter::default()),
+            "median" => FilterKind::Median(MedianFilter::default()),
+            "blend" => FilterKind::Blend(BlendFilter::new(
+                Blocks::SAND,
+                Blocks::SAND_WATER,
+                Blocks::AIR,
+            )),
+            "mirror" => FilterKind::Mirror(MirrorFilter::default()),
+            "clear" => FilterKind::Clear(ClearFilter::new(Blocks::STONE, Blocks::AIR)),
+            "coreSpawn" => FilterKind::CoreSpawn(CoreSpawnFilter::default()),
+            "enemySpawn" => FilterKind::EnemySpawn(EnemySpawnFilter::default()),
+            "spawnPath" => FilterKind::SpawnPath(SpawnPathFilter::default()),
+            "logic" => FilterKind::Logic(LogicFilter::default()),
+            _ => unreachable!(),
+        })
+    }
+
+    pub fn new(kind: FilterKind) -> Self {
+        Self { seed: 0, kind }
+    }
+    pub fn is_post(&self) -> bool {
+        matches!(
+            self.kind,
+            FilterKind::CoreSpawn(_)
+                | FilterKind::EnemySpawn(_)
+                | FilterKind::SpawnPath(_)
+                | FilterKind::Logic(_)
+                | FilterKind::RandomItem(_)
+        )
+    }
+    pub fn randomize(&mut self, random: &mut crate::arc::math::Rand) {
+        self.seed = random.random_int_max(999_999_999);
+    }
 
     pub fn class_tag(&self) -> &'static str {
         match self.kind {
-            FilterKind::Noise(_) => "noise", FilterKind::Scatter(_) => "scatter", FilterKind::Terrain(_) => "terrain",
-            FilterKind::Distort(_) => "distort", FilterKind::RiverNoise(_) => "riverNoise", FilterKind::Ore(_) => "ore",
-            FilterKind::OreMedian(_) => "oreMedian", FilterKind::Median(_) => "median", FilterKind::Blend(_) => "blend",
-            FilterKind::Mirror(_) => "mirror", FilterKind::Clear(_) => "clear", FilterKind::CoreSpawn(_) => "coreSpawn",
-            FilterKind::EnemySpawn(_) => "enemySpawn", FilterKind::SpawnPath(_) => "spawnPath", FilterKind::Logic(_) => "logic",
+            FilterKind::Noise(_) => "noise",
+            FilterKind::Scatter(_) => "scatter",
+            FilterKind::Terrain(_) => "terrain",
+            FilterKind::Distort(_) => "distort",
+            FilterKind::RiverNoise(_) => "riverNoise",
+            FilterKind::Ore(_) => "ore",
+            FilterKind::OreMedian(_) => "oreMedian",
+            FilterKind::Median(_) => "median",
+            FilterKind::Blend(_) => "blend",
+            FilterKind::Mirror(_) => "mirror",
+            FilterKind::Clear(_) => "clear",
+            FilterKind::CoreSpawn(_) => "coreSpawn",
+            FilterKind::EnemySpawn(_) => "enemySpawn",
+            FilterKind::SpawnPath(_) => "spawnPath",
+            FilterKind::Logic(_) => "logic",
             FilterKind::RandomItem(_) => "mindustry.maps.filters.RandomItemFilter",
         }
     }
@@ -47,12 +141,17 @@ impl Filter {
                 floats!(filter, scale=>"scl", threshold=>"threshold", octaves=>"octaves", falloff=>"falloff", tilt=>"tilt");
                 blocks!(filter, floor=>"floor", block=>"block", target=>"target");
             }
-            FilterKind::Scatter(filter) => { floats!(filter, chance=>"chance"); blocks!(filter, floor_onto=>"flooronto", floor=>"floor", block=>"block"); }
+            FilterKind::Scatter(filter) => {
+                floats!(filter, chance=>"chance");
+                blocks!(filter, floor_onto=>"flooronto", floor=>"floor", block=>"block");
+            }
             FilterKind::Terrain(filter) => {
                 floats!(filter, scale=>"scl", threshold=>"threshold", octaves=>"octaves", falloff=>"falloff", magnitude=>"magnitude", circle_scale=>"circleScl", tilt=>"tilt");
                 blocks!(filter, floor=>"floor", block=>"block");
             }
-            FilterKind::Distort(filter) => { floats!(filter, scale=>"scl", magnitude=>"mag"); }
+            FilterKind::Distort(filter) => {
+                floats!(filter, scale=>"scl", magnitude=>"mag");
+            }
             FilterKind::RiverNoise(filter) => {
                 floats!(filter, scale=>"scl", threshold=>"threshold", threshold2=>"threshold2", octaves=>"octaves", falloff=>"falloff");
                 blocks!(filter, floor=>"floor", floor2=>"floor2", block=>"block", target=>"target");
@@ -61,140 +160,395 @@ impl Filter {
                 floats!(filter, scale=>"scl", threshold=>"threshold", octaves=>"octaves", falloff=>"falloff", tilt=>"tilt");
                 blocks!(filter, ore=>"ore", target=>"target");
             }
-            FilterKind::OreMedian(filter) => { floats!(filter, radius=>"radius", percentile=>"percentile"); }
-            FilterKind::Median(filter) => { floats!(filter, radius=>"radius", percentile=>"percentile"); }
-            FilterKind::Blend(filter) => { floats!(filter, radius=>"radius"); blocks!(filter, block=>"block", floor=>"floor", ignore=>"ignore"); }
-            FilterKind::Mirror(filter) => {
-                floats!(filter, axis_x=>"axisX", axis_y=>"axisY"); object.insert("angle".into(), filter.angle.into()); object.insert("rotate".into(), filter.rotate.into());
+            FilterKind::OreMedian(filter) => {
+                floats!(filter, radius=>"radius", percentile=>"percentile");
             }
-            FilterKind::Clear(filter) => { blocks!(filter, target=>"target", replace=>"replace", ignore=>"ignore"); }
-            FilterKind::CoreSpawn(filter) => { object.insert("amount".into(), filter.amount.into()); }
-            FilterKind::EnemySpawn(filter) => { object.insert("amount".into(), filter.amount.into()); }
-            FilterKind::SpawnPath(filter) => { object.insert("radius".into(), filter.radius.into()); blocks!(filter, block=>"block"); }
+            FilterKind::Median(filter) => {
+                floats!(filter, radius=>"radius", percentile=>"percentile");
+            }
+            FilterKind::Blend(filter) => {
+                floats!(filter, radius=>"radius");
+                blocks!(filter, block=>"block", floor=>"floor", ignore=>"ignore");
+            }
+            FilterKind::Mirror(filter) => {
+                floats!(filter, axis_x=>"axisX", axis_y=>"axisY");
+                object.insert("angle".into(), filter.angle.into());
+                object.insert("rotate".into(), filter.rotate.into());
+            }
+            FilterKind::Clear(filter) => {
+                blocks!(filter, target=>"target", replace=>"replace", ignore=>"ignore");
+            }
+            FilterKind::CoreSpawn(filter) => {
+                object.insert("amount".into(), filter.amount.into());
+            }
+            FilterKind::EnemySpawn(filter) => {
+                object.insert("amount".into(), filter.amount.into());
+            }
+            FilterKind::SpawnPath(filter) => {
+                object.insert("radius".into(), filter.radius.into());
+                blocks!(filter, block=>"block");
+            }
             FilterKind::Logic(filter) => {
-                object.insert("code".into(), filter.code.as_ref().map_or(Value::Null, |code| code.clone().into()));
+                object.insert(
+                    "code".into(),
+                    filter
+                        .code
+                        .as_ref()
+                        .map_or(Value::Null, |code| code.clone().into()),
+                );
                 object.insert("loop".into(), filter.looping.into());
             }
             FilterKind::RandomItem(filter) => {
                 floats!(filter, chance=>"chance");
-                object.insert("drops".into(), Value::Array(filter.drops.iter().map(|stack| stack.to_json(registry)).collect::<Result<_, _>>()?));
+                object.insert(
+                    "drops".into(),
+                    Value::Array(
+                        filter
+                            .drops
+                            .iter()
+                            .map(|stack| stack.to_json(registry))
+                            .collect::<Result<_, _>>()?,
+                    ),
+                );
             }
         }
         Ok(Value::Object(object))
     }
 
     pub fn from_json(value: &Value, registry: &ContentRegistry) -> Result<Self, String> {
-        let object = value.as_object().ok_or("Generation filter must be an object")?;
-        let class = object.get("class").and_then(Value::as_str).ok_or("Generation filter requires a class tag")?;
+        let object = value
+            .as_object()
+            .ok_or("Generation filter must be an object")?;
+        let class = object
+            .get("class")
+            .and_then(Value::as_str)
+            .ok_or("Generation filter requires a class tag")?;
         let fully_qualified = class.starts_with("mindustry.maps.filters.");
         let normalized;
         let class = if let Some(class) = class.strip_prefix("mindustry.maps.filters.") {
             let class = class.strip_suffix("Filter").ok_or("Invalid filter class")?;
             let first = class.chars().next().ok_or("Invalid filter class")?;
-            normalized = format!("{}{}", first.to_ascii_lowercase(), &class[first.len_utf8()..]);
+            normalized = format!(
+                "{}{}",
+                first.to_ascii_lowercase(),
+                &class[first.len_utf8()..]
+            );
             normalized.as_str()
-        } else { class };
+        } else {
+            class
+        };
         macro_rules! floats { ($filter:ident, $($field:ident => $key:literal),* $(,)?) => { $(if let Some(value) = object.get($key) { $filter.$field = float(value, $key)?; })* }; }
         macro_rules! blocks { ($filter:ident, $($field:ident => $key:literal),* $(,)?) => { $(if let Some(value) = object.get($key) { $filter.$field = block(value, registry)?; })* }; }
         let kind = match class {
             "noise" => {
                 let mut filter = NoiseFilter::new(Blocks::STONE, Blocks::STONE_WALL, Blocks::AIR);
                 floats!(filter, scale=>"scl", threshold=>"threshold", octaves=>"octaves", falloff=>"falloff", tilt=>"tilt");
-                blocks!(filter, floor=>"floor", block=>"block", target=>"target"); FilterKind::Noise(filter)
+                blocks!(filter, floor=>"floor", block=>"block", target=>"target");
+                FilterKind::Noise(filter)
             }
             "scatter" => {
                 let mut filter = ScatterFilter::new(Blocks::AIR);
-                floats!(filter, chance=>"chance"); blocks!(filter, floor_onto=>"flooronto", floor=>"floor", block=>"block"); FilterKind::Scatter(filter)
+                floats!(filter, chance=>"chance");
+                blocks!(filter, floor_onto=>"flooronto", floor=>"floor", block=>"block");
+                FilterKind::Scatter(filter)
             }
             "terrain" => {
                 let mut filter = TerrainFilter::new(Blocks::AIR, Blocks::STONE_WALL);
                 floats!(filter, scale=>"scl", threshold=>"threshold", octaves=>"octaves", falloff=>"falloff", magnitude=>"magnitude", circle_scale=>"circleScl", tilt=>"tilt");
-                blocks!(filter, floor=>"floor", block=>"block"); FilterKind::Terrain(filter)
+                blocks!(filter, floor=>"floor", block=>"block");
+                FilterKind::Terrain(filter)
             }
             "distort" => {
-                let mut filter = DistortFilter::default(); floats!(filter, scale=>"scl", magnitude=>"mag"); FilterKind::Distort(filter)
+                let mut filter = DistortFilter::default();
+                floats!(filter, scale=>"scl", magnitude=>"mag");
+                FilterKind::Distort(filter)
             }
             "riverNoise" => {
-                let mut filter = RiverNoiseFilter::new(Blocks::WATER, Blocks::DEEPWATER, Blocks::SAND_WALL, Blocks::AIR);
+                let mut filter = RiverNoiseFilter::new(
+                    Blocks::WATER,
+                    Blocks::DEEPWATER,
+                    Blocks::SAND_WALL,
+                    Blocks::AIR,
+                );
                 floats!(filter, scale=>"scl", threshold=>"threshold", threshold2=>"threshold2", octaves=>"octaves", falloff=>"falloff");
-                blocks!(filter, floor=>"floor", floor2=>"floor2", block=>"block", target=>"target"); FilterKind::RiverNoise(filter)
+                blocks!(filter, floor=>"floor", floor2=>"floor2", block=>"block", target=>"target");
+                FilterKind::RiverNoise(filter)
             }
             "ore" => {
                 let mut filter = OreFilter::new(Blocks::ORE_COPPER, Blocks::AIR);
                 floats!(filter, scale=>"scl", threshold=>"threshold", octaves=>"octaves", falloff=>"falloff", tilt=>"tilt");
-                blocks!(filter, ore=>"ore", target=>"target"); FilterKind::Ore(filter)
+                blocks!(filter, ore=>"ore", target=>"target");
+                FilterKind::Ore(filter)
             }
-            "oreMedian" => { let mut filter = OreMedianFilter::default(); floats!(filter, radius=>"radius", percentile=>"percentile"); FilterKind::OreMedian(filter) }
-            "median" => { let mut filter = MedianFilter::default(); floats!(filter, radius=>"radius", percentile=>"percentile"); FilterKind::Median(filter) }
+            "oreMedian" => {
+                let mut filter = OreMedianFilter::default();
+                floats!(filter, radius=>"radius", percentile=>"percentile");
+                FilterKind::OreMedian(filter)
+            }
+            "median" => {
+                let mut filter = MedianFilter::default();
+                floats!(filter, radius=>"radius", percentile=>"percentile");
+                FilterKind::Median(filter)
+            }
             "blend" => {
                 let mut filter = BlendFilter::new(Blocks::SAND, Blocks::SAND_WATER, Blocks::AIR);
-                floats!(filter, radius=>"radius"); blocks!(filter, block=>"block", floor=>"floor", ignore=>"ignore"); FilterKind::Blend(filter)
+                floats!(filter, radius=>"radius");
+                blocks!(filter, block=>"block", floor=>"floor", ignore=>"ignore");
+                FilterKind::Blend(filter)
             }
             "mirror" => {
-                let mut filter = MirrorFilter::default(); floats!(filter, axis_x=>"axisX", axis_y=>"axisY");
-                if let Some(value) = object.get("angle") { filter.angle = integer(value, "angle")?; }
-                if let Some(value) = object.get("rotate") { filter.rotate = boolean(value, "rotate")?; }
+                let mut filter = MirrorFilter::default();
+                floats!(filter, axis_x=>"axisX", axis_y=>"axisY");
+                if let Some(value) = object.get("angle") {
+                    filter.angle = integer(value, "angle")?;
+                }
+                if let Some(value) = object.get("rotate") {
+                    filter.rotate = boolean(value, "rotate")?;
+                }
                 FilterKind::Mirror(filter)
             }
             "clear" => {
                 let mut filter = ClearFilter::new(Blocks::STONE, Blocks::AIR);
-                blocks!(filter, target=>"target", replace=>"replace", ignore=>"ignore"); FilterKind::Clear(filter)
+                blocks!(filter, target=>"target", replace=>"replace", ignore=>"ignore");
+                FilterKind::Clear(filter)
             }
             "coreSpawn" => {
-                let mut filter = CoreSpawnFilter::default(); if let Some(value) = object.get("amount") { filter.amount = integer(value, "amount")?; }
+                let mut filter = CoreSpawnFilter::default();
+                if let Some(value) = object.get("amount") {
+                    filter.amount = integer(value, "amount")?;
+                }
                 FilterKind::CoreSpawn(filter)
             }
             "enemySpawn" => {
-                let mut filter = EnemySpawnFilter::default(); if let Some(value) = object.get("amount") { filter.amount = integer(value, "amount")?; }
+                let mut filter = EnemySpawnFilter::default();
+                if let Some(value) = object.get("amount") {
+                    filter.amount = integer(value, "amount")?;
+                }
                 FilterKind::EnemySpawn(filter)
             }
             "spawnPath" => {
-                let mut filter = SpawnPathFilter::default(); if let Some(value) = object.get("radius") { filter.radius = integer(value, "radius")?; }
-                blocks!(filter, block=>"block"); FilterKind::SpawnPath(filter)
+                let mut filter = SpawnPathFilter::default();
+                if let Some(value) = object.get("radius") {
+                    filter.radius = integer(value, "radius")?;
+                }
+                blocks!(filter, block=>"block");
+                FilterKind::SpawnPath(filter)
             }
             "logic" => {
                 let mut filter = LogicFilter::default();
-                if let Some(value) = object.get("code") { filter.code = if value.is_null() { None } else { Some(value.as_str().ok_or("Logic filter code must be a string")?.to_owned()) }; }
-                if let Some(value) = object.get("loop") { filter.looping = boolean(value, "loop")?; }
+                if let Some(value) = object.get("code") {
+                    filter.code = if value.is_null() {
+                        None
+                    } else {
+                        Some(
+                            value
+                                .as_str()
+                                .ok_or("Logic filter code must be a string")?
+                                .to_owned(),
+                        )
+                    };
+                }
+                if let Some(value) = object.get("loop") {
+                    filter.looping = boolean(value, "loop")?;
+                }
                 FilterKind::Logic(filter)
             }
             "randomItem" if fully_qualified => {
-                let mut filter = RandomItemFilter::default(); floats!(filter, chance=>"chance");
+                let mut filter = RandomItemFilter::default();
+                floats!(filter, chance=>"chance");
                 if let Some(value) = object.get("drops") {
-                    filter.drops = value.as_array().ok_or("Random item drops must be an array")?.iter()
-                        .map(|value| crate::type_::ItemStack::from_json(value, registry)).collect::<Result<_, _>>()?;
+                    filter.drops = value
+                        .as_array()
+                        .ok_or("Random item drops must be an array")?
+                        .iter()
+                        .map(|value| crate::type_::ItemStack::from_json(value, registry))
+                        .collect::<Result<_, _>>()?;
                 }
                 FilterKind::RandomItem(filter)
             }
             _ => return Err(format!("Unknown generation filter class: {class}")),
         };
-        let seed = match object.get("seed") { Some(value) => integer(value, "seed")?, None => 0 };
+        let seed = match object.get("seed") {
+            Some(value) => integer(value, "seed")?,
+            None => 0,
+        };
         Ok(Self { seed, kind })
     }
 
-    pub fn apply(&mut self, world: &mut World, default_team: TeamId, wave_team: TeamId,
-        run_logic: &mut impl FnMut(&LogicFilter, &mut World) -> Result<(), String>) -> Result<(), String> {
-        let core_ids: HashSet<_> = world.blocks.iter().filter(|block| block.flags.contains(&BlockFlag::Core)).map(|block| block.id).collect();
-        let storage_ids: HashSet<_> = world.blocks.iter().filter(|block| block.flags.contains(&BlockFlag::Storage)).map(|block| block.id).collect();
-        let content = FilterContentView { blocks: &world.blocks, floors: &world.floors, air: Blocks::AIR, spawn: Blocks::SPAWN };
+    /// Editor generation always reads a complete tile buffer, including packed data.
+    /// Post filters belong to world generation and are not offered in applied mode.
+    pub fn apply_editor(
+        &mut self,
+        world: &mut World,
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) -> std::io::Result<()> {
+        let content = FilterContentView {
+            blocks: &world.blocks,
+            floors: &world.floors,
+            air: Blocks::AIR,
+            spawn: Blocks::SPAWN,
+        };
+        let mut output = Vec::with_capacity(world.tiles.array.len());
+        for tile in &world.tiles {
+            let mut input = GenerateInput::from_tile(tile, world.width(), world.height());
+            self.apply_tile(&mut input, &world.tiles, &content);
+            output.push(input);
+        }
+        for (index, input) in output.into_iter().enumerate() {
+            let tile = world.tiles.geti(index);
+            let (x, y) = (tile.x as i32, tile.y as i32);
+            if !world.blocks[tile.block as usize].synthetic()
+                && !world.blocks[input.block as usize].synthetic()
+            {
+                world.set_block_static(x, y, input.block, combat, access, frame)?;
+            }
+            world
+                .tiles
+                .geti_mut(index)
+                .set_packed_data(input.packed_data);
+            world.set_floor(x, y, input.floor);
+            world.set_overlay(x, y, input.overlay);
+        }
+        Ok(())
+    }
+
+    pub fn apply_tile(
+        &mut self,
+        input: &mut GenerateInput,
+        tiles: &crate::world::Tiles,
+        content: &impl FilterContent,
+    ) {
         match &mut self.kind {
-            FilterKind::Noise(filter) => { filter.seed=self.seed; filter.apply(&mut world.tiles, &content); }
-            FilterKind::Scatter(filter) => { filter.seed=self.seed; filter.apply(&mut world.tiles, &content); }
-            FilterKind::Terrain(filter) => { filter.seed=self.seed; filter.apply(&mut world.tiles, &content); }
-            FilterKind::Distort(filter) => { filter.seed=self.seed; filter.apply(&mut world.tiles, &content); }
-            FilterKind::RiverNoise(filter) => { filter.seed=self.seed; filter.apply(&mut world.tiles, &content); }
-            FilterKind::Ore(filter) => { filter.seed=self.seed; filter.apply(&mut world.tiles, &content); }
+            FilterKind::Noise(filter) => {
+                filter.seed = self.seed;
+                filter.apply_tile(input, tiles, content);
+            }
+            FilterKind::Scatter(filter) => {
+                filter.seed = self.seed;
+                filter.apply_tile(input, tiles, content);
+            }
+            FilterKind::Terrain(filter) => {
+                filter.seed = self.seed;
+                filter.apply_tile(input, tiles, content);
+            }
+            FilterKind::Distort(filter) => {
+                filter.seed = self.seed;
+                filter.apply_tile(input, tiles, content);
+            }
+            FilterKind::RiverNoise(filter) => {
+                filter.seed = self.seed;
+                filter.apply_tile(input, tiles, content);
+            }
+            FilterKind::Ore(filter) => {
+                filter.seed = self.seed;
+                filter.apply_tile(input, tiles, content);
+            }
+            FilterKind::OreMedian(filter) => filter.apply_tile(input, tiles, content),
+            FilterKind::Median(filter) => filter.apply_tile(input, tiles, content),
+            FilterKind::Blend(filter) => filter.apply_tile(input, tiles, content),
+            FilterKind::Mirror(filter) => filter.apply_tile(input, tiles, content),
+            FilterKind::Clear(filter) => filter.apply_tile(input, tiles, content),
+            FilterKind::CoreSpawn(_)
+            | FilterKind::EnemySpawn(_)
+            | FilterKind::SpawnPath(_)
+            | FilterKind::Logic(_)
+            | FilterKind::RandomItem(_) => {}
+        }
+    }
+
+    pub fn apply(
+        &mut self,
+        world: &mut World,
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+
+        default_team: TeamId,
+        wave_team: TeamId,
+        run_logic: &mut impl FnMut(
+            &LogicFilter,
+            &mut World,
+            &mut CombatWorld,
+            &mut UnitCombatAccess<'_>,
+            &mut UnitFrameContext<'_, '_>,
+        ) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let core_ids: HashSet<_> = world
+            .blocks
+            .iter()
+            .filter(|block| block.flags.contains(&BlockFlag::Core))
+            .map(|block| block.id)
+            .collect();
+        let storage_ids: HashSet<_> = world
+            .blocks
+            .iter()
+            .filter(|block| block.flags.contains(&BlockFlag::Storage))
+            .map(|block| block.id)
+            .collect();
+        let content = FilterContentView {
+            blocks: &world.blocks,
+            floors: &world.floors,
+            air: Blocks::AIR,
+            spawn: Blocks::SPAWN,
+        };
+        match &mut self.kind {
+            FilterKind::Noise(filter) => {
+                filter.seed = self.seed;
+                filter.apply(&mut world.tiles, &content);
+            }
+            FilterKind::Scatter(filter) => {
+                filter.seed = self.seed;
+                filter.apply(&mut world.tiles, &content);
+            }
+            FilterKind::Terrain(filter) => {
+                filter.seed = self.seed;
+                filter.apply(&mut world.tiles, &content);
+            }
+            FilterKind::Distort(filter) => {
+                filter.seed = self.seed;
+                filter.apply(&mut world.tiles, &content);
+            }
+            FilterKind::RiverNoise(filter) => {
+                filter.seed = self.seed;
+                filter.apply(&mut world.tiles, &content);
+            }
+            FilterKind::Ore(filter) => {
+                filter.seed = self.seed;
+                filter.apply(&mut world.tiles, &content);
+            }
             FilterKind::OreMedian(filter) => filter.apply(&mut world.tiles, &content),
             FilterKind::Median(filter) => filter.apply(&mut world.tiles, &content),
             FilterKind::Blend(filter) => filter.apply(&mut world.tiles, &content),
             FilterKind::Mirror(filter) => filter.apply(&mut world.tiles, &content),
             FilterKind::Clear(filter) => filter.apply(&mut world.tiles, &content),
-            FilterKind::CoreSpawn(filter) => filter.apply(world, default_team, |id| core_ids.contains(&id)),
+            FilterKind::CoreSpawn(filter) => filter
+                .apply(world, combat, access, frame, default_team, |id| {
+                    core_ids.contains(&id)
+                })
+                .map_err(|error| error.to_string())?,
             FilterKind::EnemySpawn(filter) => filter.apply(world, Blocks::SPAWN),
-            FilterKind::SpawnPath(filter) => filter.apply(world, Blocks::SPAWN, wave_team, |id| core_ids.contains(&id)),
-            FilterKind::RandomItem(filter) => filter.apply(world, |id| storage_ids.contains(&id) || core_ids.contains(&id), |id| core_ids.contains(&id)),
+            FilterKind::SpawnPath(filter) => filter
+                .apply(
+                    world,
+                    combat,
+                    access,
+                    frame,
+                    Blocks::SPAWN,
+                    wave_team,
+                    |id| core_ids.contains(&id),
+                )
+                .map_err(|error| error.to_string())?,
+            FilterKind::RandomItem(filter) => filter.apply(
+                world,
+                |id| storage_ids.contains(&id) || core_ids.contains(&id),
+                |id| core_ids.contains(&id),
+            ),
             FilterKind::Logic(filter) => {
-                if filter.code.as_deref().is_some_and(|code| !code.is_empty()) { run_logic(filter, world)?; }
+                if filter.code.as_deref().is_some_and(|code| !code.is_empty()) {
+                    run_logic(filter, world, combat, access, frame)?;
+                }
             }
         }
         Ok(())
@@ -202,29 +556,59 @@ impl Filter {
 }
 
 fn float_value(value: f32) -> Value {
-    if value.is_finite() { Value::from(value) }
-    else if value.is_nan() { "NaN".into() }
-    else if value.is_sign_positive() { "Infinity".into() }
-    else { "-Infinity".into() }
+    if value.is_finite() {
+        Value::from(value)
+    } else if value.is_nan() {
+        "NaN".into()
+    } else if value.is_sign_positive() {
+        "Infinity".into()
+    } else {
+        "-Infinity".into()
+    }
 }
 
 fn float(value: &Value, field: &str) -> Result<f32, String> {
     match value {
         Value::Number(number) => Ok(number.as_f64().unwrap() as f32),
         Value::String(value) => {
-            let value = value.strip_suffix("f,").or_else(|| value.strip_suffix('f')).unwrap_or(value);
-            value.parse().map_err(|_| format!("Invalid filter number: {field}"))
+            let value = value
+                .strip_suffix("f,")
+                .or_else(|| value.strip_suffix('f'))
+                .unwrap_or(value);
+            value
+                .parse()
+                .map_err(|_| format!("Invalid filter number: {field}"))
         }
         _ => Err(format!("Filter {field} must be a number")),
     }
 }
 fn integer(value: &Value, field: &str) -> Result<i32, String> {
-    match value { Value::Number(number) => Ok(number.as_f64().unwrap() as i32), Value::String(value) => value.parse().map_err(|_| format!("Invalid filter integer: {field}")), _ => Err(format!("Filter {field} must be an integer")) }
+    match value {
+        Value::Number(number) => Ok(number.as_f64().unwrap() as i32),
+        Value::String(value) => value
+            .parse()
+            .map_err(|_| format!("Invalid filter integer: {field}")),
+        _ => Err(format!("Filter {field} must be an integer")),
+    }
 }
 fn boolean(value: &Value, field: &str) -> Result<bool, String> {
-    match value { Value::Bool(value) => Ok(*value), Value::String(value) => Ok(value.eq_ignore_ascii_case("true")), _ => Err(format!("Filter {field} must be a boolean")) }
+    match value {
+        Value::Bool(value) => Ok(*value),
+        Value::String(value) => Ok(value.eq_ignore_ascii_case("true")),
+        _ => Err(format!("Filter {field} must be a boolean")),
+    }
 }
 fn block(value: &Value, registry: &ContentRegistry) -> Result<ContentId, String> {
-    let name = value.as_str().ok_or("Filter block must be a content name")?;
-    Ok(registry.id(ContentType::Block, name).or_else(|| registry.id(ContentType::Block, crate::io::save_file_reader::map_fallback(name))).unwrap_or(Blocks::AIR))
+    let name = value
+        .as_str()
+        .ok_or("Filter block must be a content name")?;
+    Ok(registry
+        .id(ContentType::Block, name)
+        .or_else(|| {
+            registry.id(
+                ContentType::Block,
+                crate::io::save_file_reader::map_fallback(name),
+            )
+        })
+        .unwrap_or(Blocks::AIR))
 }

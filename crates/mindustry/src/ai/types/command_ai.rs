@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/ai/types/CommandAI.java
 use super::AiContext;
 use crate::{
-    ContentId, EntityId, TilePosition,
+    ContentId, EntityId, TeamId, TilePosition,
     ai::{
         unit_command::UnitCommand,
         unit_stance::{StanceBits, UnitStance, UnitStances},
@@ -16,7 +16,7 @@ use crate::{
             weapon_mount::WeaponTargetId,
         },
     },
-    game::{Team, Teams},
+    game::{Rules, Team, Teams},
     type_::{ControllerFactory, UnitEntityKind, UnitType},
     world::{Building, edges, meta::BuildVisibility},
 };
@@ -46,14 +46,18 @@ pub struct CommandPathResult {
     pub next: Option<(i32, i32)>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum CommandError {
     ControllerUnavailable(ControllerFactory),
     PayloadRuntimeUnavailable(ContentId),
+    Payload(crate::world::blocks::payloads::PayloadRuntimeError),
+    Operation(String),
 }
 impl std::fmt::Display for CommandError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::Operation(error) => f.write_str(error),
+            Self::Payload(error) => std::fmt::Display::fmt(error, f),
             Self::PayloadRuntimeUnavailable(block) => {
                 write!(f, "Payload runtime for block {block} is not implemented")
             }
@@ -65,10 +69,10 @@ impl std::fmt::Display for CommandError {
 }
 impl std::error::Error for CommandError {}
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CommandUpdate {
     Active,
-    EnteredPayload(EntityId),
+    EnteredPayload(crate::world::BuildingRef),
 }
 
 /// A command owns the same concrete controller state used by standalone units.
@@ -108,7 +112,7 @@ pub trait CommandContext {
     ) -> CommandPathResult;
     fn is_near_obstacle(&self, unit: &Unit, other: &Unit) -> bool;
     fn is_path_impassable(&self, unit: &Unit, definition: &UnitType, x: i32, y: i32) -> bool;
-    fn peer_target_position(&self, unit: EntityId) -> Option<Vec2>;
+    fn peer_target_position(&self, unit: &crate::entities::unit_ref::UnitRef) -> Option<Vec2>;
     fn formation_offset(&self, group: usize, index: usize) -> Option<Vec2>;
     fn update_group_raycast(&mut self, unit: &Unit, group: usize, index: usize, destination: Vec2);
     fn attack_target_position(&self, target: WeaponTargetId) -> Option<Vec2>;
@@ -138,9 +142,17 @@ pub trait CommandContext {
         carrier: &mut Unit,
         definition: &UnitType,
     ) -> Result<(), CommandError>;
-    fn can_enter_payload(&self, unit: &Unit, building: EntityId) -> Result<bool, CommandError>;
+    fn can_enter_payload(
+        &mut self,
+        unit: &mut Unit,
+        building: EntityId,
+    ) -> Result<Option<crate::world::BuildingRef>, CommandError>;
     fn ground_stuck(&mut self, unit: &Unit, radius: f32);
-    fn transfer_mined_items(&mut self, unit: &mut Unit, transfer: super::miner_ai::MinerTransfer);
+    fn transfer_mined_items(
+        &mut self,
+        unit: &mut Unit,
+        transfer: super::miner_ai::MinerTransfer,
+    ) -> Result<(), CommandError>;
 }
 
 pub struct CommandAI {
@@ -167,7 +179,18 @@ pub struct CommandAI {
 }
 impl CommandAI {
     pub fn new(base: AIController, definition: &UnitType) -> Self {
-        let mut value = Self {
+        let unit = base.unit_id;
+        let bound_object = base.bound_object;
+        let mut value = Self::new_uninitialized(base);
+        value.base.unit_id = unit;
+        value.base.bound_object = bound_object;
+        value.init(definition);
+        value
+    }
+    pub fn new_uninitialized(mut base: AIController) -> Self {
+        base.unit_id = None;
+        base.bound_object = None;
+        Self {
             base,
             command_queue: Vec::with_capacity(5),
             target_pos: None,
@@ -188,9 +211,7 @@ impl CommandAI {
             stances: StanceBits::default(),
             command_controller: None,
             last_command: None,
-        };
-        value.init(definition);
-        value
+        }
     }
     pub fn current_command(&self) -> ContentId {
         self.command.unwrap_or(UnitCommand::MOVE)
@@ -291,12 +312,28 @@ impl CommandAI {
         unit: &Unit,
         context: &dyn CommandContext,
     ) {
+        self.command_position_world(
+            position,
+            stop_when_in_range,
+            unit,
+            context.ai().world,
+            context.commands(),
+        );
+    }
+    pub fn command_position_world(
+        &mut self,
+        position: Vec2,
+        stop_when_in_range: bool,
+        unit: &Unit,
+        world: &World,
+        commands: &[UnitCommand],
+    ) {
         let mut target = position;
         if self
             .command
-            .is_some_and(|id| context.commands()[id as usize].snap_to_building)
+            .is_some_and(|id| commands[id as usize].snap_to_building)
         {
-            if let Some(building) = context.ai().world.build_world(position.x, position.y) {
+            if let Some(building) = world.build_world(position.x, position.y) {
                 if building.team == unit.team {
                     target = Vec2::new(building.x, building.y);
                 }
@@ -352,28 +389,54 @@ impl CommandAI {
         definition: &UnitType,
         context: &AiContext<'_>,
     ) {
-        if !Team::get(unit.team.into()).is_ai(&context.state.rules, context.state.is_campaign())
-            || self.attack_target.is_some()
-        {
-            return;
-        }
         let Some(owner) = owner else {
             return;
         };
+        if !matches!(owner, WeaponTargetId::Unit(_) | WeaponTargetId::Building(_)) {
+            return;
+        }
         let Some(target) = context.target(owner) else {
             return;
         };
-        if target.team == unit.team {
+        let unit_check_target = match owner {
+            WeaponTargetId::Unit(id) => context
+                .units
+                .unit(id)
+                .unwrap()
+                .check_target(definition.target_air, definition.target_ground),
+            _ => true,
+        };
+        self.hit_owner_fields(
+            owner,
+            target.team,
+            unit_check_target,
+            unit.team,
+            &context.state.rules,
+            context.state.is_campaign(),
+            context.time,
+        );
+    }
+    /// Synchronous Bullet owner facts supplied by the actual combat context;
+    /// no AI world projection or replacement controller is constructed.
+    pub fn hit_owner_fields(
+        &mut self,
+        owner: WeaponTargetId,
+        owner_team: TeamId,
+        owner_unit_check_target: bool,
+        unit_team: TeamId,
+        rules: &Rules,
+        campaign: bool,
+        time: f32,
+    ) {
+        if !Team::get(unit_team.into()).is_ai(rules, campaign)
+            || !matches!(owner, WeaponTargetId::Unit(_) | WeaponTargetId::Building(_))
+            || owner_team == unit_team
+            || self.attack_target.is_some()
+            || matches!(owner, WeaponTargetId::Unit(_)) && !owner_unit_check_target
+        {
             return;
         }
-        if let WeaponTargetId::Unit(id) = owner {
-            if !context.units.units[&id]
-                .check_target(definition.target_air, definition.target_ground)
-            {
-                return;
-            }
-        }
-        if self.base.timer_get(3, context.time, 600.0) {
+        if self.base.timer_get(3, time, 600.0) {
             self.command_target(owner, true);
         }
     }
@@ -568,7 +631,7 @@ impl CommandAI {
                 self.target_build
             };
             if let Some(building) = building {
-                if context.can_enter_payload(unit, building)? {
+                if let Some(building) = context.can_enter_payload(unit, building)? {
                     return Ok(CommandUpdate::EnteredPayload(building));
                 }
             }
@@ -889,25 +952,23 @@ impl CommandAI {
             radius,
         );
         let ai = context.ai();
-        ai.units.units.values().any(|other| {
-            other.id != unit.id
-                && area.overlaps(Rect::new(
-                    other.x - other.hit_size / 2.0,
-                    other.y - other.hit_size / 2.0,
-                    other.hit_size,
-                    other.hit_size,
-                ))
-                && other.within(
-                    unit.x,
-                    unit.y,
-                    other.hit_size / 2.0 + unit.hit_size / 2.0 + 4.0,
-                )
-                && context.peer_target_position(other.id) == Some(target)
-                && Mathf::dst2(other.x, other.y, target.x, target.y)
-                    < Mathf::dst2(unit.x, unit.y, target.x, target.y)
-                && !Angles::within(unit.rotation, other.rotation, 15.0)
-                && context.is_near_obstacle(unit, other)
-        })
+        ai.units
+            .units_in_rect_with(ai.world, None, area, Some(unit))
+            .iter()
+            .any(|reference| {
+                let other = ai.units.resolve_ref(ai.world, reference, Some(unit));
+                other.object_id != unit.object_id
+                    && other.within(
+                        unit.x,
+                        unit.y,
+                        other.hit_size / 2.0 + unit.hit_size / 2.0 + 4.0,
+                    )
+                    && context.peer_target_position(reference) == Some(target)
+                    && Mathf::dst2(other.x, other.y, target.x, target.y)
+                        < Mathf::dst2(unit.x, unit.y, target.x, target.y)
+                    && !Angles::within(unit.rotation, other.rotation, 15.0)
+                    && context.is_near_obstacle(unit, other)
+            })
     }
     pub fn finish_path(
         &mut self,

@@ -1,0 +1,978 @@
+// Source: core/src/mindustry/entities/comp/BuildingComp.java
+// Source: core/src/mindustry/world/blocks/distribution/Sorter.java
+// Source: core/src/mindustry/world/blocks/distribution/OverflowGate.java
+//! Virtual transfers resolve both Java receivers through their canonical owning slots.
+
+use super::{
+    ItemWorldView, TransportKind,
+    item_bridge::BridgeWorldView,
+    runtime::{LogisticsBlock, LogisticsState},
+};
+use crate::{
+    ContentId, TilePosition,
+    core::{World, runtime_context::UnitFrameContext},
+    entities::{CombatWorld, Unit, UnitCombatAccess},
+    world::{
+        Block, Building, BuildingRef, ItemContext, Tile,
+        blocks::{
+            defense::{
+                block_unit_world::{self, resolve_building, resolve_building_mut},
+                turrets::TurretDefinition,
+            },
+            payloads::{
+                BuildPayload,
+                runtime::{PayloadDefinition, PayloadState},
+            },
+            production::runtime::{ProductionBlock, ProductionState},
+        },
+        building_ref::find_in_unit,
+        edges,
+    },
+};
+use std::{cell::RefCell, collections::BTreeMap, io};
+
+/// An object identity, never a tile coordinate. The view retains its strong reference.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RefKey(u64);
+
+pub(crate) struct TransferView<'a, 'units> {
+    pub world: &'a World,
+    pub access: &'a UnitCombatAccess<'units>,
+    pub detached_unit: Option<&'a Unit>,
+    pub detached_building: Option<&'a Building>,
+    references: RefCell<BTreeMap<u64, BuildingRef>>,
+}
+impl<'a, 'units> TransferView<'a, 'units> {
+    pub fn new(
+        world: &'a World,
+        access: &'a UnitCombatAccess<'units>,
+        detached_unit: Option<&'a Unit>,
+        detached_building: Option<&'a Building>,
+    ) -> Self {
+        Self {
+            world,
+            access,
+            detached_unit,
+            detached_building,
+            references: RefCell::new(BTreeMap::new()),
+        }
+    }
+    pub fn capture(&self, reference: &BuildingRef) -> RefKey {
+        self.references
+            .borrow_mut()
+            .insert(reference.object_id(), reference.clone());
+        RefKey(reference.object_id())
+    }
+    pub fn reference(&self, key: RefKey) -> BuildingRef {
+        self.references.borrow()[&key.0].clone()
+    }
+    pub fn payload(&self, key: RefKey) -> Option<&'a BuildPayload> {
+        let reference = self.reference(key);
+        self.detached_unit
+            .and_then(|unit| find_in_unit(unit, &reference))
+            .or_else(|| {
+                block_unit_world::building_ref_parts(self.world, self.access)
+                    .find_payload(&reference)
+            })
+    }
+    pub fn state(&self, key: RefKey) -> Option<&'a LogisticsState> {
+        super::state_refs::state(
+            self.world,
+            self.access,
+            &self.reference(key),
+            self.detached_unit,
+            self.detached_building,
+        )
+    }
+    pub fn production_state(&self, key: RefKey) -> Option<&'a ProductionState> {
+        if let Some(payload) = self.payload(key) {
+            payload.production.as_ref().map(|state| &state.state)
+        } else {
+            self.world.production.states.get(&self.building(key).id)
+        }
+    }
+    pub fn payload_state(&self, key: RefKey) -> Option<&'a PayloadState> {
+        if let Some(payload) = self.payload(key) {
+            payload.payloads.as_deref()
+        } else {
+            self.world.payloads.states.get(&self.building(key).id)
+        }
+    }
+    pub fn tile_key(&self, tile: TilePosition) -> Option<RefKey> {
+        self.world
+            .build_at(tile)
+            .map(|building| self.capture(&building.object_ref()))
+    }
+    pub fn nearby_key(&self, key: RefKey, direction: i32) -> Option<RefKey> {
+        let building = self.building(key);
+        let size = self.world.block(building.block).size;
+        let (dx, dy) = match direction.rem_euclid(4) {
+            0 => (size / 2 + 1, 0),
+            1 => (0, size / 2 + 1),
+            2 => (-(size + 1) / 2, 0),
+            _ => (0, -(size + 1) / 2),
+        };
+        self.world
+            .build(building.tile_x() + dx, building.tile_y() + dy)
+            .map(|building| self.capture(&building.object_ref()))
+    }
+    pub fn relative_direction(&self, source: RefKey, destination: RefKey) -> i32 {
+        let source = self.building(source);
+        let destination = self.building(destination);
+        let offset = if self.world.block(source.block).size % 2 == 1 {
+            0.0
+        } else {
+            0.5
+        };
+        Tile::relative_float(
+            source.tile_x() as f32 + offset,
+            source.tile_y() as f32 + offset,
+            destination.tile_x() as f32,
+            destination.tile_y() as f32,
+        ) as i32
+    }
+    pub fn source_is_unloader(&self, source: RefKey) -> bool {
+        matches!(
+            self.world
+                .payloads
+                .definitions
+                .get(&self.building(source).block),
+            Some(PayloadDefinition::Unloader(_))
+        )
+    }
+}
+
+impl ItemWorldView<RefKey> for TransferView<'_, '_> {
+    fn building(&self, key: RefKey) -> &Building {
+        resolve_building(
+            self.world,
+            self.access,
+            &self.reference(key),
+            self.detached_unit,
+            self.detached_building,
+        )
+    }
+    fn block(&self, id: ContentId) -> &Block {
+        self.world.block(id)
+    }
+    fn kind(&self, key: RefKey) -> TransportKind {
+        match self.state(key) {
+            Some(LogisticsState::Conveyor(_)) => TransportKind::Conveyor,
+            Some(LogisticsState::Router(_)) => TransportKind::Router,
+            Some(LogisticsState::OverflowGate) => TransportKind::OverflowGate,
+            Some(LogisticsState::Junction(_)) => TransportKind::Junction,
+            Some(LogisticsState::Duct(_)) => TransportKind::Duct,
+            _ => TransportKind::Other,
+        }
+    }
+    fn same_at(&self, key: RefKey, tile: TilePosition) -> bool {
+        self.world
+            .build_at(tile)
+            .is_some_and(|building| building.reference == self.reference(key))
+    }
+    fn nearby(&self, key: RefKey, direction: i32) -> Option<RefKey> {
+        self.nearby_key(key, direction)
+    }
+    fn proximity(&self, key: RefKey) -> Vec<RefKey> {
+        self.building(key)
+            .proximity
+            .iter()
+            .map(|&tile| self.tile_key(tile).unwrap())
+            .collect()
+    }
+    fn facing_direction(&self, source: RefKey, destination: RefKey) -> i32 {
+        let source = self.building(source);
+        let destination = self.building(destination);
+        edges::get_facing_edge(
+            &self.world.tiles,
+            self.world.block(source.block).size,
+            source.tile_x(),
+            source.tile_y(),
+            destination.tile_x(),
+            destination.tile_y(),
+        )
+        .map_or(-1, |tile| {
+            tile.relative_to(destination.tile_x(), destination.tile_y()) as i32
+        })
+    }
+    fn accept_item(
+        &self,
+        destination: RefKey,
+        source: RefKey,
+        item: ContentId,
+        context: ItemContext<'_>,
+    ) -> bool {
+        let building = self.building(destination);
+        match self.world.defense.turrets.blocks.get(&building.block) {
+            Some(TurretDefinition::Item(config)) => {
+                let state = if let Some(payload) = self.payload(destination) {
+                    payload.defense.as_ref().unwrap().turret.as_ref().unwrap()
+                } else {
+                    &self.world.defense.turrets.states[&building.id]
+                };
+                return config.accept_item(state, item);
+            }
+            Some(TurretDefinition::Liquid(_) | TurretDefinition::ContinuousLiquid(_)) => {
+                return false;
+            }
+            _ => {}
+        }
+        if let Some(state) = self.production_state(destination) {
+            if let Some(result) = self.world.production.accept_item_state(building, state) {
+                return result;
+            }
+        }
+        if let Some(definition) = self.world.payloads.definitions.get(&building.block) {
+            match definition {
+                PayloadDefinition::Loader(config) => {
+                    return config.accept_item(building, self.source_is_unloader(source));
+                }
+                PayloadDefinition::Unloader(config) => return config.accept_item(),
+                PayloadDefinition::Constructor(_)
+                | PayloadDefinition::SingleBlockProducer(_)
+                | PayloadDefinition::Units(_) => {
+                    return self.world.payloads.payload_accept_item(
+                        self.world,
+                        building,
+                        self.payload_state(destination).unwrap(),
+                        item,
+                        context,
+                    );
+                }
+                _ => {}
+            }
+        }
+        match self.state(destination) {
+            Some(LogisticsState::MassDriver(state)) => {
+                let LogisticsBlock::MassDriver(config) =
+                    &self.world.logistics.definitions[&building.block]
+                else {
+                    unreachable!()
+                };
+                state.accept_item_building(config, self.world, building)
+            }
+            Some(LogisticsState::StackConveyor(state)) => {
+                let LogisticsBlock::StackConveyor(config) =
+                    &self.world.logistics.definitions[&building.block]
+                else {
+                    unreachable!()
+                };
+                state.accept_item(config, self, destination, source, item, context)
+            }
+            Some(LogisticsState::LaunchPad(state)) => {
+                let LogisticsBlock::LaunchPad(config) =
+                    &self.world.logistics.definitions[&building.block]
+                else {
+                    unreachable!()
+                };
+                state.accept_item(config, self.world.block(building.block), building, item)
+            }
+            Some(LogisticsState::DuctBridge(state)) => {
+                let LogisticsBlock::DuctBridge(config) =
+                    &self.world.logistics.definitions[&building.block]
+                else {
+                    unreachable!()
+                };
+                state.accept_item_buildings(config, self.world, building, self.building(source))
+            }
+            Some(
+                LogisticsState::ItemBridge(state)
+                | LogisticsState::BufferedItemBridge(super::BufferedItemBridgeBuild {
+                    bridge: state,
+                    ..
+                })
+                | LogisticsState::LiquidBridge(state),
+            ) => state.accept_item(
+                self.bridge_definition(destination).unwrap(),
+                self,
+                destination,
+                source,
+            ),
+            Some(LogisticsState::Conveyor(state)) => {
+                if matches!(
+                    self.world.logistics.definitions.get(&building.block),
+                    Some(LogisticsBlock::ArmoredConveyor(_))
+                ) {
+                    super::armored_conveyor::accept_item(state, self, destination, source)
+                } else {
+                    state.accept_item(self, destination, source)
+                }
+            }
+            Some(LogisticsState::Router(state)) => state.accept_item(self, destination, source),
+            Some(LogisticsState::Junction(state)) => state.accept_item(self, destination, source),
+            Some(LogisticsState::Duct(state)) => {
+                let LogisticsBlock::Duct(config) =
+                    &self.world.logistics.definitions[&building.block]
+                else {
+                    unreachable!()
+                };
+                state.accept_item(config, self, destination, source)
+            }
+            Some(LogisticsState::DuctRouter(state)) => state.accept_item(self, destination, source),
+            Some(LogisticsState::StackRouter(state)) => {
+                state.accept_item(self, destination, source, item)
+            }
+            Some(LogisticsState::DuctJunction(state)) => {
+                state.accept_item(self, destination, source)
+            }
+            Some(LogisticsState::OverflowDuct(state)) => {
+                state.accept_item(self, destination, source)
+            }
+            Some(LogisticsState::OverflowGate) => {
+                let LogisticsBlock::OverflowGate(config) =
+                    &self.world.logistics.definitions[&building.block]
+                else {
+                    unreachable!()
+                };
+                super::OverflowGateBuild::accept_item(
+                    config,
+                    self,
+                    destination,
+                    source,
+                    item,
+                    context,
+                )
+            }
+            Some(LogisticsState::Sorter(state)) => {
+                let LogisticsBlock::Sorter(config) =
+                    &self.world.logistics.definitions[&building.block]
+                else {
+                    unreachable!()
+                };
+                state.accept_item(config, self, destination, source, item, context)
+            }
+            Some(LogisticsState::Storage {
+                linked_core: Some(core),
+            }) => self.accept_item(self.capture(core), source, item, context),
+            Some(LogisticsState::Storage { linked_core: None }) => {
+                building.items.as_ref().unwrap().get(item)
+                    < self.world.block(building.block).item_capacity
+            }
+            Some(LogisticsState::Core(state)) => state.accept_item(
+                building.items.as_ref().unwrap().get(item),
+                context.rules.core_incinerates,
+            ),
+            _ => {
+                building.items.is_some()
+                    && building.accept_item(self.world.block(building.block), item)
+            }
+        }
+    }
+}
+
+pub fn accept_item_ref(
+    world: &World,
+    access: &UnitCombatAccess<'_>,
+    frame: &UnitFrameContext<'_, '_>,
+    destination: &BuildingRef,
+    source: &BuildingRef,
+    item: ContentId,
+    detached_unit: Option<&Unit>,
+    detached_building: Option<&Building>,
+) -> bool {
+    let view = TransferView::new(world, access, detached_unit, detached_building);
+    view.accept_item(
+        view.capture(destination),
+        view.capture(source),
+        item,
+        ItemContext {
+            rules: &frame.state.rules,
+        },
+    )
+}
+
+pub fn handle_item_ref(
+    world: &mut World,
+    combat: &mut CombatWorld,
+    access: &mut UnitCombatAccess<'_>,
+    frame: &mut UnitFrameContext<'_, '_>,
+    destination: &BuildingRef,
+    source: &BuildingRef,
+    item: ContentId,
+    mut detached_unit: Option<&mut Unit>,
+    mut detached_building: Option<&mut Building>,
+) -> io::Result<()> {
+    let building = resolve_building(
+        world,
+        access,
+        destination,
+        detached_unit.as_deref(),
+        detached_building.as_deref(),
+    );
+    let (id, block, x, y) = (building.id, building.block, building.x, building.y);
+    if matches!(
+        world.defense.turrets.blocks.get(&block),
+        Some(TurretDefinition::Item(_))
+    ) {
+        if item == crate::content::Items::PYRATITE {
+            frame.fire_trigger_with_detached(
+                world,
+                access,
+                crate::game::event_type::Trigger::FlameAmmo,
+                detached_unit.as_deref_mut(),
+                detached_building.as_deref_mut(),
+            )?;
+        }
+        if turret_state(
+            world,
+            access,
+            destination,
+            detached_unit.as_deref(),
+            detached_building.as_deref(),
+        )
+        .total_ammo
+            == 0
+        {
+            frame.fire_trigger_with_detached(
+                world,
+                access,
+                crate::game::event_type::Trigger::ResupplyTurret,
+                detached_unit.as_deref_mut(),
+                detached_building.as_deref_mut(),
+            )?;
+        }
+        let TurretDefinition::Item(config) = world.defense.turrets.blocks[&block].clone() else {
+            unreachable!()
+        };
+        config.handle_item_ammo(
+            turret_state_mut(
+                world,
+                access,
+                destination,
+                detached_unit.as_deref_mut(),
+                detached_building.as_deref_mut(),
+            ),
+            item,
+        );
+        return Ok(());
+    }
+    if world
+        .production
+        .handle_incineration_at(&mut world.rng, block, id, x, y, false)
+    {
+        return Ok(());
+    }
+    let state = super::state_refs::state(
+        world,
+        access,
+        destination,
+        detached_unit.as_deref(),
+        detached_building.as_deref(),
+    )
+    .cloned();
+    match state {
+        Some(LogisticsState::Storage {
+            linked_core: Some(core),
+        }) => {
+            let LogisticsState::Core(core_state) = super::state_refs::state(
+                world,
+                access,
+                &core,
+                detached_unit.as_deref(),
+                detached_building.as_deref(),
+            )
+            .unwrap() else {
+                unreachable!()
+            };
+            let full = resolve_building(
+                world,
+                access,
+                &core,
+                detached_unit.as_deref(),
+                detached_building.as_deref(),
+            )
+            .items
+            .as_ref()
+            .unwrap()
+            .get(item)
+                >= core_state.storage_capacity;
+            if full {
+                super::state_refs::incinerate_effect(
+                    world,
+                    access,
+                    destination,
+                    source,
+                    detached_unit.as_deref(),
+                    detached_building.as_deref(),
+                );
+            }
+            let LogisticsState::Core(core_state) = super::state_refs::state_mut(
+                world,
+                access,
+                &core,
+                detached_unit.as_deref_mut(),
+                detached_building.as_deref_mut(),
+            )
+            .unwrap() else {
+                unreachable!()
+            };
+            core_state.no_effect = true;
+            handle_item_ref(
+                world,
+                combat,
+                access,
+                frame,
+                &core,
+                source,
+                item,
+                detached_unit.as_deref_mut(),
+                detached_building.as_deref_mut(),
+            )?;
+        }
+        Some(LogisticsState::Core(_)) => {
+            super::state_refs::handle_core_item(
+                world,
+                access,
+                frame,
+                destination,
+                source,
+                item,
+                detached_unit.as_deref_mut(),
+                detached_building.as_deref_mut(),
+            );
+        }
+        Some(LogisticsState::OverflowGate) | Some(LogisticsState::Sorter(_)) => {
+            let target = {
+                let view = TransferView::new(
+                    world,
+                    access,
+                    detached_unit.as_deref(),
+                    detached_building.as_deref(),
+                );
+                let key = view.capture(destination);
+                let from = view.capture(source);
+                let mut rotation = view.building(key).rotation;
+                let target = match view.state(key).unwrap() {
+                    LogisticsState::OverflowGate => {
+                        let LogisticsBlock::OverflowGate(config) =
+                            &world.logistics.definitions[&block]
+                        else {
+                            unreachable!()
+                        };
+                        super::OverflowGateBuild::tile_target(
+                            config,
+                            &view,
+                            key,
+                            from,
+                            item,
+                            &mut rotation,
+                            true,
+                            ItemContext {
+                                rules: &frame.state.rules,
+                            },
+                        )
+                    }
+                    LogisticsState::Sorter(state) => {
+                        let LogisticsBlock::Sorter(config) = &world.logistics.definitions[&block]
+                        else {
+                            unreachable!()
+                        };
+                        Some(
+                            state
+                                .tile_target(
+                                    config,
+                                    &view,
+                                    key,
+                                    from,
+                                    item,
+                                    &mut rotation,
+                                    true,
+                                    ItemContext {
+                                        rules: &frame.state.rules,
+                                    },
+                                )
+                                .unwrap(),
+                        )
+                    }
+                    _ => unreachable!(),
+                }
+                .map(|key| view.reference(key));
+                (target, rotation)
+            };
+            resolve_building_mut(
+                world,
+                access,
+                destination,
+                detached_unit.as_deref_mut(),
+                detached_building.as_deref_mut(),
+            )
+            .rotation = target.1;
+            if let Some(target) = target.0 {
+                handle_item_ref(
+                    world,
+                    combat,
+                    access,
+                    frame,
+                    &target,
+                    destination,
+                    item,
+                    detached_unit.as_deref_mut(),
+                    detached_building.as_deref_mut(),
+                )?;
+            }
+        }
+        Some(mut state) => {
+            let (facing, source_tile) = {
+                let view = TransferView::new(
+                    world,
+                    access,
+                    detached_unit.as_deref(),
+                    detached_building.as_deref(),
+                );
+                let from = view.capture(source);
+                (
+                    view.facing_direction(from, view.capture(destination)),
+                    view.building(from).tile,
+                )
+            };
+            let time = world.time;
+            let building = resolve_building_mut(
+                world,
+                access,
+                destination,
+                detached_unit.as_deref_mut(),
+                detached_building.as_deref_mut(),
+            );
+            let mut stack_effect = false;
+            match &mut state {
+                LogisticsState::StackConveyor(state) => {
+                    stack_effect = state.handle_item(building, item)
+                }
+                LogisticsState::Conveyor(state) => {
+                    state.handle_item_building(building, facing, item)
+                }
+                LogisticsState::Router(state) => {
+                    state.handle_item_building(building, source_tile, item)
+                }
+                LogisticsState::Duct(state) => state.handle_item_building(building, facing, item),
+                LogisticsState::DuctRouter(state) => state.handle_item_building(building, item),
+                LogisticsState::StackRouter(state) => {
+                    state.router.handle_item_building(building, item)
+                }
+                LogisticsState::DuctJunction(state) => {
+                    state.handle_item_building(building, facing, item)
+                }
+                LogisticsState::OverflowDuct(state) => state.handle_item_building(building, item),
+                LogisticsState::Junction(state) => state.handle_item_direction(facing, item, time),
+                _ => building.handle_item(item),
+            }
+            *super::state_refs::state_mut(
+                world,
+                access,
+                destination,
+                detached_unit.as_deref_mut(),
+                detached_building.as_deref_mut(),
+            )
+            .unwrap() = state;
+            if stack_effect {
+                super::state_refs::stack_load_effect(
+                    world,
+                    access,
+                    destination,
+                    detached_unit.as_deref(),
+                    detached_building.as_deref(),
+                );
+            }
+        }
+        None => resolve_building_mut(
+            world,
+            access,
+            destination,
+            detached_unit.as_deref_mut(),
+            detached_building.as_deref_mut(),
+        )
+        .handle_item(item),
+    }
+    resolve_building_mut(
+        world,
+        access,
+        destination,
+        detached_unit.as_deref_mut(),
+        detached_building.as_deref_mut(),
+    )
+    .no_sleep();
+    Ok(())
+}
+
+pub(crate) fn increment_dump(
+    world: &mut World,
+    access: &mut UnitCombatAccess<'_>,
+    source: &BuildingRef,
+    detached_unit: Option<&mut Unit>,
+    detached_building: Option<&mut Building>,
+) {
+    let building = resolve_building_mut(world, access, source, detached_unit, detached_building);
+    if !building.proximity.is_empty() {
+        building.cdump = (building.cdump + 1) % building.proximity.len() as i32;
+    }
+}
+
+pub(crate) fn can_dump(
+    view: &TransferView<'_, '_>,
+    source: RefKey,
+    destination: RefKey,
+    item: ContentId,
+) -> bool {
+    let building = view.building(source);
+    if let Some(ProductionBlock::Separator(config)) =
+        view.world.production.blocks.get(&building.block)
+    {
+        return !config.consumes_item(item);
+    }
+    match view.state(source) {
+        Some(
+            LogisticsState::ItemBridge(state)
+            | LogisticsState::BufferedItemBridge(super::BufferedItemBridgeBuild {
+                bridge: state,
+                ..
+            })
+            | LogisticsState::LiquidBridge(state),
+        ) => state.check_dump(
+            view.bridge_definition(source).unwrap(),
+            view,
+            source,
+            destination,
+        ),
+        _ => true,
+    }
+}
+
+pub fn dump_item_ref(
+    world: &mut World,
+    combat: &mut CombatWorld,
+    access: &mut UnitCombatAccess<'_>,
+    frame: &mut UnitFrameContext<'_, '_>,
+    source: &BuildingRef,
+    item: Option<ContentId>,
+    mut detached_unit: Option<&mut Unit>,
+    mut detached_building: Option<&mut Building>,
+) -> io::Result<bool> {
+    let building = resolve_building(
+        world,
+        access,
+        source,
+        detached_unit.as_deref(),
+        detached_building.as_deref(),
+    );
+    if !world.block(building.block).has_items
+        || building.items.as_ref().unwrap().total() == 0
+        || building.proximity.is_empty()
+        || item.is_some_and(|item| !building.items.as_ref().unwrap().has(item))
+    {
+        return Ok(false);
+    }
+    let dump = building.cdump as usize;
+    let item_count = world.items.len();
+    let mut i = 0;
+    loop {
+        let building = resolve_building(
+            world,
+            access,
+            source,
+            detached_unit.as_deref(),
+            detached_building.as_deref(),
+        );
+        if i >= building.proximity.len() {
+            break;
+        }
+        let target = world
+            .build_at(building.proximity[(i + dump) % building.proximity.len()])
+            .unwrap()
+            .object_ref();
+        let range = item.map_or(0..item_count, |item| item as usize..item as usize + 1);
+        for item in range {
+            let item = item as ContentId;
+            let accepted = {
+                let view = TransferView::new(
+                    world,
+                    access,
+                    detached_unit.as_deref(),
+                    detached_building.as_deref(),
+                );
+                let from = view.capture(source);
+                let to = view.capture(&target);
+                view.building(from).items.as_ref().unwrap().has(item)
+                    && view.accept_item(
+                        to,
+                        from,
+                        item,
+                        ItemContext {
+                            rules: &frame.state.rules,
+                        },
+                    )
+                    && can_dump(&view, from, to, item)
+            };
+            if accepted {
+                handle_item_ref(
+                    world,
+                    combat,
+                    access,
+                    frame,
+                    &target,
+                    source,
+                    item,
+                    detached_unit.as_deref_mut(),
+                    detached_building.as_deref_mut(),
+                )?;
+                resolve_building_mut(
+                    world,
+                    access,
+                    source,
+                    detached_unit.as_deref_mut(),
+                    detached_building.as_deref_mut(),
+                )
+                .items
+                .as_mut()
+                .unwrap()
+                .remove(item, 1);
+                increment_dump(
+                    world,
+                    access,
+                    source,
+                    detached_unit.as_deref_mut(),
+                    detached_building.as_deref_mut(),
+                );
+                return Ok(true);
+            }
+        }
+        increment_dump(
+            world,
+            access,
+            source,
+            detached_unit.as_deref_mut(),
+            detached_building.as_deref_mut(),
+        );
+        i += 1;
+    }
+    Ok(false)
+}
+
+pub fn dump_accumulate_ref(
+    world: &mut World,
+    combat: &mut CombatWorld,
+    access: &mut UnitCombatAccess<'_>,
+    frame: &mut UnitFrameContext<'_, '_>,
+    source: &BuildingRef,
+    item: Option<ContentId>,
+    delta: f32,
+    mut detached_unit: Option<&mut Unit>,
+    mut detached_building: Option<&mut Building>,
+) -> io::Result<bool> {
+    let building = resolve_building_mut(
+        world,
+        access,
+        source,
+        detached_unit.as_deref_mut(),
+        detached_building.as_deref_mut(),
+    );
+    building.dump_accum += building.delta(delta);
+    let mut result = false;
+    while resolve_building(
+        world,
+        access,
+        source,
+        detached_unit.as_deref(),
+        detached_building.as_deref(),
+    )
+    .dump_accum
+        >= 1.0
+    {
+        result |= dump_item_ref(
+            world,
+            combat,
+            access,
+            frame,
+            source,
+            item,
+            detached_unit.as_deref_mut(),
+            detached_building.as_deref_mut(),
+        )?;
+        resolve_building_mut(
+            world,
+            access,
+            source,
+            detached_unit.as_deref_mut(),
+            detached_building.as_deref_mut(),
+        )
+        .dump_accum -= 1.0;
+    }
+    Ok(result)
+}
+
+impl BridgeWorldView<RefKey> for TransferView<'_, '_> {
+    fn bridge_definition(&self, key: RefKey) -> Option<&super::ItemBridge> {
+        match self
+            .world
+            .logistics
+            .definitions
+            .get(&self.building(key).block)?
+        {
+            LogisticsBlock::ItemBridge(config) => Some(config),
+            LogisticsBlock::BufferedItemBridge(config) => Some(&config.bridge),
+            LogisticsBlock::LiquidBridge(config) => Some(&config.bridge),
+            _ => None,
+        }
+    }
+    fn bridge_state(&self, key: RefKey) -> Option<&super::ItemBridgeBuild> {
+        match self.state(key)? {
+            LogisticsState::ItemBridge(state) | LogisticsState::LiquidBridge(state) => Some(state),
+            LogisticsState::BufferedItemBridge(state) => Some(&state.bridge),
+            _ => None,
+        }
+    }
+    fn bridge_at(&self, tile: TilePosition) -> Option<RefKey> {
+        self.tile_key(tile)
+    }
+}
+
+fn turret_state<'a>(
+    world: &'a World,
+    access: &'a UnitCombatAccess<'_>,
+    reference: &BuildingRef,
+    detached_unit: Option<&'a Unit>,
+    detached_building: Option<&'a Building>,
+) -> &'a crate::world::blocks::defense::turrets::TurretBuild {
+    let payload = detached_unit
+        .and_then(|unit| find_in_unit(unit, reference))
+        .or_else(|| block_unit_world::building_ref_parts(world, access).find_payload(reference));
+    if let Some(payload) = payload {
+        payload.defense.as_ref().unwrap().turret.as_ref().unwrap()
+    } else {
+        &world.defense.turrets.states
+            [&resolve_building(world, access, reference, detached_unit, detached_building).id]
+    }
+}
+fn turret_state_mut<'a>(
+    world: &'a mut World,
+    access: &'a mut UnitCombatAccess<'_>,
+    reference: &BuildingRef,
+    detached_unit: Option<&'a mut Unit>,
+    detached_building: Option<&'a mut Building>,
+) -> &'a mut crate::world::blocks::defense::turrets::TurretBuild {
+    let carried = detached_unit
+        .as_deref()
+        .and_then(|unit| find_in_unit(unit, reference))
+        .or_else(|| block_unit_world::building_ref_parts(world, access).find_payload(reference))
+        .is_some();
+    if carried {
+        block_unit_world::building_ref_parts_mut(world, access)
+            .find_payload(reference, detached_unit, None)
+            .unwrap()
+            .defense
+            .as_mut()
+            .unwrap()
+            .turret
+            .as_mut()
+            .unwrap()
+    } else {
+        let id = resolve_building(
+            world,
+            access,
+            reference,
+            detached_unit.as_deref(),
+            detached_building.as_deref(),
+        )
+        .id;
+        world.defense.turrets.states.get_mut(&id).unwrap()
+    }
+}

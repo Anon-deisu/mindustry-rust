@@ -54,14 +54,14 @@ impl ShieldRegenFieldAbility {
         if self.timer >= self.reload {
             self.applied = false;
             let (x, y) = unit.position();
-            for other in world.nearby_allied(unit.team(), x, y, self.range) {
+            for other in world.nearby_allied(unit, unit.team(), x, y, self.range) {
                 if other.shield < self.max {
                     let shield = (other.shield + self.amount).min(self.max);
-                    if other.id == unit.id() {
+                    if other.reference == unit.unit_ref() {
                         unit.set_shield(shield);
                         unit.set_shield_alpha(1.0);
                     } else {
-                        world.set_unit_shield(other.id, shield, 1.0);
+                        world.set_unit_shield(&other.reference, shield, 1.0);
                     }
                     world.colored_effect(
                         &self.apply_effect,
@@ -85,7 +85,7 @@ impl ShieldRegenFieldAbility {
                     x,
                     y,
                     0.0,
-                    unit.shield_color(),
+                    world.unit_shield_color(unit),
                     None,
                     None,
                 );

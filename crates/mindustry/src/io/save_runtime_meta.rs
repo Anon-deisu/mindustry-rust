@@ -24,7 +24,7 @@ use std::{
 
 pub struct MetaWriteControl<'a> {
     pub controlled_type: Option<ContentId>,
-    pub control_groups: &'a [Vec<i32>],
+    pub control_groups: &'a [Option<Vec<i32>>],
 }
 pub struct MetaWriteContext<'a> {
     pub now_ms: i64,
@@ -43,10 +43,20 @@ pub struct MetaWriteContext<'a> {
 
 /// Required application-side mutations which precede SaveVersion.writeMeta.
 pub trait MetaWriteHooks {
+    /// Reads Control.saves after synchronous save-write listeners have completed.
+    fn save_playtime(&self) -> i64;
     /// SectorInfo.prepare, saveInfo, and the generator's beforeSaveWrite run here.
-    fn prepare_campaign(&mut self, state: &mut GameState) -> io::Result<()>;
+    fn prepare_campaign(
+        &mut self,
+        logic: &mut crate::core::Logic,
+        registry: &ContentRegistry,
+    ) -> io::Result<()>;
     /// Every TechTree node persists finished requirements before metadata is serialized.
-    fn flush_tech_nodes(&mut self) -> io::Result<()>;
+    fn flush_tech_nodes(
+        &mut self,
+        logic: &mut crate::core::Logic,
+        registry: &ContentRegistry,
+    ) -> io::Result<()>;
 }
 
 pub fn write_metadata<W: Write>(
@@ -54,12 +64,7 @@ pub fn write_metadata<W: Write>(
     state: &mut GameState,
     registry: &ContentRegistry,
     context: &MetaWriteContext<'_>,
-    hooks: &mut impl MetaWriteHooks,
 ) -> io::Result<BTreeMap<String, String>> {
-    if state.is_campaign() {
-        hooks.prepare_campaign(state)?;
-    }
-    hooks.flush_tech_nodes()?;
     let tags = build_metadata(state, registry, context)?;
     write_string_map(output, &tags)?;
     Ok(tags)
@@ -164,10 +169,11 @@ pub fn build_metadata(
 
 pub struct MetaReadClient<'a> {
     pub player: &'a mut Player,
+    pub world: &'a mut crate::core::World,
     pub units: &'a mut UnitWorld,
     pub camera_position: &'a mut Vec2,
     pub controlled_type: &'a mut Option<ContentId>,
-    pub control_groups: &'a mut Vec<Vec<i32>>,
+    pub control_groups: &'a mut Vec<Option<Vec<i32>>>,
     pub network_client: bool,
 }
 pub struct MetaReadContext<'a> {
@@ -278,9 +284,9 @@ pub fn apply_metadata(
         );
         let team = integer(tags, "playerteam", i32::from(state.rules.default_team)) as u8;
         if !client.network_client && team != DERELICT {
-            client.player.set_team(team, client.units);
+            client.player.set_team(team, client.world, client.units);
         }
-        let groups: Option<Vec<Vec<i32>>> = serde_json::from_value(parse_json(
+        let groups: Option<Vec<Option<Vec<i32>>>> = serde_json::from_value(parse_json(
             tags.get("controlGroups").map_or("null", String::as_str),
         )?)
         .map_err(invalid)?;

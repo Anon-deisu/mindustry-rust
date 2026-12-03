@@ -10,7 +10,6 @@ use crate::{
         },
     },
     type_::UnitType,
-    world::meta::BlockFlag,
 };
 
 #[derive(Clone, Debug)]
@@ -46,12 +45,13 @@ impl DefenderAI {
         if let Some(ally) = ally {
             return Some(WeaponTargetId::Unit(ally));
         }
-        if let Some(core) =
-            context
-                .state
-                .teams
-                .closest_core(unit.x, unit.y, unit.team, context.world)
-        {
+        if let Some(core) = context.state.teams.closest_core(
+            unit.x,
+            unit.y,
+            unit.team,
+            context.world,
+            context.units,
+        ) {
             return Some(WeaponTargetId::Building(core.id));
         }
         if context.state.rules.waves && unit.team == context.state.rules.wave_team {

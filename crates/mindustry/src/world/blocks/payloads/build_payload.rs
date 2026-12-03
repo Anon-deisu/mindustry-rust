@@ -4,13 +4,37 @@ use crate::{
     core::World,
     entities::unit_world::UnitWorld,
     world::{
-        Block, Building,
+        Block, Building, ItemContext,
         blocks::{
             defense::runtime::DefensePayloadState, distribution::runtime::LogisticsState,
             logic::runtime::LogicState, production::runtime::ProductionPayloadState,
         },
     },
 };
+impl World {
+    /// Building.dropped dispatch; only these concrete source classes override it.
+    pub fn dropped_payload(
+        &mut self,
+        id: EntityId,
+    ) -> Result<(), super::runtime::PayloadRuntimeError> {
+        if crate::world::blocks::logic::runtime::LogicRuntime::dropped_payload(self, id)? {
+            return Ok(());
+        }
+        let building = &self.buildings[&id];
+        let block = self.block(building.block);
+        if matches!(
+            block.subclass.as_deref(),
+            Some("StackConveyor" | "PowerNode")
+        ) && !self.logistics.definitions.contains_key(&building.block)
+        {
+            return Err(super::runtime::PayloadRuntimeError::RuntimeUnavailable(
+                building.block,
+            ));
+        }
+        self.logistics_dropped(building.tile);
+        Ok(())
+    }
+}
 /// The original owning slot, retained while a delayed callback borrows the
 /// carried building by value. No second building or payload registry is created.
 pub struct BuildPayloadLocation {
@@ -157,6 +181,36 @@ pub struct BuildPayload {
     pub payloads: Option<Box<super::runtime::PayloadState>>,
 }
 impl BuildPayload {
+    pub fn payload(
+        &self,
+        world: &World,
+    ) -> Result<Option<&super::Payload>, super::runtime::PayloadRuntimeError> {
+        if let Some(state) = &self.payloads {
+            return Ok(state.payload());
+        }
+        if super::runtime::PayloadRuntime::unported_override(world.block(self.build.block)) {
+            Err(super::runtime::PayloadRuntimeError::RuntimeUnavailable(
+                self.build.block,
+            ))
+        } else {
+            Ok(None)
+        }
+    }
+    pub fn take_payload(
+        &mut self,
+        world: &World,
+    ) -> Result<Option<super::Payload>, super::runtime::PayloadRuntimeError> {
+        if let Some(state) = &mut self.payloads {
+            return Ok(state.take());
+        }
+        if super::runtime::PayloadRuntime::unported_override(world.block(self.build.block)) {
+            Err(super::runtime::PayloadRuntimeError::RuntimeUnavailable(
+                self.build.block,
+            ))
+        } else {
+            Ok(None)
+        }
+    }
     pub fn find_carried<'a>(
         world: &'a World,
         units: &'a UnitWorld,
@@ -182,10 +236,20 @@ impl BuildPayload {
     /// shared random stream, before readAll or a constructor exports the payload.
     pub fn initialize_state(&mut self, world: &mut World) {
         self.initialize_transfer_state(world);
+        if self.logistics.is_none() {
+            self.logistics = world
+                .logistics
+                .create_payload_state(
+                    &world.blocks[self.build.block as usize],
+                    world.items.len(),
+                    &mut world.rng,
+                )
+                .map(Box::new);
+        }
         if self.defense.is_none() {
             self.defense = world
                 .defense
-                .create_payload_state(self.build.block, &mut world.rng)
+                .create_payload_state(&mut self.build, world.time, &mut world.rng)
                 .map(Box::new);
         }
         if self.logic.is_none() {
@@ -213,12 +277,6 @@ impl BuildPayload {
                 .create_payload_state(self.build.block, self.build.tile)
                 .map(Box::new);
         }
-        if self.logistics.is_none() {
-            self.logistics = world
-                .logistics
-                .create_payload_state(world.block(self.build.block), world.items.len())
-                .map(Box::new);
-        }
         if self.payloads.is_none() {
             self.payloads = world
                 .payloads
@@ -229,6 +287,8 @@ impl BuildPayload {
     pub(crate) fn power_should_consume(
         &self,
         world: &World,
+        units: &UnitWorld,
+        game: &crate::game::GameState,
     ) -> Result<bool, super::runtime::PayloadRuntimeError> {
         if let Some(state) = &self.production {
             return Ok(world.production.payload_should_consume(&self.build, state));
@@ -237,7 +297,13 @@ impl BuildPayload {
             return Ok(state.should_consume(&self.build));
         }
         if let Some(state) = &self.payloads {
-            return Ok(world.payloads.payload_should_consume(&self.build, state));
+            return Ok(world.payloads.payload_should_consume(
+                world,
+                &self.build,
+                state,
+                units,
+                game,
+            ));
         }
         if world.defense.blocks.contains_key(&self.build.block)
             || world.defense.turrets.blocks.contains_key(&self.build.block)
@@ -267,6 +333,7 @@ impl BuildPayload {
         &mut self,
         world: &World,
         item: ContentId,
+        item_context: ItemContext<'_>,
     ) -> Result<bool, super::runtime::PayloadRuntimeError> {
         self.initialize_transfer_state(world);
         if let Some(state) = &self.production {
@@ -275,14 +342,14 @@ impl BuildPayload {
                 .payload_accept_item(&self.build, state, item))
         } else if let Some(state) = &self.logistics {
             state
-                .payload_accept_item(world, &self.build, item)
+                .payload_accept_item(world, &self.build, item, item_context)
                 .map_err(|_| {
                     super::runtime::PayloadRuntimeError::RuntimeUnavailable(self.build.block)
                 })
         } else if let Some(state) = &self.payloads {
             Ok(world
                 .payloads
-                .payload_accept_item(world, &self.build, state, item))
+                .payload_accept_item(world, &self.build, state, item, item_context))
         } else if self.is_defense(world) {
             let state = self.defense.as_ref().ok_or(
                 super::runtime::PayloadRuntimeError::RuntimeUnavailable(self.build.block),
@@ -298,6 +365,7 @@ impl BuildPayload {
         &mut self,
         world: &mut World,
         item: ContentId,
+        item_context: ItemContext<'_>,
     ) -> Result<(), super::runtime::PayloadRuntimeError> {
         self.initialize_transfer_state(world);
         if self.production.is_some() {
@@ -309,7 +377,7 @@ impl BuildPayload {
             Ok(())
         } else if let Some(state) = &mut self.logistics {
             state
-                .payload_handle_item(&mut self.build, item)
+                .payload_handle_item(world, &mut self.build, item, item_context)
                 .map_err(|_| {
                     super::runtime::PayloadRuntimeError::RuntimeUnavailable(self.build.block)
                 })
@@ -361,6 +429,37 @@ impl BuildPayload {
             ))
         }
     }
+    pub fn remove_stack(
+        &mut self,
+        world: &mut World,
+        item: ContentId,
+        amount: i32,
+    ) -> Result<i32, super::runtime::PayloadRuntimeError> {
+        self.initialize_transfer_state(world);
+        if let Some(state) = &mut self.logistics {
+            return state
+                .payload_remove_stack(world, &mut self.build, item, amount)
+                .map_err(|_| {
+                    super::runtime::PayloadRuntimeError::RuntimeUnavailable(self.build.block)
+                });
+        }
+        if let Some(crate::world::blocks::defense::turrets::TurretDefinition::Item(turret)) =
+            world.defense.turrets.blocks.get(&self.build.block)
+        {
+            return Ok(turret.remove_stack(item, amount));
+        }
+        // These registered classes have no removeStack override in the source.
+        if self.production.is_some()
+            || self.payloads.is_some()
+            || self.is_defense(world)
+            || world.processors.definitions.contains_key(&self.build.block)
+        {
+            return Ok(self.build.remove_stack(item, amount));
+        }
+        Err(super::runtime::PayloadRuntimeError::RuntimeUnavailable(
+            self.build.block,
+        ))
+    }
     pub fn handle_liquid(
         &mut self,
         world: &mut World,
@@ -386,7 +485,7 @@ impl BuildPayload {
             let state = self.defense.as_mut().ok_or(
                 super::runtime::PayloadRuntimeError::RuntimeUnavailable(self.build.block),
             )?;
-            state.payload_handle_liquid(&mut self.build, liquid, amount);
+            state.payload_handle_liquid(world, &mut self.build, liquid, amount);
             Ok(())
         } else {
             Err(super::runtime::PayloadRuntimeError::RuntimeUnavailable(
@@ -448,36 +547,52 @@ impl BuildPayload {
                 self.build.id,
             ));
     }
-    /// Moves implemented subclass state before world removal runs its hooks.
-    pub fn capture(world: &mut World, id: EntityId) -> Self {
+    /// pickedUp runs before removal; onRemoved observes that same subtype state,
+    /// and afterPickedUp runs only after the original body leaves its tile.
+    pub fn capture(
+        world: &mut World, id: EntityId,
+        combat: &mut crate::entities::CombatWorld,
+        access: &mut crate::entities::UnitCombatAccess<'_>,
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+        detached_unit: Option<&mut crate::entities::Unit>,
+    ) -> std::io::Result<Self> {
         let building = &world.buildings[&id];
+        let reference = building.object_ref();
         let block = building.block;
         let position = building.tile;
-        let production = world.production.take_payload_state(id, block).map(Box::new);
-        let defense = Some(Box::new(world.defense.take_payload_state(id)));
-        let mut logistics = world.take_logistics_payload_state(position);
-        let logic = world.processors.take_payload_state(id).map(Box::new);
-        let payloads = world.payloads.take_payload_state(id).map(Box::new);
-        let mut build = world.take_building(id).unwrap();
-        build.proximity.clear();
-        world.tile_changes = world.tile_changes.wrapping_add(1);
-        world
-            .events
-            .push(crate::core::world::WorldEvent::TileChanged(position));
-        world.rebuild_proximity();
-        build.update_group = None;
-        world.finish_logistics_pickup(&mut build, &mut logistics);
-        Self {
-            build,
-            production,
-            defense,
-            logistics: logistics.map(Box::new),
-            logic,
-            payloads,
+        if let Some(state) = world.production.take_payload_state(id, block) {
+            world.production.restore_payload_state(id, state);
         }
+        let defense = world.defense.take_payload_state(id);
+        world.defense.restore_payload_state(id, defense);
+        if let Some(state) = world.take_logistics_payload_state(position) {
+            world.logistics.states.insert_for(&reference, position, state);
+        }
+        if let Some(state) = world.payloads.take_payload_state(id) {
+            world.payloads.restore_payload_state(id, state);
+        }
+        let mut payload = world.take_building_bundle(id, combat, access, frame, detached_unit)?.unwrap();
+        // Tile.remove already performs its exact neighbour updates and tile
+        // notifications; pickup must not repeat them over every building.
+        let mut logistics = payload.logistics.take().map(|state| *state);
+        world.finish_logistics_pickup(&mut payload.build, &mut logistics);
+        payload.logistics = logistics.map(Box::new);
+        if let Some(state) = &mut payload.logic {
+            state.after_picked_up();
+        }
+        Ok(payload)
     }
     /// Places the same Building and all transient state at its new tile.
-    pub fn place(self, world: &mut World, x: i32, y: i32, rotation: i32) -> EntityId {
+    pub fn place(
+        self,
+        world: &mut World,
+        x: i32,
+        y: i32,
+        rotation: i32,
+        combat: &mut crate::entities::CombatWorld,
+        access: &mut crate::entities::UnitCombatAccess<'_>,
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+    ) -> std::io::Result<EntityId> {
         let id = world
             .set_block_with(
                 x,
@@ -485,33 +600,18 @@ impl BuildPayload {
                 self.build.block,
                 self.build.team,
                 rotation,
-                Some(self.build),
-            )
+                Some(self),
+                combat,
+                access,
+                frame,
+            )?
             .unwrap();
-        if let Some(state) = self.production {
-            world.production.restore_payload_state(id, *state);
-        }
-        if let Some(state) = self.defense {
-            world.defense.restore_payload_state(id, *state);
-        }
-        if let Some(state) = self.logic {
-            world
-                .processors
-                .restore_payload_state(id, world.tiles.getn(x, y).pos(), *state);
-        }
-        if let Some(state) = self.payloads {
-            world.payloads.restore_payload_state(id, *state);
-        }
-        world.restore_logistics_payload_state(
-            world.tiles.getn(x, y).pos(),
-            self.logistics.map(|state| *state),
-        );
-        world.rebuild_proximity();
-        id
+        world.dropped_payload(id).map_err(std::io::Error::other)?;
+        Ok(id)
     }
     pub fn new(block: &Block, team: TeamId, content_counts: (usize, usize), graph_id: i32) -> Self {
         let mut building = Building::new(block, team, content_counts, graph_id);
-        building.id = crate::entities::entity_group::next_id();
+        building.set_id(crate::entities::entity_group::next_id());
         let empty = i16::MAX as i32 - 20;
         building.tile = (empty << 16) | (empty & 0xffff);
         Self::from_building(building)

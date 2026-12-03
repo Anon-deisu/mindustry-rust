@@ -4,8 +4,8 @@ use crate::{
     ContentId, EntityId, TeamId, TilePosition,
     arc::math::{Angles, Mathf, Vec2},
     core::World,
-    entities::simulation_timers::SimulationTask,
-    game::{GameState, SpawnGroup},
+    entities::{UnitWorld, simulation_timers::SimulationTask},
+    game::GameState,
     world::{Building, TILE_SIZE, Tile},
 };
 
@@ -13,29 +13,34 @@ use crate::{
 /// actual units through SpawnGroup::create_unit and apply real area damage.
 /// No operation has a no-op default.
 pub trait WaveSpawnHost {
+    fn unit_world(&self) -> &UnitWorld;
     fn unit_flying(&self, unit_type: ContentId) -> bool;
     fn campaign_enemy_spawn_multiplier(&self, state: &GameState) -> f32;
     fn boss_status(&self) -> ContentId;
-    fn core_command_position(&self, core: &Building) -> Option<Vec2>;
+    fn core_command_position(&self, world: &World, core: &Building) -> Option<Vec2>;
     fn shockwave(
         &mut self,
         world: &mut World,
+        state: &mut GameState,
+        spawner: &mut WaveSpawner,
         team: TeamId,
         x: f32,
         y: f32,
         radius: f32,
         damage: f32,
-    );
+    ) -> std::io::Result<()>;
     fn spawn_wave_unit(
         &mut self,
         world: &mut World,
-        group: &SpawnGroup,
+        state: &mut GameState,
+        spawner: &mut WaveSpawner,
+        group: usize,
         team: TeamId,
         x: f32,
         y: f32,
         rotation: f32,
         wave: i32,
-    ) -> EntityId;
+    ) -> std::io::Result<EntityId>;
 }
 
 /// Unit access for the standard wave-spawn customization callback.
@@ -49,6 +54,28 @@ pub struct GroundSpawn {
     pub x: f32,
     pub y: f32,
     pub shockwave: bool,
+}
+
+pub fn core_command_position(world: &World, units: &UnitWorld, core: &Building) -> Option<Vec2> {
+    let state = if world
+        .buildings
+        .get(&core.id)
+        .is_some_and(|current| current.reference == core.reference)
+    {
+        &world.logistics.states[&core.tile]
+    } else {
+        world
+            .building_ref_parts(units)
+            .find_payload(&core.reference)
+            .unwrap()
+            .logistics
+            .as_deref()
+            .unwrap()
+    };
+    let crate::world::blocks::distribution::runtime::LogisticsState::Core(core) = state else {
+        unreachable!()
+    };
+    core.command_position
 }
 
 #[derive(Clone, Debug, Default)]
@@ -137,6 +164,7 @@ impl WaveSpawner {
         state: &GameState,
         filter: TilePosition,
         core_command: impl Fn(&Building) -> Option<Vec2>,
+        units: &UnitWorld,
     ) -> Vec<GroundSpawn> {
         let mut result = Vec::new();
         if state.has_spawns() {
@@ -159,16 +187,13 @@ impl WaveSpawner {
             && state.teams.is_active(state.rules.wave_team, &state.rules)
             && !state.teams.player_cores(&state.rules).is_empty()
         {
-            let first = world
-                .build_at(state.teams.player_cores(&state.rules)[0])
-                .expect("Registered player core has a building");
-            for &position in state.teams.cores(state.rules.wave_team) {
-                if filter != -1 && filter != position {
+            let first =
+                world.resolve_building_ref(units, &state.teams.player_cores(&state.rules)[0], None);
+            for reference in state.teams.cores(state.rules.wave_team) {
+                let core = world.resolve_building_ref(units, reference, None);
+                if filter != -1 && filter != core.tile {
                     continue;
                 }
-                let core = world
-                    .build_at(position)
-                    .expect("Registered wave core has a building");
                 if let Some(command) = core_command(core) {
                     result.push(GroundSpawn {
                         x: command.x,
@@ -221,6 +246,7 @@ impl WaveSpawner {
         world: &World,
         state: &GameState,
         filter: TilePosition,
+        units: &UnitWorld,
     ) -> Vec<Vec2> {
         let mut result = Vec::new();
         for &position in &self.spawns {
@@ -252,13 +278,11 @@ impl WaveSpawner {
             && state.rules.attack_mode
             && state.teams.is_active(state.rules.wave_team, &state.rules)
         {
-            for &position in state.teams.cores(state.rules.wave_team) {
-                if filter != -1 && filter != position {
+            for reference in state.teams.cores(state.rules.wave_team) {
+                let core = world.resolve_building_ref(units, reference, None);
+                if filter != -1 && filter != core.tile {
                     continue;
                 }
-                let core = world
-                    .build_at(position)
-                    .expect("Registered wave core has a building");
                 result.push(Vec2::new(core.x, core.y));
             }
         }
@@ -272,8 +296,9 @@ impl WaveSpawner {
         world: &'a World,
         state: &GameState,
         core_command: impl Fn(&Building) -> Option<Vec2>,
+        units: &UnitWorld,
     ) -> Option<&'a Tile> {
-        self.ground_spawns(world, state, -1, core_command)
+        self.ground_spawns(world, state, -1, core_command, units)
             .last()
             .and_then(|spawn| world.tile(World::to_tile(spawn.x), World::to_tile(spawn.y)))
     }
@@ -283,11 +308,13 @@ impl WaveSpawner {
         world: &World,
         state: &GameState,
         core_command: impl Fn(&Building) -> Option<Vec2>,
+        units: &UnitWorld,
     ) -> usize {
-        self.ground_spawns(world, state, -1, core_command).len()
+        self.ground_spawns(world, state, -1, core_command, units)
+            .len()
     }
-    pub fn count_flyer_spawns(&self, world: &World, state: &GameState) -> usize {
-        self.flyer_spawns(world, state, -1).len()
+    pub fn count_flyer_spawns(&self, world: &World, state: &GameState, units: &UnitWorld) -> usize {
+        self.flyer_spawns(world, state, -1, units).len()
     }
 
     pub fn spawn_enemies<H: WaveSpawnHost>(
@@ -295,29 +322,29 @@ impl WaveSpawner {
         world: &mut World,
         state: &mut GameState,
         host: &mut H,
-    ) {
+    ) -> std::io::Result<()> {
         self.spawning = true;
         // Only overlay spawns cause shockwaves; finish these before resolving
         // core-adjacent ground positions against the damaged world.
         if state.has_spawns() {
-            for &position in &self.spawns {
+            let mut index = 0;
+            while index < self.spawns.len() {
+                let position = self.spawns[index];
                 let spawn = world
                     .tile_at(position)
                     .expect("Spawn overlays identify existing world tiles");
                 let (x, y) = (spawn.worldx(), spawn.worldy());
-                host.shockwave(
-                    world,
-                    state.rules.wave_team,
-                    x,
-                    y,
-                    state.rules.drop_zone_radius,
-                    99_999_999.0,
-                );
+                let team = state.rules.wave_team;
+                let radius = state.rules.drop_zone_radius;
+                host.shockwave(world, state, self, team, x, y, radius, 99_999_999.0)?;
+                index += 1;
             }
         }
-        for index in 0..state.rules.spawns.len() {
+        let mut index = 0;
+        while index < state.rules.spawns.len() {
             let mut spawned = state.rules.spawns[index].get_spawned(state.wave - 1);
             if spawned == 0 {
+                index += 1;
                 continue;
             }
             let group = &state.rules.spawns[index];
@@ -331,19 +358,24 @@ impl WaveSpawner {
                 .max(1);
             }
             let flying = host.unit_flying(group.unit_type);
+            let spawn_filter = group.spawn;
             if flying {
-                for point in self.flyer_spawns(world, state, group.spawn) {
+                for point in self.flyer_spawns(world, state, spawn_filter, host.unit_world()) {
                     for _ in 0..spawned {
                         // margin is zero, but the two RNG draws are observable.
                         let x = point.x + world.rng.random(-0.0, 0.0);
                         let y = point.y + world.rng.random(-0.0, 0.0);
-                        self.spawn_unit(world, state, group, x, y, host);
+                        self.spawn_unit(world, state, index, x, y, host)?;
                     }
                 }
             } else {
-                let points = self.ground_spawns(world, state, group.spawn, |core| {
-                    host.core_command_position(core)
-                });
+                let points = self.ground_spawns(
+                    world,
+                    state,
+                    spawn_filter,
+                    |core| host.core_command_position(world, core),
+                    host.unit_world(),
+                );
                 for point in points {
                     for _ in 0..spawned {
                         let mut vector = Vec2::ZERO;
@@ -351,44 +383,42 @@ impl WaveSpawner {
                         self.spawn_unit(
                             world,
                             state,
-                            group,
+                            index,
                             point.x + vector.x,
                             point.y + vector.y,
                             host,
-                        );
+                        )?;
                     }
                 }
             }
+            index += 1;
         }
         world
             .timers
             .run(121.0, SimulationTask::Wave(WaveTask::FinishSpawning));
+        Ok(())
     }
 
     pub fn spawn_unit<H: WaveSpawnHost>(
-        &self,
+        &mut self,
         world: &mut World,
-        state: &GameState,
-        group: &SpawnGroup,
+        state: &mut GameState,
+        group: usize,
         x: f32,
         y: f32,
         host: &mut H,
-    ) -> EntityId {
+    ) -> std::io::Result<EntityId> {
         let rotation = Angles::angle_between(
             x,
             y,
             world.width() as f32 / 2.0 * TILE_SIZE,
             world.height() as f32 / 2.0 * TILE_SIZE,
         );
-        host.spawn_wave_unit(
-            world,
-            group,
-            group.team.unwrap_or(state.rules.wave_team),
-            x,
-            y,
-            rotation,
-            state.wave - 1,
-        )
+        let team = state.rules.spawns[group]
+            .team
+            .unwrap_or(state.rules.wave_team);
+        let wave = state.wave - 1;
+        host.spawn_wave_unit(world, state, self, group, team, x, y, rotation, wave)
     }
 
     /// The caller's event and RPC closures run after the statuses and unloaded()

@@ -60,6 +60,18 @@ impl<T> TaskQueue<T> {
 
 impl<T: Clone> TaskQueue<T> {
     pub fn run(&self, mut execute: impl FnMut(T)) {
+        match self.try_run(|task| {
+            execute(task);
+            Ok::<(), std::convert::Infallible>(())
+        }) {
+            Ok(()) => (),
+            Err(never) => match never {},
+        }
+    }
+
+    /// A thrown application task interrupts this batch immediately. Pending
+    /// tasks and the current executed array retain the source TaskQueue lifetime.
+    pub fn try_run<E>(&self, mut execute: impl FnMut(T) -> Result<(), E>) -> Result<(), E> {
         {
             let mut state = self.state.lock().unwrap();
             let QueueState { pending, executed } = &mut *state;
@@ -71,7 +83,8 @@ impl<T: Clone> TaskQueue<T> {
             let task = self.state.lock().unwrap().executed.get(index).cloned();
             let Some(task) = task else { break };
             index += 1;
-            execute(task);
+            execute(task)?;
         }
+        Ok(())
     }
 }

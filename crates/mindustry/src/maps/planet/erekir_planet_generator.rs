@@ -7,15 +7,19 @@ use crate::{
         util::noise::{Ridged, Simplex},
     },
     content::Blocks,
-    core::World,
-    game::GameState,
+    core::{World, runtime_context::UnitFrameContext},
+    entities::{CombatWorld, UnitCombatAccess},
     maps::generators::{BasicGenerator, PlanetGenerator},
-    type_::Sector,
+    type_::SectorId,
     world::{Tile, TileGen, WorldParams, blocks::environment::SteamVent, meta::Attribute},
 };
-use std::sync::{OnceLock, RwLock};
+use std::{
+    io,
+    sync::{OnceLock, RwLock},
+};
 
 /// Erekir's terrain parameters and the generator's canonical random state.
+#[derive(Clone)]
 pub struct ErekirPlanetGenerator {
     pub base: PlanetGenerator,
     pub height_scl: f32,
@@ -23,6 +27,25 @@ pub struct ErekirPlanetGenerator {
     pub persistence: f32,
     pub height_pow: f32,
     pub height_mult: f32,
+}
+
+/// Immutable inputs for Planet.reloadMeshAsync's background mesh sampling.
+pub struct ErekirVisualSnapshot {
+    generator: ErekirPlanetGenerator,
+    parameters: ErekirParameters,
+    colors: Vec<(Color, f32)>,
+}
+
+impl ErekirVisualSnapshot {
+    pub fn get_height(&self, position: Vec3) -> f32 {
+        self.generator.get_height(position)
+    }
+
+    pub fn get_color(&self, position: Vec3, output: &mut Color) {
+        let block = self.generator.color_block(position, &self.parameters);
+        let (color, albedo) = self.colors[block as usize];
+        output.set(color).a(1.0 - albedo);
+    }
 }
 
 /// The source's static tuning fields are shared by all Erekir generators.
@@ -96,12 +119,28 @@ impl ErekirPlanetGenerator {
     }
 
     pub fn get_color(&self, position: Vec3, world: &World, output: &mut Color) {
-        let block = match self.get_block(position) {
-            Blocks::CRYSTALLINE_STONE => Blocks::CRYSTAL_FLOOR,
-            block => block,
-        };
+        let block = self.color_block(position, &parameters().read().unwrap());
         let block = world.block(block);
         output.set(block.map_color).a(1.0 - block.albedo);
+    }
+
+    fn color_block(&self, position: Vec3, parameters: &ErekirParameters) -> ContentId {
+        match self.get_block_with(position, parameters) {
+            Blocks::CRYSTALLINE_STONE => Blocks::CRYSTAL_FLOOR,
+            block => block,
+        }
+    }
+
+    pub fn visual_snapshot(&self, world: &World) -> ErekirVisualSnapshot {
+        ErekirVisualSnapshot {
+            generator: self.clone(),
+            parameters: *parameters().read().unwrap(),
+            colors: world
+                .blocks
+                .iter()
+                .map(|block| (block.map_color, block.albedo))
+                .collect(),
+        }
     }
 
     pub fn get_size_scl(&self) -> f32 {
@@ -239,20 +278,31 @@ impl ErekirPlanetGenerator {
 
     /// Runs the complete procedural terrain pipeline and then places the actual
     /// launch schematic through the campaign's Schematics provider.
-    pub fn generate<E>(
+    pub fn generate(
         &mut self,
         world: &mut World,
-        sector: &Sector,
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+        key: SectorId,
         planet_default_env: i32,
-        state: &mut GameState,
         params: &WorldParams,
         darkness: &impl Fn(&World, i32, i32) -> f32,
-        mut place_launch_loadout: impl FnMut(i32, i32, &mut World, &mut GameState) -> Result<(), E>,
-    ) -> Result<(), E> {
+        mut place_launch_loadout: impl FnMut(
+            i32,
+            i32,
+            &mut World,
+            &mut CombatWorld,
+            &mut UnitCombatAccess<'_>,
+            &mut UnitFrameContext<'_, '_>,
+        ) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let sector = &frame.services.planets[key.planet as usize].sectors[key.id as usize];
         self.base.prepare(sector, params);
         let parameters = *parameters().read().unwrap();
         let (width, height) = (world.width(), world.height());
         let mut rect = sector.rect.clone();
+        let sector_position = sector.tile.v;
         for y in 0..height {
             for x in 0..width {
                 let mut generated = TileGen::default();
@@ -267,34 +317,49 @@ impl ErekirPlanetGenerator {
         }
 
         let noise = |x, y, octaves, falloff, scale, magnitude| {
-            PlanetGenerator::noise(&sector.rect, x, y, octaves, falloff, scale, magnitude)
+            PlanetGenerator::noise(&rect, x, y, octaves, falloff, scale, magnitude)
         };
-        if (self.raw_temp(sector.tile.v) as f64) > 0.7 {
-            BasicGenerator::pass(world, &mut self.base.rand, |_, _, x, y, tile| {
-                if tile.floor != Blocks::RED_ICE {
-                    let value = noise((x + 782) as f32, y as f32, 7.0, 0.8f32 as f64, 280.0, 1.0);
-                    if value > 0.62 {
-                        tile.floor = if value > 0.635 {
-                            Blocks::SLAG
-                        } else {
-                            Blocks::YELLOW_STONE
-                        };
-                        tile.overlay = Blocks::AIR;
+        if (self.raw_temp(sector_position) as f64) > 0.7 {
+            BasicGenerator::pass(
+                world,
+                combat,
+                access,
+                frame,
+                &mut self.base.rand,
+                |_, _, x, y, tile| {
+                    if tile.floor != Blocks::RED_ICE {
+                        let value =
+                            noise((x + 782) as f32, y as f32, 7.0, 0.8f32 as f64, 280.0, 1.0);
+                        if value > 0.62 {
+                            tile.floor = if value > 0.635 {
+                                Blocks::SLAG
+                            } else {
+                                Blocks::YELLOW_STONE
+                            };
+                            tile.overlay = Blocks::AIR;
+                        }
+                        if value > 0.55 && tile.floor == Blocks::BERYLLIC_STONE {
+                            tile.floor = Blocks::YELLOW_STONE;
+                        }
                     }
-                    if value > 0.55 && tile.floor == Blocks::BERYLLIC_STONE {
-                        tile.floor = Blocks::YELLOW_STONE;
-                    }
-                }
-            });
+                },
+            )?;
         }
-        BasicGenerator::cells(world, 4, 16, 16, 3);
-        BasicGenerator::pass(world, &mut self.base.rand, |_, _, x, y, tile| {
-            if tile.floor == Blocks::REGOLITH
-                && noise(x as f32, y as f32, 3.0, 0.4f32 as f64, 13.0, 1.0) > 0.59
-            {
-                tile.block = Blocks::REGOLITH_WALL;
-            }
-        });
+        BasicGenerator::cells(world, combat, access, frame, 4, 16, 16, 3)?;
+        BasicGenerator::pass(
+            world,
+            combat,
+            access,
+            frame,
+            &mut self.base.rand,
+            |_, _, x, y, tile| {
+                if tile.floor == Blocks::REGOLITH
+                    && noise(x as f32, y as f32, 3.0, 0.4f32 as f64, 13.0, 1.0) > 0.59
+                {
+                    tile.block = Blocks::REGOLITH_WALL;
+                }
+            },
+        )?;
 
         let length = width as f32 / 2.6;
         let mut translation = Vec2::ZERO;
@@ -308,7 +373,7 @@ impl ErekirPlanetGenerator {
             (-translation.y + height as f32 / 2.0) as i32,
         );
         let max_distance = Mathf::dst(width as f32 / 2.0, height as f32 / 2.0, 0.0, 0.0);
-        BasicGenerator::erase(world, spawn_x, spawn_y, 15);
+        BasicGenerator::erase(world, combat, access, frame, spawn_x, spawn_y, 15)?;
         let path = BasicGenerator::pathfind(
             world,
             (spawn_x, spawn_y),
@@ -327,198 +392,246 @@ impl ErekirPlanetGenerator {
             },
             darkness,
         );
-        BasicGenerator::brush(world, &path, 9);
-        BasicGenerator::erase(world, end_x, end_y, 15);
+        BasicGenerator::brush(world, combat, access, frame, &path, 9)?;
+        BasicGenerator::erase(world, combat, access, frame, end_x, end_y, 15)?;
 
         let (liquid_scale, liquid_threshold) = (parameters.liq_scl, parameters.liq_thresh);
-        BasicGenerator::pass(world, &mut self.base.rand, |world, _, x, y, tile| {
-            if tile.floor != Blocks::BERYLLIC_STONE {
-                return;
-            }
-            if (noise(x as f32, y as f32 + 500.0, 5.0, 0.6f32 as f64, 40.0, 1.0) - 0.5).abs() < 0.09
-            {
-                tile.floor = Blocks::ARKYIC_STONE;
-            }
-            if BasicGenerator::near_wall(world, x, y) {
-                return;
-            }
-            if noise(
-                (x + 300) as f32,
-                y as f32 - x as f32 * 1.6 + 100.0,
-                4.0,
-                0.8f32 as f64,
-                liquid_scale as f64,
-                1.0,
-            ) > liquid_threshold
-            {
-                tile.floor = Blocks::ARKYCITE_FLOOR;
-            }
-        });
-        BasicGenerator::median(world, 2, 0.6, Some(Blocks::ARKYCITE_FLOOR));
-        BasicGenerator::blend(world, Blocks::ARKYCITE_FLOOR, Blocks::ARKYIC_STONE, 4.0);
-        BasicGenerator::blend(world, Blocks::SLAG, Blocks::YELLOW_STONE_PLATES, 4.0);
-        BasicGenerator::distort(world, 10.0, 12.0, &noise);
-        BasicGenerator::distort(world, 5.0, 7.0, &noise);
-        BasicGenerator::median(world, 2, 0.6, Some(Blocks::ARKYCITE_FLOOR));
-        BasicGenerator::median(world, 3, 0.6, Some(Blocks::SLAG));
-
-        BasicGenerator::pass(world, &mut self.base.rand, |world, _, x, y, tile| {
-            if noise(
-                x as f32,
-                (y + 600 + x) as f32,
-                5.0,
-                0.86f32 as f64,
-                60.0,
-                1.0,
-            ) < 0.41
-                && tile.floor == Blocks::RHYOLITE
-            {
-                tile.floor = Blocks::ROUGH_RHYOLITE;
-            }
-            if tile.floor == Blocks::SLAG
-                && Mathf::within(
-                    x as f32,
-                    y as f32,
-                    spawn_x as f32,
-                    spawn_y as f32,
-                    30.0 + noise(x as f32, y as f32, 2.0, 0.8f32 as f64, 9.0, 15.0),
-                )
-            {
-                tile.floor = Blocks::YELLOW_STONE_PLATES;
-            }
-            if matches!(tile.floor, Blocks::ARKYCITE_FLOOR | Blocks::ARKYIC_STONE)
-                && world.block(tile.block).is_static()
-            {
-                tile.block = Blocks::ARKYIC_WALL;
-            }
-            let mut maximum = 0.0f32;
-            for point in Geometry::D8 {
-                maximum = maximum.max(darkness(world, x + point.x, y + point.y));
-            }
-            if maximum > 0.0 {
-                tile.block = world.floors[&tile.floor].wall;
-                if tile.block == Blocks::AIR {
-                    tile.block = Blocks::YELLOW_STONE_WALL;
+        BasicGenerator::pass(
+            world,
+            combat,
+            access,
+            frame,
+            &mut self.base.rand,
+            |world, _, x, y, tile| {
+                if tile.floor != Blocks::BERYLLIC_STONE {
+                    return;
                 }
-            }
-            if tile.floor == Blocks::YELLOW_STONE_PLATES
-                && noise((x + 78 + y) as f32, y as f32, 3.0, 0.8f32 as f64, 6.0, 1.0) > 0.44
-            {
-                tile.floor = Blocks::YELLOW_STONE;
-            }
-            if tile.floor == Blocks::RED_STONE
-                && noise(
-                    (x + 78 - y) as f32,
-                    y as f32,
-                    4.0,
-                    0.73f32 as f64,
-                    19.0,
-                    1.0,
-                ) > 0.63
-            {
-                tile.floor = Blocks::DENSE_RED_STONE;
-            }
-        });
-        BasicGenerator::inverse_flood_fill(world, (spawn_x, spawn_y));
-        BasicGenerator::blend(world, Blocks::RED_STONE_WALL, Blocks::DENSE_RED_STONE, 4.0);
-        BasicGenerator::erase(world, end_x, end_y, 6);
-        world.set_overlay(end_x, end_y, Blocks::SPAWN);
-
-        BasicGenerator::pass(world, &mut self.base.rand, |world, random, x, y, tile| {
-            if tile.block != Blocks::AIR {
-                if BasicGenerator::near_air(world, x, y) {
-                    if tile.block == Blocks::CARBON_WALL
-                        && noise((x + 78) as f32, y as f32, 4.0, 0.7f32 as f64, 33.0, 1.0) > 0.52
-                    {
-                        tile.block = Blocks::GRAPHITIC_WALL;
-                    } else if tile.block != Blocks::CARBON_WALL
-                        && noise((x + 782) as f32, y as f32, 4.0, 0.8f32 as f64, 38.0, 1.0) > 0.665
-                    {
-                        tile.overlay = Blocks::WALL_ORE_BERYLLIUM;
-                    }
+                if (noise(x as f32, y as f32 + 500.0, 5.0, 0.6f32 as f64, 40.0, 1.0) - 0.5).abs()
+                    < 0.09
+                {
+                    tile.floor = Blocks::ARKYIC_STONE;
                 }
-            } else if !BasicGenerator::near_wall(world, x, y) {
+                if BasicGenerator::near_wall(world, x, y) {
+                    return;
+                }
                 if noise(
-                    (x + 150) as f32,
-                    (y + x * 2 + 100) as f32,
+                    (x + 300) as f32,
+                    y as f32 - x as f32 * 1.6 + 100.0,
                     4.0,
                     0.8f32 as f64,
-                    55.0,
+                    liquid_scale as f64,
                     1.0,
-                ) > 0.76
+                ) > liquid_threshold
                 {
-                    tile.overlay = Blocks::ORE_TUNGSTEN;
+                    tile.floor = Blocks::ARKYCITE_FLOOR;
+                }
+            },
+        )?;
+        BasicGenerator::median(
+            world,
+            combat,
+            access,
+            frame,
+            2,
+            0.6,
+            Some(Blocks::ARKYCITE_FLOOR),
+        )?;
+        BasicGenerator::blend(world, Blocks::ARKYCITE_FLOOR, Blocks::ARKYIC_STONE, 4.0);
+        BasicGenerator::blend(world, Blocks::SLAG, Blocks::YELLOW_STONE_PLATES, 4.0);
+        BasicGenerator::distort(world, combat, access, frame, 10.0, 12.0, &noise)?;
+        BasicGenerator::distort(world, combat, access, frame, 5.0, 7.0, &noise)?;
+        BasicGenerator::median(
+            world,
+            combat,
+            access,
+            frame,
+            2,
+            0.6,
+            Some(Blocks::ARKYCITE_FLOOR),
+        )?;
+        BasicGenerator::median(world, combat, access, frame, 3, 0.6, Some(Blocks::SLAG))?;
+
+        BasicGenerator::pass(
+            world,
+            combat,
+            access,
+            frame,
+            &mut self.base.rand,
+            |world, _, x, y, tile| {
+                if noise(
+                    x as f32,
+                    (y + 600 + x) as f32,
+                    5.0,
+                    0.86f32 as f64,
+                    60.0,
+                    1.0,
+                ) < 0.41
+                    && tile.floor == Blocks::RHYOLITE
+                {
+                    tile.floor = Blocks::ROUGH_RHYOLITE;
+                }
+                if tile.floor == Blocks::SLAG
+                    && Mathf::within(
+                        x as f32,
+                        y as f32,
+                        spawn_x as f32,
+                        spawn_y as f32,
+                        30.0 + noise(x as f32, y as f32, 2.0, 0.8f32 as f64, 9.0, 15.0),
+                    )
+                {
+                    tile.floor = Blocks::YELLOW_STONE_PLATES;
+                }
+                if matches!(tile.floor, Blocks::ARKYCITE_FLOOR | Blocks::ARKYIC_STONE)
+                    && world.block(tile.block).is_static()
+                {
+                    tile.block = Blocks::ARKYIC_WALL;
+                }
+                let mut maximum = 0.0f32;
+                for point in Geometry::D8 {
+                    maximum = maximum.max(darkness(world, x + point.x, y + point.y));
+                }
+                if maximum > 0.0 {
+                    tile.block = world.floors[&tile.floor].wall;
+                    if tile.block == Blocks::AIR {
+                        tile.block = Blocks::YELLOW_STONE_WALL;
+                    }
+                }
+                if tile.floor == Blocks::YELLOW_STONE_PLATES
+                    && noise((x + 78 + y) as f32, y as f32, 3.0, 0.8f32 as f64, 6.0, 1.0) > 0.44
+                {
+                    tile.floor = Blocks::YELLOW_STONE;
+                }
+                if tile.floor == Blocks::RED_STONE
+                    && noise(
+                        (x + 78 - y) as f32,
+                        y as f32,
+                        4.0,
+                        0.73f32 as f64,
+                        19.0,
+                        1.0,
+                    ) > 0.63
+                {
+                    tile.floor = Blocks::DENSE_RED_STONE;
+                }
+            },
+        )?;
+        BasicGenerator::inverse_flood_fill(world, combat, access, frame, (spawn_x, spawn_y))?;
+        BasicGenerator::blend(world, Blocks::RED_STONE_WALL, Blocks::DENSE_RED_STONE, 4.0);
+        BasicGenerator::erase(world, combat, access, frame, end_x, end_y, 6)?;
+        world.set_overlay(end_x, end_y, Blocks::SPAWN);
+
+        BasicGenerator::pass(
+            world,
+            combat,
+            access,
+            frame,
+            &mut self.base.rand,
+            |world, random, x, y, tile| {
+                if tile.block != Blocks::AIR {
+                    if BasicGenerator::near_air(world, x, y) {
+                        if tile.block == Blocks::CARBON_WALL
+                            && noise((x + 78) as f32, y as f32, 4.0, 0.7f32 as f64, 33.0, 1.0)
+                                > 0.52
+                        {
+                            tile.block = Blocks::GRAPHITIC_WALL;
+                        } else if tile.block != Blocks::CARBON_WALL
+                            && noise((x + 782) as f32, y as f32, 4.0, 0.8f32 as f64, 38.0, 1.0)
+                                > 0.665
+                        {
+                            tile.overlay = Blocks::WALL_ORE_BERYLLIUM;
+                        }
+                    }
+                } else if !BasicGenerator::near_wall(world, x, y) {
+                    if noise(
+                        (x + 150) as f32,
+                        (y + x * 2 + 100) as f32,
+                        4.0,
+                        0.8f32 as f64,
+                        55.0,
+                        1.0,
+                    ) > 0.76
+                    {
+                        tile.overlay = Blocks::ORE_TUNGSTEN;
+                    }
+                    if noise(
+                        (x + 999) as f32,
+                        (y + 600 - x) as f32,
+                        4.0,
+                        0.63f32 as f64,
+                        45.0,
+                        1.0,
+                    ) < 0.27
+                        && tile.floor == Blocks::CRYSTALLINE_STONE
+                    {
+                        tile.overlay = Blocks::ORE_CRYSTAL_THORIUM;
+                    }
                 }
                 if noise(
                     (x + 999) as f32,
                     (y + 600 - x) as f32,
-                    4.0,
-                    0.63f32 as f64,
+                    5.0,
+                    0.8f32 as f64,
                     45.0,
                     1.0,
-                ) < 0.27
+                ) < 0.44
                     && tile.floor == Blocks::CRYSTALLINE_STONE
                 {
-                    tile.overlay = Blocks::ORE_CRYSTAL_THORIUM;
+                    tile.floor = Blocks::CRYSTAL_FLOOR;
                 }
-            }
-            if noise(
-                (x + 999) as f32,
-                (y + 600 - x) as f32,
-                5.0,
-                0.8f32 as f64,
-                45.0,
-                1.0,
-            ) < 0.44
-                && tile.floor == Blocks::CRYSTALLINE_STONE
-            {
-                tile.floor = Blocks::CRYSTAL_FLOOR;
-            }
-            if tile.block == Blocks::AIR
-                && matches!(
-                    tile.floor,
-                    Blocks::CRYSTALLINE_STONE | Blocks::CRYSTAL_FLOOR
-                )
-                && random.chance(0.09)
-                && BasicGenerator::near_wall(world, x, y)
-                && !BasicGenerator::near(world, x, y, 4, Blocks::CRYSTAL_CLUSTER)
-                && !BasicGenerator::near(world, x, y, 4, Blocks::VIBRANT_CRYSTAL_CLUSTER)
-            {
-                tile.block = if tile.floor == Blocks::CRYSTAL_FLOOR {
-                    Blocks::VIBRANT_CRYSTAL_CLUSTER
-                } else {
-                    Blocks::CRYSTAL_CLUSTER
-                };
-                tile.overlay = Blocks::AIR;
-            }
-            if tile.block == Blocks::ARKYIC_WALL
-                && random.chance(0.23)
-                && BasicGenerator::near_air(world, x, y)
-                && !BasicGenerator::near(world, x, y, 3, Blocks::CRYSTAL_ORBS)
-            {
-                tile.block = Blocks::CRYSTAL_ORBS;
-                tile.overlay = Blocks::AIR;
-            }
-            if tile.block == Blocks::REGOLITH_WALL
-                && random.chance(0.3)
-                && BasicGenerator::near_air(world, x, y)
-                && !BasicGenerator::near(world, x, y, 3, Blocks::CRYSTAL_BLOCKS)
-            {
-                tile.block = Blocks::CRYSTAL_BLOCKS;
-                tile.overlay = Blocks::AIR;
-            }
-        });
-        BasicGenerator::pass(world, &mut self.base.rand, |world, _, x, y, tile| {
-            if world.floors[&tile.overlay].wall_ore
-                || world.block(tile.block).item_drop.is_some()
-                || (tile.block == Blocks::AIR && tile.overlay != Blocks::AIR)
-            {
-                BasicGenerator::remove_wall(world, x, y, 3, |block| {
-                    block.subclass.as_deref() == Some("TallBlock")
-                });
-            }
-        });
-        BasicGenerator::trim_dark(world, darkness);
+                if tile.block == Blocks::AIR
+                    && matches!(
+                        tile.floor,
+                        Blocks::CRYSTALLINE_STONE | Blocks::CRYSTAL_FLOOR
+                    )
+                    && random.chance(0.09)
+                    && BasicGenerator::near_wall(world, x, y)
+                    && !BasicGenerator::near(world, x, y, 4, Blocks::CRYSTAL_CLUSTER)
+                    && !BasicGenerator::near(world, x, y, 4, Blocks::VIBRANT_CRYSTAL_CLUSTER)
+                {
+                    tile.block = if tile.floor == Blocks::CRYSTAL_FLOOR {
+                        Blocks::VIBRANT_CRYSTAL_CLUSTER
+                    } else {
+                        Blocks::CRYSTAL_CLUSTER
+                    };
+                    tile.overlay = Blocks::AIR;
+                }
+                if tile.block == Blocks::ARKYIC_WALL
+                    && random.chance(0.23)
+                    && BasicGenerator::near_air(world, x, y)
+                    && !BasicGenerator::near(world, x, y, 3, Blocks::CRYSTAL_ORBS)
+                {
+                    tile.block = Blocks::CRYSTAL_ORBS;
+                    tile.overlay = Blocks::AIR;
+                }
+                if tile.block == Blocks::REGOLITH_WALL
+                    && random.chance(0.3)
+                    && BasicGenerator::near_air(world, x, y)
+                    && !BasicGenerator::near(world, x, y, 3, Blocks::CRYSTAL_BLOCKS)
+                {
+                    tile.block = Blocks::CRYSTAL_BLOCKS;
+                    tile.overlay = Blocks::AIR;
+                }
+            },
+        )?;
+        BasicGenerator::pass_with_context(
+            world,
+            combat,
+            access,
+            frame,
+            &mut self.base.rand,
+            |world, _, x, y, tile, combat, access, frame| {
+                if world.floors[&tile.overlay].wall_ore
+                    || world.block(tile.block).item_drop.is_some()
+                    || (tile.block == Blocks::AIR && tile.overlay != Blocks::AIR)
+                {
+                    BasicGenerator::remove_wall(world, combat, access, frame, x, y, 3, |block| {
+                        block.subclass.as_deref() == Some("TallBlock")
+                    })?;
+                }
+                Ok(())
+            },
+        )?;
+        BasicGenerator::trim_dark(world, combat, access, frame, darkness)?;
 
         let minimum_vents = self.base.rand.random_int(6, 9);
         let mut vent_count = 0;
@@ -652,13 +765,14 @@ impl ErekirPlanetGenerator {
                                         };
                                         world.set_floor(rx, ry, target);
                                         if world.block(world.tiles.getn(rx, ry).block).is_static() {
-                                            world.set_block(
+                                            world.set_block_static(
                                                 rx,
                                                 ry,
                                                 world.floors[&floor].wall,
-                                                0,
-                                                0,
-                                            );
+                                                combat,
+                                                access,
+                                                frame,
+                                            )?;
                                         }
                                     }
                                 }
@@ -676,12 +790,12 @@ impl ErekirPlanetGenerator {
                 world.set_overlay(x, y, Blocks::AIR);
             }
         }
-        BasicGenerator::decoration(world, &mut self.base.rand, 0.017);
-        state.rules.env = planet_default_env;
-        state.rules.place_range_check = true;
-        place_launch_loadout(spawn_x, spawn_y, world, state)?;
-        state.rules.waves = false;
-        state.rules.hide_spawns = false;
+        BasicGenerator::decoration(world, combat, access, frame, &mut self.base.rand, 0.017)?;
+        frame.state.rules.env = planet_default_env;
+        frame.state.rules.place_range_check = true;
+        place_launch_loadout(spawn_x, spawn_y, world, combat, access, frame)?;
+        frame.state.rules.waves = false;
+        frame.state.rules.hide_spawns = false;
         Ok(())
     }
 }

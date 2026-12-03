@@ -94,7 +94,7 @@ impl SolidPumpBuild {
         delta: f32,
         environment_attribute: f32,
         context: &mut impl ProductionContext,
-    ) {
+    ) -> std::io::Result<()> {
         self.pump.liquid_drop = Some(block.result);
         let fraction = (self.valid_tiles
             + self.boost
@@ -134,7 +134,8 @@ impl SolidPumpBuild {
             self.last_pump = 0.0;
         }
         self.pump_time += self.warmup * self.pump.base.edelta(delta);
-        context.dump_liquid(&mut self.pump.base, block.result, 2.0, -1);
+        context.dump_liquid(&mut self.pump.base, block.result, 2.0, -1)?;
+        Ok(())
     }
     pub fn sensed_efficiency(&self) -> f64 {
         ((self.valid_tiles + self.boost) * self.pump.base.efficiency) as f64

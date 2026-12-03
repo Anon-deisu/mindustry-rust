@@ -6,4 +6,6 @@ use super::comp::payload_comp::PayloadUnitIdTask;
 #[derive(Clone)]
 pub enum ApplicationTask {
     PayloadUnitId(PayloadUnitIdTask),
+    SetState(crate::game::State),
+    UnitDestroy(super::unit_ref::UnitRef),
 }

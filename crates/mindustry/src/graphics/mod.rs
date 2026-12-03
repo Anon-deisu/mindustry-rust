@@ -1,22 +1,28 @@
 pub mod atlas;
-pub mod block_renderer;
 pub mod block_icons;
+pub mod block_renderer;
 pub mod building_cache_layer;
 pub mod cache_layer;
+pub mod content_icons;
+pub mod crack_generator;
 pub mod draw;
 pub mod drawf;
 pub mod floor_renderer;
 pub mod fog_renderer;
 pub mod g3d;
 pub mod inverse_kinematics;
+pub mod launch_renderer;
 pub mod layer;
 pub mod light_renderer;
 pub mod lod;
 pub mod menu_renderer;
+pub mod minimap_renderer;
 pub mod pal;
+pub mod particle_icons;
+pub mod schematic_renderer;
 pub mod trail;
-pub mod unit_renderer;
 pub mod unit_icons;
+pub mod unit_renderer;
 
 pub use block_renderer::BlockRenderer;
 pub use draw::{BlendMode, DrawCommand, DrawList, FontKind, Primitive, TextureRegion};
@@ -29,5 +35,3 @@ pub use menu_renderer::MenuRenderer;
 pub use pal::Pal;
 pub use trail::Trail;
 pub use unit_renderer::UnitRenderer;
-
-pub mod crack_generator;

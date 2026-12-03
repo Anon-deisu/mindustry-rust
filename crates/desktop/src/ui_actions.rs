@@ -1,0 +1,1563 @@
+// Source: core/src/mindustry/editor/MapEditorDialog.java
+// Source: core/src/mindustry/ui/dialogs/SchematicsDialog.java
+// Source: core/src/mindustry/ui/dialogs/JoinDialog.java
+// Source: core/src/mindustry/ui/dialogs/HostDialog.java
+// Source: core/src/mindustry/ui/dialogs/SettingsMenuDialog.java
+// Source: core/src/mindustry/ui/dialogs/ModsDialog.java
+// Source: core/src/mindustry/ui/fragments/PlayerListFragment.java
+// Source: core/src/mindustry/ui/fragments/ChatFragment.java
+// Source: core/src/mindustry/ui/Menus.java
+// Source: core/src/mindustry/ui/dialogs/GameOverDialog.java
+// Source: core/src/mindustry/ui/dialogs/CampaignCompleteDialog.java
+// Source: desktop/src/mindustry/desktop/DesktopLauncher.java
+//! Application-thread consumers of UI commands. Mutable game state remains in Application.
+use mindustry::{
+    arc::settings::SettingValue,
+    core::Version,
+    game::{Schematic, SchematicBlockKind, SchematicHandle, SchematicLibraryContext, Schematics},
+    net::{
+        Host,
+        arc_net_provider::{self, DiscoveryEvent},
+        server_group::ServerGroup,
+    },
+    ui::{
+        UiAction,
+        dialogs::{
+            admins_dialog::AdministrationCommand,
+            campaign_complete_dialog::CampaignCompleteCommand, controls_dialog::ControlsCommand,
+            game_data_dialog::GameDataCommand, host_dialog::HostCommand, join_dialog::JoinCommand,
+            map_editor_dialog::EditorCommand, mods_dialog::ModsCommand,
+            paused_dialog::PauseCommand, restart_dialog::RestartCommand,
+            schematic_tags::SchematicTagCommand, schematics_dialog::SchematicCommand,
+            settings_menu_dialog::SettingsCommand,
+        },
+        file_chooser::FileChooser,
+        fragments::{chat_fragment::ChatCommand, player_list_fragment::PlayerListCommand},
+        menus::MenuCommand,
+    },
+};
+use std::{
+    cell::RefCell,
+    error::Error,
+    io,
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::mpsc::{self, Receiver},
+    thread,
+    time::{Duration, Instant},
+};
+
+pub enum NativeUiFileRequest {
+    EditorImport,
+    EditorExport,
+    SchematicImport,
+    SchematicExport {
+        schematic: SchematicHandle,
+        index: usize,
+    },
+    ModsImport,
+    DataExport,
+    DataImport,
+    LogsExport(String),
+}
+
+struct ServerPing {
+    generation: u64,
+    target: PingTarget,
+    result: Receiver<io::Result<Host>>,
+}
+
+#[derive(Clone, Copy)]
+enum PingTarget {
+    Saved(usize),
+    Community(usize),
+    Reconnect,
+}
+
+struct CommunityFetch {
+    generation: u64,
+    result: Receiver<Result<Vec<ServerGroup>, String>>,
+}
+
+#[derive(Default)]
+pub struct NativeUiState {
+    discovery: Option<(u64, Receiver<DiscoveryEvent>)>,
+    pings: Vec<ServerPing>,
+    community: Option<CommunityFetch>,
+    difficulty_guides: Vec<(Instant, mindustry::ContentId)>,
+    pub editor_playtest: Option<PathBuf>,
+    pub exit_requested: bool,
+}
+
+impl super::Application {
+    /// Called once after the canonical mod/content startup sequence.
+    pub(super) fn initialize_native_ui(
+        &mut self,
+        workshop_schematics: &[PathBuf],
+    ) -> io::Result<()> {
+        self.bindings.load(&self.ui.settings.settings)?;
+        self.ui
+            .join
+            .load(&self.ui.settings.settings, &Version::custom());
+        self.ui.host.load(&self.ui.settings.settings);
+        self.ui.set_rule_planets(&self.planets);
+        self.ui.game_data.set_planets(&self.planets);
+        let mut mod_files = Vec::new();
+        for loaded in self.mods.ordered_mods() {
+            let directory = loaded.root.join("schematics");
+            if directory.exists() {
+                for entry in std::fs::read_dir(directory)? {
+                    let entry = entry?;
+                    if !entry.file_type()?.is_dir() {
+                        mod_files.push((loaded.name.clone(), entry.path()));
+                    }
+                }
+            }
+        }
+        let blocks = &self.logic.world.blocks;
+        let context = SchematicLibraryContext {
+            registry: &self.content,
+            blocks,
+            network_client: self.logic.network_client,
+            researched: &self.logic.state.rules.researched,
+        };
+        let report = self.schematics.load(
+            &self.loadouts,
+            workshop_schematics,
+            &mod_files,
+            &context,
+            |id| SchematicBlockKind::for_block(&blocks[id as usize]),
+        )?;
+        for (path, error) in report.failures {
+            eprintln!("[Schematics] {}: {error}", path.display());
+        }
+        for schematic in self.schematics.all() {
+            for tag in &schematic.borrow().labels {
+                if !self.schematic_tags.contains(tag) {
+                    self.schematic_tags.push(tag.clone());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Returns unowned actions to the main dispatcher without queuing or dropping them.
+    pub(super) fn handle_native_ui_action(
+        &mut self,
+        action: UiAction,
+    ) -> Result<Option<UiAction>, Box<dyn Error>> {
+        match action {
+            UiAction::JoinGame => {
+                self.ui
+                    .join
+                    .load(&self.ui.settings.settings, &Version::custom());
+                self.ui.join.network_active = self.net.active();
+                self.ui.join.show();
+                self.ui.join.show_info_once(&mut self.ui.settings.settings);
+                for command in self.ui.join.refresh() {
+                    if let Err(error) = self.join_command(command) {
+                        self.ui.show_error_message(error.to_string());
+                    }
+                }
+            }
+            UiAction::PauseCommand(PauseCommand::HostServer) => {
+                self.ui.host.load(&self.ui.settings.settings);
+                self.ui.host.show();
+                self.ui.host.show_info_once(&mut self.ui.settings.settings);
+            }
+            UiAction::PauseCommand(PauseCommand::DisconnectQuietly) => {
+                self.cancel_native_connect()?
+            }
+            UiAction::PauseCommand(PauseCommand::SetFriendsOnly(value)) => {
+                self.ui
+                    .settings
+                    .settings
+                    .put("steampublichost2", SettingValue::Bool(!value));
+                self.ui.settings.settings.autosave()?;
+            }
+            UiAction::Mods => {
+                self.ui
+                    .mods
+                    .sync(&self.mods, &self.ui.settings.settings, &Version::custom());
+                self.ui.mods.show();
+            }
+            UiAction::Schematics => self.ui.schematics.show(),
+            UiAction::Editor => {
+                self.reset_logic()?;
+                self.ui.editor.begin_edit(&mut self.logic.world);
+                self.map_render_dirty = true;
+            }
+            UiAction::PlayMap { path, mode }
+                if self.ui.editor.shown
+                    && self.ui_actions.editor_playtest.as_ref() == Some(&path) =>
+            {
+                let testing = self.ui.custom.play.last_map.as_ref().unwrap().clone();
+                self.play_map(&path, mode)?;
+                self.logic.state.playtesting_map = Some(testing);
+                self.ui.editor.hide_completed();
+            }
+            UiAction::PauseCommand(PauseCommand::ResumeAfterPlaytest) => {
+                self.resume_editor_playtest()?;
+            }
+            UiAction::EditorCommand(command) => self.editor_command(command)?,
+            UiAction::SchematicCommand(command) => self.schematic_command(command)?,
+            UiAction::JoinCommand(command) => self.join_command(command)?,
+            UiAction::HostCommand(command) => self.host_command(command)?,
+            UiAction::AdministrationCommand(command) => self.administration_command(command)?,
+            UiAction::ModsCommand(command) => self.mods_command(command)?,
+            UiAction::PlayerListCommand(command) => self.player_list_command(command)?,
+            UiAction::ChatCommand(command) => self.chat_command(command)?,
+            UiAction::MenuCommand(command) => self.menu_command(command)?,
+            UiAction::RestartCommand(command) => self.restart_command(command)?,
+            UiAction::CampaignCompleteCommand(CampaignCompleteCommand::ExitSave) => {
+                self.run_exit_save(true)?
+            }
+            UiAction::GameDataCommand(command) => self.game_data_command(command)?,
+            UiAction::RulesPlanet(id) => self.ui.apply_rules_planet(id, &self.planets),
+            UiAction::ControlsCommand(command) => self.controls_command(command)?,
+            UiAction::SettingsCommand(command) => match command {
+                SettingsCommand::Controls => self.ui.controls.show(),
+                SettingsCommand::GameData => {
+                    self.ui.game_data.set_planets(&self.planets);
+                    self.ui.game_data.show();
+                }
+                SettingsCommand::Language => {
+                    let changes = self
+                        .ui
+                        .language
+                        .show(&mut self.ui.settings.settings, &self.ui.system_locale);
+                    for action in changes {
+                        let UiAction::SettingsChanged(change) = action else {
+                            unreachable!()
+                        };
+                        self.apply_setting(&change.name)?;
+                    }
+                }
+            },
+            UiAction::PlayerColor(color) => {
+                self.logic.players.player_mut(self.local_player_id).color = color;
+                self.ui.join.set_color(color);
+                self.ui.host.set_color(color);
+                self.ui
+                    .settings
+                    .settings
+                    .put("color-0", SettingValue::Int(color.rgba() as i32));
+                self.ui.settings.settings.force_save()?;
+            }
+            UiAction::RequestAdminWave => self.submit_admin_request(
+                self.local_player_id,
+                mindustry::net::packets::AdminAction::Wave,
+                None,
+            )?,
+            action => return Ok(Some(action)),
+        }
+        Ok(None)
+    }
+
+    fn editor_command(&mut self, command: EditorCommand) -> Result<(), Box<dyn Error>> {
+        match command {
+            EditorCommand::Save => {
+                self.save_editor_map()?;
+            }
+            EditorCommand::Import => {
+                let request = FileChooser::open(["msav"]).submit(&self.ui.bundle)?;
+                self.queue_native_ui_file(request, NativeUiFileRequest::EditorImport)?;
+            }
+            EditorCommand::Export => {
+                let name = self
+                    .ui
+                    .editor
+                    .editor
+                    .tags
+                    .get("name")
+                    .map_or("unknown", String::as_str);
+                let request = FileChooser::export_request(name, "msav", &self.ui.bundle)?;
+                self.queue_native_ui_file(request, NativeUiFileRequest::EditorExport)?;
+            }
+            EditorCommand::Playtest => {
+                let map = self.save_editor_map()?;
+                self.ui_actions.editor_playtest = Some(map.file.clone());
+                self.ui.custom.play.show(map, None);
+                self.ui.editor.menu_shown = false;
+            }
+            EditorCommand::Exit => {
+                self.reset_logic()?;
+                self.ui.editor.hide_completed();
+                self.ui_actions.editor_playtest = None;
+                self.map_render_dirty = true;
+            }
+            EditorCommand::CopyFilters => {
+                let text = self.ui.editor.generate.copy_text(&self.content)?;
+                self.copy_text(&text)?;
+                self.ui.show_info_fade("@copied");
+            }
+            EditorCommand::PasteFilters => {
+                let text = self.clipboard_text()?.ok_or("@filters.invalid")?;
+                self.ui
+                    .editor
+                    .generate
+                    .paste_text(&text, &self.content, &self.logic.world)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn save_editor_map(&mut self) -> Result<mindustry::maps::Map, Box<dyn Error>> {
+        let is_editor = self.logic.state.rules.editor;
+        let mut validation_failed = false;
+        let result = (|| -> Result<mindustry::maps::Map, Box<dyn Error>> {
+            let rules = &mut self.logic.state.rules;
+            rules.editor = false;
+            rules.allow_edit_rules = false;
+            rules.objective_flags.clear();
+            for index in 0..rules.objectives.all().len() {
+                rules.objectives.get_mut(index as i32).unwrap().kind.reset();
+            }
+            self.logic.state.stats = mindustry::game::GameStats::default();
+            self.ui.editor.editor.tags.insert(
+                "rules".into(),
+                mindustry::io::json_io::write(&self.logic.state.rules, &self.content)?,
+            );
+            self.ui.editor.editor.tags.remove("width");
+            self.ui.editor.editor.tags.remove("height");
+            self.logic
+                .players
+                .player_mut(self.local_player_id)
+                .set_unit(
+                    None,
+                    &mut self.logic.world,
+                    &mut self.logic.units,
+                    &self.logic.state.rules,
+                )?;
+            let player_unit = self
+                .logic
+                .units
+                .unit_group
+                .copy()
+                .into_iter()
+                .find_map(|id| {
+                    let unit = &self.logic.units.units[&id];
+                    unit.spawned_by_core.then(|| unit.unit_ref())
+                });
+            if let Some(unit) = player_unit {
+                self.logic.units.remove_ref(
+                    &mut self.logic.world,
+                    &mut self.logic.combat,
+                    &unit,
+                    None,
+                );
+            }
+            if let Err(message) = self.ui.editor.validate_save(&self.ui.custom.list.maps) {
+                validation_failed = true;
+                self.ui.editor.menu_shown = false;
+                self.ui.editor.saved = true;
+                return Err(message.into());
+            }
+            let name = self.ui.editor.editor.tags["name"].trim();
+            let workshop = self
+                .ui
+                .custom
+                .list
+                .maps
+                .iter()
+                .find(|map| map.name().eq_ignore_ascii_case(name))
+                .and_then(|map| map.tags.get("steamid"))
+                .cloned();
+            if let Some(id) = &workshop {
+                self.ui
+                    .editor
+                    .editor
+                    .tags
+                    .insert("steamid".into(), id.clone());
+            }
+            let mut map = mindustry::maps::maps::prepare_save(
+                &self.ui.custom.list.maps,
+                &self.ui.editor.editor.tags,
+                &self.logic.world,
+                &self.ui.settings.settings.get_data_directory().join("maps"),
+            )?;
+            self.with_save_runtime(|runtime| {
+                mindustry::maps::maps::write_map(runtime, &mut map, false)
+            })?;
+            map.workshop = workshop.is_some();
+            mindustry::maps::maps::finish_save(&mut self.ui.custom.list.maps, map.clone());
+            self.ui.editor.saved_map(&map);
+            self.ui.show_info_fade("@editor.saved");
+            Ok(map)
+        })();
+        if result.is_ok() || validation_failed {
+            self.logic.state.rules.editor = is_editor;
+        }
+        result
+    }
+
+    pub(super) fn resume_editor_playtest(&mut self) -> Result<bool, Box<dyn Error>> {
+        let Some(map) = self.logic.state.playtesting_map.clone() else {
+            return Ok(false);
+        };
+        self.reset_logic()?;
+        self.import_editor_map(&map.file)?;
+        self.ui_actions.editor_playtest = None;
+        Ok(true)
+    }
+
+    fn import_editor_map(&mut self, path: &Path) -> Result<(), Box<dyn Error>> {
+        if mindustry::io::map_io::is_image(path) {
+            return Err("@editor.errorimage".into());
+        }
+        let map = mindustry::io::map_io::read_map_info(path, &self.logic.world, &self.content)?;
+        self.logic.state.rules = map.rules(&self.content, &mut self.waves)?;
+        self.with_editor_simulation(|editor, logic, services| {
+            let registry = services.registry;
+            let mut frame = mindustry::core::runtime_context::UnitFrameContext {
+                state: &mut logic.state,
+                paths: &mut logic.pathfinder,
+                fog: &mut logic.fog,
+                players: &mut logic.players,
+                effects: &mut logic.effects,
+                spawner: &mut logic.spawner,
+                unit_physics: &mut logic.physics,
+                services,
+            };
+            let mut access = mindustry::entities::UnitCombatAccess::new(&mut logic.units);
+            editor.begin_edit_map(
+                &mut logic.world,
+                registry,
+                &map,
+                &mut logic.combat,
+                &mut access,
+                &mut frame,
+            )
+        })?;
+        self.map_render_dirty = true;
+        Ok(())
+    }
+
+    fn schematic_command(&mut self, command: SchematicCommand) -> Result<(), Box<dyn Error>> {
+        match &command {
+            SchematicCommand::Use(index) => {
+                let visibility = super::visibility(&self.logic);
+                let environment = mindustry::world::build::BuildEnvironment {
+                    state: &self.logic.state,
+                    fog: &self.logic.fog,
+                    visibility: &visibility,
+                    advanced_launch_pad_unlocked: super::advanced_launch_unlocked(&self.logic),
+                    sun_id: mindustry::content::Planets::SUN,
+                };
+                self.desktop_input.use_schematic(
+                    &self.schematics.all()[*index].borrow(),
+                    self.desktop_input.raw_cursor_world,
+                    &self.logic.world,
+                    &environment,
+                    self.logic.network_client,
+                    true,
+                );
+            }
+            SchematicCommand::ImportClipboard => {
+                let text = self.clipboard_text()?.ok_or("@schematic.invalid")?;
+                let blocks = &self.logic.world.blocks;
+                let schematic = Schematics::read_base64(&text, &self.content, |id| {
+                    SchematicBlockKind::for_block(&blocks[id as usize])
+                })?;
+                let schematic = self.add_imported_schematic(schematic);
+                self.schematic_imported(&schematic);
+                return Ok(());
+            }
+            SchematicCommand::ImportFiles => {
+                let request = FileChooser::open(["msch"]).submit_multi(&self.ui.bundle)?;
+                self.queue_native_ui_file(request, NativeUiFileRequest::SchematicImport)?;
+                return Ok(());
+            }
+            SchematicCommand::ExportClipboard(index) => {
+                let text = self
+                    .schematics
+                    .export_base64(&self.schematics.all()[*index], &self.content)?;
+                self.copy_text(&text)?;
+                self.ui.show_info_fade("@copied");
+            }
+            SchematicCommand::ExportFile(index) => {
+                let schematic = Rc::clone(&self.schematics.all()[*index]);
+                let request = FileChooser::export_request(
+                    schematic.borrow().name(),
+                    "msch",
+                    &self.ui.bundle,
+                )?;
+                self.queue_native_ui_file(
+                    request,
+                    NativeUiFileRequest::SchematicExport {
+                        schematic,
+                        index: *index,
+                    },
+                )?;
+                return Ok(());
+            }
+            SchematicCommand::SaveMetadata {
+                index,
+                name,
+                description,
+            } => {
+                let schematic = Rc::clone(&self.schematics.all()[*index]);
+                {
+                    let mut value = schematic.borrow_mut();
+                    value.tags.insert("name".into(), name.clone());
+                    value.tags.insert("description".into(), description.clone());
+                }
+                self.save_schematic_changes(&schematic);
+            }
+            SchematicCommand::Delete(index) => {
+                let schematic = Rc::clone(&self.schematics.all()[*index]);
+                let renderer = &mut self
+                    .native
+                    .as_mut()
+                    .expect("Native UI owns a render window")
+                    .renderer;
+                self.schematics.remove(&schematic, |schematic| {
+                    renderer.dispose_schematic_preview(schematic)
+                });
+            }
+            SchematicCommand::SetLabel {
+                index,
+                tag,
+                present,
+            } => {
+                let schematic = Rc::clone(&self.schematics.all()[*index]);
+                {
+                    let mut value = schematic.borrow_mut();
+                    if *present {
+                        value.labels.push(tag.clone());
+                    } else if let Some(index) = value.labels.iter().position(|label| label == tag) {
+                        value.labels.remove(index);
+                    }
+                }
+                self.save_schematic_changes(&schematic);
+                self.save_schematic_tags()?;
+            }
+            SchematicCommand::Tags(command) => self.schematic_tag_command(command)?,
+            SchematicCommand::Info(text) => self.ui.show_info(text),
+            SchematicCommand::Hidden => return Ok(()),
+            SchematicCommand::ViewListing(index) => {
+                let schematic = self.schematics.all()[*index].borrow();
+                let id = &schematic.tags["steamid"];
+                super::open_url(&format!(
+                    "https://steamcommunity.com/sharedfiles/filedetails/?id={id}"
+                ))?;
+            }
+            SchematicCommand::OpenWorkshop => {
+                super::open_url("https://steamcommunity.com/app/1127400/workshop/")?;
+            }
+            SchematicCommand::Publish(_) => {
+                return Err(
+                    "Steam Workshop publishing requires the Steam platform provider".into(),
+                );
+            }
+        }
+        self.ui.schematics.command_succeeded(&command);
+        Ok(())
+    }
+
+    fn save_schematic_tags(&mut self) -> io::Result<()> {
+        self.ui
+            .settings
+            .settings
+            .put_json("schematic-tags", &self.schematic_tags)
+    }
+
+    fn save_schematic_changes(&mut self, schematic: &SchematicHandle) {
+        if let Err(error) = self.schematics.save_changes(schematic, &self.content) {
+            self.ui.show_error_message(error.to_string());
+        }
+    }
+
+    fn add_imported_schematic(&mut self, schematic: Schematic) -> SchematicHandle {
+        let schematic = Rc::new(RefCell::new(schematic));
+        schematic.borrow_mut().tags.remove("steamid");
+        // Schematic.removeSteamID calls save before Schematics.add. Both source
+        // writers report their own exception and retain the same in-memory object.
+        self.save_schematic_changes(&schematic);
+        let context = SchematicLibraryContext {
+            registry: &self.content,
+            blocks: &self.logic.world.blocks,
+            network_client: self.logic.network_client,
+            researched: &self.logic.state.rules.researched,
+        };
+        if let Err(error) = self.schematics.add(Rc::clone(&schematic), &context) {
+            self.ui.show_error_message(error.to_string());
+        }
+        schematic
+    }
+
+    fn schematic_imported(&mut self, schematic: &SchematicHandle) {
+        for tag in &schematic.borrow().labels {
+            if !self.schematic_tags.contains(tag) {
+                self.schematic_tags.push(tag.clone());
+            }
+        }
+        let index = self
+            .schematics
+            .all()
+            .iter()
+            .position(|entry| Rc::ptr_eq(entry, schematic))
+            .unwrap();
+        self.ui.schematics.imported(index);
+    }
+
+    fn schematic_tag_command(&mut self, command: &SchematicTagCommand) -> io::Result<()> {
+        match command {
+            SchematicTagCommand::Create { tag, schematic } => {
+                self.schematic_tags.push(tag.clone());
+                self.save_schematic_tags()?;
+                if let Some(index) = schematic {
+                    let value = Rc::clone(&self.schematics.all()[*index]);
+                    value.borrow_mut().labels.push(tag.clone());
+                    self.save_schematic_changes(&value);
+                    self.save_schematic_tags()?;
+                }
+                return Ok(());
+            }
+            SchematicTagCommand::Rename { from, to } => {
+                let values = self.schematics.all().to_vec();
+                for value in values {
+                    if !value.borrow().labels.is_empty() {
+                        {
+                            let mut value = value.borrow_mut();
+                            if let Some(index) = value.labels.iter().position(|label| label == from)
+                            {
+                                value.labels[index] = to.clone();
+                            }
+                        }
+                        self.save_schematic_changes(&value);
+                    }
+                }
+                for tag in &mut self.schematic_tags {
+                    if tag == from {
+                        *tag = to.clone();
+                    }
+                }
+            }
+            SchematicTagCommand::Delete(tag) => {
+                let values = self.schematics.all().to_vec();
+                for value in values {
+                    if !value.borrow().labels.is_empty() {
+                        {
+                            let mut value = value.borrow_mut();
+                            if let Some(index) = value.labels.iter().position(|label| label == tag)
+                            {
+                                value.labels.remove(index);
+                            }
+                        }
+                        self.save_schematic_changes(&value);
+                    }
+                }
+                self.schematic_tags.retain(|label| label != tag);
+            }
+            SchematicTagCommand::Move { index, offset } => {
+                self.schematic_tags
+                    .swap(*index, (*index as i32 + offset) as usize);
+            }
+        }
+        self.save_schematic_tags()
+    }
+
+    pub(super) fn complete_native_ui_file(
+        &mut self,
+        purpose: NativeUiFileRequest,
+        files: Vec<PathBuf>,
+    ) -> Result<(), Box<dyn Error>> {
+        let data_command = match &purpose {
+            NativeUiFileRequest::DataExport => Some(GameDataCommand::ExportData),
+            NativeUiFileRequest::DataImport => Some(GameDataCommand::ImportData),
+            NativeUiFileRequest::LogsExport(_) => Some(GameDataCommand::ExportLogs),
+            _ => None,
+        };
+        let result = (|| -> Result<(), Box<dyn Error>> {
+            match purpose {
+                NativeUiFileRequest::EditorImport => self.import_editor_map(&files[0])?,
+                NativeUiFileRequest::EditorExport => {
+                    let mut map = self
+                        .ui
+                        .editor
+                        .editor
+                        .create_map(&self.logic.world, files[0].clone());
+                    self.with_save_runtime(|runtime| {
+                        mindustry::maps::maps::write_map(runtime, &mut map, true)
+                    })?;
+                }
+                NativeUiFileRequest::SchematicImport => {
+                    for file in files {
+                        let blocks = &self.logic.world.blocks;
+                        let schematic = Schematics::read_file(&file, &self.content, |id| {
+                            SchematicBlockKind::for_block(&blocks[id as usize])
+                        });
+                        match schematic {
+                            Ok(schematic) => {
+                                let schematic = self.add_imported_schematic(schematic);
+                                self.schematic_imported(&schematic);
+                            }
+                            Err(error) => self.ui.show_error_message(error.to_string()),
+                        }
+                    }
+                }
+                NativeUiFileRequest::SchematicExport { schematic, index } => {
+                    self.schematics
+                        .export_file(&schematic, &files[0], &self.content)?;
+                    self.ui
+                        .schematics
+                        .command_succeeded(&SchematicCommand::ExportFile(index));
+                }
+                NativeUiFileRequest::ModsImport => self.import_mod_files(&files)?,
+                NativeUiFileRequest::DataExport => {
+                    self.ui.settings.settings.force_save()?;
+                    self.ui.settings.export_data(&files[0])?;
+                }
+                NativeUiFileRequest::DataImport => {
+                    self.ui.settings.import_data(&files[0])?;
+                    self.ui.settings.clear_map_previews()?;
+                    self.saves.reset_save();
+                    self.reset_logic()?;
+                    self.ui_actions.exit_requested = true;
+                }
+                NativeUiFileRequest::LogsExport(text) => std::fs::write(&files[0], text)?,
+            };
+            Ok(())
+        })();
+        if let Some(command) = data_command {
+            match &result {
+                Ok(()) => self.ui.game_data.operation_completed(&command),
+                Err(error) => self.ui.game_data.operation_failed(error.to_string()),
+            }
+        }
+        result
+    }
+
+    fn set_player_name(&mut self, name: String) -> io::Result<()> {
+        self.logic.players.player_mut(self.local_player_id).name = Some(name.clone());
+        self.ui.join.name = name.clone();
+        self.ui.host.name = name.clone();
+        self.ui
+            .settings
+            .settings
+            .put("name", SettingValue::String(name));
+        self.ui.settings.settings.autosave()
+    }
+
+    fn join_command(&mut self, command: JoinCommand) -> Result<(), Box<dyn Error>> {
+        match command {
+            JoinCommand::Name(name) => self.set_player_name(name)?,
+            JoinCommand::ChooseColor => self
+                .ui
+                .show_player_color(self.logic.players.player(self.local_player_id).color),
+            JoinCommand::AddressDraft(ip) => self
+                .ui
+                .settings
+                .settings
+                .put("ip", SettingValue::String(ip)),
+            JoinCommand::SaveServers(servers) => {
+                self.ui.settings.settings.put_json("servers", &servers)?;
+            }
+            JoinCommand::Setting { key, value } => self
+                .ui
+                .settings
+                .settings
+                .put(key, SettingValue::Bool(value)),
+            JoinCommand::Discover { generation } => {
+                match arc_net_provider::discover_servers(6567, Duration::from_secs(3)) {
+                    Ok(receiver) => self.ui_actions.discovery = Some((generation, receiver)),
+                    Err(error) => {
+                        self.ui
+                            .join
+                            .finish_discovery(generation, Err(error.to_string()));
+                        return Err(error.into());
+                    }
+                }
+            }
+            JoinCommand::Ping {
+                generation,
+                index,
+                ip,
+                port,
+            } => {
+                if let Err(error) =
+                    self.start_server_ping(generation, PingTarget::Saved(index), ip, port)
+                {
+                    self.ui
+                        .join
+                        .ping_result(generation, index, Err(error.to_string()));
+                    return Err(error.into());
+                }
+            }
+            JoinCommand::PingReconnect {
+                generation,
+                ip,
+                port,
+            } => {
+                self.start_server_ping(generation, PingTarget::Reconnect, ip, port)?;
+            }
+            JoinCommand::RefreshCommunity { generation } => {
+                self.refresh_community_servers(generation)?
+            }
+            JoinCommand::Connect { ip, port } => {
+                let player = self.logic.players.player_mut(self.local_player_id);
+                player.name = Some(self.ui.join.name.clone());
+                player.color = self.ui.join.color;
+                let result = u16::try_from(port)
+                    .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))
+                    .and_then(|port| self.begin_native_connect(ip, port));
+                if let Err(error) = result {
+                    self.ui.join.connection_failed(error.to_string());
+                    return Err(error.into());
+                }
+            }
+            JoinCommand::CancelConnect => {
+                self.cancel_native_connect()?;
+            }
+        }
+        self.ui.settings.settings.autosave()?;
+        Ok(())
+    }
+
+    fn host_command(&mut self, command: HostCommand) -> Result<(), Box<dyn Error>> {
+        match command {
+            HostCommand::Name(name) => self.set_player_name(name)?,
+            HostCommand::ChooseColor => self
+                .ui
+                .show_player_color(self.logic.players.player(self.local_player_id).color),
+            HostCommand::Port(port) => self
+                .ui
+                .settings
+                .settings
+                .put("port", SettingValue::Int(i32::from(port))),
+            HostCommand::FriendsOnly(value) => self
+                .ui
+                .settings
+                .settings
+                .put("steampublichost2", SettingValue::Bool(!value)),
+            HostCommand::Host { port } => {
+                let player = self.logic.players.player_mut(self.local_player_id);
+                player.name = Some(self.ui.host.name.clone());
+                player.color = self.ui.host.color;
+                self.begin_native_host(port)?;
+            }
+        }
+        self.ui.settings.settings.autosave()?;
+        Ok(())
+    }
+
+    fn start_server_ping(
+        &mut self,
+        generation: u64,
+        target: PingTarget,
+        ip: String,
+        port: i32,
+    ) -> io::Result<()> {
+        let (sender, result) = mpsc::channel();
+        thread::Builder::new()
+            .name("Mindustry server ping".into())
+            .spawn(move || {
+                let _ = sender.send(ping_server(&ip, port));
+            })?;
+        self.ui_actions.pings.push(ServerPing {
+            generation,
+            target,
+            result,
+        });
+        Ok(())
+    }
+
+    fn refresh_community_servers(&mut self, generation: u64) -> io::Result<()> {
+        self.ui_actions
+            .pings
+            .retain(|ping| !matches!(ping.target, PingTarget::Community(_)));
+        let (sender, result) = mpsc::channel();
+        let bleeding_edge = Version::custom().kind == "bleeding-edge";
+        thread::Builder::new()
+            .name("Mindustry community servers".into())
+            .spawn(move || {
+                let result =
+                    fetch_community_servers(bleeding_edge).map_err(|error| error.to_string());
+                let _ = sender.send(result);
+            })?;
+        self.ui.join.community_status = self.ui.bundle.resolve("@servers.global.refreshing").into();
+        self.ui_actions.community = Some(CommunityFetch { generation, result });
+        Ok(())
+    }
+
+    fn administration_command(&mut self, command: AdministrationCommand) -> io::Result<()> {
+        command.apply(&mut self.net_server.admins);
+        if let AdministrationCommand::Unadmin(uuid) = &command {
+            for connection in self.net.connections.values() {
+                if connection.uuid == *uuid {
+                    if let Some(player) = connection.player {
+                        self.logic.players.player_mut(player).admin = false;
+                    }
+                }
+            }
+        }
+        match self
+            .net_server
+            .admins
+            .force_save(&mut self.ui.settings.settings)
+        {
+            Ok(()) => {
+                self.ui.admins.operation_completed(&self.net_server.admins);
+                self.ui.bans.operation_completed(&self.net_server.admins);
+                Ok(())
+            }
+            Err(error) => {
+                self.ui.admins.operation_failed(error.to_string());
+                self.ui.bans.operation_failed(error.to_string());
+                Err(error)
+            }
+        }
+    }
+
+    fn import_mod_files(&mut self, files: &[PathBuf]) -> Result<(), Box<dyn Error>> {
+        let result = (|| -> Result<(), Box<dyn Error>> {
+            for file in files {
+                self.mods
+                    .import_mod(file, false, &mut self.ui.settings.settings)?;
+            }
+            self.ui.settings.settings.force_save()?;
+            Ok(())
+        })();
+        match result {
+            Ok(()) => {
+                self.ui.mods.operation_completed(
+                    &self.mods,
+                    &self.ui.settings.settings,
+                    &Version::custom(),
+                );
+                Ok(())
+            }
+            Err(error) => {
+                self.ui.mods.operation_failed(error.to_string());
+                Err(error)
+            }
+        }
+    }
+
+    fn game_data_command(&mut self, command: GameDataCommand) -> Result<(), Box<dyn Error>> {
+        let result = (|| -> Result<bool, Box<dyn Error>> {
+            match &command {
+                GameDataCommand::ExportData => {
+                    let request = FileChooser::export_request(
+                        "mindustry-data-export",
+                        "zip",
+                        &self.ui.bundle,
+                    )?;
+                    self.queue_native_ui_file(request, NativeUiFileRequest::DataExport)?;
+                    return Ok(false);
+                }
+                GameDataCommand::ImportData => {
+                    let request = FileChooser::open(["zip"]).submit(&self.ui.bundle)?;
+                    self.queue_native_ui_file(request, NativeUiFileRequest::DataImport)?;
+                    return Ok(false);
+                }
+                GameDataCommand::ExportLogs => {
+                    let logs = self.ui.settings.get_logs()?;
+                    if logs.is_empty() {
+                        self.ui.game_data.operation_information("@crash.none");
+                    } else {
+                        let request = FileChooser::export_request("logs", "txt", &self.ui.bundle)?;
+                        self.queue_native_ui_file(request, NativeUiFileRequest::LogsExport(logs))?;
+                    }
+                    return Ok(false);
+                }
+                GameDataCommand::OpenFolder => {
+                    super::open_url(
+                        &self
+                            .ui
+                            .settings
+                            .settings
+                            .get_data_directory()
+                            .to_string_lossy(),
+                    )?;
+                }
+                GameDataCommand::ClearAll => {
+                    self.clear_all_game_data()?;
+                    self.ui_actions.exit_requested = true;
+                }
+                GameDataCommand::ClearSaves => self.clear_game_saves()?,
+                GameDataCommand::ClearResearch => self.clear_game_research(None)?,
+                GameDataCommand::ClearCampaign => self.clear_game_campaign(None)?,
+                GameDataCommand::ClearPlanetResearch { planet } => {
+                    self.clear_game_research(Some(planet))?
+                }
+                GameDataCommand::ClearPlanetCampaign { planet } => {
+                    self.clear_game_campaign(Some(planet))?
+                }
+            }
+            if matches!(
+                command,
+                GameDataCommand::ClearSaves
+                    | GameDataCommand::ClearCampaign
+                    | GameDataCommand::ClearPlanetCampaign { .. }
+            ) {
+                self.ui.settings.settings.force_save()?;
+            }
+            Ok(true)
+        })();
+        match result {
+            Ok(true) => self.ui.game_data.operation_completed(&command),
+            Ok(false) => {}
+            Err(error) => {
+                self.ui.game_data.operation_failed(error.to_string());
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+
+    fn controls_command(&mut self, command: ControlsCommand) -> io::Result<()> {
+        match command {
+            ControlsCommand::SetBinding { binding, value } => self.bindings.set(binding, value),
+            ControlsCommand::ResetBinding(binding) => self.bindings.reset(binding),
+            ControlsCommand::ResetBindings => self.bindings.reset_all(),
+        }
+        match self.bindings.save(&mut self.ui.settings.settings) {
+            Ok(()) => {
+                self.ui.controls.operation_completed(&command);
+                Ok(())
+            }
+            Err(error) => {
+                self.ui.controls.operation_failed(error.to_string());
+                Err(error)
+            }
+        }
+    }
+
+    fn clear_game_research(&mut self, planet_name: Option<&str>) -> io::Result<()> {
+        use mindustry::{
+            content::runtime_context::{RuntimeTechContext, unlockable_content},
+            ctype::{ContentKey, ContentType, RuntimeUnlockContext},
+        };
+        let planet = planet_name.map(|name| {
+            self.planets
+                .all
+                .iter()
+                .find(|planet| planet.name == name)
+                .expect("Game-data planet selection names canonical content")
+                .id
+        });
+        self.universe
+            .clear_loadout_info(&mut self.ui.settings.settings, self.logic.world.items.len());
+        let nodes = self
+            .tech_tree
+            .all
+            .iter()
+            .copied()
+            .filter(|&node| {
+                planet.is_none_or(|planet| {
+                    self.tech_tree.get(node).root_node
+                        == self.planets.all[planet as usize].tech_tree
+                })
+            })
+            .collect::<Vec<_>>();
+        {
+            let mut context = RuntimeTechContext {
+                world: &mut self.logic.world,
+                units: &mut self.logic.units,
+                weathers: &mut self.logic.weather.definitions,
+                planets: &mut self.planets,
+                presets: &mut self.sector_presets,
+                settings: &mut self.ui.settings.settings,
+                bundle: Some(&self.ui.bundle),
+            };
+            for node in nodes {
+                self.tech_tree.get_mut(node).reset(&mut context);
+            }
+        }
+        let mut context = RuntimeUnlockContext {
+            state: &self.logic.state,
+            network_client: self.logic.network_client,
+            settings: &mut self.ui.settings.settings,
+            unlocked_event: |content| self.unlock_events.push(content),
+        };
+        for kind in [
+            ContentType::Item,
+            ContentType::Block,
+            ContentType::Liquid,
+            ContentType::Status,
+            ContentType::Unit,
+            ContentType::Weather,
+            ContentType::Sector,
+            ContentType::Planet,
+        ] {
+            for id in 0..self.content.count(kind) {
+                let content = unlockable_content(
+                    &self.logic.world,
+                    &self.logic.units,
+                    &self.logic.weather.definitions,
+                    &self.planets,
+                    &self.sector_presets,
+                    ContentKey {
+                        content_type: kind,
+                        id: id as mindustry::ContentId,
+                    },
+                );
+                if planet.is_none_or(|id| {
+                    content.database_tabs.contains(&ContentKey {
+                        content_type: ContentType::Planet,
+                        id,
+                    })
+                }) {
+                    content.clear_unlock(&mut context);
+                }
+            }
+        }
+        self.ui.settings.settings.remove("unlocks");
+        self.ui.settings.settings.force_save()
+    }
+
+    fn mods_command(&mut self, command: ModsCommand) -> Result<(), Box<dyn Error>> {
+        let result = (|| -> Result<bool, Box<dyn Error>> {
+            match command {
+                ModsCommand::ImportFiles => {
+                    let request =
+                        FileChooser::open(["zip", "jar"]).submit_multi(&self.ui.bundle)?;
+                    self.queue_native_ui_file(request, NativeUiFileRequest::ModsImport)?;
+                    return Ok(false);
+                }
+                ModsCommand::SetEnabled { name, enabled } => {
+                    self.mods
+                        .set_enabled(&name, enabled, &mut self.ui.settings.settings)?;
+                }
+                ModsCommand::Remove { name } => self.mods.remove_mod(&name)?,
+                ModsCommand::RestoreFailed => {
+                    let names = self
+                        .mods
+                        .mods
+                        .iter()
+                        .filter(|loaded| loaded.failed(&self.ui.settings.settings))
+                        .map(|loaded| loaded.name.clone())
+                        .collect::<Vec<_>>();
+                    for name in names {
+                        self.mods
+                            .set_enabled(&name, true, &mut self.ui.settings.settings)?;
+                    }
+                }
+                ModsCommand::OpenFolder(path) => super::open_url(&path.to_string_lossy())?,
+                ModsCommand::OpenUri(uri) => super::open_url(&uri)?,
+                ModsCommand::ViewWorkshop(id) => {
+                    super::open_url(&format!(
+                        "https://steamcommunity.com/sharedfiles/filedetails/?id={id}"
+                    ))?;
+                }
+                ModsCommand::Browse => {
+                    return Err("Mod browser requires the catalog provider".into());
+                }
+                ModsCommand::ImportGithub(_) | ModsCommand::Reinstall { .. } => {
+                    return Err(
+                        "Mod installation from GitHub requires the download provider".into(),
+                    );
+                }
+                ModsCommand::ViewContent(_) => {
+                    return Err("Mod content browsing requires the content dialog provider".into());
+                }
+                ModsCommand::Reload => {
+                    return Err(
+                        "Mod reloading requires the canonical content and script reload runtime"
+                            .into(),
+                    );
+                }
+                ModsCommand::Publish(_) => {
+                    return Err(
+                        "Steam Workshop publishing requires the Steam platform provider".into(),
+                    );
+                }
+            }
+            self.ui.settings.settings.force_save()?;
+            Ok(true)
+        })();
+        match result {
+            Ok(true) => self.ui.mods.operation_completed(
+                &self.mods,
+                &self.ui.settings.settings,
+                &Version::custom(),
+            ),
+            Ok(false) => {}
+            Err(error) => {
+                self.ui.mods.operation_failed(error.to_string());
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+
+    fn player_list_command(&mut self, command: PlayerListCommand) -> Result<(), Box<dyn Error>> {
+        let result = (|| -> Result<(), Box<dyn Error>> {
+            match command {
+                PlayerListCommand::ShowAdmins => {
+                    self.ui.admins.sync(&self.net_server.admins);
+                    self.ui.admins.show();
+                }
+                PlayerListCommand::ShowBans => {
+                    self.ui.bans.sync(&self.net_server.admins);
+                    self.ui.bans.show();
+                }
+                PlayerListCommand::Spectate(id) => {
+                    let player = self.logic.players.player(id);
+                    self.camera.x = player.x;
+                    self.camera.y = player.y;
+                    self.desktop_input.camera_target.set(player.x, player.y);
+                }
+                PlayerListCommand::AdminRequest {
+                    player,
+                    action,
+                    team,
+                } => {
+                    self.submit_admin_request(player, action, team)?;
+                }
+                PlayerListCommand::SetAdmin { player, admin } => {
+                    let connection = self
+                        .net
+                        .connections
+                        .values()
+                        .find(|connection| connection.player == Some(player))
+                        .ok_or("Player is no longer connected")?;
+                    if admin {
+                        self.net_server
+                            .admins
+                            .admin_player(&connection.uuid, &connection.usid);
+                    } else {
+                        self.net_server.admins.unadmin_player(&connection.uuid);
+                    }
+                    self.logic.players.player_mut(player).admin = admin;
+                    self.net_server
+                        .admins
+                        .force_save(&mut self.ui.settings.settings)?;
+                }
+                PlayerListCommand::VoteKick { player, reason } => {
+                    self.submit_chat_message(&format!("/votekick #{player} {reason}"))?;
+                }
+            }
+            Ok(())
+        })();
+        if let Err(error) = &result {
+            self.ui.players.request_failed(error.to_string());
+        }
+        result
+    }
+
+    fn chat_command(&mut self, command: ChatCommand) -> Result<(), Box<dyn Error>> {
+        let result = match command {
+            ChatCommand::SendMessage(message) => self.submit_chat_message(&message),
+            ChatCommand::PingLocation { x, y, text } => self.submit_location_ping(x, y, &text),
+        };
+        if let Err(error) = &result {
+            self.ui.chat.send_failed(error.to_string());
+        }
+        result.map_err(Into::into)
+    }
+
+    fn menu_command(&mut self, command: MenuCommand) -> Result<(), Box<dyn Error>> {
+        match command {
+            MenuCommand::MenuChoose { menu_id, option } => {
+                self.submit_menu_choice(menu_id, option)?
+            }
+            MenuCommand::TextInputResult {
+                text_input_id,
+                text,
+            } => {
+                self.submit_text_input_result(text_input_id, text.as_deref())?;
+            }
+            MenuCommand::MenuBuilderChoose {
+                menu_id,
+                mut result,
+            } => {
+                self.submit_menu_builder_choice(menu_id, &mut result)?;
+            }
+            MenuCommand::OpenUri(uri) => super::open_url(&uri)?,
+            MenuCommand::CopyToClipboard(text) => self.copy_text(&text)?,
+        }
+        Ok(())
+    }
+
+    /// Also called synchronously by the one game-over task immediately after show().
+    pub(super) fn restart_command(&mut self, command: RestartCommand) -> io::Result<()> {
+        match command {
+            RestartCommand::Won => {
+                self.fire_native_ui_event(&mut mindustry::game::event_type::WinEvent)?
+            }
+            RestartCommand::Lost => {
+                self.fire_native_ui_event(&mut mindustry::game::event_type::LoseEvent)?
+            }
+            RestartCommand::ContinueCampaign(previous) => {
+                self.ui.restart.hide(&mut self.ui.hud.shown);
+                self.show_campaign()?;
+                let planet = &self.planets.all[previous.planet as usize];
+                let sector = &planet.sectors[previous.id as usize];
+                if planet.allow_campaign_rules
+                    && sector.info.attempts >= 2
+                    && planet.campaign_rules.difficulty == mindustry::game::Difficulty::Normal
+                    && self.ui.settings.settings.get_bool_once("difficultyguide")
+                {
+                    let delay = Duration::from_millis((10.0_f32 / 60.0 * 1000.0) as u64);
+                    self.ui_actions
+                        .difficulty_guides
+                        .push((Instant::now() + delay, previous.planet));
+                }
+            }
+            RestartCommand::Disconnect => {
+                self.reset_logic()?;
+                self.net.close_server()?;
+                self.net_client.disconnect_no_reset(&mut self.net)?;
+                self.ui.restart.hide(&mut self.ui.hud.shown);
+                self.with_simulation(|logic, services| {
+                    logic.set_state(mindustry::core::State::Menu, services)
+                })?;
+            }
+            RestartCommand::Menu => {
+                self.ui.restart.hide(&mut self.ui.hud.shown);
+                if !self
+                    .resume_editor_playtest()
+                    .map_err(|error| io::Error::other(error.to_string()))?
+                {
+                    self.reset_logic()?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn fire_native_ui_event<E: 'static>(&mut self, event: &mut E) -> io::Result<()> {
+        self.with_simulation(|logic, services| {
+            let mut frame = mindustry::core::runtime_context::UnitFrameContext {
+                state: &mut logic.state,
+                paths: &mut logic.pathfinder,
+                fog: &mut logic.fog,
+                players: &mut logic.players,
+                effects: &mut logic.effects,
+                spawner: &mut logic.spawner,
+                unit_physics: &mut logic.physics,
+                services,
+            };
+            frame.fire_combat_event(
+                &mut logic.world,
+                &mut logic.units,
+                &mut logic.combat,
+                event,
+                None,
+                None,
+                None,
+            )
+        })
+    }
+
+    pub(super) fn update_native_ui(&mut self) {
+        self.poll_native_ui();
+        let now = Instant::now();
+        let mut index = 0;
+        while index < self.ui_actions.difficulty_guides.len() {
+            if self.ui_actions.difficulty_guides[index].0 > now {
+                index += 1;
+                continue;
+            }
+            let (_, planet) = self.ui_actions.difficulty_guides.remove(index);
+            self.ui.difficulty_guide.show(planet);
+        }
+    }
+
+    pub(super) fn native_ui_file_cancelled(&mut self, purpose: NativeUiFileRequest) {
+        match purpose {
+            NativeUiFileRequest::ModsImport => self.ui.mods.busy = false,
+            NativeUiFileRequest::DataExport
+            | NativeUiFileRequest::DataImport
+            | NativeUiFileRequest::LogsExport(_) => {
+                self.ui.game_data.operation_cancelled();
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn poll_native_ui(&mut self) {
+        let community =
+            self.ui_actions
+                .community
+                .as_ref()
+                .and_then(|fetch| match fetch.result.try_recv() {
+                    Ok(result) => Some((fetch.generation, result)),
+                    Err(mpsc::TryRecvError::Empty) => None,
+                    Err(mpsc::TryRecvError::Disconnected) => Some((
+                        fetch.generation,
+                        Err("Community server worker ended before its result".into()),
+                    )),
+                });
+        if let Some((generation, result)) = community {
+            self.ui_actions.community = None;
+            if generation == self.ui.join.generation {
+                match result {
+                    Ok(groups) => {
+                        let servers = groups
+                            .iter()
+                            .enumerate()
+                            .flat_map(|(index, group)| {
+                                group.addresses.iter().map(move |address| {
+                                    (
+                                        index,
+                                        mindustry::ui::dialogs::join_dialog::SavedServer::parse(
+                                            address,
+                                        ),
+                                    )
+                                })
+                            })
+                            .collect::<Vec<_>>();
+                        self.ui.join.community_status.clear();
+                        self.ui
+                            .join
+                            .set_community_groups(groups, &self.ui.settings.settings);
+                        for (group, server) in servers {
+                            if let Err(error) = self.start_server_ping(
+                                generation,
+                                PingTarget::Community(group),
+                                server.ip,
+                                server.port,
+                            ) {
+                                self.ui.join.community_status = error.to_string();
+                            }
+                        }
+                    }
+                    Err(error) => self.ui.join.community_status = error,
+                }
+            }
+        }
+        let mut discovery_done = false;
+        if let Some((generation, receiver)) = &self.ui_actions.discovery {
+            for event in receiver.try_iter() {
+                match event {
+                    DiscoveryEvent::Host(host) => self.ui.join.add_local_host(*generation, host),
+                    DiscoveryEvent::Error(error) => {
+                        self.ui
+                            .join
+                            .finish_discovery(*generation, Err(error.to_string()));
+                        discovery_done = true;
+                    }
+                    DiscoveryEvent::Done => {
+                        self.ui.join.finish_discovery(*generation, Ok(()));
+                        discovery_done = true;
+                    }
+                }
+            }
+        }
+        if discovery_done {
+            self.ui_actions.discovery = None;
+        }
+        let mut ping_results = Vec::new();
+        self.ui_actions
+            .pings
+            .retain(|ping| match ping.result.try_recv() {
+                Ok(result) => {
+                    ping_results.push((
+                        ping.generation,
+                        ping.target,
+                        result.map_err(|error| error.to_string()),
+                    ));
+                    false
+                }
+                Err(mpsc::TryRecvError::Empty) => true,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    ping_results.push((
+                        ping.generation,
+                        ping.target,
+                        Err("Server ping worker ended before its result".into()),
+                    ));
+                    false
+                }
+            });
+        for (generation, target, result) in ping_results {
+            match target {
+                PingTarget::Saved(index) => self.ui.join.ping_result(generation, index, result),
+                PingTarget::Community(group) => {
+                    if let Ok(host) = result {
+                        self.ui.join.add_community_host(generation, group, host);
+                    }
+                }
+                PingTarget::Reconnect => {
+                    for command in
+                        self.ui
+                            .join
+                            .reconnect_ping_result(generation, result, &self.ui.bundle)
+                    {
+                        if let Err(error) = self.join_command(command) {
+                            self.ui.join.connection_failed(error.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn ping_server(ip: &str, port: i32) -> io::Result<Host> {
+    let port =
+        u16::try_from(port).map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+    let resolver = mindustry::net::dns::DnsResolver::system()?;
+    mindustry::net::dns::ping_host_name(ip, port, &resolver)
+}
+
+fn fetch_community_servers(bleeding_edge: bool) -> Result<Vec<ServerGroup>, Box<dyn Error>> {
+    let file = if bleeding_edge {
+        "servers_be.json"
+    } else {
+        "servers_v8.json"
+    };
+    let urls = [
+        format!("https://raw.githubusercontent.com/Anuken/MindustryServerList/master/{file}"),
+        format!("https://cdn.jsdelivr.net/gh/anuken/mindustryserverlist/{file}"),
+    ];
+    let mut failures = Vec::new();
+    for url in urls {
+        match ureq::get(&url)
+            .call()
+            .and_then(|mut response| response.body_mut().read_to_string())
+        {
+            Ok(text) => return parse_community_servers(&text),
+            Err(error) => failures.push(format!("{url}: {error}")),
+        }
+    }
+    Err(failures.join("\n").into())
+}
+
+fn parse_community_servers(text: &str) -> Result<Vec<ServerGroup>, Box<dyn Error>> {
+    let value = mindustry::io::json_reader::parse(text)?;
+    let mut groups = Vec::new();
+    for value in value
+        .as_array()
+        .ok_or("Community server catalog must be an array")?
+    {
+        let name = value.get("name").map_or(Ok(""), |name| {
+            name.as_str().ok_or("Server group name must be a string")
+        })?;
+        let prioritized = value.get("prioritized").map_or(Ok(false), |flag| {
+            flag.as_bool()
+                .ok_or("Server group priority must be a boolean")
+        })?;
+        let addresses = value
+            .get("addresses")
+            .or_else(|| value.get("address"))
+            .ok_or("Server group has no address")?;
+        let addresses = if let Some(addresses) = addresses.as_array() {
+            addresses
+                .iter()
+                .map(|address| {
+                    address
+                        .as_str()
+                        .map(str::to_owned)
+                        .ok_or("Server address must be a string")
+                })
+                .collect::<Result<Vec<_>, _>>()?
+        } else {
+            vec![
+                addresses
+                    .as_str()
+                    .ok_or("Server address must be a string")?
+                    .to_owned(),
+            ]
+        };
+        groups.push(ServerGroup::new(name.into(), addresses, prioritized));
+    }
+    let mut random = mindustry::arc::math::Rand::default();
+    for index in (1..groups.len()).rev() {
+        groups.swap(index, random.next_int_bound(index as i32 + 1) as usize);
+    }
+    Ok(groups)
+}

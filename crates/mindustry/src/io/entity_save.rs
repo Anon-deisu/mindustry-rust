@@ -13,7 +13,6 @@ use crate::{
             command_ai::{CommandAI, CommandPosition},
         },
         unit_command::UnitCommand,
-        unit_stance::UnitStances,
     },
     arc::math::{Rand, Vec2},
     content::ContentRegistry,
@@ -33,14 +32,59 @@ use crate::{
 use std::{
     collections::VecDeque,
     io::{self, Read, Write},
-    rc::Rc,
 };
 
+/// Borrowed definitions used by entity field writers; this is not an entity store.
+pub trait EntityWriteUnits {
+    fn unit_type(&self, id: ContentId) -> &UnitType;
+    fn status_effect(&self, id: ContentId) -> &crate::type_::StatusEffect;
+    fn building_position(
+        &self,
+        world: &World,
+        reference: &crate::world::building_ref::BuildingRef,
+        detached_unit: &Unit,
+    ) -> crate::TilePosition;
+}
+impl EntityWriteUnits for UnitWorld {
+    fn unit_type(&self, id: ContentId) -> &UnitType {
+        UnitWorld::unit_type(self, id)
+    }
+    fn status_effect(&self, id: ContentId) -> &crate::type_::StatusEffect {
+        &self.status_effects[id as usize]
+    }
+    fn building_position(
+        &self,
+        world: &World,
+        reference: &crate::world::building_ref::BuildingRef,
+        detached_unit: &Unit,
+    ) -> crate::TilePosition {
+        world
+            .resolve_building_ref_with_detached(self, reference, &[], &[detached_unit], &[])
+            .tile
+    }
+}
+impl EntityWriteUnits for crate::entities::UnitCombatAccess<'_> {
+    fn unit_type(&self, id: ContentId) -> &UnitType {
+        &self.unit_types[&id]
+    }
+    fn status_effect(&self, id: ContentId) -> &crate::type_::StatusEffect {
+        &self.status_effects[id as usize]
+    }
+    fn building_position(
+        &self,
+        world: &World,
+        reference: &crate::world::building_ref::BuildingRef,
+        detached_unit: &Unit,
+    ) -> crate::TilePosition {
+        world
+            .resolve_building_ref_with_detached(self.world, reference, &[], &[detached_unit], &[])
+            .tile
+    }
+}
 pub struct EntityWriter<'a> {
     pub world: &'a World,
-    pub units: &'a UnitWorld,
+    pub units: &'a dyn EntityWriteUnits,
     pub registry: &'a ContentRegistry,
-    pub stances: &'a UnitStances,
     pub fog: bool,
 }
 pub struct EntityReader<'a> {
@@ -48,7 +92,6 @@ pub struct EntityReader<'a> {
     pub units: &'a UnitWorld,
     pub registry: &'a ContentRegistry,
     pub header: &'a ContentHeader,
-    pub stances: &'a UnitStances,
     pub random: &'a mut Rand,
     pub time: f32,
 }
@@ -105,6 +148,29 @@ pub fn unit_class(def: &UnitType) -> io::Result<u8> {
     })
 }
 
+pub fn class_kind(class: u8) -> io::Result<UnitEntityKind> {
+    Ok(match class {
+        0 | 3 | 16 | 18 | 30 | 31 => UnitEntityKind::Unit,
+        4 | 17 | 19 | 32 => UnitEntityKind::Mech,
+        21 | 24 | 29 | 33 => UnitEntityKind::Legs,
+        5 | 23 | 26 => UnitEntityKind::Payload,
+        20 => UnitEntityKind::WaterMove,
+        2 => UnitEntityKind::Block,
+        36 => UnitEntityKind::BuildingTetherPayload,
+        39 => UnitEntityKind::TimedKill,
+        43 => UnitEntityKind::Tank,
+        45 => UnitEntityKind::ElevationMove,
+        46 => UnitEntityKind::Crawl,
+        49 => UnitEntityKind::TargetDummy,
+        _ => {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                format!("unit entity class {class}"),
+            ));
+        }
+    })
+}
+
 impl EntityWriter<'_> {
     pub fn class_id(&self, unit: &Unit) -> io::Result<u8> {
         match unit.generated_class {
@@ -134,15 +200,14 @@ impl EntityWriter<'_> {
                 Field::Armor => out.write_f32(unit.shield_comp.armor)?,
                 Field::BaseRotation => out.write_f32(unit.base_rotation)?,
                 Field::Building => {
-                    let id = if class == 49 {
-                        unit.target_dummy_building
+                    let reference = if class == 49 {
+                        unit.target_dummy_building.as_ref()
                     } else {
-                        unit.tether_building
+                        unit.tether_building.as_ref()
                     };
-                    out.write_i32(
-                        id.and_then(|id| self.world.buildings.get(&id))
-                            .map_or(-1, |b| b.tile),
-                    )?;
+                    out.write_i32(reference.map_or(-1, |reference| {
+                        self.units.building_position(self.world, reference, unit)
+                    }))?;
                 }
                 Field::Controller => self.write_controller(&mut out, unit, controller)?,
                 Field::Deactivated => {
@@ -174,7 +239,7 @@ impl EntityWriter<'_> {
                 Field::Plans => {
                     out.write_i32(unit.plans.len() as i32)?;
                     for plan in &unit.plans {
-                        write_plan(&mut out, &plan.borrow())?;
+                        type_io::write_plan(&mut out, &plan.borrow())?;
                     }
                 }
                 Field::Rotation => out.write_f32(unit.rotation)?,
@@ -187,7 +252,7 @@ impl EntityWriter<'_> {
                         write_status(
                             &mut out,
                             status,
-                            self.units.status_effects[status.effect as usize].dynamic,
+                            self.units.status_effect(status.effect).dynamic,
                         )?;
                     }
                 }
@@ -202,12 +267,28 @@ impl EntityWriter<'_> {
         }
         Ok(())
     }
-    fn write_controller(
+    pub fn write_controller(
         &self,
         out: &mut Writes<&mut dyn Write>,
         unit: &Unit,
         state: Option<&ControllerState>,
     ) -> io::Result<()> {
+        if matches!(unit.controller, UnitControllerKind::Command)
+            && !matches!(state, Some(ControllerState::Command(_)))
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Command unit has no canonical CommandAI state at serialization",
+            ));
+        }
+        if matches!(unit.controller, UnitControllerKind::Logic(Some(_)))
+            && !matches!(state, Some(ControllerState::Logic(_)))
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Logic-controlled unit has no canonical LogicAI state at serialization",
+            ));
+        }
         if let UnitControllerKind::Player(id) = unit.controller {
             out.write_u8(0)?;
             return out.write_i32(id);
@@ -265,7 +346,8 @@ impl EntityWriter<'_> {
                 }
             }
             let stances: Vec<_> = self
-                .stances
+                .world
+                .unit_stances
                 .all
                 .iter()
                 .filter(|stance| ai.stances.get(stance.id))
@@ -369,10 +451,11 @@ impl Default for UnitFields {
 // Temporary wire values exist only until type (which occurs late in Java's sorted schema) is read.
 enum SavedController {
     Other,
+    Discarded(AIController),
     Player(EntityId),
-    Logic(i32),
-    Assembler,
+    Logic(AIController, i32),
     Command {
+        base: AIController,
         target: Option<Vec2>,
         attack: Option<(u8, i32)>,
         command: Option<ContentId>,
@@ -403,7 +486,7 @@ impl EntityReader<'_> {
                 }
                 Field::BaseRotation => value.base_rotation = input.read_f32()?,
                 Field::Building => value.building = input.read_i32()?,
-                Field::Controller => value.controller = self.read_controller(&mut input)?,
+                Field::Controller => value.controller = self.read_controller(&mut input, id)?,
                 Field::Deactivated => {
                     input.read_bool()?;
                 }
@@ -431,9 +514,9 @@ impl EntityReader<'_> {
                 Field::Plans => {
                     let len = input.read_i32()?;
                     for _ in 0..len {
-                        if let Some(plan) = self.read_plan(&mut input)? {
-                            value.plans.push_back(plan.into());
-                        }
+                        let plan = self.read_plan(&mut input)?.ok_or_else(|| io::Error::new(
+                            io::ErrorKind::Unsupported, "canonical builder queue cannot contain a null out-of-world BuildPlan"))?;
+                        value.plans.push_back(plan.into());
                     }
                 }
                 Field::Rotation => value.rotation = input.read_f32()?,
@@ -473,7 +556,7 @@ impl EntityReader<'_> {
                 )
             })?
             .clone();
-        let mut unit = Unit::new(id, &def, value.team);
+        let mut unit = Unit::new_loaded(id, &def, value.team, class_kind(class)?);
         unit.generated_class = Some(class);
         unit.resupply_time = resupply_time;
         unit.base_rotation = value.base_rotation;
@@ -503,10 +586,16 @@ impl EntityReader<'_> {
             ability.data_mut().data = data;
         }
         if class == 49 {
-            unit.target_dummy_building = self.world.build_at(value.building).map(|build| build.id);
+            unit.target_dummy_building = self
+                .world
+                .build_at(value.building)
+                .map(|build| build.object_ref());
         }
         if class == 36 {
-            unit.tether_building = self.world.build_at(value.building).map(|build| build.id);
+            unit.tether_building = self
+                .world
+                .build_at(value.building)
+                .map(|build| build.object_ref());
         }
         unit.after_read(&def);
         unit.rule_health_multiplier = self.units.rules.unit_health(unit.team);
@@ -539,16 +628,24 @@ impl EntityReader<'_> {
             }
         }))
     }
-    fn read_controller(&self, input: &mut Reads<&mut dyn Read>) -> io::Result<SavedController> {
+    fn read_controller(
+        &mut self,
+        input: &mut Reads<&mut dyn Read>,
+        id: EntityId,
+    ) -> io::Result<SavedController> {
         Ok(match input.read_u8()? {
             0 => SavedController::Player(input.read_i32()?),
             1 => {
                 input.read_i32()?;
                 SavedController::Other
             }
-            3 => SavedController::Logic(input.read_i32()?),
-            5 => SavedController::Assembler,
+            3 => {
+                let position = input.read_i32()?;
+                SavedController::Logic(AIController::new(id, self.time, self.random), position)
+            }
+            5 => SavedController::Discarded(AIController::new(id, self.time, self.random)),
             tag @ (4 | 6 | 7 | 8 | 9) => {
+                let base = AIController::new(id, self.time, self.random);
                 let has_attack = input.read_bool()?;
                 let has_pos = input.read_bool()?;
                 let target = if has_pos {
@@ -612,6 +709,7 @@ impl EntityReader<'_> {
                     );
                 }
                 SavedController::Command {
+                    base,
                     target,
                     attack,
                     command,
@@ -619,7 +717,7 @@ impl EntityReader<'_> {
                     stances,
                 }
             }
-            _ => SavedController::Other,
+            _ => SavedController::Discarded(AIController::new(id, self.time, self.random)),
         })
     }
     fn restore_controller(
@@ -633,14 +731,14 @@ impl EntityReader<'_> {
             crate::entities::units::unit_controller::assign_kind(def, unit.team, &self.units.rules);
         Ok(match saved {
             SavedController::Command {
+                base,
                 target,
                 attack,
                 command,
                 queue,
                 stances,
             } => {
-                let mut ai =
-                    CommandAI::new(AIController::new(unit.id, self.time, self.random), def);
+                let mut ai = CommandAI::new(base, def);
                 ai.target_pos = target;
                 ai.setup_last_pos();
                 ai.command = command;
@@ -662,68 +760,64 @@ impl EntityReader<'_> {
                     }
                 }
                 for id in stances {
-                    ai.set_stance(&self.stances.all[id as usize]);
+                    ai.set_stance(&self.world.unit_stances.all[id as usize]);
                 }
                 unit.controller = UnitControllerKind::Command;
                 Some(ControllerState::Command(ai))
             }
-            SavedController::Logic(pos) => {
-                let mut ai = crate::ai::types::LogicAI::new(AIController::new(
-                    unit.id,
-                    self.time,
-                    self.random,
-                ));
+            SavedController::Logic(base, pos) => {
+                let mut ai = crate::ai::types::LogicAI::new(base);
                 ai.controller = self.world.build_at(pos).map(|build| build.id);
                 unit.controller = UnitControllerKind::Logic(ai.controller);
                 Some(ControllerState::Logic(ai))
             }
-            SavedController::Player(_) | SavedController::Assembler | SavedController::Other => {
-                Some(
-                    crate::ai::types::AiRuntime::loaded_controller(
-                        unit,
-                        def,
-                        &self.units.rules,
-                        self.time,
-                        self.random,
-                    )
-                    .map_err(|error| {
-                        io::Error::new(io::ErrorKind::Unsupported, error.to_string())
-                    })?,
+            SavedController::Discarded(_base) => Some(
+                crate::ai::types::AiRuntime::loaded_controller(
+                    unit,
+                    def,
+                    &self.units.rules,
+                    self.time,
+                    self.random,
                 )
+                .map_err(|error| io::Error::new(io::ErrorKind::Unsupported, error.to_string()))?,
+            ),
+            SavedController::Player(_) | SavedController::Other => {
+                // A missing Player or removed formation leaves controller null. setType
+                // first installs its factory; afterRead only keeps keepState controllers.
+                let controller = crate::ai::types::AiRuntime::loaded_controller(
+                    unit,
+                    def,
+                    &self.units.rules,
+                    self.time,
+                    self.random,
+                )
+                .map_err(|error| io::Error::new(io::ErrorKind::Unsupported, error.to_string()))?;
+                if matches!(
+                    controller,
+                    ControllerState::Command(_) | ControllerState::Logic(_)
+                ) {
+                    Some(controller)
+                } else {
+                    Some(
+                        crate::ai::types::AiRuntime::loaded_controller(
+                            unit,
+                            def,
+                            &self.units.rules,
+                            self.time,
+                            self.random,
+                        )
+                        .map_err(|error| {
+                            io::Error::new(io::ErrorKind::Unsupported, error.to_string())
+                        })?,
+                    )
+                }
             }
         })
     }
     fn read_plan(&self, input: &mut Reads<&mut dyn Read>) -> io::Result<Option<BuildPlan>> {
-        let kind = input.read_u8()?;
-        let pos = input.read_i32()?;
-        // Matches TypeIO.readPlan's early return for plans outside the loaded world.
-        let Some(tile) = self.world.tiles.getp(pos) else {
-            return Ok(None);
-        };
-        let plan = if kind == 1 {
-            BuildPlan::breaking(tile.x as i32, tile.y as i32, self.world)
-        } else {
-            let block = self.required(ContentType::Block, input.read_i16()?)?;
-            let rotation = input.read_i8()? as i32;
-            let has_config = input.read_u8()? == 1;
-            let mut config = type_io::read_object_safe(input)?;
-            self.header.map_object(self.registry, &mut config);
-            type_io::resolve_object_entities(
-                &mut config,
-                &|position| self.world.build_at(position).is_some(),
-                &|id| self.units.units.contains_key(&id),
-            );
-            BuildPlan::configured(
-                tile.x as i32,
-                tile.y as i32,
-                rotation,
-                &self.world.blocks[block as usize],
-                (has_config && !matches!(config, type_io::Object::Null)).then_some(Rc::new(config)),
-            )
-        };
-        Ok(Some(plan))
+        type_io::read_plan(input, self.world, self.units, self.header, self.registry)
     }
-    fn read_status(&self, input: &mut Reads<&mut dyn Read>) -> io::Result<StatusEntry> {
+    pub fn read_status(&self, input: &mut Reads<&mut dyn Read>) -> io::Result<StatusEntry> {
         let effect = self.required(ContentType::Status, input.read_i16()?)?;
         let mut status = StatusEntry {
             effect,
@@ -752,21 +846,7 @@ impl EntityReader<'_> {
         Ok(status)
     }
 }
-fn write_plan<W: Write>(out: &mut Writes<W>, plan: &BuildPlan) -> io::Result<()> {
-    out.write_u8(u8::from(plan.breaking))?;
-    out.write_i32(crate::arc::math::geom::Point2::pack(plan.x, plan.y))?;
-    if !plan.breaking {
-        out.write_i16(plan.block.unwrap())?;
-        out.write_i8(plan.rotation as i8)?;
-        out.write_u8(1)?;
-        type_io::write_object(
-            out,
-            plan.config.as_deref().unwrap_or(&type_io::Object::Null),
-        )?;
-    }
-    Ok(())
-}
-fn write_status<W: Write>(
+pub fn write_status<W: Write>(
     out: &mut Writes<W>,
     status: &StatusEntry,
     dynamic: bool,

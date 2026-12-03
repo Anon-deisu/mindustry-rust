@@ -1,5 +1,6 @@
 // Source: core/src/mindustry/game/MapMarkers.java
 use super::objective_markers::{ObjectiveMarker, enabled};
+use crate::arc::structs::int_map::IntMap;
 use crate::io::{
     data::{Reads, Writes},
     ubjson,
@@ -7,8 +8,7 @@ use crate::io::{
 use crate::{content::ContentRegistry, logic::LMarkerControl};
 use serde::{Serialize, Serializer, ser::SerializeMap};
 use serde_json::{Map, Value};
-use std::collections::HashMap;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 
 #[derive(Clone, Copy, Debug)]
 pub enum MarkerChannel {
@@ -35,7 +35,7 @@ impl MarkerChannel {
 
 #[derive(Clone, Debug, Default)]
 pub struct MapMarkers {
-    map: HashMap<i32, ObjectiveMarker>,
+    map: IntMap<ObjectiveMarker>,
     pub world_markers: Vec<i32>,
     pub map_markers: Vec<i32>,
     pub light_markers: Vec<i32>,
@@ -149,11 +149,12 @@ impl MapMarkers {
         let object = value.as_object().ok_or("MapMarkers must be an object")?;
         let mut markers = Self::default();
         for (id, value) in object {
-            markers.add(
+            markers.map.insert(
                 id.parse::<i32>().map_err(|e| e.to_string())?,
                 ObjectiveMarker::from_json(value, registry)?,
             );
         }
+        markers.rebuild_channels();
         Ok(markers)
     }
     pub fn write<W: Write>(
@@ -169,7 +170,7 @@ impl MapMarkers {
             },
         )
     }
-    pub fn read(input: &mut Reads<&[u8]>, registry: &ContentRegistry) -> io::Result<Self> {
+    pub fn read<R: Read>(input: &mut Reads<R>, registry: &ContentRegistry) -> io::Result<Self> {
         let ubjson::UbjsonValue::Object(values) = ubjson::read_value(input)? else {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -183,9 +184,29 @@ impl MapMarkers {
                 .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
             let marker = ObjectiveMarker::from_ubjson(value, registry)
                 .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-            markers.add(id, marker);
+            markers.map.insert(id, marker);
         }
+        markers.rebuild_channels();
         Ok(markers)
+    }
+    fn rebuild_channels(&mut self) {
+        self.world_markers.clear();
+        self.map_markers.clear();
+        self.light_markers.clear();
+        for (&id, marker) in self.map.iter_mut() {
+            if marker.common.world != -1 {
+                marker.common.world = self.world_markers.len() as i32;
+                self.world_markers.push(id);
+            }
+            if marker.common.minimap != -1 {
+                marker.common.minimap = self.map_markers.len() as i32;
+                self.map_markers.push(id);
+            }
+            if marker.common.light != -1 {
+                marker.common.light = self.light_markers.len() as i32;
+                self.light_markers.push(id);
+            }
+        }
     }
 }
 

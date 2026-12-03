@@ -130,7 +130,17 @@ enum Hit {
     Back,
     Edit,
     Reset,
+    Copy,
+    Paste,
+    Music(bool),
     Child(RulesChild),
+    Planet(crate::ContentId),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RulesClipboardCommand {
+    Read,
+    Copy,
+    Paste,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RulesChild {
@@ -171,12 +181,15 @@ enum Row {
     Team(TeamId),
     ChooseTeam(bool),
     Child(RulesChild),
+    Music(bool),
+    Planets,
 }
 
 pub struct CustomRulesDialog {
     pub shown: bool,
     pub show_rule_edit_rule: bool,
     pub rule_search: String,
+    search_text: String,
     pub in_game: bool,
     pub changed: bool,
     fields: Vec<RuleField>,
@@ -190,6 +203,11 @@ pub struct CustomRulesDialog {
     scroll: f32,
     pointer: [f32; 2],
     edit_shown: bool,
+    clipboard_available: bool,
+    clipboard_command: Option<RulesClipboardCommand>,
+    music_buffers: [String; 2],
+    planets: Option<Vec<(crate::ContentId, String)>>,
+    planet_choice: Option<crate::ContentId>,
     child_request: Option<RulesChild>,
     pub loadout: LoadoutDialog,
     pub banned_blocks: BannedContentDialog,
@@ -203,6 +221,7 @@ impl CustomRulesDialog {
             shown: false,
             show_rule_edit_rule,
             rule_search: String::new(),
+            search_text: String::new(),
             in_game: false,
             changed: false,
             fields: Self::source_fields(show_rule_edit_rule),
@@ -216,6 +235,11 @@ impl CustomRulesDialog {
             scroll: 0.0,
             pointer: [0.0, 0.0],
             edit_shown: false,
+            clipboard_available: false,
+            clipboard_command: None,
+            music_buffers: [String::new(), String::new()],
+            planets: None,
+            planet_choice: None,
             child_request: None,
             loadout: LoadoutDialog::default(),
             banned_blocks: BannedContentDialog::default(),
@@ -230,11 +254,24 @@ impl CustomRulesDialog {
         self.focused = Some(Hit::Search);
         self.edit_shown = false;
         self.child_request = None;
+        self.planet_choice = None;
+        self.search_text = self.rule_search.clone();
+        self.rebuild_fields(rules);
+    }
+    fn rebuild_fields(&mut self, rules: &Rules) {
+        self.team_shown = [false; 6];
         self.buffers.clear();
+        self.music_buffers = [
+            Self::music_text(rules.ambient_music.as_deref()),
+            Self::music_text(rules.dark_music.as_deref()),
+        ];
         for (index, field) in self.fields.iter().enumerate() {
             match (field.get)(rules) {
                 RuleValue::Number(value) => {
-                    self.buffers.insert(index, value.to_string());
+                    self.buffers.insert(
+                        index,
+                        crate::arc::util::floating_decimal::float_to_java_string(value),
+                    );
                 }
                 RuleValue::Integer(value) => {
                     self.buffers.insert(index, value.to_string());
@@ -342,6 +379,40 @@ impl CustomRulesDialog {
                 result.push(Row::Child(child));
             }
         }
+        for dark in [false, true] {
+            if !bundle
+                .resolve(Self::music_label(dark))
+                .to_lowercase()
+                .contains(&self.rule_search)
+            {
+                continue;
+            }
+            let last = result.iter().rposition(|row| match row {
+                Row::Field(index) => self.fields[*index].category == "music",
+                Row::Heading(category) => *category == "music",
+                Row::Music(_) => true,
+                _ => false,
+            });
+            if let Some(index) = last {
+                result.insert(index + 1, Row::Music(dark));
+            } else {
+                result.push(Row::Heading("music"));
+                result.push(Row::Music(dark));
+            }
+        }
+        if self.planets.is_some()
+            && bundle
+                .resolve("@rules.title.planet")
+                .to_lowercase()
+                .contains(&self.rule_search)
+        {
+            let index = result
+                .iter()
+                .position(|row| matches!(row, Row::Heading("teams")))
+                .unwrap_or(result.len());
+            result.insert(index, Row::Heading("planet"));
+            result.insert(index + 1, Row::Planets);
+        }
         result
     }
     fn row_height(&self, row: &Row) -> f32 {
@@ -357,6 +428,10 @@ impl CustomRulesDialog {
             Row::Team(_) => 57.0,
             Row::ChooseTeam(_) => 65.0,
             Row::Child(_) => 54.0,
+            Row::Music(_) => 50.0,
+            Row::Planets => {
+                (self.planets.as_ref().unwrap().len() + 1).div_ceil(3) as f32 * 50.0 + 20.0
+            }
         }) * self.scale
     }
     fn row_bounds(&self, bundle: &Bundle) -> Vec<(Row, Bounds)> {
@@ -379,6 +454,39 @@ impl CustomRulesDialog {
             40.0 * self.scale,
         )
     }
+    pub fn set_planets(&mut self, planets: &crate::content::Planets) {
+        self.planets = Some(
+            planets
+                .all
+                .iter()
+                .filter(|planet| planet.accessible && planet.visible && planet.is_landable())
+                .map(|planet| (planet.id, planet.localized_name.clone()))
+                .collect(),
+        );
+    }
+    pub fn take_planet_choice(&mut self) -> Option<crate::ContentId> {
+        self.planet_choice.take()
+    }
+    fn planet_button(&self, row: Bounds, index: usize) -> Bounds {
+        Bounds::new(
+            row.x + 10.0 * self.scale + (index % 3) as f32 * 140.0 * self.scale,
+            row.y + row.height - 10.0 * self.scale - (index / 3 + 1) as f32 * 50.0 * self.scale,
+            140.0 * self.scale,
+            50.0 * self.scale,
+        )
+    }
+    pub fn apply_planet(&mut self, rules: &mut Rules, planet: &crate::type_::Planet) {
+        if planet.id == crate::content::Planets::SUN {
+            use crate::world::meta::env;
+            rules.attributes.clear();
+            rules.env =
+                env::TERRESTRIAL | env::SPORES | env::GROUND_OIL | env::GROUND_WATER | env::OXYGEN;
+            rules.planet = planet.id;
+        } else {
+            planet.apply_custom_rules(rules);
+        }
+        self.changed = true;
+    }
     fn back(&self) -> Bounds {
         Bounds::new(
             self.width / 2.0 - 215.0 * self.scale,
@@ -396,18 +504,43 @@ impl CustomRulesDialog {
         )
     }
     fn reset(&self) -> Bounds {
+        self.edit_option(2)
+    }
+    fn edit_option(&self, index: usize) -> Bounds {
         Bounds::new(
             self.width / 2.0 - 140.0 * self.scale,
-            self.height / 2.0 - 32.0 * self.scale,
+            self.height / 2.0 + (68.0 - index as f32 * 68.0) * self.scale,
             280.0 * self.scale,
             64.0 * self.scale,
         )
+    }
+    pub fn set_clipboard_available(&mut self, text: Option<&str>) {
+        self.clipboard_available = text.is_some_and(|text| text.starts_with('{'));
+    }
+    pub fn take_clipboard_command(&mut self) -> Option<RulesClipboardCommand> {
+        self.clipboard_command.take()
+    }
+    pub fn clipboard_completed(&mut self) {
+        self.edit_shown = false;
     }
     fn hit(&self, rules: &Rules, bundle: &Bundle) -> Option<Hit> {
         if self.back().contains(self.pointer[0], self.pointer[1]) {
             return Some(Hit::Back);
         }
         if self.edit_shown {
+            if self
+                .edit_option(0)
+                .contains(self.pointer[0], self.pointer[1])
+            {
+                return Some(Hit::Copy);
+            }
+            if self.clipboard_available
+                && self
+                    .edit_option(1)
+                    .contains(self.pointer[0], self.pointer[1])
+            {
+                return Some(Hit::Paste);
+            }
             return self
                 .reset()
                 .contains(self.pointer[0], self.pointer[1])
@@ -427,6 +560,30 @@ impl CustomRulesDialog {
         }
         for (row, bounds) in self.row_bounds(bundle) {
             match row {
+                Row::Planets => {
+                    let planets = self.planets.as_ref().unwrap();
+                    for (index, id) in planets
+                        .iter()
+                        .map(|(id, _)| *id)
+                        .chain(std::iter::once(crate::content::Planets::SUN))
+                        .enumerate()
+                    {
+                        if self
+                            .planet_button(bounds, index)
+                            .contains(self.pointer[0], self.pointer[1])
+                        {
+                            return Some(Hit::Planet(id));
+                        }
+                    }
+                }
+                Row::Music(dark)
+                    if !rules.disable_music
+                        && self
+                            .music_bounds(bounds)
+                            .contains(self.pointer[0], self.pointer[1]) =>
+                {
+                    return Some(Hit::Music(dark));
+                }
                 Row::Child(child)
                     if Bounds::new(
                         bounds.x,
@@ -503,6 +660,21 @@ impl CustomRulesDialog {
         bundle: &Bundle,
     ) {
         match event {
+            UiInput::TextField(_) => {}
+            UiInput::KeyLeft
+            | UiInput::KeyRight
+            | UiInput::KeyHome
+            | UiInput::KeyEnd
+            | UiInput::KeyDelete
+            | UiInput::SelectAll
+            | UiInput::KeyBindingEvent(_) => {}
+            UiInput::KeyEnter
+            | UiInput::KeyUp
+            | UiInput::KeyDown
+            | UiInput::KeyTab
+            | UiInput::KeyF5
+            | UiInput::PointerRightDown => {}
+            UiInput::KeyShiftEnter | UiInput::PointerRightUp | UiInput::PointerMiddleDown => {}
             UiInput::PointerMoved { x, y } => self.pointer = [x, y],
             UiInput::KeyEscape => {
                 if self.edit_shown {
@@ -515,7 +687,7 @@ impl CustomRulesDialog {
                 self.pressed = self.hit(rules, bundle);
                 self.focused = self
                     .pressed
-                    .filter(|hit| matches!(hit, Hit::Search | Hit::Field(_)));
+                    .filter(|hit| matches!(hit, Hit::Search | Hit::Field(_) | Hit::Music(_)));
             }
             UiInput::PointerUp => {
                 let pressed = self.pressed.take();
@@ -528,12 +700,24 @@ impl CustomRulesDialog {
                                 self.shown = false;
                             }
                         }
-                        Some(Hit::Edit) => self.edit_shown = true,
+                        Some(Hit::Edit) => {
+                            self.edit_shown = true;
+                            self.clipboard_available = false;
+                            self.clipboard_command = Some(RulesClipboardCommand::Read);
+                        }
+                        Some(Hit::Copy) => {
+                            self.clipboard_command = Some(RulesClipboardCommand::Copy)
+                        }
+                        Some(Hit::Paste) => {
+                            self.clipboard_command = Some(RulesClipboardCommand::Paste)
+                        }
                         Some(Hit::Child(child)) => self.child_request = Some(child),
+                        Some(Hit::Planet(id)) => self.planet_choice = Some(id),
                         Some(Hit::Reset) => {
                             *rules = reset_rules.clone();
                             self.changed = true;
                             self.show(rules);
+                            self.edit_shown = true;
                         }
                         Some(Hit::Team(team)) => {
                             self.team_shown[team as usize] = !self.team_shown[team as usize]
@@ -569,14 +753,23 @@ impl CustomRulesDialog {
                     .clamp(0.0, (height - self.pane().height).max(0.0));
             }
             UiInput::Text(text) => match self.focused {
+                Some(Hit::Music(dark)) if !rules.disable_music => {
+                    self.music_buffers[usize::from(dark)]
+                        .extend(text.chars().filter(|c| !c.is_control()));
+                    self.edit_music(dark, rules);
+                }
                 Some(Hit::Search) => {
-                    self.rule_search.push_str(&text);
+                    self.search_text
+                        .extend(text.chars().filter(|character| !character.is_control()));
                     self.rule_search = self
-                        .rule_search
-                        .split_whitespace()
+                        .search_text
+                        .trim_matches(|character| character <= ' ')
+                        .split(' ')
+                        .filter(|part| !part.is_empty())
                         .collect::<Vec<_>>()
                         .join(" ")
                         .to_lowercase();
+                    self.rebuild_fields(rules);
                     self.scroll = 0.0;
                 }
                 Some(Hit::Field(index))
@@ -591,8 +784,21 @@ impl CustomRulesDialog {
                 _ => {}
             },
             UiInput::KeyBackspace => match self.focused {
+                Some(Hit::Music(dark)) if !rules.disable_music => {
+                    self.music_buffers[usize::from(dark)].pop();
+                    self.edit_music(dark, rules);
+                }
                 Some(Hit::Search) => {
-                    self.rule_search.pop();
+                    self.search_text.pop();
+                    self.rule_search = self
+                        .search_text
+                        .trim_matches(|character| character <= ' ')
+                        .split(' ')
+                        .filter(|part| !part.is_empty())
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                        .to_lowercase();
+                    self.rebuild_fields(rules);
                     self.scroll = 0.0;
                 }
                 Some(Hit::Field(index))
@@ -611,6 +817,54 @@ impl CustomRulesDialog {
             || self.banned_units.shown
             || self.weather.shown
             || self.color_picker.shown
+    }
+    fn music_label(dark: bool) -> &'static str {
+        if dark {
+            "@rules.darkmusic"
+        } else {
+            "@rules.ambientmusic"
+        }
+    }
+    fn music_text(music: Option<&[crate::audio::MusicContainer]>) -> String {
+        music.map_or_else(String::new, |music| {
+            music
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        })
+    }
+    fn parse_music(text: &str) -> Option<Vec<crate::audio::MusicContainer>> {
+        crate::io::json_reader::parse_string_array(&format!("[{text}]"))
+            .ok()
+            .map(|names| {
+                names
+                    .into_iter()
+                    .map(crate::audio::MusicContainer::from_nullable)
+                    .collect()
+            })
+    }
+    fn edit_music(&mut self, dark: bool, rules: &mut Rules) {
+        let text = &self.music_buffers[usize::from(dark)];
+        let music = if text.trim_matches(|c| c <= ' ').is_empty() {
+            None
+        } else {
+            Self::parse_music(text)
+        };
+        if dark {
+            rules.dark_music = music;
+        } else {
+            rules.ambient_music = music;
+        }
+        self.changed = true;
+    }
+    fn music_bounds(&self, row: Bounds) -> Bounds {
+        Bounds::new(
+            row.x + 220.0 * self.scale,
+            row.y + 5.0 * self.scale,
+            300.0 * self.scale,
+            40.0 * self.scale,
+        )
     }
     pub fn open_content_child(&mut self, rules: &mut Rules, logic: &crate::core::Logic) {
         match self.child_request.take() {
@@ -764,16 +1018,16 @@ impl CustomRulesDialog {
             align::CENTER,
             FontKind::Icon,
         );
-        list.color = if self.rule_search.is_empty() {
+        list.color = if self.search_text.is_empty() {
             crate::arc::graphics::Color::GRAY
         } else {
             WHITE
         };
         list.text(
-            if self.rule_search.is_empty() {
+            if self.search_text.is_empty() {
                 bundle.resolve("@players.search")
             } else {
-                &self.rule_search
+                &self.search_text
             },
             [search.x, search.y + 20.0 * self.scale],
             self.scale,
@@ -784,6 +1038,77 @@ impl CustomRulesDialog {
         list.push_clip(self.pane().rect());
         for (row, bounds) in self.row_bounds(bundle) {
             match row {
+                Row::Planets => {
+                    list.color = WHITE;
+                    list.nine_patch("button", bounds.rect(), self.scale);
+                    for (index, (id, name)) in self
+                        .planets
+                        .as_ref()
+                        .unwrap()
+                        .iter()
+                        .map(|(id, name)| (*id, name.as_str()))
+                        .chain(std::iter::once((
+                            crate::content::Planets::SUN,
+                            bundle.resolve("@rules.anyenv"),
+                        )))
+                        .enumerate()
+                    {
+                        let b = self.planet_button(bounds, index);
+                        styles
+                            .get("flatTogglet")
+                            .drawable(if rules.planet == id { "checked" } else { "up" })
+                            .unwrap()
+                            .draw(list, b, self.scale, 1.0);
+                        list.color = WHITE;
+                        list.text(
+                            name,
+                            [b.x + b.width / 2.0, b.y + b.height / 2.0],
+                            self.scale,
+                            0.0,
+                            align::CENTER,
+                            FontKind::Default,
+                        );
+                    }
+                }
+                Row::Music(dark) => {
+                    let text = &self.music_buffers[usize::from(dark)];
+                    let field = self.music_bounds(bounds);
+                    let valid = Self::parse_music(text).is_some();
+                    styles
+                        .get("defaultField")
+                        .drawable(if rules.disable_music {
+                            "disabledBackground"
+                        } else if valid {
+                            "background"
+                        } else {
+                            "invalidBackground"
+                        })
+                        .unwrap()
+                        .draw(list, field, self.scale, 1.0);
+                    list.color = if rules.disable_music {
+                        crate::arc::graphics::Color::GRAY
+                    } else {
+                        WHITE
+                    };
+                    list.text(
+                        bundle.resolve(Self::music_label(dark)),
+                        [bounds.x + 5.0 * self.scale, bounds.y + bounds.height / 2.0],
+                        self.scale,
+                        0.0,
+                        align::LEFT,
+                        FontKind::Default,
+                    );
+                    list.push_clip(field.rect());
+                    list.text(
+                        text,
+                        [field.x + 4.0 * self.scale, field.y + 20.0 * self.scale],
+                        self.scale,
+                        0.0,
+                        align::LEFT,
+                        FontKind::Default,
+                    );
+                    list.pop_clip();
+                }
                 Row::Child(child) => {
                     let button = Bounds::new(
                         bounds.x,
@@ -1065,21 +1390,30 @@ impl CustomRulesDialog {
         if self.edit_shown {
             list.color = rgba(0x000000e6);
             list.rect(0.0, 0.0, self.width, self.height);
-            let bounds = self.reset();
-            styles
-                .get("cleart")
-                .drawable("up")
-                .unwrap()
-                .draw(list, bounds, self.scale, 1.0);
-            list.color = WHITE;
-            list.text(
-                bundle.resolve("@settings.reset"),
-                [self.width / 2.0, self.height / 2.0],
-                self.scale,
-                0.0,
-                align::CENTER,
-                FontKind::Default,
-            );
+            for (index, label) in ["@copy.clipboard", "@load.clipboard", "@settings.reset"]
+                .into_iter()
+                .enumerate()
+            {
+                let bounds = self.edit_option(index);
+                styles
+                    .get("cleart")
+                    .drawable("up")
+                    .unwrap()
+                    .draw(list, bounds, self.scale, 1.0);
+                list.color = if index == 1 && !self.clipboard_available {
+                    crate::arc::graphics::Color::GRAY
+                } else {
+                    WHITE
+                };
+                list.text(
+                    bundle.resolve(label),
+                    [self.width / 2.0, bounds.y + bounds.height / 2.0],
+                    self.scale,
+                    0.0,
+                    align::CENTER,
+                    FontKind::Default,
+                );
+            }
         }
         list.reset();
     }

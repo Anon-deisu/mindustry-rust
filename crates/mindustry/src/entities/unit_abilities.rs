@@ -2,8 +2,12 @@
 // Source: core/src/mindustry/entities/abilities/Ability.java
 use crate::{
     ContentId, EntityId, TeamId, TilePosition,
-    arc::{graphics::Color, math::Mathf},
+    arc::{
+        graphics::Color,
+        math::{Mathf, geom::Rect},
+    },
     core::World,
+    core::runtime_context::UnitFrameContext,
     entities::{
         CombatWorld,
         abilities::{
@@ -12,7 +16,6 @@ use crate::{
         comp::unit_comp::Unit,
         puddles::{PuddleContext, Puddles},
     },
-    game::Rules,
 };
 
 #[derive(Clone, Debug)]
@@ -37,6 +40,9 @@ pub enum AbilityEvent {
 impl AbilityUnit for Unit {
     fn id(&self) -> EntityId {
         self.id
+    }
+    fn unit_ref(&self) -> super::unit_ref::UnitRef {
+        Unit::unit_ref(self)
     }
     fn unit_type(&self) -> ContentId {
         self.type_id
@@ -77,21 +83,21 @@ impl AbilityUnit for Unit {
     fn set_shield_alpha(&mut self, value: f32) {
         self.shield_comp.shield_alpha = value;
     }
-    fn shield_color(&self) -> Color {
-        self.shield_color
-    }
 }
 impl Unit {
     pub fn initialize_abilities(&mut self, rule_health: f32) {
-        for ability in &self.abilities {
-            if let Ability::ForceField(force) = ability {
-                self.shield_comp.shield = force.max * rule_health;
+        for ability in &mut self.abilities {
+            match ability {
+                Ability::ForceField(force) => self.shield_comp.shield = force.max * rule_health,
+                Ability::ShieldArc(arc) => arc.base.data = arc.max * rule_health,
+                _ => {}
             }
         }
     }
 }
-fn target(unit: &Unit) -> AbilityTarget {
+fn target(unit: &Unit, definition: &crate::type_::UnitType) -> AbilityTarget {
     AbilityTarget {
+        reference: unit.unit_ref(),
         id: unit.id,
         unit_type: unit.type_id,
         x: unit.x,
@@ -99,23 +105,23 @@ fn target(unit: &Unit) -> AbilityTarget {
         health: unit.health,
         max_health: unit.max_health,
         shield: unit.shield_comp.shield,
-        shield_color: unit.shield_color,
+        shield_color: definition
+            .shield_color
+            .unwrap_or(crate::game::Team::get(unit.team.into()).color),
     }
 }
-struct UnitAbilityContext<'a> {
-    world: &'a mut World,
-    units: &'a mut crate::entities::UnitWorld,
-    combat: &'a mut CombatWorld,
-    rules: &'a Rules,
-    owner: AbilityTarget,
-    owner_team: TeamId,
-    owner_hit_size: f32,
-    delta: f32,
-    headless: bool,
-    network_client: bool,
-    environment_heat: f32,
+pub(crate) struct UnitAbilityContext<'a, 'frame, 'services> {
+    pub(crate) world: &'a mut World,
+    pub(crate) units: &'a mut crate::entities::UnitWorld,
+    pub(crate) combat: &'a mut CombatWorld,
+    pub(crate) frame: &'a mut UnitFrameContext<'frame, 'services>,
+    pub(crate) delta: f32,
+    pub(crate) headless: bool,
+    pub(crate) network_client: bool,
+    pub(crate) environment_heat: f32,
 }
-impl AbilityWorld for UnitAbilityContext<'_> {
+impl AbilityWorld for UnitAbilityContext<'_, '_, '_> {
+    type Unit = Unit;
     fn tile(&self, x: i32, y: i32) -> Option<TilePosition> {
         self.world.tile(x, y).map(|t| t.pos())
     }
@@ -125,19 +131,27 @@ impl AbilityWorld for UnitAbilityContext<'_> {
     fn remove_puddle_liquid(&mut self, tile: TilePosition, amount: f32) {
         Puddles::remove_amount(self.world, tile, amount);
     }
-    fn deposit(&mut self, tile: TilePosition, liquid: ContentId, amount: f32) {
+    fn deposit(
+        &mut self,
+        owner: &mut Unit,
+        tile: TilePosition,
+        liquid: ContentId,
+        amount: f32,
+    ) -> std::io::Result<()> {
         let context = PuddleContext {
             delta: self.delta,
             environment_heat: self.environment_heat,
-            env: self.rules.env,
+            env: self.frame.state.rules.env,
             network_client: self.network_client,
             headless: self.headless,
-            fire_enabled: self.rules.fire,
-            wave_team: self.rules.wave_team,
+            fire_enabled: self.frame.state.rules.fire,
+            wave_team: self.frame.state.rules.wave_team,
         };
         Puddles::deposit(
             self.world,
             self.combat,
+            &mut crate::entities::UnitCombatAccess::new(self.units),
+            self.frame,
             tile,
             tile,
             liquid,
@@ -145,29 +159,64 @@ impl AbilityWorld for UnitAbilityContext<'_> {
             true,
             false,
             context,
-        );
+            Some(owner),
+        )
     }
     fn effect(&mut self, name: &str, x: f32, y: f32, rotation: f32, parent: Option<EntityId>) {
         self.colored_effect(name, x, y, rotation, Color::WHITE, parent, None);
     }
-    fn nearby_allied(&self, team: TeamId, x: f32, y: f32, range: f32) -> Vec<AbilityTarget> {
-        let mut targets: Vec<_> = self
-            .units
-            .units
-            .values()
-            .filter(|u| u.team == team && u.added && u.within(x, y, range + u.hit_size / 2.0))
-            .map(target)
-            .collect();
-        if self.owner_team == team
-            && Mathf::dst2(self.owner.x, self.owner.y, x, y)
-                < (range + self.owner_hit_size / 2.0).powi(2)
-        {
-            targets.push(self.owner);
-        }
-        targets
+    fn nearby_allied(
+        &self,
+        owner: &impl AbilityUnit,
+        team: TeamId,
+        x: f32,
+        y: f32,
+        range: f32,
+    ) -> Vec<AbilityTarget> {
+        let owner_reference = owner.unit_ref();
+        let (ox, oy) = owner.position();
+        let size = owner.hit_size();
+        let references = self.units.unit_index.intersect_with(
+            Some(team),
+            Rect::new(x - range, y - range, range * 2.0, range * 2.0),
+            |reference| {
+                if reference == &owner_reference {
+                    Rect::new(ox - size / 2.0, oy - size / 2.0, size, size)
+                } else {
+                    let unit = self.units.resolve_ref(self.world, reference, None);
+                    unit.hitbox.hitbox(unit.x, unit.y)
+                }
+            },
+        );
+        references
+            .into_iter()
+            .filter_map(|reference| {
+                if reference == owner_reference {
+                    (Mathf::dst2(ox, oy, x, y) < (range + size / 2.0).powi(2)).then(|| {
+                        AbilityTarget {
+                            reference,
+                            id: owner.id(),
+                            unit_type: owner.unit_type(),
+                            x: ox,
+                            y: oy,
+                            health: owner.health(),
+                            max_health: owner.max_health(),
+                            shield: owner.shield(),
+                            shield_color: self.unit_shield_color(owner),
+                        }
+                    })
+                } else {
+                    let unit = self.units.resolve_ref(self.world, &reference, None);
+                    unit.within(x, y, range + unit.hit_size / 2.0)
+                        .then(|| target(unit, self.units.unit_type(unit.type_id)))
+                }
+            })
+            .collect()
     }
-    fn heal_unit(&mut self, id: EntityId, amount: f32) {
-        self.units.units.get_mut(&id).unwrap().heal(amount);
+    fn heal_unit(&mut self, reference: &super::unit_ref::UnitRef, amount: f32) {
+        self.units
+            .resolve_ref_mut(self.world, reference, None)
+            .heal(amount);
     }
     fn sound(&mut self, name: &str, x: f32, y: f32, pitch: f32, volume: f32) {
         self.units.ability_events.push(AbilityEvent::Sound {
@@ -178,20 +227,26 @@ impl AbilityWorld for UnitAbilityContext<'_> {
             volume,
         });
     }
-    fn set_unit_shield(&mut self, id: EntityId, shield: f32, alpha: f32) {
-        let unit = self.units.units.get_mut(&id).unwrap();
+    fn set_unit_shield(&mut self, reference: &super::unit_ref::UnitRef, shield: f32, alpha: f32) {
+        let unit = self.units.resolve_ref_mut(self.world, reference, None);
         unit.shield_comp.shield = shield;
         unit.shield_comp.shield_alpha = alpha;
     }
     fn unit_health_multiplier(&self, team: TeamId) -> f32 {
-        self.rules.unit_health(team)
+        self.frame.state.rules.unit_health(team)
+    }
+    fn unit_shield_color(&self, owner: &impl AbilityUnit) -> Color {
+        self.units
+            .unit_type(owner.unit_type())
+            .shield_color
+            .unwrap_or(crate::game::Team::get(owner.team().into()).color)
     }
     fn bullets_in_rect(&self, x: f32, y: f32, width: f32, height: f32) -> Vec<ShieldBullet> {
         self.combat
-            .bullets
-            .values()
-            .filter(|b| b.x >= x && b.x <= x + width && b.y >= y && b.y <= y + height)
-            .map(|b| {
+            .intersect_bullets(Rect::new(x, y, width, height))
+            .into_iter()
+            .map(|id| {
+                let b = self.combat.bullet_ref(id);
                 let def = &self.combat.bullet_types[b.type_id as usize];
                 ShieldBullet {
                     id: b.id,
@@ -204,12 +259,14 @@ impl AbilityWorld for UnitAbilityContext<'_> {
             })
             .collect()
     }
-    fn absorb_bullet(&mut self, id: EntityId) {
-        self.combat.absorb_with_units(
+    fn absorb_bullet(&mut self, owner: &mut Unit, id: EntityId) -> std::io::Result<()> {
+        self.combat.absorb_with_owner(
             id,
             self.world,
-            &mut crate::entities::UnitCombatAccess::new(self.units, self.rules),
-        );
+            &mut crate::entities::UnitCombatAccess::new(self.units),
+            owner,
+            self.frame,
+        )
     }
     fn colored_effect(
         &mut self,
@@ -249,26 +306,21 @@ pub(crate) fn update_abilities(
     units: &mut crate::entities::UnitWorld,
     world: &mut World,
     combat: &mut CombatWorld,
-    rules: &Rules,
+    frame: &mut UnitFrameContext<'_, '_>,
     delta: f32,
-) {
+) -> std::io::Result<()> {
     let mut abilities = std::mem::take(&mut unit.abilities);
+    let mut result = Ok(());
     for ability in &mut abilities {
-        let owner = target(unit);
-        let owner_team = unit.team;
-        let owner_hit_size = unit.hit_size;
         let (headless, network_client, environment_heat) =
             (units.headless, units.network_client, units.environment_heat);
-        ability.update(
+        result = ability.update(
             unit,
             &mut UnitAbilityContext {
                 world,
                 units,
                 combat,
-                rules,
-                owner,
-                owner_team,
-                owner_hit_size,
+                frame,
                 delta,
                 headless,
                 network_client,
@@ -276,45 +328,48 @@ pub(crate) fn update_abilities(
             },
             delta,
         );
+        if result.is_err() {
+            break;
+        }
     }
     unit.abilities = abilities;
+    result
 }
 pub(crate) fn death_abilities(
     unit: &mut Unit,
     units: &mut crate::entities::UnitWorld,
     world: &mut World,
     combat: &mut CombatWorld,
-    rules: &Rules,
-) {
+    frame: &mut UnitFrameContext<'_, '_>,
+) -> std::io::Result<()> {
     let mut abilities = std::mem::take(&mut unit.abilities);
+    let mut result = Ok(());
     for ability in &mut abilities {
-        let owner = target(unit);
-        let owner_team = unit.team;
-        let owner_hit_size = unit.hit_size;
         let (headless, network_client, environment_heat, delta) = (
             units.headless,
             units.network_client,
             units.environment_heat,
             units.last_delta,
         );
-        ability.death(
+        result = ability.death(
             unit,
             &mut UnitAbilityContext {
                 world,
                 units,
                 combat,
-                rules,
-                owner,
-                owner_team,
-                owner_hit_size,
+                frame,
                 delta,
                 headless,
                 network_client,
                 environment_heat,
             },
         );
+        if result.is_err() {
+            break;
+        }
     }
     unit.abilities = abilities;
+    result
 }
 impl crate::entities::abilities::move_effect_ability::MoveEffectUnit for Unit {
     fn velocity(&self) -> (f32, f32) {
@@ -324,7 +379,9 @@ impl crate::entities::abilities::move_effect_ability::MoveEffectUnit for Unit {
         self.hidden_in_fog
     }
 }
-impl crate::entities::abilities::move_effect_ability::MoveEffectWorld for UnitAbilityContext<'_> {
+impl crate::entities::abilities::move_effect_ability::MoveEffectWorld
+    for UnitAbilityContext<'_, '_, '_>
+{
     fn headless(&self) -> bool {
         self.headless
     }
@@ -332,7 +389,9 @@ impl crate::entities::abilities::move_effect_ability::MoveEffectWorld for UnitAb
         crate::game::Team::get(team as i32).color
     }
 }
-impl crate::entities::abilities::spawn_death_ability::SpawnDeathWorld for UnitAbilityContext<'_> {
+impl crate::entities::abilities::spawn_death_ability::SpawnDeathWorld
+    for UnitAbilityContext<'_, '_, '_>
+{
     fn is_client(&self) -> bool {
         self.network_client
     }
@@ -345,15 +404,23 @@ impl crate::entities::abilities::spawn_death_ability::SpawnDeathWorld for UnitAb
     fn random_signed(&mut self, amount: f32) -> f32 {
         self.world.rng.range(amount)
     }
-    fn spawn_unit(&mut self, unit_type: ContentId, team: TeamId, x: f32, y: f32) -> EntityId {
-        self.units.spawn_with_rng(
+    fn spawn_unit(
+        &mut self,
+        unit_type: ContentId,
+        team: TeamId,
+        x: f32,
+        y: f32,
+    ) -> std::io::Result<EntityId> {
+        self.units.spawn(
             unit_type,
             team,
             x,
             y,
             0.0,
-            &mut self.world.rng,
-            |_, _, _| {},
+            &mut crate::entities::unit_creation::UnitCreateContext {
+                world: self.world,
+                frame: self.frame,
+            },
         )
     }
     fn set_unit_rotation(&mut self, id: EntityId, rotation: f32) {
@@ -366,31 +433,43 @@ impl crate::entities::abilities::status_field_ability::StatusFieldUnit for Unit 
         self.is_shooting
     }
 }
-impl crate::entities::abilities::status_field_ability::StatusFieldWorld for UnitAbilityContext<'_> {
-    type Unit = Unit;
+impl crate::entities::abilities::energy_field_ability::EnergyFieldUnit for Unit {
+    fn damage_multiplier(&self) -> f32 {
+        self.damage_multiplier
+    }
+}
+impl crate::entities::abilities::armor_plate_ability::ArmorPlateUnit for Unit {
+    fn add_health_multiplier(&mut self, multiplier: f32) {
+        self.health_multiplier += multiplier;
+    }
+}
+impl crate::entities::abilities::status_field_ability::StatusFieldWorld
+    for UnitAbilityContext<'_, '_, '_>
+{
     fn apply_status(
         &mut self,
         owner: &mut Unit,
-        target: EntityId,
+        target: &super::unit_ref::UnitRef,
         effect: ContentId,
         duration: f32,
     ) {
-        if owner.id == target {
+        if &owner.unit_ref() == target {
             owner.apply_status(
                 effect,
                 duration,
                 self.units.unit_type(owner.type_id),
                 &self.units.status_effects,
-                self.rules.wave_team,
+                self.frame.state.rules.wave_team,
                 &mut self.world.rng,
             );
         } else {
-            self.units.apply_status(
+            self.units.apply_status_ref(
+                self.world,
                 target,
                 effect,
                 duration,
-                self.rules.wave_team,
-                &mut self.world.rng,
+                self.frame.state.rules.wave_team,
+                None,
             );
         }
     }

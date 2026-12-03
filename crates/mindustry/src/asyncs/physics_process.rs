@@ -1,8 +1,8 @@
 // Source: core/src/mindustry/async/PhysicsProcess.java
 use super::physics_quadtree::PhysicsQuadTree;
 use crate::{
-    EntityId,
     arc::math::{Mathf, Rand, Rect, Vec2},
+    entities::unit_ref::UnitRef,
 };
 use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
@@ -18,7 +18,7 @@ pub const LAYER_UNDERWATER: i32 = 3;
 
 #[derive(Debug, Clone, Copy)]
 pub struct PhysicsBody {
-    pub entity_id: EntityId,
+    pub object_id: u64,
     pub x: f32,
     pub y: f32,
     pub radius: f32,
@@ -59,25 +59,25 @@ impl PhysicsWorld {
     pub fn add(&mut self, body: PhysicsBody) {
         self.bodies.push(body);
     }
-    pub fn remove(&mut self, entity_id: EntityId) {
+    pub fn remove(&mut self, object_id: u64) {
         if let Some(index) = self
             .bodies
             .iter()
-            .position(|body| body.entity_id == entity_id)
+            .position(|body| body.object_id == object_id)
         {
             self.bodies.swap_remove(index);
         }
     }
-    pub fn body(&self, entity_id: EntityId) -> &PhysicsBody {
+    pub fn body(&self, object_id: u64) -> &PhysicsBody {
         self.bodies
             .iter()
-            .find(|body| body.entity_id == entity_id)
+            .find(|body| body.object_id == object_id)
             .unwrap()
     }
-    pub fn body_mut(&mut self, entity_id: EntityId) -> &mut PhysicsBody {
+    pub fn body_mut(&mut self, object_id: u64) -> &mut PhysicsBody {
         self.bodies
             .iter_mut()
-            .find(|body| body.entity_id == entity_id)
+            .find(|body| body.object_id == object_id)
             .unwrap()
     }
 
@@ -148,9 +148,9 @@ pub struct PhysicsEntitySnapshot {
 }
 
 pub trait PhysicsContext {
-    fn entity(&self, id: EntityId) -> Option<PhysicsEntitySnapshot>;
-    fn set_has_physics_ref(&mut self, id: EntityId, value: bool);
-    fn move_entity(&mut self, id: EntityId, x: f32, y: f32);
+    fn entity(&self, reference: &UnitRef) -> PhysicsEntitySnapshot;
+    fn set_has_physics_ref(&mut self, reference: &UnitRef, value: bool);
+    fn move_entity(&mut self, reference: &UnitRef, x: f32, y: f32);
     fn is_client(&self) -> bool;
     fn collision_radius_scale(&self) -> f32;
     fn quad_bounds(&self) -> Rect;
@@ -158,7 +158,7 @@ pub trait PhysicsContext {
 
 #[derive(Debug)]
 pub struct PhysicRef {
-    pub entity_id: EntityId,
+    pub entity: UnitRef,
     pub body: PhysicsBody,
     pub start_x: f32,
     pub start_y: f32,
@@ -170,7 +170,7 @@ pub struct PhysicsProcess {
     refs: Vec<PhysicRef>,
     workers: Vec<PhysicsWorker>,
     pending: Vec<usize>,
-    pending_adds: Vec<EntityId>,
+    pending_adds: Vec<u64>,
     pub max_physics_time: u64,
     initialized: bool,
     seeds: [i64; LAYERS],
@@ -253,19 +253,18 @@ impl PhysicsProcess {
         false
     }
 
-    pub fn add(&mut self, entity_id: EntityId, context: &mut impl PhysicsContext) {
-        let Some(entity) = context.entity(entity_id) else {
-            return;
-        };
+    pub fn add(&mut self, reference: UnitRef, context: &mut impl PhysicsContext) {
+        let entity = context.entity(&reference);
         if !entity.physics || entity.has_physics_ref {
             return;
         }
         if !self.initialized {
             self.init(context);
         }
-        context.set_has_physics_ref(entity_id, true);
+        context.set_has_physics_ref(&reference, true);
+        let object_id = reference.object_id();
         let body = PhysicsBody {
-            entity_id,
+            object_id,
             x: entity.x,
             y: entity.y,
             mass: entity.mass,
@@ -274,13 +273,13 @@ impl PhysicsProcess {
             local: true,
         };
         self.refs.push(PhysicRef {
-            entity_id,
+            entity: reference,
             body,
             start_x: entity.x,
             start_y: entity.y,
             last_layer: entity.collision_layer,
         });
-        self.pending_adds.push(entity_id);
+        self.pending_adds.push(object_id);
     }
 
     pub fn complete(&mut self) {
@@ -300,11 +299,11 @@ impl PhysicsProcess {
         }
         let local = !context.is_client();
         self.complete();
-        for entity_id in self.pending_adds.drain(..) {
+        for object_id in self.pending_adds.drain(..) {
             let reference = self
                 .refs
                 .iter()
-                .find(|reference| reference.entity_id == entity_id)
+                .find(|reference| reference.entity.object_id() == object_id)
                 .unwrap();
             if reference.last_layer >= 0 {
                 self.physics[reference.last_layer as usize]
@@ -318,10 +317,10 @@ impl PhysicsProcess {
                 reference.body = *self.physics[reference.last_layer as usize]
                     .as_ref()
                     .unwrap()
-                    .body(reference.entity_id);
+                    .body(reference.entity.object_id());
             }
             context.move_entity(
-                reference.entity_id,
+                &reference.entity,
                 reference.body.x - reference.start_x,
                 reference.body.y - reference.start_y,
             );
@@ -329,27 +328,24 @@ impl PhysicsProcess {
         let mut index = 0;
         while index < self.refs.len() {
             let reference = &mut self.refs[index];
-            let entity = context.entity(reference.entity_id);
-            if entity.is_none_or(|entity| !entity.is_added) {
-                if entity.is_some() {
-                    context.set_has_physics_ref(reference.entity_id, false);
-                }
+            let entity = context.entity(&reference.entity);
+            if !entity.is_added {
+                context.set_has_physics_ref(&reference.entity, false);
                 if reference.last_layer >= 0 {
                     self.physics[reference.last_layer as usize]
                         .as_mut()
                         .unwrap()
-                        .remove(reference.entity_id);
+                        .remove(reference.entity.object_id());
                 }
                 self.refs.swap_remove(index);
                 continue;
             }
-            let entity = entity.unwrap();
             if entity.collision_layer != reference.last_layer {
                 if reference.last_layer >= 0 {
                     self.physics[reference.last_layer as usize]
                         .as_mut()
                         .unwrap()
-                        .remove(reference.entity_id);
+                        .remove(reference.entity.object_id());
                 }
                 reference.last_layer = entity.collision_layer;
                 if reference.last_layer >= 0 {
@@ -368,7 +364,7 @@ impl PhysicsProcess {
                 *self.physics[reference.last_layer as usize]
                     .as_mut()
                     .unwrap()
-                    .body_mut(reference.entity_id) = reference.body;
+                    .body_mut(reference.entity.object_id()) = reference.body;
             }
             index += 1;
         }

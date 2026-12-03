@@ -6,14 +6,18 @@ use crate::{
     arc::math::{Mathf, Vec2},
     core::World,
     entities::unit_world::UnitWorld,
-    game::{GameState, Rules},
+    game::Rules,
     type_::ItemStack,
     world::{
-        Block, Building,
+        Block, Building, BuildingCreateContext,
         consumers::{ConsumeItems, ConsumeMultiplier, Consumer},
     },
 };
-use std::io::{self, Read, Write};
+use std::{
+    collections::BTreeMap,
+    io::{self, Read, Write},
+    sync::Arc,
+};
 
 #[derive(Clone, Debug)]
 pub struct UnitPlan {
@@ -82,7 +86,7 @@ impl UnitFactory {
     pub fn outputs_items(&self) -> bool {
         false
     }
-    pub fn plan_configs(&self, rules: &Rules) -> impl Iterator<Item = ContentId> + '_ {
+    pub fn plan_configs<'a>(&'a self, rules: &'a Rules) -> impl Iterator<Item = ContentId> + 'a {
         self.plans
             .iter()
             .filter(|plan| !rules.is_unit_banned(plan.unit))
@@ -100,7 +104,7 @@ impl UnitFactory {
         let requirements = if state.current_plan == -1 {
             Vec::new()
         } else {
-            self.plans[(state.current_plan as usize).min(self.plans.len() - 1)]
+            self.plans[state.current_plan.min((self.plans.len() - 1) as i32) as usize]
                 .requirements
                 .clone()
         };
@@ -154,22 +158,29 @@ impl UnitFactoryBuild {
     }
     /// Must be called synchronously at the original created() lifecycle point,
     /// before placement configuration or saved subclass data is applied.
-    pub fn created(&mut self, factory: &UnitFactory, units: &UnitWorld, game: &GameState) {
+    pub fn created(&mut self, factory: &UnitFactory, context: BuildingCreateContext<'_>) {
         if self.current_plan == -1 {
             self.current_plan = factory
                 .plans
                 .iter()
                 .position(|plan| {
-                    units.unit_type(plan.unit).unlockable.unlocked_now_rules(
-                        game.is_campaign(),
-                        units.network_client,
-                        &game.rules.researched,
-                    )
+                    context.unit_types[&plan.unit]
+                        .unlockable
+                        .unlocked_now_rules(
+                            context.state.is_campaign(),
+                            context.network_client,
+                            &context.state.rules.researched,
+                        )
                 })
                 .map_or(-1, |index| index as i32);
         }
     }
-    pub fn configure_plan(&mut self, factory: &UnitFactory, units: &UnitWorld, plan: i32) {
+    pub fn configure_plan(
+        &mut self,
+        factory: &UnitFactory,
+        unit_types: &BTreeMap<ContentId, Arc<crate::type_::UnitType>>,
+        plan: i32,
+    ) {
         if !factory.unit.payload.block.configurable || self.current_plan == plan {
             return;
         }
@@ -182,13 +193,18 @@ impl UnitFactoryBuild {
         if let Some(command) = self.command {
             if self
                 .unit_type(factory)
-                .is_none_or(|unit| !units.unit_type(unit).commands.contains(&command))
+                .is_none_or(|unit| !unit_types[&unit].commands.contains(&command))
             {
                 self.command = None;
             }
         }
     }
-    pub fn configure_unit(&mut self, factory: &UnitFactory, units: &UnitWorld, unit: ContentId) {
+    pub fn configure_unit(
+        &mut self,
+        factory: &UnitFactory,
+        unit_types: &BTreeMap<ContentId, Arc<crate::type_::UnitType>>,
+        unit: ContentId,
+    ) {
         if !factory.unit.payload.block.configurable {
             return;
         }
@@ -204,7 +220,7 @@ impl UnitFactoryBuild {
         self.unit.progress = 0.0;
         if self
             .command
-            .is_some_and(|command| !units.unit_type(unit).commands.contains(&command))
+            .is_some_and(|command| !unit_types[&unit].commands.contains(&command))
         {
             self.command = None;
         }

@@ -1,0 +1,1193 @@
+// Source: core/src/mindustry/input/InputHandler.java
+// Source: annotations/src/main/java/mindustry/annotations/remote/CallGenerator.java
+// Source: core/src/mindustry/entities/Units.java:canInteract
+//! The generated input calls share one decoder, local body and forwarding path.
+
+use crate::{
+    ContentId, EntityId, TilePosition,
+    ai::{UnitStance, types::ControllerState},
+    arc::{graphics::Color, math::geom::Point2},
+    core::{World, runtime_context::UnitFrameContext},
+    entities::{CombatEvent, CombatWorld, UnitRef, UnitWorld},
+    game::{
+        Teams,
+        event_type::{BuildRotateEvent, ConfigEvent, TapEvent},
+    },
+    io::{
+        data::{Reads, Writes},
+        player_serialization,
+        type_io::{self, Object},
+    },
+    net::{
+        administration::{ActionDecision, ActionType, PlayerAction},
+        arc_net_provider::ConnectionId,
+        net::now_millis,
+        rpc::RpcPacket,
+        rpc_schema::{RpcId, RpcType},
+        validate_exception::ValidateException,
+    },
+    type_::{ItemStack, LiquidStack},
+    world::BuildingRef,
+};
+use std::io;
+
+/// Only decoded arguments live here; entities remain canonical strong references.
+pub enum InputCall {
+    TileConfig {
+        build: Option<BuildingRef>,
+        value: Object,
+    },
+    TileTap {
+        tile: Option<TilePosition>,
+    },
+    RotateBlock {
+        build: Option<BuildingRef>,
+        direction: bool,
+    },
+    UnitControl {
+        unit: Option<UnitRef>,
+    },
+    UnitClear,
+    DropItem {
+        angle: f32,
+    },
+    SetUnitCommand {
+        unit_ids: Vec<i32>,
+        command: Option<ContentId>,
+    },
+    SetUnitStance {
+        unit_ids: Vec<i32>,
+        stance: Option<ContentId>,
+        enable: bool,
+    },
+    DeletePlans {
+        positions: Vec<i32>,
+    },
+    AutoDoorToggle {
+        tile: Option<TilePosition>,
+        open: bool,
+    },
+    RemoveQueueBlock {
+        x: i32,
+        y: i32,
+        breaking: bool,
+    },
+    SetItem {
+        build: Option<BuildingRef>,
+        item: Option<ContentId>,
+        amount: i32,
+    },
+    SetItems {
+        build: Option<BuildingRef>,
+        items: Vec<ItemStack>,
+    },
+    SetTileItems {
+        item: Option<ContentId>,
+        amount: i32,
+        positions: Vec<i32>,
+    },
+    ClearItems {
+        build: Option<BuildingRef>,
+    },
+    SetLiquid {
+        build: Option<BuildingRef>,
+        liquid: Option<ContentId>,
+        amount: f32,
+    },
+    SetLiquids {
+        build: Option<BuildingRef>,
+        liquids: Vec<LiquidStack>,
+    },
+    SetTileLiquids {
+        liquid: Option<ContentId>,
+        amount: f32,
+        positions: Vec<i32>,
+    },
+    ClearLiquids {
+        build: Option<BuildingRef>,
+    },
+}
+impl InputCall {
+    pub fn id(&self) -> RpcId {
+        match self {
+            Self::TileConfig { .. } => RpcId::TileConfig,
+            Self::TileTap { .. } => RpcId::TileTap,
+            Self::RotateBlock { .. } => RpcId::RotateBlock,
+            Self::UnitControl { .. } => RpcId::UnitControl,
+            Self::UnitClear => RpcId::UnitClear,
+            Self::DropItem { .. } => RpcId::DropItem,
+            Self::SetUnitCommand { .. } => RpcId::SetUnitCommand,
+            Self::SetUnitStance { .. } => RpcId::SetUnitStance,
+            Self::DeletePlans { .. } => RpcId::DeletePlans,
+            Self::AutoDoorToggle { .. } => RpcId::AutoDoorToggle,
+            Self::RemoveQueueBlock { .. } => RpcId::RemoveQueueBlock,
+            Self::SetItem { .. } => RpcId::SetItem,
+            Self::SetItems { .. } => RpcId::SetItems,
+            Self::SetTileItems { .. } => RpcId::SetTileItems,
+            Self::ClearItems { .. } => RpcId::ClearItems,
+            Self::SetLiquid { .. } => RpcId::SetLiquid,
+            Self::SetLiquids { .. } => RpcId::SetLiquids,
+            Self::SetTileLiquids { .. } => RpcId::SetTileLiquids,
+            Self::ClearLiquids { .. } => RpcId::ClearLiquids,
+        }
+    }
+}
+
+pub fn handles(id: RpcId) -> bool {
+    matches!(
+        id,
+        RpcId::TileConfig
+            | RpcId::TileTap
+            | RpcId::RotateBlock
+            | RpcId::UnitControl
+            | RpcId::UnitClear
+            | RpcId::DropItem
+            | RpcId::SetUnitCommand
+            | RpcId::SetUnitStance
+            | RpcId::DeletePlans
+            | RpcId::AutoDoorToggle
+            | RpcId::RemoveQueueBlock
+            | RpcId::SetItem
+            | RpcId::SetItems
+            | RpcId::SetTileItems
+            | RpcId::ClearItems
+            | RpcId::SetLiquid
+            | RpcId::SetLiquids
+            | RpcId::SetTileLiquids
+            | RpcId::ClearLiquids
+    )
+}
+
+pub fn read_input_call(
+    frame: &mut UnitFrameContext<'_, '_>,
+    world: &mut World,
+    units: &mut UnitWorld,
+    combat: &mut CombatWorld,
+    connection: Option<ConnectionId>,
+    packet: &RpcPacket,
+    tech_node_exists: &impl Fn(
+        crate::ctype::ContentKey,
+        &World,
+        &UnitWorld,
+        &UnitFrameContext<'_, '_>,
+    ) -> io::Result<bool>,
+) -> io::Result<()> {
+    let (player, call) = packet.read(|input| {
+        let player = if !has_caller(packet.id) {
+            None
+        } else {
+            match connection {
+                Some(connection) => frame.services.net.connections[&connection].player,
+                None => {
+                    let id = input.read_i32()?;
+                    frame.players.player_group.contains(id).then_some(id)
+                }
+            }
+        };
+        let call = match packet.id {
+            RpcId::TileConfig => InputCall::TileConfig {
+                build: read_building(input, world)?,
+                value: read_config(input, world, units, frame, tech_node_exists)?,
+            },
+            RpcId::TileTap => InputCall::TileTap {
+                tile: world.tile_at(input.read_i32()?).map(|tile| tile.pos()),
+            },
+            RpcId::RotateBlock => InputCall::RotateBlock {
+                build: read_building(input, world)?,
+                direction: input.read_bool()?,
+            },
+            RpcId::UnitControl => InputCall::UnitControl {
+                unit: player_serialization::read_unit_reference(
+                    input,
+                    world,
+                    units,
+                    &frame.state.rules,
+                    frame.services.player_units,
+                )?,
+            },
+            RpcId::UnitClear => InputCall::UnitClear,
+            RpcId::DropItem => InputCall::DropItem {
+                angle: input.read_f32()?,
+            },
+            RpcId::SetUnitCommand => InputCall::SetUnitCommand {
+                unit_ids: type_io::read_ints(input)?,
+                command: world
+                    .unit_commands
+                    .get(input.read_i16()? as usize)
+                    .map(|command| command.id),
+            },
+            RpcId::SetUnitStance => InputCall::SetUnitStance {
+                unit_ids: type_io::read_ints(input)?,
+                stance: world
+                    .unit_stances
+                    .all
+                    .get(input.read_i16()? as usize)
+                    .map(|stance| stance.id),
+                enable: input.read_bool()?,
+            },
+            RpcId::DeletePlans => InputCall::DeletePlans {
+                positions: type_io::read_ints(input)?,
+            },
+            RpcId::AutoDoorToggle => InputCall::AutoDoorToggle {
+                tile: world.tile_at(input.read_i32()?).map(|tile| tile.pos()),
+                open: input.read_bool()?,
+            },
+            RpcId::RemoveQueueBlock => InputCall::RemoveQueueBlock {
+                x: input.read_i32()?,
+                y: input.read_i32()?,
+                breaking: input.read_bool()?,
+            },
+            RpcId::SetItem => InputCall::SetItem {
+                build: read_building(input, world)?,
+                item: world
+                    .items
+                    .get(input.read_i16()? as usize)
+                    .map(|item| item.id),
+                amount: input.read_i32()?,
+            },
+            RpcId::SetItems => InputCall::SetItems {
+                build: read_building(input, world)?,
+                items: type_io::read_item_stacks(input)?,
+            },
+            RpcId::SetTileItems => InputCall::SetTileItems {
+                item: world
+                    .items
+                    .get(input.read_i16()? as usize)
+                    .map(|item| item.id),
+                amount: input.read_i32()?,
+                positions: type_io::read_ints(input)?,
+            },
+            RpcId::ClearItems => InputCall::ClearItems {
+                build: read_building(input, world)?,
+            },
+            RpcId::SetLiquid => InputCall::SetLiquid {
+                build: read_building(input, world)?,
+                liquid: world
+                    .liquids
+                    .get(input.read_i16()? as usize)
+                    .map(|liquid| liquid.id),
+                amount: input.read_f32()?,
+            },
+            RpcId::SetLiquids => InputCall::SetLiquids {
+                build: read_building(input, world)?,
+                liquids: type_io::read_liquid_stacks(input)?,
+            },
+            RpcId::SetTileLiquids => InputCall::SetTileLiquids {
+                liquid: world
+                    .liquids
+                    .get(input.read_i16()? as usize)
+                    .map(|liquid| liquid.id),
+                amount: input.read_f32()?,
+                positions: type_io::read_ints(input)?,
+            },
+            RpcId::ClearLiquids => InputCall::ClearLiquids {
+                build: read_building(input, world)?,
+            },
+            _ => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("{} is not an input call", packet.schema().name),
+                ));
+            }
+        };
+        Ok((player, call))
+    })?;
+    let player_reference = player.map(|player| frame.players.player(player).reference.clone());
+    input_body(frame, world, units, combat, player, &call)?;
+    if let Some(connection) = connection {
+        if packet.schema().forward {
+            let forwarded = encode_call(
+                frame,
+                world,
+                units,
+                player_reference.as_ref().map(|player| player.id()),
+                &call,
+                true,
+            )?;
+            frame.services.net.forward_rpc(connection, &forwarded)?;
+        }
+    }
+    Ok(())
+}
+
+/// Generated Call order: local body first, then direction-specific serialization.
+pub fn call_input(
+    frame: &mut UnitFrameContext<'_, '_>,
+    world: &mut World,
+    units: &mut UnitWorld,
+    combat: &mut CombatWorld,
+    player: Option<EntityId>,
+    call: InputCall,
+) -> io::Result<()> {
+    let player_reference = player.map(|player| frame.players.player(player).reference.clone());
+    if frame.services.net.invokes_locally(call.id()) {
+        input_body(frame, world, units, combat, player, &call)?;
+    }
+    if frame.services.net.transmits(call.id()) {
+        let packet = encode_call(
+            frame,
+            world,
+            units,
+            player_reference.as_ref().map(|player| player.id()),
+            &call,
+            frame.services.net.server(),
+        )?;
+        frame.services.net.send_rpc(&packet)?;
+    }
+    Ok(())
+}
+
+pub fn tile_config(
+    frame: &mut UnitFrameContext<'_, '_>,
+    world: &mut World,
+    units: &mut UnitWorld,
+    combat: &mut CombatWorld,
+    player: Option<EntityId>,
+    build: Option<&BuildingRef>,
+    value: &Object,
+) -> io::Result<()> {
+    call_input(
+        frame,
+        world,
+        units,
+        combat,
+        player,
+        InputCall::TileConfig {
+            build: build.cloned(),
+            value: value.clone(),
+        },
+    )
+}
+
+/// Building.configure stores the last selected configuration before invoking Call.
+pub fn building_configure(
+    frame: &mut UnitFrameContext<'_, '_>,
+    world: &mut World,
+    units: &mut UnitWorld,
+    combat: &mut CombatWorld,
+    build: &BuildingRef,
+    value: &Object,
+) -> io::Result<()> {
+    let block = world.resolve_building_ref(units, build, None).block;
+    world.blocks[block as usize].last_config =
+        (!matches!(value, Object::Null)).then(|| std::rc::Rc::new(value.clone()));
+    let player = frame.services.local_player_id;
+    tile_config(frame, world, units, combat, player, Some(build), value)
+}
+
+/// Building.configureAny does not change lastConfig and passes a null player.
+pub fn building_configure_any(
+    frame: &mut UnitFrameContext<'_, '_>,
+    world: &mut World,
+    units: &mut UnitWorld,
+    combat: &mut CombatWorld,
+    build: &BuildingRef,
+    value: &Object,
+) -> io::Result<()> {
+    tile_config(frame, world, units, combat, None, Some(build), value)
+}
+
+pub fn call_unit_control(
+    frame: &mut UnitFrameContext<'_, '_>,
+    world: &mut World,
+    units: &mut UnitWorld,
+    combat: &mut CombatWorld,
+    player: Option<EntityId>,
+    unit: Option<&UnitRef>,
+) -> io::Result<()> {
+    crate::input::remote_control::call_unit_control(frame, world, units, combat, player, unit)
+}
+
+pub fn call_unit_clear(
+    frame: &mut UnitFrameContext<'_, '_>,
+    world: &mut World,
+    units: &mut UnitWorld,
+    combat: &mut CombatWorld,
+    player: Option<EntityId>,
+) -> io::Result<()> {
+    crate::input::remote_control::call_unit_clear(frame, world, units, combat, player)
+}
+
+fn read_building(input: &mut Reads<&[u8]>, world: &World) -> io::Result<Option<BuildingRef>> {
+    Ok(world
+        .build_at(input.read_i32()?)
+        .map(|build| build.object_ref()))
+}
+
+/// TypeIO.readObject resolves configuration values as the packet is decoded.
+/// The application supplies lookup of the actual UnlockableContent.techNode;
+/// it is not inferred from registration or from a second research-node cache.
+fn read_config(
+    input: &mut Reads<&[u8]>,
+    world: &World,
+    units: &UnitWorld,
+    frame: &UnitFrameContext<'_, '_>,
+    tech_node_exists: &impl Fn(
+        crate::ctype::ContentKey,
+        &World,
+        &UnitWorld,
+        &UnitFrameContext<'_, '_>,
+    ) -> io::Result<bool>,
+) -> io::Result<Object> {
+    type_io::read_object_net(input, world, units, frame.services.registry, &|key| {
+        tech_node_exists(key, world, units, frame)
+    })
+}
+
+fn has_caller(id: RpcId) -> bool {
+    id.schema()
+        .fields
+        .first()
+        .is_some_and(|field| field.type_ == RpcType::Player)
+}
+
+fn write_building(
+    output: &mut Writes<Vec<u8>>,
+    world: &World,
+    units: &UnitWorld,
+    build: Option<&BuildingRef>,
+) -> io::Result<()> {
+    output.write_i32(build.map_or(-1, |build| {
+        world.resolve_building_ref(units, build, None).tile
+    }))
+}
+
+fn encode_call(
+    frame: &UnitFrameContext<'_, '_>,
+    world: &World,
+    units: &UnitWorld,
+    player: Option<EntityId>,
+    call: &InputCall,
+    sending_server: bool,
+) -> io::Result<RpcPacket> {
+    if let InputCall::UnitControl { unit } = call {
+        return crate::input::remote_control::encode_unit_control(
+            frame,
+            world,
+            units,
+            player,
+            unit.as_ref(),
+            sending_server,
+        );
+    }
+    if let InputCall::UnitClear = call {
+        return crate::input::remote_control::encode_unit_clear(
+            frame,
+            world,
+            units,
+            player,
+            sending_server,
+        );
+    }
+    RpcPacket::new(call.id(), |output| {
+        if sending_server && has_caller(call.id()) {
+            output.write_i32(player.unwrap_or(-1))?;
+        }
+        match call {
+            InputCall::TileConfig { build, value } => {
+                write_building(output, world, units, build.as_ref())?;
+                type_io::write_object(output, value)
+            }
+            InputCall::TileTap { tile } => output.write_i32(tile.unwrap_or(-1)),
+            InputCall::RotateBlock { build, direction } => {
+                write_building(output, world, units, build.as_ref())?;
+                output.write_bool(*direction)
+            }
+            InputCall::UnitControl { .. } | InputCall::UnitClear => unreachable!(),
+            InputCall::DropItem { angle } => output.write_f32(*angle),
+            InputCall::SetUnitCommand { unit_ids, command } => {
+                type_io::write_ints(output, unit_ids)?;
+                type_io::write_content_id(output, *command)
+            }
+            InputCall::SetUnitStance {
+                unit_ids,
+                stance,
+                enable,
+            } => {
+                type_io::write_ints(output, unit_ids)?;
+                type_io::write_content_id(output, *stance)?;
+                output.write_bool(*enable)
+            }
+            InputCall::DeletePlans { positions } => type_io::write_ints(output, positions),
+            InputCall::AutoDoorToggle { tile, open } => {
+                output.write_i32(tile.unwrap_or(-1))?;
+                output.write_bool(*open)
+            }
+            InputCall::RemoveQueueBlock { x, y, breaking } => {
+                output.write_i32(*x)?;
+                output.write_i32(*y)?;
+                output.write_bool(*breaking)
+            }
+            InputCall::SetItem {
+                build,
+                item,
+                amount,
+            } => {
+                write_building(output, world, units, build.as_ref())?;
+                type_io::write_content_id(output, *item)?;
+                output.write_i32(*amount)
+            }
+            InputCall::SetItems { build, items } => {
+                write_building(output, world, units, build.as_ref())?;
+                type_io::write_item_stacks(output, items)
+            }
+            InputCall::SetTileItems {
+                item,
+                amount,
+                positions,
+            } => {
+                type_io::write_content_id(output, *item)?;
+                output.write_i32(*amount)?;
+                type_io::write_ints(output, positions)
+            }
+            InputCall::ClearItems { build } | InputCall::ClearLiquids { build } => {
+                write_building(output, world, units, build.as_ref())
+            }
+            InputCall::SetLiquid {
+                build,
+                liquid,
+                amount,
+            } => {
+                write_building(output, world, units, build.as_ref())?;
+                type_io::write_content_id(output, *liquid)?;
+                output.write_f32(*amount)
+            }
+            InputCall::SetLiquids { build, liquids } => {
+                write_building(output, world, units, build.as_ref())?;
+                type_io::write_liquid_stacks(output, liquids)
+            }
+            InputCall::SetTileLiquids {
+                liquid,
+                amount,
+                positions,
+            } => {
+                type_io::write_content_id(output, *liquid)?;
+                output.write_f32(*amount)?;
+                type_io::write_ints(output, positions)
+            }
+        }
+    })
+}
+
+fn input_body(
+    frame: &mut UnitFrameContext<'_, '_>,
+    world: &mut World,
+    units: &mut UnitWorld,
+    combat: &mut CombatWorld,
+    player: Option<EntityId>,
+    call: &InputCall,
+) -> io::Result<()> {
+    match call {
+        InputCall::TileConfig { build, value } => {
+            tile_config_body(frame, world, units, combat, player, build.as_ref(), value)
+        }
+        InputCall::TileTap { tile } => {
+            if let Some(tile) = tile {
+                frame.fire_combat_event(
+                    world,
+                    units,
+                    combat,
+                    &mut TapEvent {
+                        player,
+                        tile: *tile,
+                    },
+                    None,
+                    None,
+                    None,
+                )?;
+            }
+            Ok(())
+        }
+        InputCall::RotateBlock { build, direction } => rotate_block_body(
+            frame,
+            world,
+            units,
+            combat,
+            player,
+            build.as_ref(),
+            *direction,
+        ),
+        InputCall::UnitControl { unit } => crate::input::remote_control::unit_control(
+            world,
+            units,
+            combat,
+            frame,
+            player,
+            unit.as_ref(),
+        ),
+        InputCall::UnitClear => {
+            crate::input::remote_control::unit_clear(world, units, combat, frame, player)
+        }
+        InputCall::DropItem { angle } => {
+            let Some(player) = player else {
+                return Ok(());
+            };
+            let player = frame.players.player(player);
+            let Some(reference) = &player.unit else {
+                return Ok(());
+            };
+            let unit = units.resolve_ref(world, reference, None);
+            if frame.services.net.server() && unit.stack.amount <= 0 {
+                return Err(ValidateException::io(
+                    player.id,
+                    "Player cannot drop an item.",
+                ));
+            }
+            if !frame.services.headless {
+                let effect = frame.effects.find("dropItem").unwrap().id;
+                frame.effects.create(
+                    crate::entities::effect::EffectSpawn {
+                        effect,
+                        x: unit.x,
+                        y: unit.y,
+                        rotation: *angle,
+                        color: Color::WHITE,
+                        data: Some(std::rc::Rc::new(crate::entities::effect::ItemEffectData {
+                            item: unit.stack.item,
+                        })),
+                        parent: None,
+                    },
+                    frame.services.effect_viewport.unwrap(),
+                    false,
+                    frame.services.settings.get_bool_or("effects", true),
+                    &world.timers,
+                    |_| None,
+                );
+            }
+            units.resolve_ref_mut(world, reference, None).clear_item();
+            Ok(())
+        }
+        InputCall::SetUnitCommand { unit_ids, command } => {
+            set_unit_command_body(frame, world, units, player, unit_ids, *command)
+        }
+        InputCall::SetUnitStance {
+            unit_ids,
+            stance,
+            enable,
+        } => set_unit_stance_body(frame, world, units, player, unit_ids, *stance, *enable),
+        InputCall::DeletePlans { positions } => {
+            if frame.services.net.server() {
+                let mut action = action(player, ActionType::RemovePlanned);
+                action.plans = Some(positions);
+                if !allow_action(frame, &action)? {
+                    return Err(ValidateException::io(player, "Player cannot remove plans."));
+                }
+            }
+            if let Some(player) = player {
+                let team = frame.players.player(player).team;
+                frame
+                    .state
+                    .teams
+                    .get_mut(team)
+                    .plans
+                    .borrow_mut()
+                    .retain(|plan| {
+                        let mut plan = plan.borrow_mut();
+                        if positions.iter().any(|position| {
+                            Point2::unpack(*position) == Point2::new(plan.x as i32, plan.y as i32)
+                        }) {
+                            plan.removed = true;
+                            false
+                        } else {
+                            true
+                        }
+                    });
+            }
+            Ok(())
+        }
+        InputCall::AutoDoorToggle { tile, open } => {
+            crate::world::blocks::defense::runtime::DefenseRuntime::auto_door_toggle(
+                world, units, combat, frame, *tile, *open,
+            )
+        }
+        InputCall::RemoveQueueBlock { x, y, breaking } => {
+            let player = frame
+                .players
+                .player(frame.services.local_player_id.unwrap());
+            if !player.dead(world, units) {
+                player
+                    .unit_mut(world, units)
+                    .unwrap()
+                    .remove_build(*x, *y, *breaking);
+            }
+            Ok(())
+        }
+        InputCall::SetItem {
+            build,
+            item,
+            amount,
+        } => {
+            if let Some(build) = build {
+                if let Some(items) = &mut world.resolve_building_ref_mut(units, build, None).items {
+                    items.set(item.unwrap(), *amount);
+                }
+            }
+            Ok(())
+        }
+        InputCall::SetItems { build, items } => {
+            if let Some(build) = build {
+                if let Some(module) = &mut world.resolve_building_ref_mut(units, build, None).items
+                {
+                    for stack in items {
+                        module.set(stack.item, stack.amount);
+                    }
+                }
+            }
+            Ok(())
+        }
+        InputCall::SetTileItems {
+            item,
+            amount,
+            positions,
+        } => {
+            for &position in positions {
+                if let Some(build) = world.build_at_mut(position) {
+                    if let Some(items) = &mut build.items {
+                        items.set(item.unwrap(), *amount);
+                    }
+                }
+            }
+            Ok(())
+        }
+        InputCall::ClearItems { build } => {
+            if let Some(build) = build {
+                if let Some(items) = &mut world.resolve_building_ref_mut(units, build, None).items {
+                    items.clear();
+                }
+            }
+            Ok(())
+        }
+        InputCall::SetLiquid {
+            build,
+            liquid,
+            amount,
+        } => {
+            if let Some(build) = build {
+                if let Some(liquids) =
+                    &mut world.resolve_building_ref_mut(units, build, None).liquids
+                {
+                    liquids.set(liquid.unwrap(), *amount);
+                }
+            }
+            Ok(())
+        }
+        InputCall::SetLiquids { build, liquids } => {
+            if let Some(build) = build {
+                if let Some(module) =
+                    &mut world.resolve_building_ref_mut(units, build, None).liquids
+                {
+                    for stack in liquids {
+                        module.set(stack.liquid, stack.amount);
+                    }
+                }
+            }
+            Ok(())
+        }
+        InputCall::SetTileLiquids {
+            liquid,
+            amount,
+            positions,
+        } => {
+            for &position in positions {
+                if let Some(build) = world.build_at_mut(position) {
+                    if let Some(liquids) = &mut build.liquids {
+                        liquids.set(liquid.unwrap(), *amount);
+                    }
+                }
+            }
+            Ok(())
+        }
+        InputCall::ClearLiquids { build } => {
+            if let Some(build) = build {
+                if let Some(liquids) =
+                    &mut world.resolve_building_ref_mut(units, build, None).liquids
+                {
+                    liquids.clear();
+                }
+            }
+            Ok(())
+        }
+    }
+}
+
+fn action<'a>(player: Option<EntityId>, action_type: ActionType) -> PlayerAction<'a> {
+    PlayerAction {
+        player,
+        action_type,
+        tile: None,
+        block: None,
+        rotation: 0,
+        config: None,
+        item: None,
+        item_amount: 0,
+        unit: None,
+        plans: None,
+        unit_ids: None,
+        unit_command: None,
+        building_positions: None,
+        ping_text: None,
+        ping_x: 0.0,
+        ping_y: 0.0,
+    }
+}
+
+fn allow_action(
+    frame: &mut UnitFrameContext<'_, '_>,
+    action: &PlayerAction<'_>,
+) -> io::Result<bool> {
+    let connection = action.player.and_then(|player| {
+        frame
+            .services
+            .net
+            .connections
+            .values()
+            .find(|session| session.player == Some(player))
+            .map(|session| session.id)
+    });
+    let local = action
+        .player
+        .is_none_or(|player| frame.players.player(player).local);
+    let uuid = connection
+        .map(|id| frame.services.net.connections[&id].uuid.as_str())
+        .unwrap_or("");
+    match frame.services.net_server.admins.allow_action(
+        uuid,
+        local,
+        action,
+        now_millis(),
+        frame.state.tick as f32,
+        frame.services.settings,
+    ) {
+        ActionDecision::Allowed => Ok(true),
+        ActionDecision::Denied { message, kick } => {
+            if let Some(connection) = connection {
+                if let Some(message) = message {
+                    frame.services.net.send_rpc_to(
+                        connection,
+                        &RpcPacket::new(RpcId::SendMessage, |output| {
+                            type_io::write_string(output, Some(&message))
+                        })?,
+                    )?;
+                }
+                if let Some((message, duration)) = kick {
+                    let session = &frame.services.net.connections[&connection];
+                    frame.services.net_server.admins.handle_kicked(
+                        &session.uuid,
+                        &session.address,
+                        duration,
+                        now_millis(),
+                    );
+                    frame.services.net.kick_message(connection, &message)?;
+                    frame.services.net_server.admins.save();
+                }
+            }
+            Ok(false)
+        }
+    }
+}
+
+fn can_interact(
+    frame: &UnitFrameContext<'_, '_>,
+    world: &World,
+    units: &UnitWorld,
+    player: Option<EntityId>,
+    build: &BuildingRef,
+) -> bool {
+    player.is_none_or(|player| {
+        Teams::can_interact(
+            frame.players.player(player).team,
+            world.resolve_building_ref(units, build, None).team,
+        )
+    }) || frame.state.rules.editor
+}
+
+fn tile_config_body(
+    frame: &mut UnitFrameContext<'_, '_>,
+    world: &mut World,
+    units: &mut UnitWorld,
+    combat: &mut CombatWorld,
+    player: Option<EntityId>,
+    build: Option<&BuildingRef>,
+    value: &Object,
+) -> io::Result<()> {
+    let Some(build) = build else {
+        if frame.services.net.server() {
+            return Err(ValidateException::io(player, "building is null"));
+        }
+        return Ok(());
+    };
+    if frame.services.net.server() {
+        let mut action = action(player, ActionType::Configure);
+        action.tile = Some(world.resolve_building_ref(units, build, None).tile);
+        action.config = (!matches!(value, Object::Null)).then_some(value);
+        if !can_interact(frame, world, units, player, build) || !allow_action(frame, &action)? {
+            let player = player.unwrap();
+            let connection = frame
+                .services
+                .net
+                .connections
+                .values()
+                .find(|connection| connection.player == Some(player))
+                .map(|connection| connection.id);
+            if let Some(connection) = connection {
+                let value = crate::world::building_configuration::configuration_for_reference(
+                    world, units, build,
+                )?;
+                let undo = encode_call(
+                    frame,
+                    world,
+                    units,
+                    Some(player),
+                    &InputCall::TileConfig {
+                        build: Some(build.clone()),
+                        value,
+                    },
+                    true,
+                )?;
+                frame.services.net.send_rpc_to(connection, &undo)?;
+            }
+            if !frame.players.player(player).local {
+                return Err(ValidateException::io(
+                    player,
+                    "Player cannot configure a tile.",
+                ));
+            }
+            return Ok(());
+        }
+    }
+    if let Some(player) = player {
+        world
+            .resolve_building_ref_mut(units, build, None)
+            .update_last_access(frame.players.player(player));
+    }
+    let by = player.and_then(|player| {
+        let player = frame.players.player(player);
+        if player.dead(world, units) {
+            None
+        } else {
+            player.unit.clone()
+        }
+    });
+    crate::world::building_configuration::configured_parts(
+        world,
+        units,
+        combat,
+        frame,
+        build,
+        by.as_ref(),
+        value,
+    )?;
+    frame.fire_combat_event(
+        world,
+        units,
+        combat,
+        &mut ConfigEvent {
+            tile: build.id(),
+            player,
+            value: value.clone(),
+        },
+        None,
+        None,
+        None,
+    )
+}
+
+fn rotate_block_body(
+    frame: &mut UnitFrameContext<'_, '_>,
+    world: &mut World,
+    units: &mut UnitWorld,
+    combat: &mut CombatWorld,
+    player: Option<EntityId>,
+    build: Option<&BuildingRef>,
+    direction: bool,
+) -> io::Result<()> {
+    let Some(build) = build else {
+        return Ok(());
+    };
+    let next = (world.resolve_building_ref(units, build, None).rotation
+        + if direction { 1 } else { -1 })
+    .rem_euclid(4);
+    if frame.services.net.server() {
+        let mut action = action(player, ActionType::Rotate);
+        action.tile = Some(world.resolve_building_ref(units, build, None).tile);
+        action.rotation = next;
+        if !can_interact(frame, world, units, player, build) || !allow_action(frame, &action)? {
+            return Err(ValidateException::io(
+                player,
+                "Player cannot rotate a block.",
+            ));
+        }
+    }
+    let building = world.resolve_building_ref_mut(units, build, None);
+    if let Some(player) = player {
+        building.update_last_access(frame.players.player(player));
+    }
+    let previous = building.rotation;
+    building.rotation = next;
+    crate::world::building_configuration::update_proximity_parts(
+        world, units, combat, frame, build,
+    )?;
+    let building = world.resolve_building_ref_mut(units, build, None);
+    building.no_sleep();
+    let (x, y, block) = (building.x, building.y, building.block);
+    frame.emit_position_effect(
+        world,
+        "rotateBlock",
+        x,
+        y,
+        world.block(block).size as f32,
+        Color::WHITE,
+    );
+    if !frame.services.headless {
+        combat.events.push(CombatEvent::Sound {
+            name: "blockRotate".into(),
+            x,
+            y,
+            pitch: 1.0 + world.rng.range(0.1),
+            volume: 1.0,
+        });
+    }
+    let unit = player.and_then(|player| frame.players.player(player).unit_id());
+    frame.fire_combat_event(
+        world,
+        units,
+        combat,
+        &mut BuildRotateEvent {
+            build: build.id(),
+            unit,
+            previous,
+        },
+        None,
+        None,
+        None,
+    )
+}
+
+fn set_unit_stance_body(
+    frame: &mut UnitFrameContext<'_, '_>,
+    world: &mut World,
+    units: &mut UnitWorld,
+    player: Option<EntityId>,
+    ids: &[i32],
+    stance: Option<ContentId>,
+    enable: bool,
+) -> io::Result<()> {
+    let (Some(player), Some(stance)) = (player, stance) else {
+        return Ok(());
+    };
+    if frame.services.net.server() {
+        let mut action = action(Some(player), ActionType::CommandUnits);
+        action.unit_ids = Some(ids);
+        if !allow_action(frame, &action)? {
+            return Err(ValidateException::io(
+                player,
+                "Player cannot command units.",
+            ));
+        }
+    }
+    let player = frame.players.player(player);
+    for &id in ids {
+        let Some(reference) = units.unit_ref(id) else {
+            continue;
+        };
+        let unit = units.resolve_ref(world, &reference, None);
+        if unit.team != player.team {
+            continue;
+        }
+        let Some(ControllerState::Command(ai)) = units.controller_ref(world, &reference) else {
+            continue;
+        };
+        let definition = units.unit_type(unit.type_id);
+        let allowed = definition.allow_stance(
+            unit,
+            Some(&world.unit_commands[ai.current_command() as usize]),
+            world,
+            stance,
+        );
+        let Some(mut controller) = units.take_controller_ref(world, &reference) else {
+            unreachable!()
+        };
+        let ControllerState::Command(ai) = &mut *controller else {
+            unreachable!()
+        };
+        let stance = &world.unit_stances.all[stance as usize];
+        let toggle = stance.toggle;
+        if stance.id == UnitStance::STOP {
+            ai.clear_commands();
+        } else if allowed {
+            ai.set_stance_enabled(stance, !toggle || enable);
+        }
+        units.put_controller_ref(world, &reference, controller);
+        units
+            .resolve_ref_mut(world, &reference, None)
+            .last_commanded = Some(player.colored_name());
+    }
+    Ok(())
+}
+
+fn set_unit_command_body(
+    frame: &mut UnitFrameContext<'_, '_>,
+    world: &mut World,
+    units: &mut UnitWorld,
+    player: Option<EntityId>,
+    ids: &[i32],
+    command: Option<ContentId>,
+) -> io::Result<()> {
+    let (Some(player), Some(command)) = (player, command) else {
+        return Ok(());
+    };
+    if frame.services.net.server() {
+        let mut action = action(Some(player), ActionType::CommandUnits);
+        action.unit_ids = Some(ids);
+        action.unit_command = Some(command);
+        if !allow_action(frame, &action)? {
+            return Err(ValidateException::io(
+                player,
+                "Player cannot command units.",
+            ));
+        }
+    }
+    let player = frame.players.player(player);
+    for &id in ids {
+        let Some(reference) = units.unit_ref(id) else {
+            continue;
+        };
+        let unit = units.resolve_ref(world, &reference, None);
+        let definition = units.unit_type_ref(unit.type_id);
+        if unit.team != player.team || !definition.allow_command(command) {
+            continue;
+        }
+        let Some(ControllerState::Command(ai)) = units.controller_ref(world, &reference) else {
+            continue;
+        };
+        let reset = world.unit_commands[command as usize].reset_target
+            || world.unit_commands[ai.current_command() as usize].reset_target;
+        let Some(mut controller) = units.take_controller_ref(world, &reference) else {
+            unreachable!()
+        };
+        let ControllerState::Command(ai) = &mut *controller else {
+            unreachable!()
+        };
+        let unit = units.resolve_ref_mut(world, &reference, None);
+        ai.command(command, unit, &definition);
+        if reset {
+            ai.target_pos = None;
+            ai.attack_target = None;
+        }
+        unit.last_commanded = Some(player.colored_name());
+        let mut available = Vec::new();
+        definition.get_unit_stances(
+            units.resolve_ref(world, &reference, None),
+            Some(&world.unit_commands[ai.current_command() as usize]),
+            world,
+            &mut available,
+        );
+        for stance in &world.unit_stances.all {
+            if ai.has_stance(Some(stance.id)) && !available.contains(&stance.id) {
+                ai.disable_stance(stance.id);
+            }
+        }
+        units.put_controller_ref(world, &reference, controller);
+    }
+    Ok(())
+}

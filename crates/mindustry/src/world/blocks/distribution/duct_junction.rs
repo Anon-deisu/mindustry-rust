@@ -1,5 +1,7 @@
 // Source: core/src/mindustry/world/blocks/distribution/DuctJunction.java
 use super::ItemWorld;
+use super::ItemWorldView;
+use crate::world::ItemContext;
 use crate::{
     ContentId, TilePosition,
     arc::graphics::Color,
@@ -48,6 +50,7 @@ impl DuctJunctionBuild {
         world: &mut impl ItemWorld,
         position: TilePosition,
         delta: f32,
+        item_context: ItemContext<'_>,
     ) {
         let increment = world.building(position).edelta(delta) / config.speed * 2.0;
         for direction in 0..4 {
@@ -56,9 +59,9 @@ impl DuctJunctionBuild {
                 if self.times[direction] >= 1.0 - 1.0 / config.speed {
                     if let Some(next) = world.nearby(position, direction as i32) {
                         if world.building(next).team == world.building(position).team
-                            && world.accept_item(next, position, item)
+                            && world.accept_item(next, position, item, item_context)
                         {
-                            world.handle_item(next, position, item);
+                            world.handle_item(next, position, item, item_context);
                             self.item_data[direction] = None;
                             world
                                 .building_mut(position)
@@ -75,31 +78,35 @@ impl DuctJunctionBuild {
             }
         }
     }
-    pub fn handle_item(
+    pub fn handle_item<K: Copy + Eq>(
         &mut self,
-        world: &mut impl ItemWorld,
-        position: TilePosition,
-        source: TilePosition,
+        world: &mut impl ItemWorld<K>,
+        position: K,
+        source: K,
         item: ContentId,
     ) {
-        let relative = world.facing_direction(source, position);
+        let facing = world.facing_direction(source, position);
+        self.handle_item_building(world.building_mut(position), facing, item);
+    }
+    pub fn handle_item_building(
+        &mut self,
+        building: &mut crate::world::Building,
+        facing: i32,
+        item: ContentId,
+    ) {
+        let relative = facing;
         if relative == -1 {
             return;
         }
         self.item_data[relative as usize] = Some(item);
         self.times[relative as usize] = -1.0;
-        world
-            .building_mut(position)
-            .items
-            .as_mut()
-            .unwrap()
-            .add(item, 1);
+        building.items.as_mut().unwrap().add(item, 1);
     }
-    pub fn accept_item(
+    pub fn accept_item<K: Copy + Eq>(
         &self,
-        world: &impl ItemWorld,
-        position: TilePosition,
-        source: TilePosition,
+        world: &impl ItemWorldView<K>,
+        position: K,
+        source: K,
     ) -> bool {
         let relative = world.facing_direction(source, position);
         if relative == -1 || self.item_data[relative as usize].is_some() {
@@ -114,6 +121,14 @@ impl DuctJunctionBuild {
         world: &mut impl ItemWorld,
         position: TilePosition,
         item: ContentId,
+        amount: i32,
+    ) -> i32 {
+        self.remove_stack_from_building(world.building_mut(position), item, amount)
+    }
+    pub fn remove_stack_from_building(
+        &mut self,
+        building: &mut crate::world::Building,
+        item: ContentId,
         mut amount: i32,
     ) -> i32 {
         let mut removed = 0;
@@ -125,12 +140,7 @@ impl DuctJunctionBuild {
                 amount -= 1;
                 removed += 1;
                 *slot = None;
-                world
-                    .building_mut(position)
-                    .items
-                    .as_mut()
-                    .unwrap()
-                    .remove(item, 1);
+                building.items.as_mut().unwrap().remove(item, 1);
             }
         }
         removed

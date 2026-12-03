@@ -1,5 +1,7 @@
 // Source: core/src/mindustry/world/blocks/distribution/OverflowDuct.java
 use super::ItemWorld;
+use super::ItemWorldView;
+use crate::world::ItemContext;
 use crate::{
     ContentId, TilePosition,
     world::{Block, meta::BlockGroup},
@@ -48,12 +50,13 @@ impl OverflowDuctBuild {
         world: &mut impl ItemWorld,
         position: TilePosition,
         delta: f32,
+        item_context: ItemContext<'_>,
     ) {
         self.progress += world.building(position).edelta(delta) / config.speed * 2.0;
         if let Some(item) = self.current {
             if self.progress >= 1.0 - 1.0 / config.speed {
-                if let Some(target) = self.target(config, world, position) {
-                    world.handle_item(target, position, item);
+                if let Some(target) = self.target(config, world, position, item_context) {
+                    world.handle_item(target, position, item, item_context);
                     let b = world.building_mut(position);
                     b.cdump = if b.cdump == 0 { 2 } else { 0 };
                     b.items.as_mut().unwrap().remove(item, 1);
@@ -73,12 +76,14 @@ impl OverflowDuctBuild {
         config: &OverflowDuct,
         world: &impl ItemWorld,
         position: TilePosition,
+        item_context: ItemContext<'_>,
     ) -> Option<TilePosition> {
         let item = self.current?;
         let b = world.building(position);
         let rotation = b.rotation;
-        let accepts =
-            |id| world.building(id).team == b.team && world.accept_item(id, position, item);
+        let accepts = |id| {
+            world.building(id).team == b.team && world.accept_item(id, position, item, item_context)
+        };
         if config.invert {
             let left = world.nearby(position, (rotation + 1) % 4);
             let right = world.nearby(position, (rotation + 3) % 4);
@@ -109,25 +114,28 @@ impl OverflowDuctBuild {
         }
         None
     }
-    pub fn accept_item(
+    pub fn accept_item<K: Copy + Eq>(
         &self,
-        world: &impl ItemWorld,
-        position: TilePosition,
-        source: TilePosition,
+        world: &impl ItemWorldView<K>,
+        position: K,
+        source: K,
     ) -> bool {
         self.current.is_none()
             && world.building(position).items.as_ref().unwrap().total() == 0
             && world.facing_direction(source, position) == world.building(position).rotation
     }
-    pub fn handle_item(
+    pub fn handle_item<K: Copy + Eq>(
         &mut self,
-        world: &mut impl ItemWorld,
-        position: TilePosition,
+        world: &mut impl ItemWorld<K>,
+        position: K,
         item: ContentId,
     ) {
+        self.handle_item_building(world.building_mut(position), item);
+    }
+    pub fn handle_item_building(&mut self, building: &mut crate::world::Building, item: ContentId) {
         self.current = Some(item);
         self.progress = -1.0;
-        let b = world.building_mut(position);
+        let b = building;
         b.items.as_mut().unwrap().add(item, 1);
         b.no_sleep();
     }
@@ -138,7 +146,15 @@ impl OverflowDuctBuild {
         item: ContentId,
         amount: i32,
     ) -> i32 {
-        let removed = world.building_mut(position).remove_stack(item, amount);
+        self.remove_stack_from_building(world.building_mut(position), item, amount)
+    }
+    pub fn remove_stack_from_building(
+        &mut self,
+        building: &mut crate::world::Building,
+        item: ContentId,
+        amount: i32,
+    ) -> i32 {
+        let removed = building.remove_stack(item, amount);
         if self.current == Some(item) {
             self.current = None;
         }

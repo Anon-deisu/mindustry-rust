@@ -41,13 +41,18 @@ impl TileOp {
             | ((value as u32 as u64) << 31)) as i64
     }
 
-    pub fn x(value: i64) -> i32 { (value as u64 & 0x3fff) as i32 }
-    pub fn y(value: i64) -> i32 { ((value as u64 >> 14) & 0x3fff) as i32 }
-    pub fn operation(value: i64) -> OperationType {
-        OperationType::try_from(((value as u64 >> 28) & 7) as u8)
-            .expect("Invalid type.")
+    pub fn x(value: i64) -> i32 {
+        (value as u64 & 0x3fff) as i32
     }
-    pub fn value(value: i64) -> i32 { (value as u64 >> 31) as u32 as i32 }
+    pub fn y(value: i64) -> i32 {
+        ((value as u64 >> 14) & 0x3fff) as i32
+    }
+    pub fn operation(value: i64) -> OperationType {
+        OperationType::try_from(((value as u64 >> 28) & 7) as u8).expect("Invalid type.")
+    }
+    pub fn value(value: i64) -> i32 {
+        (value as u64 >> 31) as u32 as i32
+    }
 }
 
 /// The tile's three signed byte data fields packed in their generated order.
@@ -55,19 +60,30 @@ pub struct TileOpData;
 
 impl TileOpData {
     pub fn get(data: i8, floor_data: i8, overlay_data: i8) -> i32 {
-        data as u8 as i32 | ((floor_data as u8 as i32) << 8)
-            | ((overlay_data as u8 as i32) << 16)
+        data as u8 as i32 | ((floor_data as u8 as i32) << 8) | ((overlay_data as u8 as i32) << 16)
     }
-    pub fn data(value: i32) -> i8 { value as i8 }
-    pub fn floor_data(value: i32) -> i8 { (value >> 8) as i8 }
-    pub fn overlay_data(value: i32) -> i8 { (value >> 16) as i8 }
+    pub fn data(value: i32) -> i8 {
+        value as i8
+    }
+    pub fn floor_data(value: i32) -> i8 {
+        (value >> 8) as i8
+    }
+    pub fn overlay_data(value: i32) -> i8 {
+        (value >> 16) as i8
+    }
 }
 
 /// Editor mutation interface. Implementations perform the same content lookup,
 /// linked-tile invalidation and load-scope mutation as `DrawOperation.setTile`.
 pub trait EditorOperationTarget {
     fn get_tile_value(&self, x: i32, y: i32, operation: OperationType) -> i32;
-    fn set_tile_value(&mut self, x: i32, y: i32, operation: OperationType, value: i32);
+    fn set_tile_value(
+        &mut self,
+        x: i32,
+        y: i32,
+        operation: OperationType,
+        value: i32,
+    ) -> std::io::Result<()>;
 }
 
 /// Entries hold the value to restore and swap it with the live tile value on
@@ -78,27 +94,47 @@ pub struct DrawOperation {
 }
 
 impl DrawOperation {
-    pub fn new() -> Self { Self::default() }
-    pub fn is_empty(&self) -> bool { self.array.is_empty() }
-    pub fn size(&self) -> usize { self.array.len() }
+    pub fn new() -> Self {
+        Self::default()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.array.is_empty()
+    }
+    pub fn size(&self) -> usize {
+        self.array.len()
+    }
     pub fn remove(&mut self, amount: usize) {
         self.array.truncate(self.array.len().saturating_sub(amount));
     }
-    pub fn add_operation(&mut self, operation: i64) { self.array.push(operation); }
-    pub fn operations(&self) -> &[i64] { &self.array }
-
-    pub fn undo(&mut self, target: &mut impl EditorOperationTarget) {
-        for index in (0..self.array.len()).rev() { self.update_tile(index, target); }
+    pub fn add_operation(&mut self, operation: i64) {
+        self.array.push(operation);
+    }
+    pub fn operations(&self) -> &[i64] {
+        &self.array
     }
 
-    pub fn redo(&mut self, target: &mut impl EditorOperationTarget) {
-        for index in 0..self.array.len() { self.update_tile(index, target); }
+    pub fn undo(&mut self, target: &mut impl EditorOperationTarget) -> std::io::Result<()> {
+        for index in (0..self.array.len()).rev() {
+            self.update_tile(index, target)?;
+        }
+        Ok(())
     }
 
-    fn update_tile(&mut self, index: usize, target: &mut impl EditorOperationTarget) {
+    pub fn redo(&mut self, target: &mut impl EditorOperationTarget) -> std::io::Result<()> {
+        for index in 0..self.array.len() {
+            self.update_tile(index, target)?;
+        }
+        Ok(())
+    }
+
+    fn update_tile(
+        &mut self,
+        index: usize,
+        target: &mut impl EditorOperationTarget,
+    ) -> std::io::Result<()> {
         let entry = self.array[index];
         let (x, y, operation) = (TileOp::x(entry), TileOp::y(entry), TileOp::operation(entry));
         self.array[index] = TileOp::get(x, y, operation, target.get_tile_value(x, y, operation));
-        target.set_tile_value(x, y, operation, TileOp::value(entry));
+        target.set_tile_value(x, y, operation, TileOp::value(entry))
     }
 }

@@ -1,12 +1,20 @@
 pub mod content_parser;
+mod content_research;
 pub mod data;
 pub mod data_asset_cache;
+pub mod data_bundle_loader;
+pub mod data_manager;
 pub mod data_patcher;
+pub mod java_adapter;
 pub mod mod_listing;
+pub mod mod_source;
 pub mod mods;
+pub mod scripts;
 mod patch_assets;
 mod patch_blocks;
 mod patch_bullets;
+mod patch_consumers;
+mod patch_defense;
 mod patch_fields;
 mod patch_logistics;
 mod patch_objects;
@@ -15,4 +23,4 @@ mod patch_production;
 mod patch_turrets;
 
 pub use mod_listing::{ModListing, ModRelease};
-pub use mods::{ModMeta, ModState, resolve_dependencies};
+pub use mods::{LoadedMod, ModMeta, ModState, Mods, resolve_dependencies};

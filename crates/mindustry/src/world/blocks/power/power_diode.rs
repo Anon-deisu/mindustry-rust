@@ -33,14 +33,13 @@ impl PowerDiode {
     }
 
     pub fn update(world: &mut World, position: TilePosition) {
-        use crate::world::blocks::distribution::ItemWorld;
         let building = world.build_at(position).unwrap();
         let team = building.team;
         let rotation = building.rotation;
-        let Some(front) = ItemWorld::nearby(world, position, rotation) else {
+        let Some(front) = crate::world::blocks::distribution::TransportWorldView::nearby(world, position, rotation) else {
             return;
         };
-        let Some(back) = ItemWorld::nearby(world, position, (rotation + 2) % 4) else {
+        let Some(back) = crate::world::blocks::distribution::TransportWorldView::nearby(world, position, (rotation + 2) % 4) else {
             return;
         };
         let back = world.build_at(back).unwrap();

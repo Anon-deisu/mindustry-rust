@@ -1,5 +1,6 @@
-﻿/reference/
+/reference/
 /target/
 /dist/
 __pycache__/
 *.py[cod]
+/Mindustry.exe

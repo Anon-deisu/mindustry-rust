@@ -1,17 +1,16 @@
 // Source: core/src/mindustry/ai/UnitGroup.java
 use super::control_pathfinder::ControlPathGrid;
 use crate::{
-    EntityId,
     arc::math::{Mathf, Rect, Vec2},
     core::World,
-    entities::unit_world::UnitWorld,
+    entities::{unit_ref::UnitRef, unit_world::UnitWorld},
 };
 use std::thread::JoinHandle;
 
-/// Formation offsets refer to canonical unit IDs; no live Unit is cloned.
+/// Formation retains the same unit objects across network ID and ownership changes.
 #[derive(Default)]
 pub struct UnitGroup {
-    pub units: Vec<EntityId>,
+    pub units: Vec<UnitRef>,
     pub collision_layer: i32,
     pub positions: Option<Vec<f32>>,
     pub original_positions: Option<Vec<f32>>,
@@ -26,25 +25,25 @@ impl UnitGroup {
         collision_layer: i32,
         world: &World,
         units: &UnitWorld,
-        mut assign_index: impl FnMut(EntityId, usize),
+        mut assign_index: impl FnMut(&UnitRef, usize),
     ) {
         self.collision_layer = collision_layer;
         self.destination = destination;
         self.valid = false;
         let mut center = Vec2::ZERO;
-        for id in &self.units {
-            let unit = &units.units[id];
+        for reference in &self.units {
+            let unit = units.resolve_ref(world, reference, None);
             center.add_xy(unit.x, unit.y);
         }
         center.scl(1.0 / self.units.len() as f32);
         let mut positions = vec![0.0; self.units.len() * 2];
         let mut hit_sizes = Vec::with_capacity(self.units.len());
-        for (index, id) in self.units.iter().copied().enumerate() {
-            let unit = &units.units[&id];
+        for (index, reference) in self.units.iter().enumerate() {
+            let unit = units.resolve_ref(world, reference, None);
             positions[index * 2] = unit.x - center.x;
             positions[index * 2 + 1] = unit.y - center.y;
             hit_sizes.push(unit.hit_size);
-            assign_index(id, index);
+            assign_index(reference, index);
         }
         self.positions = Some(positions.clone());
         let bounds = Rect::new(0.0, 0.0, world.unit_width(), world.unit_height());
@@ -54,7 +53,7 @@ impl UnitGroup {
     }
     /// Publishes the completed worker result, then performs the source raycasts
     /// against the current authoritative grid before declaring the group valid.
-    pub fn poll_formation(&mut self, mut raycast: impl FnMut(EntityId, Vec2, Vec2) -> i32) -> bool {
+    pub fn poll_formation(&mut self, mut raycast: impl FnMut(&UnitRef, Vec2, Vec2) -> i32) -> bool {
         if !self.pending.as_ref().is_some_and(|task| task.is_finished()) {
             return false;
         }
@@ -79,7 +78,7 @@ impl UnitGroup {
         &mut self,
         index: usize,
         destination: Vec2,
-        raycast: &mut impl FnMut(EntityId, Vec2, Vec2) -> i32,
+        raycast: &mut impl FnMut(&UnitRef, Vec2, Vec2) -> i32,
     ) {
         if self.collision_layer == crate::asyncs::physics_process::LAYER_FLYING {
             return;
@@ -89,7 +88,7 @@ impl UnitGroup {
                 original[index * 2] + destination.x,
                 original[index * 2 + 1] + destination.y,
             );
-            let result = raycast(self.units[index], destination, end);
+            let result = raycast(&self.units[index], destination, end);
             if result != 0 {
                 let x = (result >> 16) as i16 as f32;
                 let y = result as i16 as f32;

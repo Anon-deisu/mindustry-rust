@@ -325,10 +325,10 @@ impl PatchObject for UnitType {
             "segmentEndUnit" => {
                 Field::OptionalContent(&mut self.segment_end_unit, ContentType::Unit)
             }
-            "buildTime" => Field::F32(&mut self.build_time),
-            "totalRequirements" => Field::OptionalItemStacks(&mut self.total_requirements),
-            "cachedRequirements" => Field::OptionalItemStacks(&mut self.cached_requirements),
-            "firstRequirements" => Field::OptionalItemStacks(&mut self.first_requirements),
+            "buildTime" => Field::F32Cell(&self.build_time),
+            "totalRequirements" => Field::OptionalItemStacks(self.total_requirements.get_mut()),
+            "cachedRequirements" => Field::OptionalItemStacks(self.cached_requirements.get_mut()),
+            "firstRequirements" => Field::OptionalItemStacks(self.first_requirements.get_mut()),
             _ => return unlockable_field(&mut self.unlockable, name),
         })
     }
@@ -573,7 +573,7 @@ impl PatchObject for Floor {
 impl PatchObject for Weapon {
     fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
         Ok(match name {
-            "shoot" => Field::Object(&mut self.shoot),
+            "shoot" => Field::Pattern(&mut self.shoot),
             "name" => Field::Text(&mut self.name),
             "bullet" => Field::Content(&mut self.bullet, ContentType::Bullet),
             "ejectEffect" => Field::EffectName(&mut self.eject_effect),

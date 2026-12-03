@@ -1,7 +1,9 @@
 // Source: core/src/mindustry/world/blocks/distribution/OverflowGate.java
+use super::ItemWorldView;
+use crate::world::ItemContext;
 
 use super::ItemWorld;
-use crate::{ContentId, TilePosition};
+use crate::ContentId;
 
 #[derive(Debug, Clone, Copy)]
 pub struct OverflowGate {
@@ -22,15 +24,16 @@ pub struct OverflowGateBuild;
 impl OverflowGateBuild {
     pub const VERSION: u8 = 4;
 
-    pub fn tile_target(
+    pub fn tile_target<K: Copy + Eq>(
         block: &OverflowGate,
-        world: &impl ItemWorld,
-        position: TilePosition,
-        source: TilePosition,
+        world: &impl ItemWorldView<K>,
+        position: K,
+        source: K,
         item: ContentId,
         rotation: &mut i32,
         flip: bool,
-    ) -> Option<TilePosition> {
+        item_context: ItemContext<'_>,
+    ) -> Option<K> {
         let incoming = world.facing_direction(source, position);
         if incoming == -1 {
             return None;
@@ -38,10 +41,10 @@ impl OverflowGateBuild {
         let direction = (incoming + 2) % 4;
         let b = world.building(position);
         let from_instant = world.block(world.building(source).block).instant_transfer;
-        let can_accept = |id: TilePosition| {
+        let can_accept = |id: K| {
             world.building(id).team == b.team
                 && !(from_instant && world.block(world.building(id).block).instant_transfer)
-                && world.accept_item(id, position, item)
+                && world.accept_item(id, position, item, item_context)
         };
         let forward = world.nearby(position, (direction + 2) % 4);
         let can_forward = forward.is_some_and(can_accept);
@@ -78,34 +81,53 @@ impl OverflowGateBuild {
         }
     }
 
-    pub fn accept_item(
+    pub fn accept_item<K: Copy + Eq>(
         block: &OverflowGate,
-        world: &impl ItemWorld,
-        position: TilePosition,
-        source: TilePosition,
+        world: &impl ItemWorldView<K>,
+        position: K,
+        source: K,
         item: ContentId,
+        item_context: ItemContext<'_>,
     ) -> bool {
         let mut rotation = world.building(position).rotation;
-        Self::tile_target(block, world, position, source, item, &mut rotation, false).is_some_and(
-            |target| {
-                world.accept_item(target, position, item)
-                    && world.building(target).team == world.building(position).team
-            },
+        Self::tile_target(
+            block,
+            world,
+            position,
+            source,
+            item,
+            &mut rotation,
+            false,
+            item_context,
         )
+        .is_some_and(|target| {
+            world.accept_item(target, position, item, item_context)
+                && world.building(target).team == world.building(position).team
+        })
     }
 
-    pub fn handle_item(
+    pub fn handle_item<K: Copy + Eq>(
         block: &OverflowGate,
-        world: &mut impl ItemWorld,
-        position: TilePosition,
-        source: TilePosition,
+        world: &mut impl ItemWorld<K>,
+        position: K,
+        source: K,
         item: ContentId,
+        item_context: ItemContext<'_>,
     ) {
         let mut rotation = world.building(position).rotation;
-        let target = Self::tile_target(block, world, position, source, item, &mut rotation, true);
+        let target = Self::tile_target(
+            block,
+            world,
+            position,
+            source,
+            item,
+            &mut rotation,
+            true,
+            item_context,
+        );
         world.building_mut(position).rotation = rotation;
         if let Some(target) = target {
-            world.handle_item(target, position, item);
+            world.handle_item(target, position, item, item_context);
         }
     }
 }

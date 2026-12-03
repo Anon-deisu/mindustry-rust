@@ -1,4 +1,6 @@
 // Source: core/src/mindustry/world/blocks/distribution/Junction.java
+use super::ItemWorldView;
+use crate::world::ItemContext;
 
 use super::ItemWorld;
 use crate::world::directional_item_buffer::DirectionalItemBuffer;
@@ -37,11 +39,11 @@ impl JunctionBuild {
         0
     }
 
-    pub fn accept_item(
+    pub fn accept_item<K: Copy + Eq>(
         &self,
-        world: &impl ItemWorld,
-        position: TilePosition,
-        source: TilePosition,
+        world: &impl ItemWorldView<K>,
+        position: K,
+        source: K,
     ) -> bool {
         let relative = world.facing_direction(source, position);
         if relative == -1 || !self.buffer.accepts(relative as usize) {
@@ -52,15 +54,19 @@ impl JunctionBuild {
             .is_some_and(|next| world.building(next).team == world.building(position).team)
     }
 
-    pub fn handle_item(
+    pub fn handle_item<K: Copy + Eq>(
         &mut self,
-        world: &impl ItemWorld,
-        position: TilePosition,
-        source: TilePosition,
+        world: &impl ItemWorldView<K>,
+        position: K,
+        source: K,
         item: ContentId,
         time: f32,
     ) {
         let relative = world.facing_direction(source, position);
+        self.handle_item_direction(relative, item, time);
+    }
+
+    pub fn handle_item_direction(&mut self, relative: i32, item: ContentId, time: f32) {
         self.buffer.accept(relative as usize, item, time);
     }
 
@@ -70,6 +76,7 @@ impl JunctionBuild {
         world: &mut impl ItemWorld,
         position: TilePosition,
         time: f32,
+        item_context: ItemContext<'_>,
     ) {
         let time_scale = world.building(position).time_scale;
         for direction in 0..4 {
@@ -82,10 +89,10 @@ impl JunctionBuild {
                         continue;
                     }
                     if let Some(destination) = world.nearby(position, direction as i32) {
-                        if world.accept_item(destination, position, item)
+                        if world.accept_item(destination, position, item, item_context)
                             && world.building(destination).team == world.building(position).team
                         {
-                            world.handle_item(destination, position, item);
+                            world.handle_item(destination, position, item, item_context);
                             self.buffer.remove(direction);
                         }
                     }

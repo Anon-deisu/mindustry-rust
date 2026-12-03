@@ -1,0 +1,409 @@
+// Source: annotations/src/main/java/mindustry/annotations/remote/CallGenerator.java
+// Source: core/src/mindustry/world/Tile.java
+// Source: core/src/mindustry/entities/bullet/BulletType.java
+// Source: core/src/mindustry/world/blocks/units/UnitCargoLoader.java
+// Source: core/src/mindustry/world/blocks/units/UnitAssembler.java
+// Source: core/src/mindustry/world/blocks/units/UnitBlock.java
+// Source: core/src/mindustry/world/blocks/defense/AutoDoor.java
+// Source: core/src/mindustry/world/blocks/storage/CoreBlock.java
+// Source: core/src/mindustry/core/NetClient.java
+use super::{Net, rpc::RpcPacket, rpc_schema::RpcId};
+use crate::{ContentId, EntityId, TeamId, TilePosition, io::type_io};
+use std::io;
+
+pub fn build_destroyed(
+    net: &mut Net,
+    position: Option<TilePosition>,
+    local_body: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    net.generated_call(RpcId::BuildDestroyed, local_body, || {
+        RpcPacket::new(RpcId::BuildDestroyed, |out| {
+            out.write_i32(position.unwrap_or(-1))
+        })
+    })
+}
+pub fn build_health_update(net: &mut Net, buildings: &[i32]) -> io::Result<()> {
+    if net.transmits(RpcId::BuildHealthUpdate) {
+        net.send_rpc(&RpcPacket::new(RpcId::BuildHealthUpdate, |out| {
+            type_io::write_int_seq(out, buildings)
+        })?)?;
+    }
+    Ok(())
+}
+pub fn create_bullet(
+    net: &mut Net,
+    bullet: ContentId,
+    team: TeamId,
+    x: f32,
+    y: f32,
+    angle: f32,
+    damage: f32,
+    velocity_scale: f32,
+    lifetime_scale: f32,
+    local_body: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    net.generated_call(RpcId::CreateBullet, local_body, || {
+        RpcPacket::new(RpcId::CreateBullet, |out| {
+            out.write_i16(bullet)?;
+            out.write_u8(team)?;
+            out.write_f32(x)?;
+            out.write_f32(y)?;
+            out.write_f32(angle)?;
+            out.write_f32(damage)?;
+            out.write_f32(velocity_scale)?;
+            out.write_f32(lifetime_scale)
+        })
+    })
+}
+pub fn unit_tether_block_spawned(
+    net: &mut Net,
+    tile: Option<TilePosition>,
+    id: EntityId,
+    local_body: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    net.generated_call(RpcId::UnitTetherBlockSpawned, local_body, || {
+        RpcPacket::new(RpcId::UnitTetherBlockSpawned, |out| {
+            out.write_i32(tile.unwrap_or(-1))?;
+            out.write_i32(id)
+        })
+    })
+}
+pub fn assembler_drone_spawned(
+    net: &mut Net,
+    tile: Option<TilePosition>,
+    id: EntityId,
+    local_body: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    net.generated_call(RpcId::AssemblerDroneSpawned, local_body, || {
+        RpcPacket::new(RpcId::AssemblerDroneSpawned, |out| {
+            out.write_i32(tile.unwrap_or(-1))?;
+            out.write_i32(id)
+        })
+    })
+}
+pub fn assembler_unit_spawned(
+    net: &mut Net,
+    tile: Option<TilePosition>,
+    local_body: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    net.generated_call(RpcId::AssemblerUnitSpawned, local_body, || {
+        RpcPacket::new(RpcId::AssemblerUnitSpawned, |out| {
+            out.write_i32(tile.unwrap_or(-1))
+        })
+    })
+}
+pub fn unit_block_spawn(
+    net: &mut Net,
+    tile: Option<TilePosition>,
+    local_body: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    net.generated_call(RpcId::UnitBlockSpawn, local_body, || {
+        RpcPacket::new(RpcId::UnitBlockSpawn, |out| {
+            out.write_i32(tile.unwrap_or(-1))
+        })
+    })
+}
+pub fn auto_door_toggle(
+    net: &mut Net,
+    tile: Option<TilePosition>,
+    open: bool,
+    local_body: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    net.generated_call(RpcId::AutoDoorToggle, local_body, || {
+        RpcPacket::new(RpcId::AutoDoorToggle, |out| {
+            out.write_i32(tile.unwrap_or(-1))?;
+            out.write_bool(open)
+        })
+    })
+}
+pub fn player_spawn(
+    net: &mut Net,
+    tile: Option<TilePosition>,
+    player: Option<EntityId>,
+    local_body: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    net.generated_call(RpcId::PlayerSpawn, local_body, || {
+        RpcPacket::new(RpcId::PlayerSpawn, |out| {
+            out.write_i32(tile.unwrap_or(-1))?;
+            out.write_i32(player.unwrap_or(-1))
+        })
+    })
+}
+pub fn set_rules(
+    net: &mut Net,
+    rules: &crate::game::Rules,
+    registry: &crate::content::ContentRegistry,
+) -> io::Result<()> {
+    if net.transmits(RpcId::SetRules) {
+        net.send_rpc(&RpcPacket::new(RpcId::SetRules, |out| {
+            type_io::write_rules(out, rules, registry)
+        })?)?;
+    }
+    Ok(())
+}
+pub fn send_message(
+    net: &mut Net,
+    message: &str,
+    local_body: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    net.generated_call(RpcId::SendMessage, local_body, || {
+        RpcPacket::new(RpcId::SendMessage, |out| {
+            type_io::write_string(out, Some(message))
+        })
+    })
+}
+
+// Source: core/src/mindustry/entities/Units.java
+// Source: core/src/mindustry/io/TypeIO.java
+pub fn unit_despawn(
+    net: &mut Net,
+    logic: &mut crate::core::Logic,
+    unit: Option<&crate::entities::unit_ref::UnitRef>,
+    resolver: &dyn crate::io::player_serialization::PlayerUnitResolver,
+) -> io::Result<()> {
+    unit_despawn_parts(
+        net,
+        &mut logic.world,
+        &mut logic.units,
+        &mut logic.combat,
+        unit,
+        None,
+        resolver,
+    )
+}
+pub fn unit_safe_death(
+    net: &mut Net,
+    logic: &mut crate::core::Logic,
+    unit: Option<&crate::entities::unit_ref::UnitRef>,
+    resolver: &dyn crate::io::player_serialization::PlayerUnitResolver,
+) -> io::Result<()> {
+    unit_safe_death_parts(
+        net,
+        &mut logic.world,
+        &mut logic.units,
+        &mut logic.combat,
+        unit,
+        None,
+        resolver,
+    )
+}
+pub fn unit_despawn_parts(
+    net: &mut Net,
+    world: &mut crate::core::World,
+    units: &mut crate::entities::UnitWorld,
+    combat: &mut crate::entities::CombatWorld,
+    reference: Option<&crate::entities::unit_ref::UnitRef>,
+    mut detached: Option<&mut crate::entities::Unit>,
+    resolver: &dyn crate::io::player_serialization::PlayerUnitResolver,
+) -> io::Result<()> {
+    if net.invokes_locally(RpcId::UnitDespawn) {
+        if let Some(reference) = reference {
+            units.unit_despawn_ref(world, combat, reference, detached.as_deref_mut());
+        }
+    }
+    if net.transmits(RpcId::UnitDespawn) {
+        let packet = RpcPacket::new(RpcId::UnitDespawn, |out| {
+            crate::io::player_serialization::write_unit_reference_with_detached(
+                out,
+                reference,
+                world,
+                units,
+                resolver,
+                detached.as_deref(),
+            )
+        })?;
+        net.send_rpc(&packet)?;
+    }
+    Ok(())
+}
+pub fn unit_safe_death_parts(
+    net: &mut Net,
+    world: &mut crate::core::World,
+    units: &mut crate::entities::UnitWorld,
+    combat: &mut crate::entities::CombatWorld,
+    reference: Option<&crate::entities::unit_ref::UnitRef>,
+    mut detached: Option<&mut crate::entities::Unit>,
+    resolver: &dyn crate::io::player_serialization::PlayerUnitResolver,
+) -> io::Result<()> {
+    if net.invokes_locally(RpcId::UnitSafeDeath) {
+        if let Some(reference) = reference {
+            units.unit_safe_death_ref(world, combat, reference, detached.as_deref_mut());
+        }
+    }
+    if net.transmits(RpcId::UnitSafeDeath) {
+        let packet = RpcPacket::new(RpcId::UnitSafeDeath, |out| {
+            crate::io::player_serialization::write_unit_reference_with_detached(
+                out,
+                reference,
+                world,
+                units,
+                resolver,
+                detached.as_deref(),
+            )
+        })?;
+        net.send_rpc(&packet)?;
+    }
+    Ok(())
+}
+
+pub fn unit_death_parts(
+    world: &mut crate::core::World,
+    units: &mut crate::entities::UnitWorld,
+    combat: &mut crate::entities::CombatWorld,
+    frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+    id: EntityId,
+    detached: Option<&mut crate::entities::Unit>,
+) -> io::Result<()> {
+    if frame.services.net.invokes_locally(RpcId::UnitDeath) {
+        units.unit_death(world, combat, frame, id, detached)?;
+    }
+    if frame.services.net.transmits(RpcId::UnitDeath) {
+        frame
+            .services
+            .net
+            .send_rpc(&RpcPacket::new(RpcId::UnitDeath, |out| out.write_i32(id))?)?;
+    }
+    Ok(())
+}
+pub fn unit_destroy_parts(
+    world: &mut crate::core::World,
+    units: &mut crate::entities::UnitWorld,
+    combat: &mut crate::entities::CombatWorld,
+    frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+    id: EntityId,
+    detached: Option<&mut crate::entities::Unit>,
+) -> io::Result<()> {
+    if frame.services.net.invokes_locally(RpcId::UnitDestroy) {
+        units.unit_destroy(world, combat, frame, id, detached)?;
+    }
+    if frame.services.net.transmits(RpcId::UnitDestroy) {
+        frame
+            .services
+            .net
+            .send_rpc(&RpcPacket::new(RpcId::UnitDestroy, |out| {
+                out.write_i32(id)
+            })?)?;
+    }
+    Ok(())
+}
+
+// Source: core/src/mindustry/entities/Units.java:notifyUnitSpawn
+// Source: core/src/mindustry/io/TypeIO.java:writeUnitContainer
+pub fn unit_spawn_parts(
+    net: &mut Net,
+    world: &crate::core::World,
+    units: &crate::entities::UnitWorld,
+    fog: bool,
+    reference: &crate::entities::unit_ref::UnitRef,
+    registry: &crate::content::ContentRegistry,
+) -> io::Result<()> {
+    unit_spawn_parts_with_controller(
+        net,
+        world,
+        units,
+        fog,
+        reference,
+        registry,
+        units.controller_ref(world, reference),
+    )
+}
+pub fn unit_spawn_parts_with_controller(
+    net: &mut Net,
+    world: &crate::core::World,
+    units: &crate::entities::UnitWorld,
+    fog: bool,
+    reference: &crate::entities::unit_ref::UnitRef,
+    registry: &crate::content::ContentRegistry,
+    controller: Option<&crate::ai::types::ControllerState>,
+) -> io::Result<()> {
+    if net.transmits(RpcId::UnitSpawn) {
+        let unit = units.resolve_ref(world, reference, None);
+        let writer = crate::io::entity_save::EntityWriter {
+            world,
+            units,
+            registry,
+            fog,
+        };
+        let class = writer.class_id(unit)?;
+        let packet = RpcPacket::new(RpcId::UnitSpawn, |output| {
+            output.write_i32(unit.id)?;
+            output.write_u8(class)?;
+            crate::io::entity_sync::write_unit_sync(
+                unit, world, units, fog, registry, controller, output,
+            )
+        })?;
+        net.send_rpc(&packet)?;
+    }
+    Ok(())
+}
+
+pub fn unit_spawn_from_parts(
+    net: &mut Net,
+    world: &crate::core::World,
+    units: &crate::entities::UnitCombatAccess<'_>,
+    fog: bool,
+    unit: &crate::entities::Unit,
+    registry: &crate::content::ContentRegistry,
+    controller: Option<&crate::ai::types::ControllerState>,
+) -> io::Result<()> {
+    if net.transmits(RpcId::UnitSpawn) {
+        let writer = crate::io::entity_save::EntityWriter {
+            world,
+            units,
+            registry,
+            fog,
+        };
+        let class = writer.class_id(unit)?;
+        let packet = RpcPacket::new(RpcId::UnitSpawn, |output| {
+            output.write_i32(unit.id)?;
+            output.write_u8(class)?;
+            crate::io::entity_sync::write_unit_sync_from_parts(
+                unit, world, units, fog, registry, controller, output,
+            )
+        })?;
+        net.send_rpc(&packet)?;
+    }
+    Ok(())
+}
+
+// Source: core/src/mindustry/game/Teams.java:destroyPayload
+pub fn destroy_payload(
+    net: &mut Net,
+    position: Option<TilePosition>,
+    local_body: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    net.generated_call(RpcId::DestroyPayload, local_body, || {
+        RpcPacket::new(RpcId::DestroyPayload, |out| {
+            out.write_i32(position.unwrap_or(-1))
+        })
+    })
+}
+// Source: core/src/mindustry/world/Tile.java:setTeams
+pub fn set_teams(
+    net: &mut Net,
+    positions: &[i32],
+    team: TeamId,
+    local_body: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    net.generated_call(RpcId::SetTeams, local_body, || {
+        RpcPacket::new(RpcId::SetTeams, |out| {
+            type_io::write_ints(out, positions)?;
+            out.write_u8(team)
+        })
+    })
+}
+
+// Source: core/src/mindustry/logic/LExecutor.java:setFlag
+pub fn set_flag(
+    net: &mut Net,
+    flag: &str,
+    add: bool,
+    local_body: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    net.generated_call(RpcId::SetFlag, local_body, || {
+        RpcPacket::new(RpcId::SetFlag, |output| {
+            type_io::write_string(output, Some(flag))?;
+            output.write_bool(add)
+        })
+    })
+}

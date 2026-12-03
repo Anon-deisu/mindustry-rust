@@ -211,9 +211,17 @@ impl LoadoutDialog {
         None
     }
     pub fn enter(&mut self) -> Option<LoadoutAction> {
+        if self
+            .editing
+            .as_ref()
+            .is_none_or(|(_, text)| text.is_empty())
+        {
+            return None;
+        }
         let (index, text) = self.editing.take()?;
-        match text.parse::<i32>() {
-            Ok(amount) if amount >= 0 && amount <= self.capacity => {
+        let amount = crate::arc::util::strings::parse_int(&text, i32::MIN);
+        match amount {
+            amount if amount >= 0 && amount <= self.capacity => {
                 self.stacks[index].amount = amount;
                 Some(LoadoutAction::Updated)
             }
@@ -227,6 +235,7 @@ impl LoadoutDialog {
         total: Option<&ItemSeq>,
     ) -> Option<LoadoutAction> {
         match event {
+            UiInput::KeyEnter => return self.enter(),
             UiInput::PointerMoved { x, y } => self.pointer = [x, y],
             UiInput::KeyEscape => {
                 if self.editing.is_some() {
@@ -279,8 +288,12 @@ impl LoadoutDialog {
             }
             UiInput::Text(text) => {
                 if let Some((_, value)) = &mut self.editing {
-                    for character in text.chars().filter(char::is_ascii_digit) {
-                        if value.len() == 10 {
+                    for character in text.chars().filter(|character| {
+                        u16::try_from(*character as u32).ok().is_some_and(|unit| {
+                            crate::arc::util::strings::character_digit(unit, 10).is_some()
+                        })
+                    }) {
+                        if value.encode_utf16().count() + character.len_utf16() > 10 {
                             break;
                         }
                         value.push(character);

@@ -5,9 +5,34 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, Default)]
 pub struct Bundle {
     entries: BTreeMap<String, String>,
+    locale: String,
+    parent: Option<Box<Bundle>>,
 }
 
 impl Bundle {
+    pub fn put(&mut self, key: impl Into<String>, value: impl Into<String>) -> Option<String> {
+        self.entries.insert(key.into(), value.into())
+    }
+    pub fn with_parent(locale: impl Into<String>, parent: Bundle) -> Self {
+        Self {
+            entries: BTreeMap::new(),
+            locale: locale.into(),
+            parent: Some(Box::new(parent)),
+        }
+    }
+    pub fn locale(&self) -> &str {
+        &self.locale
+    }
+    pub fn parent(&self) -> Option<&Bundle> {
+        self.parent.as_deref()
+    }
+    pub fn parent_mut(&mut self) -> Option<&mut Bundle> {
+        self.parent.as_deref_mut()
+    }
+    /// DataBundleLoader restores this exact layer, leaving its parent identity intact.
+    pub fn restore_entries(&mut self, entries: BTreeMap<String, String>) {
+        self.entries = entries;
+    }
     pub fn parse(source: &str) -> Result<Self, String> {
         let mut bundle = Self::default();
         bundle.overlay(source)?;
@@ -166,7 +191,10 @@ impl Bundle {
     }
 
     pub fn get(&self, key: &str) -> Option<&str> {
-        self.entries.get(key).map(String::as_str)
+        self.entries
+            .get(key)
+            .map(String::as_str)
+            .or_else(|| self.parent.as_deref().and_then(|parent| parent.get(key)))
     }
 
     /// Arc scene strings beginning with `@` are bundle keys.
@@ -183,6 +211,11 @@ impl Bundle {
         let pattern = self
             .get(key)
             .expect("Localized format key is present in the bundle");
+        self.format_string(pattern, arguments).unwrap()
+    }
+    /// Arc TextFormatter.simpleFormat's IllegalArgumentException path is exposed so source
+    /// callers such as MapObjective.Timer can perform their own documented recovery.
+    pub fn format_string(&self, pattern: &str, arguments: &[&str]) -> Result<String, String> {
         let mut output = String::new();
         let mut placeholder = -1_i32;
         let mut previous = '\0';
@@ -200,25 +233,30 @@ impl Bundle {
                     output.push(character);
                 }
             } else if character == '}' {
-                assert_ne!(
-                    previous, '{',
-                    "Missing argument index after a left curly brace"
-                );
+                if placeholder as usize >= arguments.len() {
+                    return Err(format!("Argument index out of bounds: {placeholder}"));
+                }
+                if previous == '{' {
+                    return Err("Missing argument index after a left curly brace".into());
+                }
                 output.push_str(arguments[placeholder as usize]);
                 placeholder = -1;
             } else {
-                assert!(
-                    character.is_ascii_digit(),
-                    "Unexpected character while parsing argument index"
-                );
+                if !character.is_ascii_digit() {
+                    return Err(format!(
+                        "Unexpected '{character}' while parsing argument index"
+                    ));
+                }
                 placeholder = placeholder
                     .wrapping_mul(10)
                     .wrapping_add(character as i32 - '0' as i32);
             }
             previous = character;
         }
-        assert!(placeholder < 0, "Unmatched braces in the pattern");
-        output
+        if placeholder >= 0 {
+            return Err("Unmatched braces in the pattern.".into());
+        }
+        Ok(output)
     }
 }
 

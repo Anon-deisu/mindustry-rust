@@ -14,6 +14,9 @@ pub mod item_selection;
 pub mod items_display;
 pub mod layout;
 pub mod links;
+pub mod logic;
+pub mod menu_builder;
+pub mod menus;
 pub mod multi_req_image;
 pub mod notifications;
 pub mod req_image;
@@ -44,6 +47,30 @@ pub enum UiAction {
     Custom(u64),
     OpenUri(String),
     CopyToClipboard(String),
+    RulesClipboard(dialogs::custom_rules_dialog::RulesClipboardCommand),
+    RulesPlanet(crate::ContentId),
+    ApplyGameRules,
+    EditorCommand(dialogs::map_editor_dialog::EditorCommand),
+    LogicDialog(dialogs::logic_dialog::LogicDialogAction),
+    PlanetCommand(dialogs::planet_dialog::PlanetCommand),
+    ResearchCommand(dialogs::research_dialog::ResearchCommand),
+    LaunchLoadoutCommand(dialogs::launch_loadout_dialog::LaunchLoadoutCommand),
+    SchematicCommand(dialogs::schematics_dialog::SchematicCommand),
+    JoinCommand(dialogs::join_dialog::JoinCommand),
+    HostCommand(dialogs::host_dialog::HostCommand),
+    AdministrationCommand(dialogs::admins_dialog::AdministrationCommand),
+    ModsCommand(dialogs::mods_dialog::ModsCommand),
+    PlayerListCommand(fragments::player_list_fragment::PlayerListCommand),
+    ChatCommand(fragments::chat_fragment::ChatCommand),
+    CanvasCommand(dialogs::canvas_edit_dialog::CanvasEditAction),
+    PlayerColor(crate::arc::graphics::Color),
+    GameDataCommand(dialogs::game_data_dialog::GameDataCommand),
+    ControlsCommand(dialogs::controls_dialog::ControlsCommand),
+    BuildingConfig(fragments::block_config_fragment::BuildingConfigCommand),
+    MenuCommand(menus::MenuCommand),
+    TextFieldCommand(crate::arc::scene::ui::text_field::TextFieldCommand),
+    RestartCommand(dialogs::restart_dialog::RestartCommand),
+    CampaignCompleteCommand(dialogs::campaign_complete_dialog::CampaignCompleteCommand),
     SettingsChanged(dialogs::settings_menu_dialog::SettingsChange),
     SettingsCommand(dialogs::settings_menu_dialog::SettingsCommand),
     PlayMap {
@@ -56,6 +83,7 @@ pub enum UiAction {
     SkipWave,
     RequestAdminWave,
     ShowBlockInfo(crate::ContentId),
+    ShowContentInfo(crate::ctype::ContentKey),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -64,15 +92,71 @@ pub enum UiInput {
     PointerDown,
     PointerUp,
     KeyEscape,
+    KeyEnter,
+    KeyShiftEnter,
+    KeyUp,
+    KeyDown,
+    KeyLeft,
+    KeyRight,
+    KeyHome,
+    KeyEnd,
+    KeyDelete,
+    SelectAll,
+    KeyBindingEvent(crate::input::Key),
+    KeyTab,
+    KeyF5,
+    PointerRightDown,
+    PointerRightUp,
+    PointerMiddleDown,
     Scroll { amount: f32 },
     Text(String),
     KeyBackspace,
+    TextField(crate::arc::scene::ui::text_field::TextFieldInput),
+}
+
+// Source: core/src/mindustry/ui/dialogs/BaseDialog.java (shown/hidden pause lifecycle)
+#[derive(Clone, Copy, Default)]
+struct DialogPause {
+    shown: bool,
+    was_paused: bool,
+}
+
+pub struct LaunchUiContext<'a> {
+    pub logic: &'a crate::core::Logic,
+    pub planets: &'a crate::content::Planets,
+    pub presets: &'a crate::content::SectorPresets,
+    pub tree: &'a crate::content::tech_tree::TechTree,
+    pub registry: &'a crate::content::ContentRegistry,
+    pub schematics: &'a crate::game::SchematicsLibrary,
+    pub loadouts: &'a crate::content::Loadouts,
+}
+pub struct WorldUiReset<'a> {
+    pub labels: &'a mut crate::entities::world_labels::WorldLabelUi,
+    pub config: &'a mut fragments::block_config_fragment::BlockConfigFragment,
+    pub research_dialog: &'a mut dialogs::research_dialog::ResearchDialog,
+    pub planet_dialog: &'a mut dialogs::planet_dialog::PlanetDialog,
+    pub restart: &'a mut dialogs::restart_dialog::RestartDialog,
+    pub hud: &'a mut fragments::hud_fragment::HudFragment,
+}
+impl WorldUiReset<'_> {
+    pub fn reset(&mut self) {
+        self.labels.clear();
+        self.config.force_hide();
+        self.research_dialog.shown = false;
+        self.planet_dialog.shown = false;
+        self.restart.hide(&mut self.hud.shown);
+    }
 }
 
 pub struct Ui {
     pub bundle: Bundle,
     pub styles: Styles,
     pub menu: MenuFragment,
+    pub menus: menus::Menus,
+    pub labels: crate::entities::world_labels::WorldLabelUi,
+    pub load_dialog: dialogs::load_dialog::LoadDialog,
+    pub save_dialog: dialogs::save_dialog::SaveDialog,
+    pub loading: fragments::loading_fragment::LoadingFragment,
     pub hud: fragments::hud_fragment::HudFragment,
     pub placement: fragments::placement_fragment::PlacementFragment,
     pub content_info: dialogs::content_info_dialog::ContentInfoDialog,
@@ -80,6 +164,36 @@ pub struct Ui {
     pub inventory: fragments::block_inventory_fragment::BlockInventoryFragment,
     pub about: dialogs::about_dialog::AboutDialog,
     pub custom: dialogs::custom_game_dialog::CustomGameDialog,
+    pub editor: dialogs::map_editor_dialog::MapEditorDialog,
+    pub logic_dialog: dialogs::logic_dialog::LogicDialog,
+    pub planet_dialog: dialogs::planet_dialog::PlanetDialog,
+    pub research_dialog: dialogs::research_dialog::ResearchDialog,
+    pub schematics: dialogs::schematics_dialog::SchematicsDialog,
+    pub join: dialogs::join_dialog::JoinDialog,
+    pub host: dialogs::host_dialog::HostDialog,
+    pub admins: dialogs::admins_dialog::AdminsDialog,
+    pub bans: dialogs::bans_dialog::BansDialog,
+    pub traces: dialogs::trace_dialog::TraceDialog,
+    pub mods: dialogs::mods_dialog::ModsDialog,
+    pub players: fragments::player_list_fragment::PlayerListFragment,
+    pub chat: fragments::chat_fragment::ChatFragment,
+    pub canvas: dialogs::canvas_edit_dialog::CanvasEditDialog,
+    pub restart: dialogs::restart_dialog::RestartDialog,
+    pub campaign_complete: dialogs::campaign_complete_dialog::CampaignCompleteDialog,
+    pub full_text: dialogs::full_text_dialog::FullTextDialog,
+    pub difficulty_guide: dialogs::restart_dialog::DifficultyGuideDialog,
+    pub player_palette: dialogs::palette_dialog::PaletteDialog,
+    pub game_data: dialogs::game_data_dialog::GameDataDialog,
+    pub controls: dialogs::controls_dialog::ControlsDialog,
+    pub building_color: dialogs::color_picker::ColorPicker,
+    pub message_config: dialogs::message_config_dialog::MessageConfigDialog,
+    building_color_target: Option<crate::world::BuildingRef>,
+    pending_actions: Vec<UiAction>,
+    dialog_pause: [DialogPause; 7],
+    logic_variables_shown: bool,
+    active_stat_planet: Option<crate::ContentId>,
+    pub game_rules: dialogs::custom_rules_dialog::CustomRulesDialog,
+    game_rules_value: Option<crate::game::Rules>,
     pub paused: bool,
     pub paused_dialog: dialogs::paused_dialog::PausedDialog,
     pub discord: dialogs::discord_dialog::DiscordDialog,
@@ -93,7 +207,550 @@ pub struct Ui {
 }
 
 impl Ui {
+    pub fn show_restart(
+        &mut self,
+        winner: crate::TeamId,
+        state: &mut crate::game::GameState,
+        player_team: crate::TeamId,
+    ) -> UiAction {
+        UiAction::RestartCommand(
+            self.restart
+                .show(winner, state, player_team, &mut self.hud.shown),
+        )
+    }
+    pub fn input_restart(
+        &mut self,
+        event: UiInput,
+        view: &dialogs::restart_dialog::RestartView<'_>,
+        metrics: &impl element::TextMetrics,
+    ) -> Vec<UiAction> {
+        if let Some(actions) = self.input_overlay(&event) {
+            return actions;
+        }
+        let actions = self
+            .restart
+            .input(event, view, &self.bundle, metrics)
+            .into_iter()
+            .map(UiAction::RestartCommand)
+            .collect();
+        if !self.restart.shown {
+            self.restart.restore_hud(&mut self.hud.shown);
+        }
+        actions
+    }
+    pub fn draw_restart(
+        &self,
+        list: &mut DrawList,
+        view: &dialogs::restart_dialog::RestartView<'_>,
+        metrics: &impl element::TextMetrics,
+    ) {
+        if self.restart.shown {
+            list.z = crate::graphics::Layer::MAX + 1.0;
+            self.restart
+                .draw(list, &self.bundle, &self.styles, metrics, view);
+        }
+    }
+    pub fn draw_text_dialogs(&self, list: &mut DrawList, metrics: &impl element::TextMetrics) {
+        list.z = crate::graphics::Layer::MAX + 1.0;
+        if self.campaign_complete.shown {
+            self.campaign_complete
+                .draw(list, &self.bundle, &self.styles, metrics);
+        }
+        if self.full_text.shown {
+            self.full_text
+                .draw(list, &self.bundle, &self.styles, metrics);
+        }
+        if self.difficulty_guide.shown {
+            self.difficulty_guide
+                .draw(list, &self.bundle, &self.styles, metrics);
+        }
+    }
+    pub fn input_difficulty_guide(
+        &mut self,
+        event: UiInput,
+        metrics: &impl element::TextMetrics,
+    ) -> Vec<UiAction> {
+        if let Some(actions) = self.input_overlay(&event) {
+            return actions;
+        }
+        self.difficulty_guide.input(event, &self.bundle, metrics)
+    }
+    pub fn prepare(&mut self, metrics: &impl element::TextMetrics) {
+        self.logic_dialog.prepare(metrics);
+    }
+    pub fn input_logic(
+        &mut self,
+        event: UiInput,
+        metrics: &impl element::TextMetrics,
+        assets: &impl menu_builder::MenuAssetSource,
+    ) -> Vec<UiAction> {
+        if let Some(actions) = self.input_overlay(&event) {
+            return actions;
+        }
+        self.logic_dialog.set_text_styles(&self.styles, assets);
+        self.logic_dialog
+            .input(event, &self.bundle, metrics)
+            .map(UiAction::LogicDialog)
+            .into_iter()
+            .collect()
+    }
+    pub fn draw_logic(
+        &mut self,
+        list: &mut DrawList,
+        metrics: &impl element::TextMetrics,
+        assets: &impl menu_builder::MenuAssetSource,
+    ) {
+        if self.logic_dialog.shown {
+            list.z = crate::graphics::Layer::MAX + 1.0;
+            self.logic_dialog.set_text_styles(&self.styles, assets);
+            self.logic_dialog
+                .draw(list, &self.bundle, &self.styles, metrics);
+        }
+    }
+    pub fn show_label(
+        &mut self,
+        world: &mut crate::core::World,
+        info: Option<&str>,
+        id: i32,
+        duration: f32,
+        world_x: f32,
+        world_y: f32,
+        flags: i32,
+        context: &mut dyn crate::entities::world_labels::WorldLabelContext,
+    ) {
+        self.labels
+            .show_label(world, info, id, duration, world_x, world_y, flags, context);
+    }
+    /// ResetEvent UI listeners; these only release references and presentation state.
+    pub fn reset_world_ui(&mut self) {
+        WorldUiReset {
+            labels: &mut self.labels,
+            config: &mut self.config,
+            research_dialog: &mut self.research_dialog,
+            planet_dialog: &mut self.planet_dialog,
+            restart: &mut self.restart,
+            hud: &mut self.hud,
+        }
+        .reset();
+    }
+    /// Source: core/src/mindustry/core/UI.java (loadColors)
+    pub fn load_colors() {
+        use crate::arc::graphics::{Color, colors::Colors};
+        use crate::graphics::Pal;
+        Colors::put("accent", Pal::ACCENT);
+        Colors::put("unlaunched", Color::rgba8888(0x8982edff));
+        let mut highlight = Pal::ACCENT;
+        highlight.lerp(Color::WHITE, 0.3);
+        Colors::put("highlight", highlight);
+        Colors::put("stat", Pal::STAT);
+        Colors::put("negstat", Pal::NEGATIVE_STAT);
+    }
+    pub fn show_launch_loadout(
+        &mut self,
+        core: crate::ContentId,
+        from: crate::type_::SectorId,
+        to: crate::type_::SectorId,
+        context: &LaunchUiContext<'_>,
+        universe: &mut crate::game::Universe,
+    ) -> std::io::Result<()> {
+        let forced = self.planet_dialog.required_launch_resources(to).cloned();
+        let view = dialogs::research_dialog::CampaignView {
+            logic: context.logic,
+            planets: context.planets,
+            presets: context.presets,
+            tree: context.tree,
+            bundle: &self.bundle,
+        };
+        let mut services = dialogs::launch_loadout_dialog::LaunchLoadoutServices {
+            universe,
+            settings: &mut self.settings.settings,
+            registry: context.registry,
+            schematics: context.schematics,
+            loadouts: context.loadouts,
+        };
+        self.planet_dialog
+            .loadouts
+            .show(core, from, to, &view, &mut services, forced.as_ref())
+    }
+    pub fn input_launch_loadout(
+        &mut self,
+        event: UiInput,
+        context: &LaunchUiContext<'_>,
+        universe: &mut crate::game::Universe,
+    ) -> std::io::Result<Vec<UiAction>> {
+        if let Some(actions) = self.input_overlay(&event) {
+            return Ok(actions);
+        }
+        let view = dialogs::research_dialog::CampaignView {
+            logic: context.logic,
+            planets: context.planets,
+            presets: context.presets,
+            tree: context.tree,
+            bundle: &self.bundle,
+        };
+        let mut services = dialogs::launch_loadout_dialog::LaunchLoadoutServices {
+            universe,
+            settings: &mut self.settings.settings,
+            registry: context.registry,
+            schematics: context.schematics,
+            loadouts: context.loadouts,
+        };
+        Ok(self
+            .planet_dialog
+            .loadouts
+            .input(event, &view, &mut services)?
+            .map(UiAction::LaunchLoadoutCommand)
+            .into_iter()
+            .collect())
+    }
+    pub fn draw_launch_loadout(
+        &self,
+        list: &mut DrawList,
+        context: &LaunchUiContext<'_>,
+        render_preview: &mut impl FnMut(&crate::game::Schematic, &mut DrawList, element::Bounds),
+    ) {
+        if self.planet_dialog.loadouts.shown {
+            list.z = crate::graphics::Layer::MAX + 1.0;
+            let view = dialogs::research_dialog::CampaignView {
+                logic: context.logic,
+                planets: context.planets,
+                presets: context.presets,
+                tree: context.tree,
+                bundle: &self.bundle,
+            };
+            self.planet_dialog.loadouts.draw(
+                list,
+                &view,
+                &self.settings.settings,
+                &self.styles,
+                render_preview,
+            );
+        }
+    }
+    /// Called after actual dialog show/hide and before simulation update. State changes use
+    /// Logic's canonical StateChangeEvent dispatcher, not a second UI pause flag.
+    pub fn sync_modal_pause(
+        &mut self,
+        logic: &mut crate::core::Logic,
+        network_active: bool,
+        services: &mut crate::core::runtime_context::RuntimeServices<'_>,
+    ) -> std::io::Result<()> {
+        use crate::game::State;
+        let shown = [
+            self.logic_dialog.shown,
+            self.planet_dialog.shown,
+            self.research_dialog.shown,
+            self.settings.shown,
+            self.schematics.shown && self.schematics.should_pause,
+            self.campaign_complete.shown,
+            self.full_text.shown,
+        ];
+        let variables = self.logic_dialog.shown && self.logic_dialog.showing_variables();
+        if variables != self.logic_variables_shown
+            && self.dialog_pause[0].shown
+            && !self.dialog_pause[0].was_paused
+            && !network_active
+            && logic.state.is_game()
+        {
+            logic.set_state(
+                if variables {
+                    State::Playing
+                } else {
+                    State::Paused
+                },
+                services,
+            )?;
+        }
+        self.logic_variables_shown = variables;
+        for index in (0..shown.len()).rev() {
+            if self.dialog_pause[index].shown && !shown[index] {
+                if logic.state.is_game() && !network_active && !self.dialog_pause[index].was_paused
+                {
+                    logic.set_state(State::Playing, services)?;
+                }
+                self.dialog_pause[index].shown = false;
+            }
+        }
+        for (index, shown) in shown.into_iter().enumerate() {
+            if shown && !self.dialog_pause[index].shown {
+                if logic.state.is_game() && !network_active {
+                    self.dialog_pause[index].was_paused = logic.state.is_paused();
+                    logic.set_state(State::Paused, services)?;
+                }
+                self.dialog_pause[index].shown = true;
+            }
+        }
+        Ok(())
+    }
+    pub fn wants_key_capture(&self) -> bool {
+        self.controls.shown
+            && self.controls.is_capturing()
+            && !self.menus.shown()
+            && !self.loading.captures_input()
+            && self.error_message.text.is_none()
+    }
+    pub fn input_controls(
+        &mut self,
+        event: UiInput,
+        bindings: &crate::input::binding::KeyBindings,
+    ) -> Vec<UiAction> {
+        if let Some(actions) = self.input_overlay(&event) {
+            return actions;
+        }
+        let commands = if let UiInput::KeyBindingEvent(key) = event {
+            self.controls.capture_key(key)
+        } else {
+            self.controls.input(event, bindings, &self.bundle)
+        };
+        commands
+            .into_iter()
+            .map(UiAction::ControlsCommand)
+            .collect()
+    }
+    pub fn draw_controls(
+        &self,
+        list: &mut DrawList,
+        bindings: &crate::input::binding::KeyBindings,
+    ) {
+        if self.controls.shown {
+            list.z = crate::graphics::Layer::MAX + 1.0;
+            self.controls
+                .draw(list, &self.bundle, &self.styles, bindings);
+        }
+    }
+    fn input_overlay(&mut self, event: &UiInput) -> Option<Vec<UiAction>> {
+        if self.loading.captures_input() {
+            self.loading.input(event.clone());
+            Some(Vec::new())
+        } else if self.error_message.text.is_some() {
+            self.error_message.input(event.clone());
+            Some(Vec::new())
+        } else if self.menus.shown() {
+            Some(
+                self.menus
+                    .input(event.clone(), &self.bundle)
+                    .into_iter()
+                    .map(UiAction::MenuCommand)
+                    .collect(),
+            )
+        } else {
+            None
+        }
+    }
+    pub fn input_editor(
+        &mut self,
+        event: UiInput,
+        world: &mut crate::core::World,
+        combat: &mut crate::entities::CombatWorld,
+        access: &mut crate::entities::UnitCombatAccess<'_>,
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+    ) -> std::io::Result<Vec<UiAction>> {
+        if let Some(actions) = self.input_overlay(&event) {
+            return Ok(actions);
+        }
+        Ok(self
+            .editor
+            .input(event, world, combat, access, frame)?
+            .into_iter()
+            .map(UiAction::EditorCommand)
+            .collect())
+    }
+    pub fn draw_editor(&self, list: &mut DrawList, world: &crate::core::World) {
+        if self.editor.shown {
+            list.z = crate::graphics::Layer::MAX + 1.0;
+            self.editor.draw(list, world, &self.bundle, &self.styles);
+        }
+    }
+    pub fn input_schematics(
+        &mut self,
+        event: UiInput,
+        catalog: &dialogs::schematics_dialog::SchematicCatalog<'_>,
+        context: dialogs::schematics_dialog::SchematicContext,
+        metrics: &impl element::TextMetrics,
+    ) -> Vec<UiAction> {
+        if let Some(actions) = self.input_overlay(&event) {
+            return actions;
+        }
+        self.schematics
+            .input(event, catalog, context, metrics, &self.bundle)
+            .map(UiAction::SchematicCommand)
+            .into_iter()
+            .collect()
+    }
+    pub fn draw_schematics(
+        &mut self,
+        list: &mut DrawList,
+        catalog: &dialogs::schematics_dialog::SchematicCatalog<'_>,
+        context: dialogs::schematics_dialog::SchematicContext,
+        details: &dialogs::schematics_dialog::SchematicDetails<'_>,
+        metrics: &impl element::TextMetrics,
+        render_preview: &mut impl FnMut(&crate::game::Schematic, &mut DrawList, element::Bounds),
+    ) {
+        if self.schematics.shown {
+            list.z = crate::graphics::Layer::MAX + 1.0;
+            self.schematics.draw(
+                list,
+                catalog,
+                context,
+                details,
+                &self.bundle,
+                &self.styles,
+                metrics,
+                render_preview,
+            );
+        }
+    }
+    pub fn input_campaign(
+        &mut self,
+        event: UiInput,
+        logic: &crate::core::Logic,
+        planets: &mut crate::content::Planets,
+        presets: &crate::content::SectorPresets,
+        tree: &crate::content::tech_tree::TechTree,
+        saves: &crate::game::Saves,
+    ) -> Vec<UiAction> {
+        if let Some(actions) = self.input_overlay(&event) {
+            return actions;
+        }
+        if self.planet_dialog.campaign_rules.shown {
+            let id = self.planet_dialog.campaign_rules.planet.unwrap();
+            return self
+                .planet_dialog
+                .campaign_rules
+                .input(event, &mut planets.all[id as usize])
+                .map(|id| {
+                    UiAction::PlanetCommand(
+                        dialogs::planet_dialog::PlanetCommand::SaveCampaignRules(id),
+                    )
+                })
+                .into_iter()
+                .collect();
+        }
+        let view = dialogs::research_dialog::CampaignView {
+            logic,
+            planets,
+            presets,
+            tree,
+            bundle: &self.bundle,
+        };
+        if self.research_dialog.shown {
+            return self
+                .research_dialog
+                .input(event, &view)
+                .map(UiAction::ResearchCommand)
+                .into_iter()
+                .collect();
+        }
+        self.planet_dialog
+            .input(event, &view, saves)
+            .map(UiAction::PlanetCommand)
+            .into_iter()
+            .collect()
+    }
+    pub fn draw_campaign(
+        &mut self,
+        list: &mut DrawList,
+        logic: &crate::core::Logic,
+        planets: &crate::content::Planets,
+        presets: &crate::content::SectorPresets,
+        tree: &crate::content::tech_tree::TechTree,
+        saves: &crate::game::Saves,
+        metrics: &impl element::TextMetrics,
+    ) {
+        let view = dialogs::research_dialog::CampaignView {
+            logic,
+            planets,
+            presets,
+            tree,
+            bundle: &self.bundle,
+        };
+        list.z = crate::graphics::Layer::MAX + 1.0;
+        if self.planet_dialog.shown {
+            self.planet_dialog.draw(list, &view, saves, &self.styles);
+        }
+        if self.research_dialog.shown {
+            self.research_dialog
+                .draw(list, &view, &self.styles, metrics);
+        }
+        if self.planet_dialog.campaign_rules.shown {
+            let id = self.planet_dialog.campaign_rules.planet.unwrap();
+            self.planet_dialog.campaign_rules.draw(
+                list,
+                &planets.all[id as usize],
+                &self.bundle,
+                &self.styles,
+            );
+        }
+    }
+    pub fn update_logic_dialog(&mut self, logic: &crate::core::Logic, delta_ticks: f32) {
+        self.message_config.update(&logic.world);
+        if self.logic_dialog.shown {
+            self.logic_dialog
+                .refresh_world_variables(&logic.world, &logic.units, delta_ticks);
+        }
+    }
+    pub fn input_settings(
+        &mut self,
+        event: UiInput,
+        metrics: &impl element::TextMetrics,
+    ) -> Vec<UiAction> {
+        if let Some(actions) = self.input_overlay(&event) {
+            return actions;
+        }
+        {
+            let actions = match self.settings.input(event, metrics) {
+                Ok(actions) => actions,
+                Err(error) => {
+                    self.show_error_message(error.to_string());
+                    return Vec::new();
+                }
+            };
+            if actions.contains(&UiAction::SettingsCommand(
+                dialogs::settings_menu_dialog::SettingsCommand::Language,
+            )) {
+                let mut output = actions
+                    .into_iter()
+                    .filter(|action| {
+                        *action
+                            != UiAction::SettingsCommand(
+                                dialogs::settings_menu_dialog::SettingsCommand::Language,
+                            )
+                    })
+                    .collect::<Vec<_>>();
+                output.extend(
+                    self.language
+                        .show(&mut self.settings.settings, &self.system_locale),
+                );
+                return output;
+            }
+            return actions;
+        }
+    }
+    pub fn input_message(
+        &mut self,
+        event: UiInput,
+        world: &crate::core::World,
+        metrics: &impl element::TextMetrics,
+    ) -> Vec<UiAction> {
+        if let Some(actions) = self.input_overlay(&event) {
+            return actions;
+        }
+        self.message_config.input(event, world, metrics)
+    }
+    pub fn draw_message(
+        &mut self,
+        list: &mut DrawList,
+        metrics: &impl element::TextMetrics,
+        assets: &impl menu_builder::MenuAssetSource,
+    ) {
+        if self.message_config.shown {
+            list.z = crate::graphics::Layer::MAX + 1.0;
+            self.message_config
+                .draw(list, &self.bundle, &self.styles, metrics, assets);
+        }
+    }
     pub fn new(bundle: Bundle, version: String) -> Self {
+        Self::load_colors();
         let about = dialogs::about_dialog::AboutDialog::new(&bundle);
         let mut settings = dialogs::settings_menu_dialog::SettingsMenuDialog::new(&bundle);
         settings.settings.defaults(
@@ -104,6 +761,11 @@ impl Ui {
             bundle,
             styles: Styles::load(),
             menu: MenuFragment::new(version),
+            menus: menus::Menus::default(),
+            labels: crate::entities::world_labels::WorldLabelUi::default(),
+            load_dialog: dialogs::load_dialog::LoadDialog::default(),
+            save_dialog: dialogs::save_dialog::SaveDialog::default(),
+            loading: fragments::loading_fragment::LoadingFragment::default(),
             hud: fragments::hud_fragment::HudFragment::default(),
             placement: fragments::placement_fragment::PlacementFragment::default(),
             content_info: dialogs::content_info_dialog::ContentInfoDialog::default(),
@@ -111,6 +773,36 @@ impl Ui {
             inventory: fragments::block_inventory_fragment::BlockInventoryFragment::default(),
             about,
             custom: dialogs::custom_game_dialog::CustomGameDialog::default(),
+            editor: dialogs::map_editor_dialog::MapEditorDialog::default(),
+            logic_dialog: dialogs::logic_dialog::LogicDialog::default(),
+            planet_dialog: dialogs::planet_dialog::PlanetDialog::default(),
+            research_dialog: dialogs::research_dialog::ResearchDialog::default(),
+            schematics: dialogs::schematics_dialog::SchematicsDialog::default(),
+            join: dialogs::join_dialog::JoinDialog::default(),
+            host: dialogs::host_dialog::HostDialog::default(),
+            admins: dialogs::admins_dialog::AdminsDialog::default(),
+            bans: dialogs::bans_dialog::BansDialog::default(),
+            traces: dialogs::trace_dialog::TraceDialog::default(),
+            mods: dialogs::mods_dialog::ModsDialog::default(),
+            players: fragments::player_list_fragment::PlayerListFragment::default(),
+            chat: fragments::chat_fragment::ChatFragment::default(),
+            canvas: dialogs::canvas_edit_dialog::CanvasEditDialog::default(),
+            restart: dialogs::restart_dialog::RestartDialog::default(),
+            campaign_complete: dialogs::campaign_complete_dialog::CampaignCompleteDialog::default(),
+            full_text: dialogs::full_text_dialog::FullTextDialog::default(),
+            difficulty_guide: dialogs::restart_dialog::DifficultyGuideDialog::default(),
+            player_palette: dialogs::palette_dialog::PaletteDialog::default(),
+            game_data: dialogs::game_data_dialog::GameDataDialog::default(),
+            controls: dialogs::controls_dialog::ControlsDialog::default(),
+            building_color: dialogs::color_picker::ColorPicker::default(),
+            message_config: dialogs::message_config_dialog::MessageConfigDialog::default(),
+            building_color_target: None,
+            pending_actions: Vec::new(),
+            dialog_pause: [DialogPause::default(); 7],
+            logic_variables_shown: false,
+            active_stat_planet: None,
+            game_rules: dialogs::custom_rules_dialog::CustomRulesDialog::new(false),
+            game_rules_value: None,
             paused: false,
             paused_dialog: dialogs::paused_dialog::PausedDialog::default(),
             discord: dialogs::discord_dialog::DiscordDialog::default(),
@@ -125,16 +817,46 @@ impl Ui {
     }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.menu.resize(width, height, scale);
+        self.menus.resize(width, height, scale);
         self.hud.resize(width, height, scale);
         self.placement.resize(width, height, scale);
         self.content_info.resize(width, height, scale);
         self.about.resize(width, height, scale);
         self.custom.resize(width, height, scale);
+        self.editor.resize(width, height, scale);
+        self.logic_dialog.resize(width, height, scale);
+        self.planet_dialog.resize(width, height, scale);
+        self.research_dialog.resize(width, height, scale);
+        self.schematics.resize(width, height, scale);
+        self.join.resize(width, height, scale);
+        self.host.resize(width, height, scale);
+        self.admins.resize(width, height, scale);
+        self.bans.resize(width, height, scale);
+        self.traces.resize(width, height, scale);
+        self.mods.resize(width, height, scale);
+        self.players.resize(width, height, scale);
+        self.chat.resize(width, height, scale);
+        self.restart.resize(width, height, scale);
+        self.campaign_complete.resize(width, height, scale);
+        self.full_text.resize(width, height, scale);
+        self.difficulty_guide.resize(width, height, scale);
+        self.player_palette.resize(width, height, scale);
+        self.game_data.resize(width, height, scale);
+        self.controls.resize(width, height, scale);
+        self.building_color.resize(width, height, scale);
+        self.message_config.resize(width, height, scale);
+        if let Some(action) = self.canvas.resize(width, height, scale) {
+            self.pending_actions.push(UiAction::CanvasCommand(action));
+        }
+        self.game_rules.resize(width, height, scale);
         self.discord.resize(width, height, scale);
         self.settings.resize(width, height, scale);
         self.language.resize(width, height, scale);
         self.error_message.resize(width, height, scale);
         self.paused_dialog.resize(width, height, scale);
+        self.load_dialog.resize(width, height, scale);
+        self.save_dialog.resize(width, height, scale);
+        self.loading.resize(width, height, scale);
         self.viewport = [width, height];
         self.scale = scale;
     }
@@ -151,6 +873,82 @@ impl Ui {
     ) -> Result<(), String> {
         self.custom.play.prepare_rules(registry, waves)
     }
+    pub fn set_rule_planets(&mut self, planets: &crate::content::Planets) {
+        self.custom.play.custom_rules.set_planets(planets);
+        self.game_rules.set_planets(planets);
+    }
+    pub fn apply_rules_planet(&mut self, id: crate::ContentId, planets: &crate::content::Planets) {
+        let planet = &planets.all[id as usize];
+        if self.game_rules.shown {
+            self.game_rules
+                .apply_planet(self.game_rules_value.as_mut().unwrap(), planet);
+        } else {
+            self.custom.play.apply_rules_planet(planet);
+        }
+    }
+    pub fn set_rules_clipboard_available(&mut self, text: Option<&str>) {
+        if self.game_rules.shown {
+            self.game_rules.set_clipboard_available(text);
+        } else {
+            self.custom.play.custom_rules.set_clipboard_available(text);
+        }
+    }
+    pub fn copy_rules_clipboard(
+        &self,
+        registry: &crate::content::ContentRegistry,
+    ) -> Result<String, String> {
+        if self.game_rules.shown {
+            let mut rules = self.game_rules_value.as_ref().unwrap().clone();
+            rules.spawns.clear();
+            crate::io::json_io::write(&rules, registry)
+        } else {
+            self.custom.play.copy_rules_text(registry)
+        }
+    }
+    pub fn rules_clipboard_copied(&mut self) {
+        if self.game_rules.shown {
+            self.game_rules.clipboard_completed();
+        } else {
+            self.custom.play.custom_rules.clipboard_completed();
+        }
+        self.show_info_fade("@copied");
+    }
+    pub fn paste_rules_clipboard(
+        &mut self,
+        text: &str,
+        registry: &crate::content::ContentRegistry,
+    ) -> Result<(), String> {
+        if self.game_rules.shown {
+            self.game_rules.clipboard_completed();
+            let mut rules: crate::game::Rules = crate::io::json_io::read(text, registry)?;
+            let previous = self.game_rules_value.as_ref().unwrap();
+            rules.spawns = previous.spawns.clone();
+            rules.objectives = previous.objectives.clone();
+            let rules = rules.copy(registry)?;
+            self.game_rules.show(&rules);
+            self.game_rules.changed = true;
+            self.game_rules_value = Some(rules);
+            Ok(())
+        } else {
+            self.custom.play.paste_rules_text(text, registry)
+        }
+    }
+    /// PausedDialog edits a JsonIO copy and only applies it after the child dialog closes.
+    pub fn show_game_rules(
+        &mut self,
+        state: &crate::game::GameState,
+        registry: &crate::content::ContentRegistry,
+    ) -> Result<(), String> {
+        let rules = state.rules.copy(registry)?;
+        self.game_rules.in_game = state.is_game();
+        self.game_rules.changed = false;
+        self.game_rules.show(&rules);
+        self.game_rules_value = Some(rules);
+        Ok(())
+    }
+    pub fn take_game_rules(&mut self) -> crate::game::Rules {
+        self.game_rules_value.take().unwrap()
+    }
     pub fn load_persistent_ui(&mut self) {
         self.custom.list.settings = self.settings.settings.get_json(
             "editormapviewsettings",
@@ -162,11 +960,16 @@ impl Ui {
         self.paused = paused;
     }
     pub fn sync_game(&mut self, state: &crate::game::GameState) {
+        self.active_stat_planet = state.is_game().then(|| state.get_planet());
         self.set_game_state(state.is_menu(), state.is_paused());
         self.paused_dialog.sync(state);
     }
     pub fn has_dialog(&self) -> bool {
         self.content_info.shown
+            || self.loading.captures_input()
+            || self.menus.shown()
+            || self.load_dialog.shown
+            || self.save_dialog.shown
             || self.error_message.text.is_some()
             || self.discord.shown
             || self.language.shown
@@ -174,9 +977,64 @@ impl Ui {
             || self.paused_dialog.shown
             || self.about.shown
             || self.custom.shown()
+            || self.game_rules.shown
+            || self.editor.shown
+            || self.logic_dialog.shown
+            || self.planet_dialog.shown
+            || self.research_dialog.shown
+            || self.schematics.shown
+            || self.join.shown
+            || self.host.shown
+            || self.admins.shown
+            || self.bans.shown
+            || self.traces.shown
+            || self.mods.shown
+            || self.players.shown
+            || self.canvas.shown
+            || self.restart.shown
+            || self.campaign_complete.shown
+            || self.full_text.shown
+            || self.difficulty_guide.shown
+            || self.player_palette.shown
+            || self.game_data.shown
+            || self.controls.shown
+            || self.building_color.shown
+            || self.message_config.shown
+            || self.planet_dialog.campaign_rules.shown
+            || self.planet_dialog.loadouts.shown
     }
     pub fn input_game(&mut self, event: UiInput, logic: &mut crate::core::Logic) -> Vec<UiAction> {
-        if self.error_message.text.is_none() && self.custom.play.custom_rules.has_content_child() {
+        if let Some(actions) = self.input_overlay(&event) {
+            return actions;
+        }
+        if self.game_rules.shown {
+            let rules = self.game_rules_value.as_mut().unwrap();
+            if self.game_rules.has_content_child() {
+                if let Some(message) =
+                    self.game_rules
+                        .input_content(event, rules, logic, &self.bundle)
+                {
+                    self.show_info(message);
+                }
+                return Vec::new();
+            }
+            self.game_rules
+                .input(event, rules, &logic.state.rules, &self.bundle);
+            self.game_rules.open_content_child(rules, logic);
+            if let Some(id) = self.game_rules.take_planet_choice() {
+                return vec![UiAction::RulesPlanet(id)];
+            }
+            if !self.game_rules.shown {
+                return vec![UiAction::ApplyGameRules];
+            }
+            return self
+                .game_rules
+                .take_clipboard_command()
+                .map(UiAction::RulesClipboard)
+                .into_iter()
+                .collect();
+        }
+        if self.custom.play.custom_rules.has_content_child() {
             if let Some(message) = self
                 .custom
                 .play
@@ -196,6 +1054,194 @@ impl Ui {
         self.custom.play.open_rules_content(logic);
         actions
     }
+    /// Save UI borrows the application's single Saves instance. The caller executes every
+    /// returned command with that same instance and the real SaveRuntime backend.
+    pub fn input_game_with_saves(
+        &mut self,
+        event: UiInput,
+        logic: &mut crate::core::Logic,
+        saves: &crate::game::Saves,
+    ) -> (
+        Vec<UiAction>,
+        Vec<(
+            dialogs::load_dialog::SaveDialogKind,
+            dialogs::load_dialog::SaveDialogCommand,
+        )>,
+    ) {
+        use dialogs::load_dialog::SaveDialogKind;
+        use dialogs::paused_dialog::PauseCommand;
+        if let Some(actions) = self.input_overlay(&event) {
+            return (actions, Vec::new());
+        }
+        if self.save_dialog.shown {
+            let commands = self
+                .save_dialog
+                .input(event, saves, &mut self.settings.settings, &self.bundle)
+                .into_iter()
+                .map(|command| (SaveDialogKind::Save, command))
+                .collect();
+            if let Some(label) = self.save_dialog.loading_label() {
+                self.loading.show(label);
+            }
+            return (Vec::new(), commands);
+        }
+        if self.load_dialog.shown {
+            let commands = self
+                .load_dialog
+                .input(event, saves, &mut self.settings.settings, &self.bundle)
+                .into_iter()
+                .map(|command| (SaveDialogKind::Load, command))
+                .collect();
+            if let Some(label) = self.load_dialog.loading_label() {
+                self.loading.show(label);
+            }
+            return (Vec::new(), commands);
+        }
+        let mut actions = self.input_game(event, logic);
+        actions.retain(|action| match action {
+            UiAction::LoadGame | UiAction::PauseCommand(PauseCommand::LoadGame) => {
+                self.load_dialog.show();
+                false
+            }
+            UiAction::PauseCommand(PauseCommand::SaveGame) => {
+                self.save_dialog.show();
+                false
+            }
+            _ => true,
+        });
+        (actions, Vec::new())
+    }
+    pub fn enter_saves(
+        &mut self,
+        saves: &crate::game::Saves,
+    ) -> Vec<(
+        dialogs::load_dialog::SaveDialogKind,
+        dialogs::load_dialog::SaveDialogCommand,
+    )> {
+        use dialogs::load_dialog::SaveDialogKind;
+        if self.error_message.text.is_some() || self.loading.captures_input() {
+            return Vec::new();
+        }
+        let commands = if self.save_dialog.shown {
+            self.save_dialog
+                .enter(saves, &mut self.settings.settings)
+                .into_iter()
+                .map(|command| (SaveDialogKind::Save, command))
+                .collect()
+        } else if self.load_dialog.shown {
+            self.load_dialog
+                .enter(saves, &mut self.settings.settings)
+                .into_iter()
+                .map(|command| (SaveDialogKind::Load, command))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if let Some(label) = self
+            .save_dialog
+            .loading_label()
+            .or_else(|| self.load_dialog.loading_label())
+        {
+            self.loading.show(label);
+        }
+        commands
+    }
+    pub fn update_saves(
+        &mut self,
+        is_menu: bool,
+    ) -> Vec<(
+        dialogs::load_dialog::SaveDialogKind,
+        dialogs::load_dialog::SaveDialogCommand,
+    )> {
+        use dialogs::load_dialog::SaveDialogKind;
+        self.save_dialog
+            .update(is_menu)
+            .into_iter()
+            .map(|command| (SaveDialogKind::Save, command))
+            .chain(
+                self.load_dialog
+                    .update(is_menu)
+                    .into_iter()
+                    .map(|command| (SaveDialogKind::Load, command)),
+            )
+            .collect()
+    }
+    pub fn save_command_completed(
+        &mut self,
+        kind: dialogs::load_dialog::SaveDialogKind,
+        command: &dialogs::load_dialog::SaveDialogCommand,
+    ) {
+        match kind {
+            dialogs::load_dialog::SaveDialogKind::Load => self.load_dialog.completed(command),
+            dialogs::load_dialog::SaveDialogKind::Save => self.save_dialog.completed(command),
+        }
+        if matches!(
+            command,
+            dialogs::load_dialog::SaveDialogCommand::Load(_)
+                | dialogs::load_dialog::SaveDialogCommand::Add(_)
+        ) {
+            self.loading.hide();
+        }
+    }
+    pub fn save_command_started(
+        &mut self,
+        kind: dialogs::load_dialog::SaveDialogKind,
+        command: &dialogs::load_dialog::SaveDialogCommand,
+    ) {
+        match kind {
+            dialogs::load_dialog::SaveDialogKind::Load => self.load_dialog.started(command),
+            dialogs::load_dialog::SaveDialogKind::Save => self.save_dialog.started(command),
+        }
+        if matches!(command, dialogs::load_dialog::SaveDialogCommand::Save(_)) {
+            self.loading.hide();
+        }
+    }
+    pub fn save_command_failed(&mut self, kind: dialogs::load_dialog::SaveDialogKind) {
+        match kind {
+            dialogs::load_dialog::SaveDialogKind::Load => self.load_dialog.failed(),
+            dialogs::load_dialog::SaveDialogKind::Save => self.save_dialog.failed(),
+        }
+        self.loading.hide();
+    }
+    pub fn draw_saves(
+        &self,
+        list: &mut DrawList,
+        saves: &crate::game::Saves,
+        mut preview: impl FnMut(&crate::game::SaveSlot) -> Option<crate::graphics::draw::TextureRegion>,
+        mut date: impl FnMut(i64) -> String,
+    ) {
+        if self.load_dialog.shown {
+            self.load_dialog.draw(
+                list,
+                saves,
+                &self.settings.settings,
+                &self.bundle,
+                &self.styles,
+                &mut preview,
+                &mut date,
+            );
+        }
+        if self.save_dialog.shown {
+            self.save_dialog.draw(
+                list,
+                saves,
+                &self.settings.settings,
+                &self.bundle,
+                &self.styles,
+                &mut preview,
+                &mut date,
+            );
+        }
+    }
+    pub fn draw_loading(
+        &mut self,
+        list: &mut DrawList,
+        atlas: &impl crate::graphics::draw::RegionSource,
+        metrics: &impl element::TextMetrics,
+    ) {
+        self.loading
+            .draw(list, &self.bundle, &self.styles, atlas, metrics);
+    }
     pub fn draw_hud(
         &mut self,
         list: &mut DrawList,
@@ -207,9 +1253,115 @@ impl Ui {
             .draw(list, logic, &self.bundle, objective_texts, player);
     }
     pub fn input(&mut self, event: UiInput) -> Vec<UiAction> {
-        if self.error_message.text.is_some() {
-            self.error_message.input(event);
+        if let Some(actions) = self.input_overlay(&event) {
+            return actions;
+        }
+        if self.full_text.shown {
+            return self.full_text.input(event);
+        }
+        if self.campaign_complete.shown {
+            return self
+                .campaign_complete
+                .input(event)
+                .into_iter()
+                .map(UiAction::CampaignCompleteCommand)
+                .collect();
+        }
+        if self.player_palette.shown {
+            return self
+                .player_palette
+                .input(event)
+                .map(UiAction::PlayerColor)
+                .into_iter()
+                .collect();
+        }
+        if self.building_color.shown {
+            if let Some(color) = self.building_color.input(event) {
+                return vec![UiAction::BuildingConfig(
+                    fragments::block_config_fragment::BuildingConfigCommand::ConfigureRef {
+                        building: self.building_color_target.take().unwrap(),
+                        value: fragments::block_config_fragment::BuildingConfigValue::Integer(
+                            color.rgba() as i32,
+                        ),
+                    },
+                )];
+            }
             return Vec::new();
+        }
+        if self.game_data.shown {
+            return self
+                .game_data
+                .input(event)
+                .into_iter()
+                .map(UiAction::GameDataCommand)
+                .collect();
+        }
+        if self.canvas.shown {
+            return self
+                .canvas
+                .input(event)
+                .map(UiAction::CanvasCommand)
+                .into_iter()
+                .collect();
+        }
+        if self.mods.shown {
+            return self
+                .mods
+                .input(event, &self.bundle)
+                .into_iter()
+                .map(UiAction::ModsCommand)
+                .collect();
+        }
+        if self.traces.shown {
+            return self.traces.input(event, &self.bundle);
+        }
+        if self.players.shown {
+            return self
+                .players
+                .input(event, &self.bundle)
+                .into_iter()
+                .map(UiAction::PlayerListCommand)
+                .collect();
+        }
+        if self.chat.shown {
+            return self
+                .chat
+                .input(event, &self.bundle)
+                .into_iter()
+                .map(UiAction::ChatCommand)
+                .collect();
+        }
+        if self.admins.shown {
+            return self
+                .admins
+                .input(event, &self.bundle)
+                .into_iter()
+                .map(UiAction::AdministrationCommand)
+                .collect();
+        }
+        if self.bans.shown {
+            return self
+                .bans
+                .input(event, &self.bundle)
+                .into_iter()
+                .map(UiAction::AdministrationCommand)
+                .collect();
+        }
+        if self.host.shown {
+            return self
+                .host
+                .input(event, &self.bundle)
+                .into_iter()
+                .map(UiAction::HostCommand)
+                .collect();
+        }
+        if self.join.shown {
+            return self
+                .join
+                .input(event, &self.bundle)
+                .into_iter()
+                .map(UiAction::JoinCommand)
+                .collect();
         }
         if self.content_info.shown {
             return self.content_info.input(event);
@@ -221,28 +1373,6 @@ impl Ui {
             let actions = self.language.input(event, &mut self.settings.settings);
             if !actions.is_empty() {
                 self.show_info("@language.restart");
-            }
-            return actions;
-        }
-        if self.settings.shown {
-            let actions = self.settings.input(event);
-            if actions.contains(&UiAction::SettingsCommand(
-                dialogs::settings_menu_dialog::SettingsCommand::Language,
-            )) {
-                let mut output = actions
-                    .into_iter()
-                    .filter(|action| {
-                        *action
-                            != UiAction::SettingsCommand(
-                                dialogs::settings_menu_dialog::SettingsCommand::Language,
-                            )
-                    })
-                    .collect::<Vec<_>>();
-                output.extend(
-                    self.language
-                        .show(&mut self.settings.settings, &self.system_locale),
-                );
-                return output;
             }
             return actions;
         }
@@ -306,12 +1436,79 @@ impl Ui {
         actions
     }
     pub fn update(&mut self, delta_seconds: f32) {
+        self.restart.update(delta_seconds);
+        self.campaign_complete.update(delta_seconds);
+        self.loading.update(delta_seconds);
+        self.logic_dialog.update(delta_seconds * 60.0);
+        self.pending_actions.extend(
+            self.chat
+                .update(delta_seconds * 60.0)
+                .into_iter()
+                .map(UiAction::ChatCommand),
+        );
+        self.pending_actions.extend(
+            self.join
+                .update(delta_seconds * 60.0)
+                .into_iter()
+                .map(UiAction::JoinCommand),
+        );
         self.menu.update(delta_seconds);
         self.hud.update(delta_seconds);
         for info in &mut self.info_fades {
             info.elapsed += delta_seconds;
         }
         self.info_fades.retain(|info| info.elapsed < info.duration);
+    }
+    pub fn take_actions(&mut self) -> Vec<UiAction> {
+        std::mem::take(&mut self.pending_actions)
+    }
+    pub fn update_canvas(&mut self, logic: &crate::core::Logic, delta_ticks: f32) {
+        if self.canvas.shown {
+            let valid = self.canvas.valid(&logic.world);
+            if let Some(action) = self.canvas.update(delta_ticks, valid) {
+                self.pending_actions.push(UiAction::CanvasCommand(action));
+            }
+        }
+    }
+    pub fn draw_chat(&self, list: &mut DrawList, metrics: &impl element::TextMetrics) {
+        list.z = crate::graphics::Layer::MAX + 1.0;
+        self.chat.draw(list, &self.bundle, &self.styles, metrics);
+    }
+    pub fn update_menus(&mut self, network_active: bool, client: bool, in_game: bool) {
+        self.pending_actions.extend(
+            self.menus
+                .update(network_active, client, in_game)
+                .into_iter()
+                .map(UiAction::MenuCommand),
+        );
+    }
+    pub fn draw_menus(
+        &mut self,
+        list: &mut DrawList,
+        atlas: &impl menu_builder::MenuAssetSource,
+        metrics: &impl element::TextMetrics,
+    ) {
+        list.z = crate::graphics::Layer::MAX + 1.0;
+        self.menus
+            .draw(list, &self.bundle, &self.styles, atlas, metrics);
+    }
+    pub fn show_player_color(&mut self, color: crate::arc::graphics::Color) {
+        self.player_palette.show(color);
+    }
+    pub fn show_light_color(
+        &mut self,
+        world: &crate::core::World,
+        building: crate::EntityId,
+        color: i32,
+    ) {
+        self.building_color_target = Some(world.buildings[&building].reference.clone());
+        self.building_color.show(
+            crate::arc::graphics::Color {
+                a: 0.5,
+                ..crate::arc::graphics::Color::rgba8888(color as u32)
+            },
+            false,
+        );
     }
     pub fn show_error_message(&mut self, text: impl Into<String>) {
         self.error_message.info = false;
@@ -344,6 +1541,13 @@ impl Ui {
                         .to_owned()
                 }) {
             stats
+        } else if let Some(stats) = world.payloads.compute_stats(world, id, |key| {
+            self.bundle
+                .get(key)
+                .expect("Block stat bundle key exists")
+                .to_owned()
+        }) {
+            stats
         } else {
             let mut base = block.clone();
             base.stats = crate::world::meta::Stats::default();
@@ -365,6 +1569,18 @@ impl Ui {
             base.content.stats
         };
         world.logistics.append_stats(id, block, &mut stats);
+        let stat_planet = if self.planet_dialog.shown {
+            Some(self.planet_dialog.state.planet)
+        } else {
+            self.active_stat_planet
+        };
+        world.logistics.append_localized_stats(
+            id,
+            block,
+            &mut stats,
+            &self.bundle,
+            stat_planet == Some(crate::content::Planets::EREKIR),
+        );
         self.content_info.show(
             &block.content,
             &stats,
@@ -377,14 +1593,24 @@ impl Ui {
     pub fn draw_content_dialog(
         &mut self,
         list: &mut DrawList,
-        world: &crate::core::World,
-        in_game: bool,
+        logic: &crate::core::Logic,
+        network_client: bool,
         metrics: &impl element::TextMetrics,
+        atlas: &impl crate::graphics::draw::RegionSource,
+        icons: &fonts::ContentIcons,
     ) {
         if self.content_info.shown {
             list.z = crate::graphics::Layer::MAX + 1.0;
-            self.content_info
-                .draw(list, world, in_game, &self.bundle, &self.styles, metrics);
+            self.content_info.draw(
+                list,
+                logic,
+                network_client,
+                &self.bundle,
+                &self.styles,
+                metrics,
+                atlas,
+                icons,
+            );
         }
     }
     pub fn draw_rules_content(&self, list: &mut DrawList, logic: &crate::core::Logic) {
@@ -392,8 +1618,14 @@ impl Ui {
         self.custom
             .play
             .draw_rules_content(list, logic, &self.bundle, &self.styles);
-        if self.custom.play.custom_rules.has_content_child() {
-            self.error_message.draw(list, &self.bundle, &self.styles);
+        if self.game_rules.shown {
+            self.game_rules.draw_content(
+                list,
+                self.game_rules_value.as_ref().unwrap(),
+                logic,
+                &self.bundle,
+                &self.styles,
+            );
         }
     }
     pub fn show_block_info_with_bullets(
@@ -402,17 +1634,178 @@ impl Ui {
         id: crate::ContentId,
         unlocked: bool,
         patched: bool,
-        bullets: &[crate::entities::bullet::BulletDefinition],
+        bullets: &mut [crate::entities::bullet::BulletDefinition],
     ) {
         self.show_block_info(world, id, unlocked, patched);
         world
             .defense
-            .append_stats(&mut self.content_info.stats, id, bullets);
+            .append_stats(&mut self.content_info.stats, id, bullets, &world.liquids);
     }
-    pub fn draw(&self, list: &mut DrawList) {
+    pub fn show_unit_info(
+        &mut self,
+        logic: &crate::core::Logic,
+        id: crate::ContentId,
+        network_client: bool,
+        patched: bool,
+    ) {
+        let unit = logic.units.unit_type(id);
+        let requirements = crate::content::runtime_context::RuntimeUnitRequirements {
+            world: &logic.world,
+            units: &logic.units,
+        };
+        let stats = unit.compute_stats(
+            &logic.world,
+            &requirements,
+            &self.bundle,
+            &self.settings.settings,
+        );
+        self.content_info.show(
+            &unit.unlockable,
+            &stats,
+            unit.unlocked_rules(network_client, &logic.state.rules.researched),
+            patched,
+            self.settings.settings.get_bool("console"),
+            match unit.type_class() {
+                crate::type_::UnitTypeClass::Unit => "UnitType",
+                crate::type_::UnitTypeClass::Erekir => "ErekirUnitType",
+                crate::type_::UnitTypeClass::Tank => "TankUnitType",
+                crate::type_::UnitTypeClass::Missile => "MissileUnitType",
+                crate::type_::UnitTypeClass::Neoplasm => "NeoplasmUnitType",
+            },
+        );
+    }
+    pub fn show_content_info(
+        &mut self,
+        logic: &mut crate::core::Logic,
+        planets: &crate::content::Planets,
+        presets: &crate::content::SectorPresets,
+        key: crate::ctype::ContentKey,
+        icons: &fonts::ContentIcons,
+    ) -> Result<(), String> {
+        use crate::ctype::ContentType;
+        let patched = logic.state.is_game() && logic.state.data.borrow().is_patched(key);
+        if key.content_type == ContentType::Block {
+            let block = &logic.world.blocks[key.id as usize];
+            let unlocked =
+                block.unlocked_rules(logic.network_client, &logic.state.rules.researched);
+            self.show_block_info_with_bullets(
+                &logic.world,
+                key.id,
+                unlocked,
+                patched,
+                &mut logic.combat.bullet_types,
+            );
+            return Ok(());
+        }
+        if key.content_type == ContentType::Unit {
+            self.show_unit_info(logic, key.id, logic.network_client, patched);
+            return Ok(());
+        }
+        let (content, stats, class) = match key.content_type {
+            ContentType::Item => {
+                let item = &mut logic.world.items[key.id as usize];
+                let stats = item.compute_stats().clone();
+                (&item.unlockable, stats, "Item")
+            }
+            ContentType::Liquid => {
+                let liquid = &mut logic.world.liquids[key.id as usize];
+                let stats = liquid.compute_stats().clone();
+                (&liquid.unlockable, stats, "Liquid")
+            }
+            ContentType::Status => {
+                let status = &logic.units.status_effects[key.id as usize];
+                let stats = status.compute_stats(
+                    &logic.units.status_effects,
+                    |id| {
+                        icons
+                            .unicode_str(&logic.units.status_effects[id as usize].name)
+                            .to_owned()
+                    },
+                    self.bundle.get("stat.damage").unwrap(),
+                );
+                (&status.unlockable, stats, "StatusEffect")
+            }
+            ContentType::Weather => {
+                let weather = &logic.weather.definitions[key.id as usize];
+                (
+                    &weather.unlockable,
+                    crate::world::meta::Stats::default(),
+                    "Weather",
+                )
+            }
+            ContentType::Planet => {
+                let planet = &planets.all[key.id as usize];
+                (
+                    &planet.unlockable,
+                    crate::world::meta::Stats::default(),
+                    "Planet",
+                )
+            }
+            ContentType::Sector => {
+                let sector = &presets.all[key.id as usize];
+                (
+                    &sector.unlockable,
+                    crate::world::meta::Stats::default(),
+                    "SectorPreset",
+                )
+            }
+            _ => {
+                return Err(format!(
+                    "ContentInfo requires the canonical unlockable definition for {:?}:{}",
+                    key.content_type, key.id
+                ));
+            }
+        };
+        // Weather/Planet/SectorPreset inherit UnlockableContent.setStats, whose source body is empty.
+        self.content_info.show(
+            content,
+            &stats,
+            content.unlocked_rules(logic.network_client, &logic.state.rules.researched),
+            patched,
+            self.settings.settings.get_bool("console"),
+            class,
+        );
+        Ok(())
+    }
+    pub fn show_team_info(
+        &mut self,
+        entry: &crate::type_::TeamEntry,
+        unlocked: bool,
+        patched: bool,
+    ) {
+        self.content_info.show(
+            &entry.unlockable,
+            &entry.stats,
+            unlocked,
+            patched,
+            self.settings.settings.get_bool("console"),
+            "TeamEntry",
+        );
+        self.content_info.set_extra_text(
+            self.bundle
+                .get(&entry.lore_key())
+                .expect("TeamEntry lore key is in the bundle")
+                .to_owned(),
+        );
+    }
+    pub fn draw(
+        &mut self,
+        list: &mut DrawList,
+        metrics: &impl element::TextMetrics,
+        assets: &impl menu_builder::MenuAssetSource,
+    ) {
         list.z = crate::graphics::Layer::MAX + 1.0;
         list.reset();
         self.menu.draw(list, &self.bundle, &self.styles);
+        self.draw_dialogs(list, metrics, assets);
+    }
+    pub fn draw_dialogs(
+        &mut self,
+        list: &mut DrawList,
+        metrics: &impl element::TextMetrics,
+        assets: &impl menu_builder::MenuAssetSource,
+    ) {
+        list.z = crate::graphics::Layer::MAX + 1.0;
         if self.about.shown {
             self.about.draw(list, &self.bundle, &self.styles);
         }
@@ -422,8 +1815,17 @@ impl Ui {
         if self.paused_dialog.shown {
             self.paused_dialog.draw(list, &self.bundle, &self.styles);
         }
+        if self.game_rules.shown {
+            self.game_rules.draw(
+                list,
+                self.game_rules_value.as_ref().unwrap(),
+                &self.bundle,
+                &self.styles,
+            );
+        }
         if self.settings.shown {
-            self.settings.draw(list, &self.bundle, &self.styles);
+            self.settings
+                .draw(list, &self.bundle, &self.styles, metrics, assets);
         }
         if self.language.shown {
             self.language.draw(list, &self.bundle, &self.styles);
@@ -431,6 +1833,51 @@ impl Ui {
         if self.discord.shown {
             self.discord.draw(list, &self.bundle, &self.styles);
         }
+        if self.join.shown {
+            self.join.draw(list, &self.bundle, &self.styles);
+        }
+        if self.host.shown {
+            self.host.draw(list, &self.bundle, &self.styles);
+        }
+        if self.admins.shown {
+            self.admins.draw(list, &self.bundle, &self.styles);
+        }
+        if self.bans.shown {
+            self.bans.draw(list, &self.bundle, &self.styles);
+        }
+        if self.players.shown {
+            self.players.draw(list, &self.bundle, &self.styles);
+        }
+        if self.traces.shown {
+            self.traces.draw(list, &self.bundle, &self.styles);
+        }
+        if self.mods.shown {
+            self.mods.draw(list, &self.bundle, &self.styles);
+        }
+        if self.canvas.shown {
+            self.canvas.draw(list, &self.bundle, &self.styles);
+        }
+        if self.player_palette.shown {
+            self.player_palette.draw(list, &self.styles);
+        }
+        if self.game_data.shown {
+            self.game_data.draw(list, &self.bundle, &self.styles);
+        }
+        if self.building_color.shown {
+            self.building_color.draw(list, &self.bundle, &self.styles);
+        }
+    }
+    /// Draw exactly once, after all context-backed dialogs, so global modal overlays are not
+    /// composited repeatedly or covered by an editor/campaign child.
+    pub fn draw_overlays(
+        &mut self,
+        list: &mut DrawList,
+        atlas: &impl crate::graphics::draw::RegionSource,
+        metrics: &impl element::TextMetrics,
+    ) {
+        list.z = crate::graphics::Layer::MAX + 1.0;
+        self.loading
+            .draw(list, &self.bundle, &self.styles, atlas, metrics);
         self.error_message.draw(list, &self.bundle, &self.styles);
         for info in &self.info_fades {
             info.draw(list, &self.bundle, self.viewport, self.scale);

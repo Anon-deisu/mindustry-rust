@@ -437,6 +437,7 @@ impl PausedDialog {
     }
     pub fn input(&mut self, event: UiInput) -> Vec<UiAction> {
         match event {
+            UiInput::KeyEnter if self.confirming_quit => return self.run_exit_save(true),
             UiInput::PointerMoved { x, y } => self.pointer = [x, y],
             UiInput::KeyEscape => {
                 if self.confirming_quit {

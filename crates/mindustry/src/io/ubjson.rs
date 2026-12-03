@@ -3,9 +3,9 @@
 // Source: Arc/arc-core/src/arc/util/serialization/UBJsonWriter.java
 //! JsonIO.writeBytes/readBytes use the shared Arc codec without a length prefix.
 use super::data::{Reads, Writes};
-use crate::arc::settings::{decode_ubjson_value_prefix, encode_ubjson};
+use crate::arc::settings::{encode_ubjson, read_ubjson_value};
 use serde::de::{self, DeserializeOwned, DeserializeSeed, IntoDeserializer, Visitor};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 
 pub use crate::arc::settings::UbjsonValue;
 
@@ -20,14 +20,12 @@ pub fn write_serialized<W: Write, T: ?Sized + serde::Serialize>(
     output.write_all(&encode_ubjson(value)?)
 }
 
-pub fn read(input: &mut Reads<&[u8]>) -> io::Result<serde_json::Value> {
+pub fn read<R: Read>(input: &mut Reads<R>) -> io::Result<serde_json::Value> {
     read_value(input)?.into_json()
 }
 
-pub fn read_value(input: &mut Reads<&[u8]>) -> io::Result<UbjsonValue> {
-    let (value, consumed) = decode_ubjson_value_prefix(input.get_ref())?;
-    input.skip_bytes(consumed)?;
-    Ok(value)
+pub fn read_value<R: Read>(input: &mut Reads<R>) -> io::Result<UbjsonValue> {
+    read_ubjson_value(input)
 }
 
 /// Adapts the existing Arc DOM directly, retaining non-finite floating-point values.

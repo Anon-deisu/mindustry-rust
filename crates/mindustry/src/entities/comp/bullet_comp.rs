@@ -33,13 +33,21 @@ pub struct BulletTile {
     pub block_is_air: bool,
     pub static_wall: bool,
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct StickyTarget {
     pub id: EntityId,
+    pub reference: BulletPositionData,
     pub x: f32,
     pub y: f32,
     pub rotation: f32,
     pub rotation_offset: f32,
+}
+
+#[derive(Clone, Debug)]
+pub enum BulletPositionData {
+    Position(Vec2),
+    Unit(crate::entities::unit_ref::UnitRef),
+    Building(crate::world::BuildingRef),
 }
 
 /// Integration boundary for type polymorphism, world lookup, damage, and visuals.
@@ -51,22 +59,39 @@ pub trait BulletContext {
     fn groups_clearing(&self) -> bool;
     fn world_size(&self) -> (i32, i32);
     fn target(&self, id: EntityId) -> Option<BulletTarget>;
+    fn capture_target(&self, id: EntityId) -> BulletPositionData;
+    fn resolve_target(&self, reference: &BulletPositionData) -> BulletTarget;
     fn building_at(&self, x: i32, y: i32) -> Option<BulletBuilding>;
     fn tile_at(&self, x: i32, y: i32) -> Option<BulletTile>;
     fn aim_building(&self, tile: TilePosition) -> Option<EntityId>;
     fn building_collides(&mut self, bullet: &Bullet, building: EntityId) -> bool;
     fn type_test_collision(&mut self, bullet: &Bullet, building: EntityId) -> bool;
-    fn building_collision(&mut self, bullet: &mut Bullet, building: EntityId) -> bool;
-    fn init_type(&mut self, bullet: &mut Bullet, definition: &BulletType);
-    fn update_type(&mut self, bullet: &mut Bullet, definition: &BulletType, delta: f32);
-    fn hit(&mut self, bullet: &mut Bullet, definition: &BulletType, x: f32, y: f32);
+    fn building_collision(
+        &mut self,
+        bullet: &mut Bullet,
+        building: EntityId,
+    ) -> std::io::Result<bool>;
+    fn init_type(&mut self, bullet: &mut Bullet, definition: &BulletType) -> std::io::Result<()>;
+    fn update_type(
+        &mut self,
+        bullet: &mut Bullet,
+        definition: &BulletType,
+        delta: f32,
+    ) -> std::io::Result<()>;
+    fn hit(
+        &mut self,
+        bullet: &mut Bullet,
+        definition: &BulletType,
+        x: f32,
+        y: f32,
+    ) -> std::io::Result<()>;
     fn hit_entity(
         &mut self,
         bullet: &mut Bullet,
         definition: &BulletType,
         target: EntityId,
         health: f32,
-    );
+    ) -> std::io::Result<()>;
     fn hit_tile(
         &mut self,
         bullet: &mut Bullet,
@@ -76,9 +101,9 @@ pub trait BulletContext {
         y: f32,
         initial_health: f32,
         direct: bool,
-    );
-    fn despawned(&mut self, bullet: &mut Bullet, definition: &BulletType);
-    fn removed(&mut self, bullet: &mut Bullet, definition: &BulletType);
+    ) -> std::io::Result<()>;
+    fn despawned(&mut self, bullet: &mut Bullet, definition: &BulletType) -> std::io::Result<()>;
+    fn removed(&mut self, bullet: &mut Bullet, definition: &BulletType) -> std::io::Result<()>;
 }
 
 pub struct Bullet {
@@ -88,6 +113,10 @@ pub struct Bullet {
     pub team: TeamId,
     pub owner: Option<EntityId>,
     pub shooter: Option<EntityId>,
+    pub owner_unit: Option<crate::entities::unit_ref::UnitRef>,
+    pub shooter_unit: Option<crate::entities::unit_ref::UnitRef>,
+    pub owner_building: Option<crate::world::BuildingRef>,
+    pub shooter_building: Option<crate::world::BuildingRef>,
     pub x: f32,
     pub y: f32,
     pub last_x: f32,
@@ -105,6 +134,13 @@ pub struct Bullet {
     pub collided: Vec<EntityId>,
     pub fdata: f32,
     pub data_liquid: Option<ContentId>,
+    pub data_bullet: Option<crate::entities::entity_pool::EntityHandle>,
+    pub data_position: Option<BulletPositionData>,
+    pub driver_data: Option<
+        std::rc::Rc<
+            std::cell::RefCell<crate::world::blocks::distribution::mass_driver::DriverBulletData>,
+        >,
+    >,
     pub keep_alive: bool,
     pub just_spawned: bool,
     pub aim_tile: Option<TilePosition>,
@@ -131,6 +167,10 @@ impl Bullet {
             team,
             owner: None,
             shooter: None,
+            owner_unit: None,
+            shooter_unit: None,
+            owner_building: None,
+            shooter_building: None,
             x: 0.0,
             y: 0.0,
             last_x: 0.0,
@@ -147,6 +187,9 @@ impl Bullet {
             collided: Vec::with_capacity(6),
             fdata: 0.0,
             data_liquid: None,
+            data_bullet: None,
+            data_position: None,
+            driver_data: None,
             keep_alive: false,
             just_spawned: true,
             aim_tile: None,
@@ -165,31 +208,41 @@ impl Bullet {
             trail: None,
         }
     }
-    pub fn add(&mut self, definition: &BulletType, context: &mut impl BulletContext) {
+    pub fn add(
+        &mut self,
+        definition: &BulletType,
+        context: &mut impl BulletContext,
+    ) -> std::io::Result<()> {
         if self.added {
-            return;
+            return Ok(());
         } // EntityProcess-generated add guard.
         context.add_to_groups(self.id);
         // EntityProcess equal-priority ordering is BulletComp, EntityComp, HitboxComp.
         // Thus init observes added == false, despite group membership already existing.
-        context.init_type(self, definition);
+        context.init_type(self, definition)?;
         self.added = true;
         self.update_last_position();
+        Ok(())
     }
-    pub fn remove(&mut self, definition: &BulletType, context: &mut impl BulletContext) {
+    pub fn remove(
+        &mut self,
+        definition: &BulletType,
+        context: &mut impl BulletContext,
+    ) -> std::io::Result<()> {
         if !self.added {
-            return;
+            return Ok(());
         } // EntityProcess-generated remove guard.
         context.remove_from_groups(self.id);
         if !context.groups_clearing() {
             if !self.hit {
-                context.despawned(self, definition);
+                context.despawned(self, definition)?;
             }
-            context.removed(self, definition);
+            context.removed(self, definition)?;
             self.collided.clear();
         }
         self.added = false;
         context.queue_free(self.identity.clone());
+        Ok(())
     }
     pub fn update_last_position(&mut self) {
         self.delta_x = self.x - self.last_x;
@@ -208,6 +261,9 @@ impl Bullet {
         self.building_damage_multiplier = 0.0;
         self.damage = 0.0;
         self.data_liquid = None;
+        self.data_bullet = None;
+        self.data_position = None;
+        self.driver_data = None;
         self.delta_x = 0.0;
         self.delta_y = 0.0;
         self.fdata = 0.0;
@@ -225,8 +281,12 @@ impl Bullet {
         self.origin_x = 0.0;
         self.origin_y = 0.0;
         self.owner = None;
+        self.owner_unit = None;
+        self.owner_building = None;
         self.rotation = 0.0;
         self.shooter = None;
+        self.shooter_unit = None;
+        self.shooter_building = None;
         self.sticky_target = None;
         self.time = 0.0;
         self.trail = None;
@@ -235,9 +295,13 @@ impl Bullet {
         self.y = 0.0;
         self.owner_damage_multiplier = 1.0;
     }
-    pub fn absorb(&mut self, definition: &BulletType, context: &mut impl BulletContext) {
+    pub fn absorb(
+        &mut self,
+        definition: &BulletType,
+        context: &mut impl BulletContext,
+    ) -> std::io::Result<()> {
         self.absorbed = true;
-        self.remove(definition, context);
+        self.remove(definition, context)
     }
     pub fn has_collided(&self, id: EntityId) -> bool {
         self.collided.contains(&id)
@@ -262,28 +326,36 @@ impl Bullet {
         other: BulletTarget,
         x: f32,
         y: f32,
-    ) {
+    ) -> std::io::Result<()> {
         if definition.sticky {
             if self.sticky_target.is_none() {
                 self.x = x + self.vel.x;
                 self.y = y + self.vel.y;
-                self.stick_to(definition, other);
+                self.stick_to(definition, context, other);
             }
         } else {
-            context.hit(self, definition, x, y);
+            context.hit(self, definition, x, y)?;
             if !definition.pierce {
                 self.hit = true;
-                self.remove(definition, context);
+                self.remove(definition, context)?;
             } else {
                 self.collided.push(other.id);
             }
-            context.hit_entity(self, definition, other.id, other.health.unwrap_or(0.0));
+            let health = context.target(other.id).unwrap().health.unwrap_or(0.0);
+            context.hit_entity(self, definition, other.id, health)?;
         }
+        Ok(())
     }
-    pub fn stick_to(&mut self, definition: &BulletType, other: BulletTarget) {
+    pub fn stick_to(
+        &mut self,
+        definition: &BulletType,
+        context: &impl BulletContext,
+        other: BulletTarget,
+    ) {
         self.lifetime += definition.sticky_extra_lifetime;
         self.sticky_target = Some(StickyTarget {
             id: other.id,
+            reference: context.capture_target(other.id),
             x: self.x - other.position.x,
             y: self.y - other.position.y,
             rotation: other.rotation.unwrap_or(0.0),
@@ -295,7 +367,7 @@ impl Bullet {
         definition: &BulletType,
         context: &mut impl BulletContext,
         delta: f32,
-    ) {
+    ) -> std::io::Result<()> {
         if !self.just_spawned {
             self.x += self.vel.x * delta;
             self.y += self.vel.y * delta;
@@ -311,20 +383,19 @@ impl Bullet {
             self.vel
                 .set_length(self.vel.len() + definition.accel * delta);
         }
-        context.update_type(self, definition, delta);
-        if let Some(sticky) = self.sticky_target {
-            if let Some(target) = context.target(sticky.id) {
-                if target.health.is_some() && target.valid {
-                    let rotate = target
-                        .rotation
-                        .map_or(0.0, |rotation| rotation - sticky.rotation);
-                    let mut offset = Vec2::new(sticky.x, sticky.y);
-                    offset.rotate(rotate);
-                    self.x = offset.x + target.position.x;
-                    self.y = offset.y + target.position.y;
-                    self.rotation = rotate + sticky.rotation_offset;
-                    self.vel.set_angle(self.rotation);
-                }
+        context.update_type(self, definition, delta)?;
+        if let Some(sticky) = &self.sticky_target {
+            let target = context.resolve_target(&sticky.reference);
+            if target.health.is_some() && target.valid {
+                let rotate = target
+                    .rotation
+                    .map_or(0.0, |rotation| rotation - sticky.rotation);
+                let mut offset = Vec2::new(sticky.x, sticky.y);
+                offset.rotate(rotate);
+                self.x = offset.x + target.position.x;
+                self.y = offset.y + target.position.y;
+                self.rotation = rotate + sticky.rotation_offset;
+                self.vel.set_angle(self.rotation);
             }
         } else if definition.collides_tiles && definition.collides && definition.collides_ground {
             self.tile_raycast(
@@ -334,19 +405,20 @@ impl Bullet {
                 Self::to_tile(self.last_y),
                 Self::to_tile(self.x),
                 Self::to_tile(self.y),
-            );
+            )?;
         }
         if definition.remove_after_pierce
             && definition.pierce_cap != -1
             && self.collided.len() as i32 >= definition.pierce_cap
         {
             self.hit = true;
-            self.remove(definition, context);
+            self.remove(definition, context)?;
         }
         if self.keep_alive {
             self.time -= delta;
             self.keep_alive = false;
         }
+        Ok(())
     }
     pub fn turn(&mut self, definition: &BulletType, x: f32, y: f32, delta: f32) {
         let mut offset = Vec2::new(x * delta, y * delta);
@@ -363,8 +435,24 @@ impl Bullet {
         x: f32,
         y: f32,
     ) -> bool {
+        self.check_under_build_with_aim(
+            definition,
+            self.aim_tile.and_then(|tile| context.aim_building(tile)),
+            build,
+            x,
+            y,
+        )
+    }
+    pub fn check_under_build_with_aim(
+        &self,
+        definition: &BulletType,
+        aim_building: Option<EntityId>,
+        build: BulletBuilding,
+        x: f32,
+        y: f32,
+    ) -> bool {
         !build.under_bullets
-            || self.aim_tile.and_then(|tile| context.aim_building(tile)) == Some(build.target.id)
+            || aim_building == Some(build.target.id)
             || definition.hit_under
             || build.target.team == Some(self.team)
             || (definition.pierce
@@ -384,7 +472,7 @@ impl Bullet {
         y1: i32,
         x2: i32,
         y2: i32,
-    ) {
+    ) -> std::io::Result<()> {
         let (mut x, mut y) = (x1, y1);
         let dx = (x2 - x).abs();
         let dy = (y2 - y).abs();
@@ -400,9 +488,9 @@ impl Bullet {
                     && tile.is_none_or(|tile| tile.has_surface || !tile.block_is_air))
                     || (definition.collide_terrain && tile.is_some_and(|tile| tile.static_wall))
                 {
-                    self.remove(definition, context);
+                    self.remove(definition, context)?;
                     self.hit = true;
-                    return;
+                    return Ok(());
                 }
             }
             if let Some(build) = build {
@@ -433,15 +521,15 @@ impl Bullet {
                                 self.x = hit.x;
                                 self.y = hit.y;
                             }
-                            self.stick_to(definition, build.target);
-                            return;
+                            self.stick_to(definition, context, build.target);
+                            return Ok(());
                         }
                     } else {
                         let mut remove = false;
                         let mut do_remove = false;
                         let health = build.target.health.unwrap_or(0.0);
                         if build.target.team != Some(self.team) {
-                            remove = context.building_collision(self, build.target.id);
+                            remove = context.building_collision(self, build.target.id)?;
                         }
                         if remove || definition.collides_team {
                             if Mathf::dst2(self.last_x, self.last_y, x as f32 * 8.0, y as f32 * 8.0)
@@ -465,17 +553,17 @@ impl Bullet {
                             y as f32 * 8.0,
                             health,
                             true,
-                        );
+                        )?;
                         if do_remove {
-                            self.remove(definition, context);
+                            self.remove(definition, context)?;
                         }
                         if definition.laser_bullet && build.absorb_lasers {
                             self.hit = true;
-                            self.remove(definition, context);
-                            return;
+                            self.remove(definition, context)?;
+                            return Ok(());
                         }
                         if definition.pierce_building {
-                            return;
+                            return Ok(());
                         }
                     }
                 }
@@ -493,6 +581,7 @@ impl Bullet {
                 y += sy;
             }
         }
+        Ok(())
     }
     pub fn init_vel(&mut self, angle: f32, amount: f32) {
         self.vel.trns(angle, amount);

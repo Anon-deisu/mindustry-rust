@@ -1,5 +1,11 @@
+pub mod canvas_block;
 pub mod config;
+pub mod lifecycle;
+pub mod tileable_logic_display;
+pub mod tileable_runtime;
+pub use canvas_block::{CanvasBlock, CanvasBuild};
 pub use config::LogicConfigError;
+pub use tileable_logic_display::{TileableLogicDisplay, TileableLogicDisplayBuild};
 pub mod logic_block;
 pub mod logic_display;
 pub mod memory_block;

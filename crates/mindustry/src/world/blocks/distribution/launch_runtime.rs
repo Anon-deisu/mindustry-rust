@@ -1,0 +1,300 @@
+// Source: core/src/mindustry/world/blocks/campaign/LaunchPad.java
+use super::runtime::{LogisticsBlock, LogisticsState};
+use crate::{
+    TilePosition,
+    arc::math::Rand,
+    core::{World, runtime_context::UnitFrameContext},
+    ctype::ContentType,
+    entities::{
+        CombatWorld, UnitCombatAccess,
+        all_group::{AllEntity, AllGroup},
+        entity_pool::EntityHandle,
+    },
+    game::event_type::LaunchItemEvent,
+    graphics::{DrawList, draw::RegionSource},
+    type_::ItemSeq,
+    world::{
+        blocks::campaign::{
+            LaunchPad, LaunchPadBuild, LaunchPayload, launch_pad::LaunchPadContext,
+        },
+        consumers::ConsumerContext,
+    },
+};
+use std::io;
+
+#[derive(Clone, Debug)]
+pub enum LaunchEvent {
+    Sound {
+        name: String,
+        x: f32,
+        y: f32,
+        pitch: f32,
+    },
+    LaunchEffect {
+        x: f32,
+        y: f32,
+    },
+    Smoke {
+        x: f32,
+        y: f32,
+        progress: f32,
+    },
+    Shake {
+        x: f32,
+        y: f32,
+        amount: f32,
+        duration: f32,
+    },
+}
+struct LiveLaunchContext<'a> {
+    payloads: &'a mut Vec<LaunchPayload>,
+    group: &'a AllGroup,
+    events: &'a mut Vec<LaunchEvent>,
+    random: &'a mut Rand,
+}
+impl LaunchPadContext for LiveLaunchContext<'_> {
+    fn launch_sound(&mut self, config: &LaunchPad, x: f32, y: f32) {
+        self.events.push(LaunchEvent::Sound {
+            name: config.launch_sound.clone(),
+            x,
+            y,
+            pitch: 1.0
+                + self.random.random(
+                    -config.launch_sound_pitch_rand,
+                    config.launch_sound_pitch_rand,
+                ),
+        });
+    }
+    fn add_payload(&mut self, payload: LaunchPayload) {
+        add_payload(self.payloads, self.group, payload);
+    }
+    fn launch_effect(&mut self, x: f32, y: f32) {
+        self.events.push(LaunchEvent::LaunchEffect { x, y });
+    }
+    fn shake(&mut self, x: f32, y: f32, amount: f32, duration: f32) {
+        self.events.push(LaunchEvent::Shake {
+            x,
+            y,
+            amount,
+            duration,
+        });
+    }
+}
+fn add_payload(payloads: &mut Vec<LaunchPayload>, group: &AllGroup, mut payload: LaunchPayload) {
+    if payload.added {
+        return;
+    }
+    group.add(AllEntity::LaunchPayload(payload.identity.clone()));
+    payload.added = true;
+    payloads.push(payload);
+}
+
+impl World {
+    pub fn add_launch_payload(&mut self, payload: LaunchPayload) {
+        add_payload(
+            &mut self.logistics.launch_payloads,
+            &self.all_entities,
+            payload,
+        );
+    }
+
+    /// Position parents keep the exact LaunchPayload allocation after removal.
+    pub fn launch_payload_ref(&self, reference: &EntityHandle) -> &LaunchPayload {
+        self.logistics
+            .launch_payloads
+            .iter()
+            .chain(self.logistics.retired_launch_payloads.iter())
+            .find(|payload| payload.identity.ptr_eq(reference))
+            .unwrap()
+    }
+
+    pub fn update_launch_pad(
+        &mut self,
+        position: TilePosition,
+        config: &LaunchPad,
+        state: &mut LaunchPadBuild,
+        delta: f32,
+    ) {
+        let id = self.build_at(position).unwrap().id;
+        let block_id = self.buildings[&id].block;
+        let mut context = LiveLaunchContext {
+            payloads: &mut self.logistics.launch_payloads,
+            group: &self.all_entities,
+            events: &mut self.logistics.launch_events,
+            random: &mut self.rng,
+        };
+        state.update(
+            config,
+            &self.blocks[block_id as usize],
+            self.buildings.get_mut(&id).unwrap(),
+            ConsumerContext {
+                items: &self.items,
+                liquids: &self.liquids,
+            },
+            delta,
+            &mut context,
+        );
+    }
+    /// Invoked at this entity's position in Groups.all. Allocation identity,
+    /// rather than its mutable numeric entity ID, locates the canonical body.
+    pub fn update_launch_payload(
+        &mut self,
+        reference: &EntityHandle,
+        delta: f32,
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) -> io::Result<()> {
+        let payload = self
+            .logistics
+            .launch_payloads
+            .iter_mut()
+            .find(|payload| payload.identity.ptr_eq(reference))
+            .unwrap();
+        let events = &mut self.logistics.launch_events;
+        let removed = payload.update(delta, self.time, &mut self.rng, |x, y, progress| {
+            events.push(LaunchEvent::Smoke { x, y, progress });
+        });
+        if removed {
+            self.remove_launch_payload(reference, combat, access, frame)?;
+        }
+        Ok(())
+    }
+
+    /// EntityGroup.clear calls this same removal body with the old campaign
+    /// state. Each item event runs before the next item export and destination
+    /// delivery, with no outstanding mutable borrow of planets or settings.
+    pub fn remove_launch_payload(
+        &mut self,
+        reference: &EntityHandle,
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) -> io::Result<()> {
+        if !self.launch_payload_ref(reference).added {
+            return Ok(());
+        }
+        let index = self
+            .logistics
+            .launch_payloads
+            .iter()
+            .position(|payload| payload.identity.ptr_eq(reference))
+            .unwrap();
+        let mut payload = self.logistics.launch_payloads.remove(index);
+        self.all_entities
+            .remove(&AllEntity::LaunchPayload(payload.identity.clone()));
+        payload.added = false;
+        self.logistics.retired_launch_payloads.push(payload);
+        if !frame.state.is_campaign() || frame.services.net.client() {
+            return Ok(());
+        }
+        let source = frame.state.rules.sector.unwrap();
+        let destination = frame.services.planets[source.planet as usize].sectors
+            [source.id as usize]
+            .info
+            .destination;
+        if self.launch_payload_ref(reference).team != frame.state.rules.default_team
+            || destination.is_none()
+            || destination == Some(source)
+        {
+            return Ok(());
+        }
+        // Java captures destsec once, but reads state.rules.sector anew in each
+        // loop iteration and the active planet after the synchronous listeners.
+        let destination = destination.unwrap();
+        let mut cargo = ItemSeq::new(frame.services.registry.count(ContentType::Item));
+        let mut index = 0;
+        while let Some(stack) = self
+            .launch_payload_ref(reference)
+            .stacks
+            .get(index)
+            .copied()
+        {
+            index += 1;
+            cargo.add_stack(stack);
+            let source = frame.state.rules.sector.unwrap();
+            frame.services.planets[source.planet as usize].sectors[source.id as usize]
+                .info
+                .handle_stack_export(stack);
+            frame.fire_combat_event(
+                self,
+                access,
+                combat,
+                &mut LaunchItemEvent::new(stack),
+                None,
+                None,
+                None,
+            )?;
+        }
+        if frame.services.planets[frame.state.get_planet() as usize]
+            .campaign_rules
+            .legacy_launch_pads
+        {
+            let client = frame.services.net.client();
+            let live_core = if frame.services.planets[destination.planet as usize].sectors
+                [destination.id as usize]
+                .is_being_played(frame.state, client)
+            {
+                frame
+                    .state
+                    .teams
+                    .cores(frame.state.rules.default_team)
+                    .first()
+                    .cloned()
+            } else {
+                None
+            };
+            let live_core = live_core.map(|reference| {
+                let LogisticsState::Core(core) =
+                    super::state_refs::state(self, access, &reference, None, None).unwrap()
+                else {
+                    unreachable!()
+                };
+                let capacity = core.storage_capacity;
+                (
+                    crate::world::blocks::defense::block_unit_world::resolve_building_mut(
+                        self, access, &reference, None, None,
+                    )
+                    .items
+                    .as_mut()
+                    .unwrap(),
+                    capacity,
+                )
+            });
+            let planet = &mut frame.services.planets[destination.planet as usize];
+            let name = &planet.unlockable.name;
+            planet.sectors[destination.id as usize].add_items(
+                &cargo,
+                frame.state,
+                client,
+                live_core,
+                name,
+                frame.services.settings,
+                frame.services.registry,
+            )?;
+        }
+        Ok(())
+    }
+    pub fn draw_launch_payload(
+        &self,
+        reference: &EntityHandle,
+        regions: &impl RegionSource,
+        draw: &mut DrawList,
+    ) {
+        let payload = self.launch_payload_ref(reference);
+        let name = self
+            .tile(Self::to_tile(payload.x), Self::to_tile(payload.y))
+            .filter(|tile| {
+                matches!(
+                    self.logistics.definitions.get(&tile.block),
+                    Some(LogisticsBlock::LaunchPad(_))
+                )
+            })
+            .map(|tile| format!("{}-pod", self.block(tile.block).name));
+        let region = match &name {
+            Some(name) if regions.has_region(name) => name.as_str(),
+            _ => "launchpod",
+        };
+        payload.draw(region, regions, draw);
+    }
+}

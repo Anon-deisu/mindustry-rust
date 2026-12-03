@@ -196,7 +196,7 @@ impl GenericCrafterBuild {
         delta: f32,
         modifiers: CrafterModifiers,
         context: &mut impl ProductionContext,
-    ) {
+    ) -> std::io::Result<()> {
         if self.base.efficiency > 0.0 {
             self.progress += self.progress_increase(block, block.craft_time, delta, modifiers);
             self.warmup = approach(
@@ -228,9 +228,10 @@ impl GenericCrafterBuild {
         }
         self.total_progress += self.warmup * delta;
         if self.progress >= 1.0 {
-            self.craft(block, modifiers, context);
+            self.craft(block, modifiers, context)?;
         }
-        self.dump_outputs(block, modifiers, context);
+        self.dump_outputs(block, modifiers, context)?;
+        Ok(())
     }
 
     pub fn craft(
@@ -238,7 +239,7 @@ impl GenericCrafterBuild {
         block: &GenericCrafter,
         modifiers: CrafterModifiers,
         context: &mut impl ProductionContext,
-    ) {
+    ) -> std::io::Result<()> {
         context.consume(&mut self.base);
         if let Some(outputs) = &block.output_items {
             if self.output_accumulator.len() != outputs.len() {
@@ -250,7 +251,7 @@ impl GenericCrafterBuild {
                 let floored = self.output_accumulator[index].floor() as i32;
                 self.output_accumulator[index] -= floored as f32;
                 for _ in 0..floored {
-                    context.offload(&mut self.base, output.item);
+                    context.offload(&mut self.base, output.item)?;
                 }
             }
         }
@@ -258,6 +259,7 @@ impl GenericCrafterBuild {
             context.effect(&self.base, ProductionEffect::Craft, 0.0, None);
         }
         self.progress %= 1.0;
+        Ok(())
     }
 
     pub fn dump_outputs(
@@ -265,7 +267,7 @@ impl GenericCrafterBuild {
         block: &GenericCrafter,
         modifiers: CrafterModifiers,
         context: &mut impl ProductionContext,
-    ) {
+    ) -> std::io::Result<()> {
         if let Some(outputs) = &block.output_items {
             if context.dump_timer(
                 &self.base,
@@ -276,7 +278,7 @@ impl GenericCrafterBuild {
                         ((output.amount as f32 * modifiers.output_multiplier + 0.5).floor() as i32)
                             .max(1);
                     for _ in 0..amount {
-                        if !context.dump(&mut self.base, Some(output.item)) {
+                        if !context.dump(&mut self.base, Some(output.item))? {
                             break;
                         }
                     }
@@ -290,9 +292,10 @@ impl GenericCrafterBuild {
                 } else {
                     -1
                 };
-                context.dump_liquid(&mut self.base, output.liquid, 2.0, direction);
+                context.dump_liquid(&mut self.base, output.liquid, 2.0, direction)?;
             }
         }
+        Ok(())
     }
 
     pub fn progress(&self) -> f32 {

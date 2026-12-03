@@ -68,7 +68,13 @@ impl DirectionBridge {
         }
     }
     pub fn find_link(&self, world: &World, position: TilePosition) -> Option<TilePosition> {
-        let b = world.build_at(position).unwrap();
+        self.find_link_building(world, world.build_at(position).unwrap())
+    }
+    pub fn find_link_building(
+        &self,
+        world: &World,
+        b: &crate::world::Building,
+    ) -> Option<TilePosition> {
         let [dx, dy] = crate::world::blocks::autotiler::direction(b.rotation);
         for distance in 1..=self.range {
             if let Some(other) = world.build(b.tile_x() + dx * distance, b.tile_y() + dy * distance)

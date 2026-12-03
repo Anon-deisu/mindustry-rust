@@ -304,21 +304,48 @@ impl PowerGraph {
     }
 
     pub fn add(&mut self, world: &mut impl PowerWorld, id: TilePosition) {
-        let b = world.building(id);
-        let Some(power) = b.power.as_ref() else {
+        let block = world.block(world.building(id).block);
+        let produces = block.outputs_power;
+        let consumes = block.consumes_power;
+        let buffered = block.cons_power.as_ref().is_some_and(|p| p.buffered);
+        let has_consumer = block.cons_power.is_some();
+        self.add_fields(
+            world.building_mut(id),
+            produces,
+            consumes,
+            buffered,
+            has_consumer,
+        );
+    }
+
+    /// Building.init creates its graph before Tile.build receives that object.
+    pub fn add_building(&mut self, building: &mut Building, block: &Block) {
+        self.add_fields(
+            building,
+            block.outputs_power,
+            block.consumes_power,
+            block.cons_power.as_ref().is_some_and(|p| p.buffered),
+            block.cons_power.is_some(),
+        );
+    }
+
+    fn add_fields(
+        &mut self,
+        building: &mut Building,
+        produces: bool,
+        consumes: bool,
+        buffered: bool,
+        has_consumer: bool,
+    ) {
+        let Some(power) = building.power.as_mut() else {
             return;
         };
         if power.graph == self.graph_id && power.init {
             return;
         }
-        let block = world.block(b.block);
-        let produces = block.outputs_power;
-        let consumes = block.consumes_power;
-        let buffered = block.cons_power.as_ref().is_some_and(|p| p.buffered);
-        let has_consumer = block.cons_power.is_some();
-        let power = world.building_mut(id).power.as_mut().unwrap();
         power.graph = self.graph_id;
         power.init = true;
+        let id = building.tile;
         self.all.push(id);
         if produces && consumes && !buffered {
             self.producers.push(id);

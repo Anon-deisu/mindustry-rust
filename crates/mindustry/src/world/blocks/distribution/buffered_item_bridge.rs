@@ -1,13 +1,6 @@
 // Source: core/src/mindustry/world/blocks/distribution/BufferedItemBridge.java
-use super::{
-    ItemWorld,
-    item_bridge::{ItemBridge, ItemBridgeBuild},
-};
-use crate::{
-    TilePosition,
-    core::World,
-    world::{Block, item_buffer::ItemBuffer},
-};
+use super::item_bridge::{ItemBridge, ItemBridgeBuild};
+use crate::world::{Block, item_buffer::ItemBuffer};
 use std::io::{self, Read, Write};
 #[derive(Clone, Debug)]
 pub struct BufferedItemBridge {
@@ -46,57 +39,6 @@ impl BufferedItemBridgeBuild {
         Self {
             bridge: ItemBridgeBuild::default(),
             buffer: ItemBuffer::new(config.buffer_capacity),
-        }
-    }
-    pub fn update(
-        &mut self,
-        config: &BufferedItemBridge,
-        world: &mut World,
-        position: TilePosition,
-        delta: f32,
-    ) {
-        if let Some(other) = self
-            .bridge
-            .update_base(&config.bridge, world, position, delta)
-        {
-            if self.buffer.accepts()
-                && world
-                    .build_at(position)
-                    .unwrap()
-                    .items
-                    .as_ref()
-                    .unwrap()
-                    .total()
-                    > 0
-            {
-                let item = world
-                    .build_at_mut(position)
-                    .unwrap()
-                    .items
-                    .as_mut()
-                    .unwrap()
-                    .take()
-                    .unwrap();
-                self.buffer.accept(item, world.time);
-            }
-            let scale = world.build_at(position).unwrap().time_scale;
-            let item = self.buffer.poll(config.speed / scale, world.time);
-            let time = world.time;
-            if world
-                .build_at_mut(position)
-                .unwrap()
-                .timer(Self::TIMER_ACCEPT, 4.0 / scale, time)
-            {
-                if let Some(item) = item {
-                    if item != -1 && ItemWorld::accept_item(world, other, position, item) {
-                        self.bridge.moved = true;
-                        ItemWorld::handle_item(world, other, position, item);
-                        self.buffer.remove();
-                    }
-                }
-            }
-        } else {
-            self.bridge.dump(&config.bridge, world, position);
         }
     }
     pub fn write(&self, out: &mut impl Write) -> io::Result<()> {

@@ -18,10 +18,21 @@ use crate::{
         meta::VisibilityContext,
     },
 };
+use crate::{
+    core::runtime_context::UnitFrameContext,
+    entities::{CombatWorld, UnitCombatAccess, UnitWorld, unit_ref::UnitRef},
+    world::{
+        Building, BuildingRef,
+        building_ref::{BuildingRefTarget, with_building_ref},
+    },
+};
+use std::io;
 
 /// Live context used by content-dependent handlers such as Constructor.canProduce.
 pub struct BuildingConfigurationContext<'a> {
     pub rules: &'a Rules,
+    pub unit_types:
+        &'a std::collections::BTreeMap<ContentId, std::sync::Arc<crate::type_::UnitType>>,
     pub visibility: &'a VisibilityContext,
     pub advanced_launch_pad_unlocked: bool,
     pub planet: Option<ContentId>,
@@ -51,6 +62,15 @@ impl World {
 
         let building = &self.buildings[&id];
         let (block, position) = (building.block, building.tile);
+        if let Some(PayloadDefinition::Units(definition)) = self.payloads.definitions.get(&block) {
+            let PayloadState::Units(state) = self.payloads.states.get_mut(&id).unwrap() else {
+                unreachable!("unit block owns its unit production state");
+            };
+            if definition.configure(state, value, context.unit_types) {
+                return Ok(());
+            }
+        }
+
         if matches!(
             self.logistics.definitions.get(&block),
             Some(
@@ -177,6 +197,13 @@ impl World {
     pub fn building_configuration(&self, id: EntityId) -> Result<Object, String> {
         let building = &self.buildings[&id];
         let (block, position) = (building.block, building.tile);
+        if let Some(PayloadDefinition::Units(definition)) = self.payloads.definitions.get(&block) {
+            let PayloadState::Units(state) = &self.payloads.states[&id] else {
+                unreachable!("unit block owns its unit production state");
+            };
+            return Ok(definition.configuration(state));
+        }
+
         if let Some(state) = self.logistics.states.get(&position) {
             let item = match state {
                 LogisticsState::Sorter(state) => Some(state.sort_item),
@@ -235,7 +262,9 @@ impl World {
                 .recipe
                 .map_or(Object::Null, |id| Object::Content(ContentType::Block, id)));
         }
-        if let Some(value) = LogicRuntime::configuration(self, id).map_err(|error| error.to_string())? {
+        if let Some(value) =
+            LogicRuntime::configuration(self, id).map_err(|error| error.to_string())?
+        {
             return Ok(value);
         }
         if has_configuration(self.block(block).subclass.as_deref()) {
@@ -251,6 +280,510 @@ fn unavailable(world: &World, block: ContentId, operation: &str) -> String {
         world.block(block).name,
         world.block(block).subclass
     )
+}
+
+/// Reads Building.config() from its actual allocation, including carried and
+/// retired buildings. ConfigEvent and RPC authorization belong to the caller.
+pub fn configuration_for_reference(
+    world: &World,
+    units: &UnitWorld,
+    reference: &BuildingRef,
+) -> io::Result<Object> {
+    if let Some(value) = LogicRuntime::configuration_for_reference(world, units, reference)? {
+        return Ok(value);
+    }
+    let parts = world.building_ref_parts(units);
+    let payload = parts.find_payload(reference);
+    let building = parts.resolve(reference, &[], &[], &[]);
+    let logistics = world
+        .logistics
+        .states
+        .get_ref(reference)
+        .or_else(|| payload.and_then(|payload| payload.logistics.as_deref()));
+    if let Some(state) = logistics {
+        let item = match state {
+            LogisticsState::Sorter(state) => Some(state.sort_item),
+            LogisticsState::DuctRouter(state) => Some(state.sort_item),
+            LogisticsState::StackRouter(state) => Some(state.router.sort_item),
+            LogisticsState::Unloader(state) => Some(state.sort_item),
+            LogisticsState::DirectionalUnloader(state) => Some(state.unload_item),
+            LogisticsState::LandingPad(state) => Some(state.config),
+            _ => None,
+        };
+        if let Some(item) = item {
+            return Ok(item.map_or(Object::Null, |item| {
+                Object::Content(ContentType::Item, item)
+            }));
+        }
+        let link = match state {
+            LogisticsState::ItemBridge(state) | LogisticsState::LiquidBridge(state) => {
+                Some(state.link)
+            }
+            LogisticsState::BufferedItemBridge(state) => Some(state.bridge.link),
+            LogisticsState::MassDriver(state) => Some(state.link),
+            _ => None,
+        };
+        if let Some(link) = link {
+            return Ok(Object::Point2(Point2::new(
+                (link >> 16) as i16 as i32 - building.tile_x(),
+                link as i16 as i32 - building.tile_y(),
+            )));
+        }
+        if matches!(state, LogisticsState::PowerNode) {
+            return Ok(Object::Point2Array(
+                building
+                    .power
+                    .as_ref()
+                    .unwrap()
+                    .links
+                    .iter()
+                    .map(|&link| {
+                        Point2::new(
+                            (link >> 16) as i16 as i32 - building.tile_x(),
+                            link as i16 as i32 - building.tile_y(),
+                        )
+                    })
+                    .collect(),
+            ));
+        }
+    }
+    let state = match payload {
+        Some(payload) => payload.payloads.as_deref(),
+        None => world.payloads.states.get(&building.id),
+    };
+    if let Some(state) = state {
+        match state {
+            PayloadState::Units(state) => {
+                let PayloadDefinition::Units(definition) =
+                    &world.payloads.definitions[&building.block]
+                else {
+                    unreachable!()
+                };
+                return Ok(definition.configuration(state));
+            }
+            PayloadState::Router(state) => {
+                return Ok(state
+                    .sorted
+                    .map_or(Object::Null, |(kind, id)| Object::Content(kind, id)));
+            }
+            PayloadState::Producer(state)
+                if matches!(
+                    world.payloads.definitions.get(&building.block),
+                    Some(PayloadDefinition::Constructor(_))
+                ) =>
+            {
+                return Ok(state
+                    .recipe
+                    .map_or(Object::Null, |id| Object::Content(ContentType::Block, id)));
+            }
+            PayloadState::Extra(state) => {
+                use crate::world::blocks::payloads::extra_runtime::PayloadExtraConfig;
+                return Ok(match state.config(building) {
+                    Some(PayloadExtraConfig::Content(Some(content))) => {
+                        Object::Content(content.content_type, content.id)
+                    }
+                    Some(PayloadExtraConfig::Relative(x, y)) => Object::Point2(Point2::new(x, y)),
+                    Some(PayloadExtraConfig::Packed(link)) => Object::Integer(link),
+                    Some(PayloadExtraConfig::Content(None) | PayloadExtraConfig::Clear) | None => {
+                        Object::Null
+                    }
+                });
+            }
+            _ => {}
+        }
+    }
+    let defense = match payload {
+        Some(payload) => payload
+            .defense
+            .as_deref()
+            .and_then(|state| state.defense.as_ref()),
+        None => world.defense.states.get(&building.id),
+    };
+    match defense {
+        Some(crate::world::blocks::defense::runtime::DefenseState::Door(state)) => {
+            return Ok(Object::Boolean(state.config()));
+        }
+        Some(crate::world::blocks::defense::runtime::DefenseState::TargetDummy(state)) => {
+            return Ok(Object::Ints(state.config(building.team).to_vec()));
+        }
+        _ => {}
+    }
+    if has_configuration(world.block(building.block).subclass.as_deref()) {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            unavailable(
+                world,
+                building.block,
+                "strong-reference Building.config override",
+            ),
+        ));
+    }
+    Ok(Object::Null)
+}
+
+/// Executes BuildingComp.configured in source order. The registered handler
+/// runs before Building-valued configuration copying is considered.
+pub fn configured_parts(
+    world: &mut World,
+    units: &mut UnitWorld,
+    combat: &mut CombatWorld,
+    frame: &mut UnitFrameContext<'_, '_>,
+    reference: &BuildingRef,
+    builder: Option<&UnitRef>,
+    value: &Object,
+) -> io::Result<()> {
+    if let Some(builder) = builder {
+        if let crate::entities::units::unit_controller::UnitControllerKind::Player(player) =
+            units.resolve_ref(world, builder, None).controller
+        {
+            world
+                .resolve_building_ref_mut(units, reference, None)
+                .update_last_access(frame.players.player(player));
+        }
+    }
+    let block = world.resolve_building_ref(units, reference, None).block;
+    if matches!(
+        world.defense.blocks.get(&block),
+        Some(crate::world::blocks::defense::runtime::DefenseBlock::Door(
+            _
+        ))
+    ) {
+        if let Object::Boolean(open) = value {
+            return crate::world::blocks::defense::runtime::DefenseRuntime::configured_door(
+                world, units, combat, frame, reference, *open,
+            );
+        }
+    }
+    let handled = with_building_ref(
+        world,
+        units,
+        reference,
+        |target, world, _units| match target {
+            BuildingRefTarget::Live(id) => {
+                LogicRuntime::configure(id, value, world, &frame.state.rules)
+            }
+            BuildingRefTarget::Payload(payload) => {
+                LogicRuntime::configure_payload(payload, value, world, &frame.state.rules)
+            }
+        },
+    )
+    .map_err(|error| io::Error::other(error.to_string()))?;
+    if handled {
+        return Ok(());
+    }
+
+    if configure_logistics_reference(world, units, frame, reference, value) {
+        return Ok(());
+    }
+    if configure_payload_reference(world, units, frame, reference, value) {
+        return Ok(());
+    }
+    if let Object::Ints(values) = value {
+        let handled = with_building_ref(world, units, reference, |target, world, _| {
+            use crate::world::blocks::defense::runtime::DefenseState;
+            let (building, state) = match target {
+                BuildingRefTarget::Live(id) => {
+                    (&world.buildings[&id], world.defense.states.get_mut(&id))
+                }
+                BuildingRefTarget::Payload(payload) => (
+                    &payload.build,
+                    payload
+                        .defense
+                        .as_deref_mut()
+                        .and_then(|state| state.defense.as_mut()),
+                ),
+            };
+            if let Some(DefenseState::TargetDummy(state)) = state {
+                state.configure(building.team, frame.state.rules.wave_team, values);
+                true
+            } else {
+                false
+            }
+        });
+        if handled {
+            return Ok(());
+        }
+    }
+    if matches!(
+        world.logistics.definitions.get(&block),
+        Some(LogisticsBlock::PowerNode(_))
+    ) {
+        if matches!(value, Object::Integer(_) | Object::Point2Array(_)) {
+            // The current PowerGraph implementation owns live tile members.
+            // A retained, non-live receiver needs its strong-reference graph
+            // adapter rather than configuring whichever occupies its old tile.
+            let building = world.resolve_building_ref(units, reference, None);
+            let position = building.tile;
+            if world
+                .build_at(position)
+                .is_none_or(|current| current.reference != *reference)
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "PowerNode configuration requires the carried/retired PowerGraph adapter",
+                ));
+            }
+            match value {
+                Object::Integer(link) => {
+                    world.configure_power_link(position, *link);
+                }
+                Object::Point2Array(offsets) => {
+                    let offsets: Vec<_> = offsets.iter().map(|p| [p.x, p.y]).collect();
+                    world.configure_power_offsets(position, &offsets);
+                }
+                _ => unreachable!(),
+            }
+            return Ok(());
+        }
+    }
+    if let Object::Building(position) = value {
+        if let Some(source) = world.build_at(*position).map(Building::object_ref) {
+            let config = configuration_for_reference(world, units, &source)?;
+            if !matches!(config, Object::Null | Object::Building(_)) {
+                return configured_parts(world, units, combat, frame, reference, builder, &config);
+            }
+        }
+        return Ok(());
+    }
+    if registered_configuration(world.block(block).subclass.as_deref(), value) {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            unavailable(world, block, "strong-reference configuration handler"),
+        ));
+    }
+    Ok(())
+}
+
+fn configure_logistics_reference(
+    world: &mut World,
+    units: &mut UnitWorld,
+    frame: &UnitFrameContext<'_, '_>,
+    reference: &BuildingRef,
+    value: &Object,
+) -> bool {
+    let building = world.resolve_building_ref(units, reference, None);
+    let block = building.block;
+    if !world.logistics.definitions.contains_key(&block) {
+        return false;
+    }
+    let item = match value {
+        Object::Null => Some(None),
+        Object::Content(ContentType::Item, id) => Some(Some(*id)),
+        _ => None,
+    };
+    let landing = matches!(
+        world.logistics.definitions.get(&block),
+        Some(LogisticsBlock::LandingPad(_))
+    );
+    let landing_allowed = if landing {
+        crate::world::blocks::campaign::landing_pad::LandingPadBuild::accessible(
+            building,
+            frame.state,
+        ) && item.flatten().is_none_or(|id| {
+            let item = &world.items[id as usize];
+            item.is_on_planet(Some(frame.state.get_planet()), crate::content::Planets::SUN)
+                && item.unlocked_now_rules(
+                    frame.state.is_campaign(),
+                    frame.services.net.client(),
+                    &frame.state.rules.researched,
+                )
+        })
+    } else {
+        false
+    };
+    let link = match value {
+        Object::Integer(link) => Some(*link),
+        Object::Point2(point) => {
+            Some(((building.tile_x() + point.x) << 16) | ((building.tile_y() + point.y) & 0xffff))
+        }
+        _ => None,
+    };
+    let mut access = UnitCombatAccess::new(units);
+    let Some(state) = crate::world::blocks::distribution::state_refs::state_mut(
+        world,
+        &mut access,
+        reference,
+        None,
+        None,
+    ) else {
+        return false;
+    };
+    if let Some(item) = item {
+        match state {
+            LogisticsState::Sorter(state) => state.configure(item),
+            LogisticsState::DuctRouter(state) => state.configure(item),
+            LogisticsState::StackRouter(state) => state.router.configure(item),
+            LogisticsState::Unloader(state) => state.sort_item = item,
+            LogisticsState::DirectionalUnloader(state) => state.unload_item = item,
+            LogisticsState::LandingPad(state) => {
+                if landing_allowed {
+                    state.config = item;
+                }
+            }
+            _ => return false,
+        }
+        return true;
+    }
+    if let Some(link) = link {
+        match state {
+            LogisticsState::ItemBridge(state) | LogisticsState::LiquidBridge(state) => {
+                state.link = link
+            }
+            LogisticsState::BufferedItemBridge(state) => state.bridge.link = link,
+            LogisticsState::MassDriver(state) => state.configure(link),
+            _ => return false,
+        }
+        return true;
+    }
+    false
+}
+
+fn configure_payload_reference(
+    world: &mut World,
+    units: &mut UnitWorld,
+    frame: &UnitFrameContext<'_, '_>,
+    reference: &BuildingRef,
+    value: &Object,
+) -> bool {
+    use crate::world::blocks::payloads::{
+        extra_runtime::{PayloadExtraConfig, PayloadExtraDefinition},
+        payload_source::PayloadSourceSelection,
+    };
+    let block = world.resolve_building_ref(units, reference, None).block;
+    let Some(definition) = world.payloads.definitions.get(&block) else {
+        return false;
+    };
+    let visibility = crate::core::logic::frame_build_visibility(world, frame);
+    let advanced = crate::core::logic::advanced_launch_pad_unlocked_for(
+        world,
+        frame.state,
+        frame.services.net.client(),
+    );
+    let planet = frame.state.rules.sector.map(|sector| sector.planet);
+    let sun = crate::content::Planets::SUN;
+    if let PayloadDefinition::Extra(definition) = definition {
+        let config = match (definition, value) {
+            (PayloadExtraDefinition::Source(_), Object::Null) => Some(PayloadExtraConfig::Clear),
+            (
+                PayloadExtraDefinition::Source(_),
+                Object::Content(kind @ (ContentType::Block | ContentType::Unit), id),
+            ) => Some(PayloadExtraConfig::Content(Some(
+                crate::ctype::ContentKey {
+                    content_type: *kind,
+                    id: *id,
+                },
+            ))),
+            (PayloadExtraDefinition::MassDriver(_), Object::Integer(link)) => {
+                Some(PayloadExtraConfig::Packed(*link))
+            }
+            (PayloadExtraDefinition::MassDriver(_), Object::Point2(point)) => {
+                Some(PayloadExtraConfig::Relative(point.x, point.y))
+            }
+            _ => None,
+        };
+        if let Some(config) = config {
+            let selection = PayloadSourceSelection {
+                rules: &frame.state.rules,
+                visibility: Some(&visibility),
+                advanced_launch_pad_unlocked: advanced,
+                planet,
+                sun,
+            };
+            world.configure_payload_extra(reference, config, &selection, units, None);
+            return true;
+        }
+        return false;
+    }
+    // Recipe validation is a pure query. Compute it before borrowing the same
+    // producer state; no copied World/Rules or temporary live registration.
+    let recipe = match value {
+        Object::Null => Some(None),
+        Object::Content(ContentType::Block, id) => Some(Some(*id)),
+        _ => None,
+    };
+    let recipe_allowed = match (definition, recipe) {
+        (PayloadDefinition::Constructor(definition), Some(Some(id))) => {
+            let block = world.block(id);
+            definition.can_produce(
+                block,
+                block.is_visible(&frame.state.rules, Some(&visibility), advanced),
+                block.is_banned(&frame.state.rules),
+                block.environment_buildable(planet, sun),
+            )
+        }
+        _ => false,
+    };
+    with_building_ref(world, units, reference, |target, world, units| {
+        let (building, state) = match target {
+            BuildingRefTarget::Live(id) => (
+                &world.buildings[&id],
+                world.payloads.states.get_mut(&id).unwrap(),
+            ),
+            BuildingRefTarget::Payload(payload) => {
+                (&payload.build, payload.payloads.as_deref_mut().unwrap())
+            }
+        };
+        match (&world.payloads.definitions[&building.block], state) {
+            (PayloadDefinition::Units(definition), PayloadState::Units(state)) => {
+                definition.configure(state, value, &units.unit_types)
+            }
+            (PayloadDefinition::Router(_), PayloadState::Router(state)) => {
+                match value {
+                    Object::Null => state.sorted = None,
+                    Object::Content(kind @ (ContentType::Block | ContentType::Unit), id) => {
+                        state.sorted = Some((*kind, *id))
+                    }
+                    _ => return false,
+                }
+                true
+            }
+            (PayloadDefinition::Constructor(_), PayloadState::Producer(state)) => {
+                let Some(recipe) = recipe else {
+                    return false;
+                };
+                if recipe.is_none() {
+                    state.recipe = None;
+                } else {
+                    if recipe != state.recipe {
+                        state.progress = 0.0;
+                    }
+                    if recipe_allowed {
+                        state.recipe = recipe;
+                    }
+                }
+                true
+            }
+            _ => false,
+        }
+    })
+}
+
+/// Building.updateProximity invoked by rotation, at the original synchronous
+/// call site. Its retained receiver must still be the same object in the map
+/// while the existing tile-based proximity virtual dispatch is in use.
+pub fn update_proximity_parts(
+    world: &mut World,
+    units: &mut UnitWorld,
+    _combat: &mut CombatWorld,
+    frame: &mut UnitFrameContext<'_, '_>,
+    reference: &BuildingRef,
+) -> io::Result<()> {
+    let building = world.resolve_building_ref(units, reference, None);
+    let id = building.id;
+    if world
+        .buildings
+        .get(&id)
+        .is_none_or(|current| current.reference != *reference)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "Building.updateProximity requires the carried/retired proximity virtual-dispatch adapter",
+        ));
+    }
+    let mut access = UnitCombatAccess::new(units);
+    world.update_building_proximity_with_context(id, &mut access, frame);
+    frame.recache_building(world, world.resolve_building_ref(&access, reference, None));
+    Ok(())
 }
 
 /// Exact registered parameter classes for the fixed official constructors,
@@ -285,7 +818,7 @@ fn registered_configuration(class: Option<&str>, value: &Object) -> bool {
             value,
             Object::Bytes(_) | Object::String(_) | Object::Integer(_)
         ),
-        Some("MessageBlock") => matches!(value, Object::String(_)),
+        Some("MessageBlock") => matches!(value, Object::String(_) | Object::StringUtf16(_)),
         Some("LightBlock") => matches!(value, Object::Integer(_)),
         Some("Constructor") => {
             matches!(value, Object::Null | Object::Content(ContentType::Block, _))

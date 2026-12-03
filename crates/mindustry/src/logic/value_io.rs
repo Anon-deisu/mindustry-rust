@@ -59,7 +59,7 @@ impl SavedValue {
         &self,
         content: &impl Fn(ContentType, ContentId) -> Option<ContentId>,
         building: &impl Fn(TilePosition) -> Option<EntityId>,
-        unit: &impl Fn(EntityId) -> bool,
+        unit: &impl Fn(EntityId) -> Option<crate::entities::unit_ref::UnitRef>,
     ) -> ResolvedValue {
         match self {
             Self::Number(value) => ResolvedValue::Number(*value),
@@ -94,19 +94,28 @@ fn resolve_object(
     object: &Object,
     content: &impl Fn(ContentType, ContentId) -> Option<ContentId>,
     building: &impl Fn(TilePosition) -> Option<EntityId>,
-    unit: &impl Fn(EntityId) -> bool,
+    unit: &impl Fn(EntityId) -> Option<crate::entities::unit_ref::UnitRef>,
 ) -> Option<LogicObject> {
     Some(match object {
         Object::Null => return None,
         Object::String(s) => LogicObject::string(s),
+        Object::StringUtf16(units) => LogicObject::String(units.clone().into()),
         Object::Boolean(value) => LogicObject::Boolean(*value),
         Object::Building(position) => return building(*position).map(LogicObject::Building),
-        Object::Unit(id) => return unit(*id).then_some(LogicObject::Unit(*id)),
+        Object::Unit(id) => return unit(*id).map(LogicObject::Unit),
         Object::Team(id) => LogicObject::Team(*id),
         Object::Content(kind, id) => {
             return content(*kind, *id).map(|id| LogicObject::Content {
                 kind: *kind as u8,
                 id,
+            });
+        }
+        Object::UnitCommand(id) => {
+            return content(ContentType::UnitCommand, *id as ContentId).map(|id| {
+                LogicObject::Content {
+                    kind: ContentType::UnitCommand as u8,
+                    id,
+                }
             });
         }
         Object::LAccess(id) => LogicObject::Access(LAccess::ALL[*id as usize]),
@@ -150,9 +159,9 @@ pub fn write_object<W: Write>(
                 )
             })?)
         }
-        Some(LogicObject::Unit(id)) => {
+        Some(LogicObject::Unit(reference)) => {
             output.write_u8(17)?;
-            output.write_i32(*id)
+            output.write_i32(reference.current_id())
         }
         Some(LogicObject::Team(id)) => {
             output.write_u8(20)?;

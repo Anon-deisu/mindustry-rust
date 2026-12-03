@@ -1,6 +1,6 @@
 // Source: core/src/mindustry/world/blocks/environment/StaticWall.java
 use super::Prop;
-use crate::{ContentId, arc::math::Mathf, world::Block};
+use crate::{arc::math::Mathf, world::Block, ContentId};
 
 #[derive(Clone, Debug)]
 pub struct StaticWall {
@@ -22,6 +22,7 @@ impl StaticWall {
         block.instant_build = true;
         block.ignore_build_darkness = true;
         block.placeable_liquid = true;
+        block.place_effect = "rotateBlock".into();
         Self {
             prop,
             autotile: false,

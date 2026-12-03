@@ -7,12 +7,13 @@ pub mod generic_crafter;
 pub mod heat_crafter;
 pub mod incinerator;
 pub mod item_incinerator;
+pub mod plan_render;
 pub mod pump;
 pub mod render;
 pub mod runtime;
 pub mod separator;
-pub mod solid_pump;
 pub mod single_block_producer;
+pub mod solid_pump;
 pub mod stats;
 pub mod wall_crafter;
 
@@ -28,8 +29,8 @@ pub use item_incinerator::{ItemIncinerator, ItemIncineratorBuild};
 pub use pump::{Pump, PumpBuild};
 pub use runtime::{ProductionBlock, ProductionRuntime};
 pub use separator::{Separator, SeparatorBuild};
-pub use solid_pump::{SolidPump, SolidPumpBuild};
 pub use single_block_producer::SingleBlockProducer;
+pub use solid_pump::{SolidPump, SolidPumpBuild};
 pub use wall_crafter::{WallCrafter, WallCrafterBuild, WallCrafterState};
 
 use crate::{ContentId, world::Building};
@@ -37,7 +38,12 @@ use crate::{ContentId, world::Building};
 /// Operations supplied by the world update loop; storage remains in `Building`.
 pub trait ProductionContext {
     fn consume(&mut self, building: &mut Building);
-    fn produced(&mut self, building: &Building, item: ContentId, amount: i32);
+    fn produced(
+        &mut self,
+        building: &mut Building,
+        item: ContentId,
+        amount: i32,
+    ) -> std::io::Result<()>;
     fn burst_drill_effect(
         &mut self,
         building: &Building,
@@ -56,15 +62,19 @@ pub trait ProductionContext {
         spread: f32,
     );
     fn timer(&mut self, building: &mut Building, index: usize, interval: f32) -> bool;
-    fn offload(&mut self, building: &mut BuildingLease, item: ContentId);
-    fn dump(&mut self, building: &mut BuildingLease, item: Option<ContentId>) -> bool;
+    fn offload(&mut self, building: &mut BuildingLease, item: ContentId) -> std::io::Result<()>;
+    fn dump(
+        &mut self,
+        building: &mut BuildingLease,
+        item: Option<ContentId>,
+    ) -> std::io::Result<bool>;
     fn dump_liquid(
         &mut self,
         building: &mut BuildingLease,
         liquid: ContentId,
         scaling: f32,
         direction: i32,
-    );
+    ) -> std::io::Result<()>;
     fn dump_timer(&mut self, building: &Building, interval: f32) -> bool;
     fn was_visible(&self, building: &Building) -> bool;
     fn chance_delta(&mut self, chance: f64, delta: f32) -> bool;
@@ -79,7 +89,7 @@ pub trait ProductionContext {
 }
 
 /// Owns the unique building during a production update. World interactions
-/// move it back into the world's canonical map for the duration of dispatch.
+/// pass the actual detached building through the canonical transfer resolver.
 pub struct BuildingLease(Option<Building>);
 impl BuildingLease {
     pub fn new(building: Building) -> Self {
@@ -127,7 +137,7 @@ pub(crate) fn lerp_delta(value: f32, target: f32, alpha: f32, delta: f32) -> f32
     value + (target - value) * (alpha * delta).clamp(0.0, 1.0)
 }
 
-pub(crate) fn read_f32(read: &mut impl std::io::Read) -> std::io::Result<f32> {
+pub(crate) fn read_f32(read: &mut (impl std::io::Read + ?Sized)) -> std::io::Result<f32> {
     let mut bytes = [0; 4];
     read.read_exact(&mut bytes)?;
     Ok(f32::from_be_bytes(bytes))

@@ -2,13 +2,57 @@
 use super::{BuildPayload, UnitPayload};
 use crate::{
     ContentId,
+    type_::{ItemStack, unit_requirements::UnitRequirementSource},
     world::{Block, TILE_SIZE},
 };
+/// Both payload kinds borrow the authoritative requirements: block arrays and
+/// the UnitType's lazily computed, source-ordered production requirements.
+pub enum PayloadRequirements<'a> {
+    Build(&'a [ItemStack]),
+    Unit(std::cell::Ref<'a, [ItemStack]>),
+}
+impl std::ops::Deref for PayloadRequirements<'_> {
+    type Target = [ItemStack];
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Build(items) => items,
+            Self::Unit(items) => items,
+        }
+    }
+}
 pub enum Payload {
     Unit(UnitPayload),
     Build(BuildPayload),
 }
 impl Payload {
+    pub fn requirements<'a>(
+        &self,
+        world: &'a crate::core::World,
+        source: &'a dyn UnitRequirementSource,
+    ) -> PayloadRequirements<'a> {
+        match self {
+            Self::Build(payload) => {
+                PayloadRequirements::Build(&world.block(payload.build.block).requirements)
+            }
+            Self::Unit(payload) => PayloadRequirements::Unit(
+                source
+                    .unit_type(payload.unit.type_id)
+                    .get_total_requirements(source),
+            ),
+        }
+    }
+    pub fn build_time(
+        &self,
+        world: &crate::core::World,
+        source: &dyn UnitRequirementSource,
+    ) -> f32 {
+        match self {
+            Self::Build(payload) => world.block(payload.build.block).build_time,
+            Self::Unit(payload) => source
+                .unit_type(payload.unit.type_id)
+                .get_build_time(source),
+        }
+    }
     pub fn remove(&mut self, world: &mut crate::core::World) {
         if let Self::Build(payload) = self {
             payload.remove(world);
@@ -17,11 +61,15 @@ impl Payload {
     pub fn update(
         self,
         world: &mut crate::core::World,
-        rules: &crate::game::Rules,
+        units: &mut crate::entities::UnitWorld,
+        combat: &mut crate::entities::CombatWorld,
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+        detached_unit: Option<&mut crate::entities::Unit>,
         unit_holder: Option<crate::EntityId>,
         _building_holder: Option<crate::EntityId>,
         delta: f32,
     ) -> Result<Self, (super::runtime::PayloadRuntimeError, Self)> {
+        let rules = &frame.state.rules;
         match self {
             Self::Unit(payload) => Ok(Self::Unit(payload)), // UnitType.updatePayload has no built-in overrides.
             Self::Build(mut payload) => {
@@ -35,25 +83,20 @@ impl Payload {
                 let empty = i16::MAX as i32 - 20;
                 payload.build.tile = (empty << 16) | (empty & 0xffff);
                 if world.production.blocks.contains_key(&payload.build.block) {
-                    let (building,state)=crate::world::blocks::production::runtime::ProductionRuntime::update_payload(
-                        world,payload.build,payload.production.map(|state|*state),delta);
+                    let (building, state, result) = crate::world::blocks::production::runtime::ProductionRuntime::update_payload(
+                        world, combat, &mut crate::entities::UnitCombatAccess::new(units), frame,
+                        payload.build, payload.production.map(|state| *state), delta, detached_unit);
                     payload.build = building;
                     payload.production = Some(Box::new(state));
-                    Ok(Self::Build(payload))
+                    match result {
+                        Ok(()) => Ok(Self::Build(payload)),
+                        Err(error) => Err((super::runtime::PayloadRuntimeError::Event { block: payload.build.block, error: error.to_string() }, Self::Build(payload))),
+                    }
                 } else if world
                     .logistics
                     .definitions
                     .contains_key(&payload.build.block)
                 {
-                    if payload.logistics.is_none() {
-                        payload.logistics = world
-                            .logistics
-                            .create_payload_state(
-                                world.block(payload.build.block),
-                                world.items.len(),
-                            )
-                            .map(Box::new);
-                    }
                     if crate::world::blocks::distribution::runtime::LogisticsRuntime::update_power_payload(
                         world, &mut payload.build, payload.logistics.as_mut().unwrap(), delta
                     ) {
@@ -61,6 +104,46 @@ impl Payload {
                     } else {
                         Err((super::runtime::PayloadRuntimeError::RuntimeUnavailable(payload.build.block), Self::Build(payload)))
                     }
+                } else if matches!(
+                    world.processors.definitions.get(&payload.build.block),
+                    Some(
+                        crate::world::blocks::logic::runtime::LogicDefinition::Memory(_)
+                            | crate::world::blocks::logic::runtime::LogicDefinition::Message(_)
+                            | crate::world::blocks::logic::runtime::LogicDefinition::Display(_)
+                            | crate::world::blocks::logic::runtime::LogicDefinition::Canvas(_)
+                            | crate::world::blocks::logic::runtime::LogicDefinition::Light(_)
+                    )
+                ) {
+                    // These classes inherit updatePayload. Light additionally
+                    // advances its source smoothTime in updateTile.
+                    use crate::world::consumers::{ConsumerContext, ConsumptionState};
+                    payload.build.update_time_scale(delta);
+                    let mut consumption = ConsumptionState::base(&payload.build);
+                    consumption.cheating = rules.teams.get(payload.build.team).cheat;
+                    payload.build.update_consumption(
+                        world.block(payload.build.block),
+                        delta,
+                        consumption,
+                        ConsumerContext {
+                            items: &world.items,
+                            liquids: &world.liquids,
+                        },
+                    );
+                    if payload.build.enabled || !world.block(payload.build.block).no_update_disabled
+                    {
+                        if let Some(crate::world::blocks::logic::runtime::LogicDefinition::Light(
+                            _,
+                        )) = world.processors.definitions.get(&payload.build.block)
+                        {
+                            let crate::world::blocks::logic::runtime::LogicState::Light(state) =
+                                payload.logic.as_mut().unwrap().as_mut()
+                            else {
+                                unreachable!("Light payload retains its original LightBuild")
+                            };
+                            state.update(&payload.build, delta);
+                        }
+                    }
+                    Ok(Self::Build(payload))
                 } else {
                     Err((
                         super::runtime::PayloadRuntimeError::RuntimeUnavailable(
@@ -76,17 +159,13 @@ impl Payload {
         self,
         world: &mut crate::core::World,
         units: &mut crate::entities::unit_world::UnitWorld,
-        state: &crate::game::GameState,
-        controllers: &mut std::collections::BTreeMap<
-            crate::EntityId,
-            crate::ai::types::ControllerState,
-        >,
-    ) -> Result<(), Self> {
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+    ) -> std::io::Result<Result<(), Self>> {
         match self {
             Self::Unit(payload) => units
-                .dump_unit_payload(world, state, payload, controllers)
-                .map_err(Self::Unit),
-            Self::Build(payload) => Err(Self::Build(payload)),
+                .dump_unit_payload(world, frame, payload)
+                .map(|result| result.map_err(Self::Unit)),
+            Self::Build(payload) => Ok(Err(Self::Build(payload))),
         }
     }
     pub const PAYLOAD_UNIT: u8 = 0;

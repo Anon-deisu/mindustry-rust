@@ -1,0 +1,267 @@
+// Source: core/src/mindustry/game/Teams.java (TeamData cleanup and destroyPayload)
+// Source: core/src/mindustry/core/Logic.java (AI-core BlockDestroyEvent post)
+use super::{building_events::add_plan, team::DERELICT};
+use crate::{
+    TeamId, TilePosition,
+    arc::math::{Mathf, Rect, geom::Geometry},
+    core::{World, runtime_context::UnitFrameContext},
+    entities::{
+        CombatWorld, UnitCombatAccess, simulation_timers::SimulationTask, unit_ref::UnitRef,
+    },
+    io::type_io,
+    net::{rpc::RpcPacket, rpc_schema::RpcId},
+    world::{
+        BuildingRef, TILE_SIZE,
+        blocks::{defense::block_unit_world, payloads::Payload},
+        meta::BlockFlag,
+    },
+};
+use std::{cell::RefCell, io};
+
+thread_local! {
+    // TeamData's source static buffer is shared across teams, including synchronous re-entry.
+    static DERELICT_BUFFER: RefCell<Vec<TilePosition>> = const { RefCell::new(Vec::new()) };
+}
+
+#[derive(Clone, Debug)]
+pub enum TeamCleanupTask {
+    BuildingKill(BuildingRef),
+    UnitKillIfTeam { unit: UnitRef, team: TeamId },
+}
+
+pub fn run_task(
+    world: &mut World,
+    combat: &mut CombatWorld,
+    units: &mut UnitCombatAccess<'_>,
+    frame: &mut UnitFrameContext<'_, '_>,
+    task: TeamCleanupTask,
+) -> io::Result<()> {
+    match task {
+        TeamCleanupTask::BuildingKill(building) => {
+            block_unit_world::kill_building_ref(world, combat, units, frame, &building, None, None)
+        }
+        TeamCleanupTask::UnitKillIfTeam { unit, team } => {
+            if units.resolve_ref(world, &unit, None).team == team {
+                units.kill_ref(world, combat, frame, &unit, None)?;
+            }
+            Ok(())
+        }
+    }
+}
+
+/// Core.app.post retains the old CoreBuild object, not its tile or team snapshot.
+pub fn run_core_destroyed(
+    world: &mut World,
+    combat: &mut CombatWorld,
+    units: &mut UnitCombatAccess<'_>,
+    frame: &mut UnitFrameContext<'_, '_>,
+    core: &BuildingRef,
+) -> io::Result<()> {
+    let core = world.resolve_building_ref(units.world, core, None);
+    let (team, x, y) = (core.team, core.x, core.y);
+    let range = frame.state.rules.enemy_core_build_radius;
+    time_destroy(world, combat, units, frame, team, x, y, range)
+}
+
+pub fn destroy_to_derelict(
+    world: &mut World,
+    combat: &mut CombatWorld,
+    units: &mut UnitCombatAccess<'_>,
+    frame: &mut UnitFrameContext<'_, '_>,
+    team: TeamId,
+) -> io::Result<()> {
+    let buildings = world.block_indexer.team_buildings(world, team);
+    frame
+        .state
+        .teams
+        .get(team)
+        .unwrap()
+        .plans
+        .borrow_mut()
+        .clear();
+    for reference in buildings {
+        let building = world.resolve_building_ref(units.world, &reference, None);
+        let block = world.block(building.block);
+        if block.privileged {
+            continue;
+        }
+        if block.flags.contains(&BlockFlag::Core) {
+            block_unit_world::kill_building_ref(
+                world, combat, units, frame, &reference, None, None,
+            )?;
+        } else {
+            schedule_derelict(world, units, frame, reference)?;
+        }
+    }
+    finish_schedule_derelict(world, combat, units, frame)?;
+    for unit in &frame.state.teams.get(team).unwrap().units {
+        let delay = world.rng.random(0.0, 60.0 * 5.0);
+        world.timers.schedule(
+            delay,
+            SimulationTask::TeamCleanup(TeamCleanupTask::UnitKillIfTeam {
+                unit: unit.clone(),
+                team,
+            }),
+        );
+    }
+    Ok(())
+}
+
+pub fn time_destroy(
+    world: &mut World,
+    combat: &mut CombatWorld,
+    units: &mut UnitCombatAccess<'_>,
+    frame: &mut UnitFrameContext<'_, '_>,
+    team: TeamId,
+    x: f32,
+    y: f32,
+    range: f32,
+) -> io::Result<()> {
+    let buildings = world.block_indexer.intersect_team_buildings(
+        world,
+        team,
+        Rect::new(x - range, y - range, range * 2.0, range * 2.0),
+    );
+    for reference in buildings {
+        let building = world.resolve_building_ref(units.world, &reference, None);
+        if !world.block(building.block).privileged
+            && within(building.x, building.y, x, y, range)
+            && !core_within(
+                world,
+                units.world,
+                frame.state,
+                team,
+                building.x,
+                building.y,
+                range,
+            )
+        {
+            schedule_derelict(world, units, frame, reference)?;
+        }
+    }
+    finish_schedule_derelict(world, combat, units, frame)?;
+    if let Some(sector) = frame.state.get_sector() {
+        let planet = &frame.services.planets[sector.planet as usize];
+        if planet
+            .sector_capture_replacements
+            .keys()
+            .any(|&block| world.block_indexer.is_block_present(block))
+        {
+            let mut tiles = Vec::new();
+            Geometry::circle_bounded(
+                World::to_tile(x),
+                World::to_tile(y),
+                world.width(),
+                world.height(),
+                Mathf::round(range / TILE_SIZE),
+                |x, y| tiles.push((x, y)),
+            );
+            for (x, y) in tiles {
+                let tile = world.raw_tile(x, y);
+                if let Some(&floor) = planet.sector_capture_replacements.get(&tile.floor) {
+                    if !core_within(
+                        world,
+                        units.world,
+                        frame.state,
+                        team,
+                        tile.worldx(),
+                        tile.worldy(),
+                        range,
+                    ) {
+                        world.set_floor(x, y, floor);
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn schedule_derelict(
+    world: &mut World,
+    units: &mut UnitCombatAccess<'_>,
+    frame: &mut UnitFrameContext<'_, '_>,
+    reference: BuildingRef,
+) -> io::Result<()> {
+    let building = world.resolve_building_ref(units.world, &reference, None);
+    let (id, position) = (building.id, building.pos());
+    DERELICT_BUFFER.with_borrow_mut(|buffer| buffer.push(position));
+    if matches!(
+        world.building_payload(id).map_err(io::Error::other)?,
+        Some(Payload::Unit(_))
+    ) {
+        if frame.services.net.invokes_locally(RpcId::DestroyPayload) {
+            units.destroy_building_unit_payload(world, frame, &reference)?;
+        }
+        if frame.services.net.transmits(RpcId::DestroyPayload) {
+            let packet =
+                RpcPacket::new(RpcId::DestroyPayload, |output| output.write_i32(position))?;
+            frame.services.net.send_rpc(&packet)?;
+        }
+    }
+    if world.rng.chance(0.2) {
+        let delay = world.rng.random(0.0, 60.0 * 6.0);
+        world.timers.schedule(
+            delay,
+            SimulationTask::TeamCleanup(TeamCleanupTask::BuildingKill(reference.clone())),
+        );
+    }
+    let visibility = crate::core::logic::frame_build_visibility(world, frame);
+    let environment = crate::core::logic::frame_build_environment(world, frame, &visibility);
+    add_plan(world, &environment, reference.id(), false, true).map_err(io::Error::other)
+}
+
+fn finish_schedule_derelict(
+    world: &mut World,
+    combat: &mut CombatWorld,
+    units: &mut UnitCombatAccess<'_>,
+    frame: &mut UnitFrameContext<'_, '_>,
+) -> io::Result<()> {
+    let mut index = 0;
+    loop {
+        // IntSeq.chunked rereads size/items each iteration, and copies only this slice.
+        let chunk = DERELICT_BUFFER.with_borrow(|buffer| {
+            (index < buffer.len()).then(|| buffer[index..(index + 1000).min(buffer.len())].to_vec())
+        });
+        let Some(chunk) = chunk else {
+            break;
+        };
+        if frame.services.net.invokes_locally(RpcId::SetTeams) {
+            crate::world::blocks::power::team_change::set_teams(
+                world,
+                combat,
+                units,
+                frame,
+                Some(&chunk),
+                DERELICT,
+            )?;
+        }
+        if frame.services.net.transmits(RpcId::SetTeams) {
+            let packet = RpcPacket::new(RpcId::SetTeams, |output| {
+                type_io::write_ints(output, &chunk)?;
+                output.write_u8(DERELICT)
+            })?;
+            frame.services.net.send_rpc(&packet)?;
+        }
+        index += 1000;
+    }
+    DERELICT_BUFFER.with_borrow_mut(Vec::clear);
+    Ok(())
+}
+fn core_within(
+    world: &World,
+    units: &crate::entities::UnitWorld,
+    state: &super::GameState,
+    team: TeamId,
+    x: f32,
+    y: f32,
+    range: f32,
+) -> bool {
+    state.teams.cores(team).iter().any(|reference| {
+        let core = world.resolve_building_ref(units, reference, None);
+        within(core.x, core.y, x, y, range)
+    })
+}
+fn within(x: f32, y: f32, other_x: f32, other_y: f32, range: f32) -> bool {
+    (x - other_x) * (x - other_x) + (y - other_y) * (y - other_y) <= range * range
+}

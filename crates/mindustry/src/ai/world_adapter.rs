@@ -2,13 +2,14 @@
 // Source: core/src/mindustry/world/Tile.java
 
 use super::pathfinder::{EnemyCoreField, EnemyTarget};
-use super::{ControlPathfinder, PathCost, PathTileProperties, PathWorld, Pathfinder};
+use super::{ControlPathfinder, Flowfield, PathCost, PathTileProperties, PathWorld, Pathfinder};
 use crate::{
     ContentId, TeamId,
     core::World,
-    game::{GameState, Rules},
+    game::{GameState, Rules, building_events::SourceTileRef},
     world::{Building, Tile, meta::BlockFlag},
 };
+use std::collections::BTreeMap;
 
 /// A view into the game's real world. Status damage and polymorphic building
 /// solidity are supplied by the content/building runtime, not approximated.
@@ -20,6 +21,39 @@ pub struct WorldPathAdapter<'a> {
 }
 
 impl WorldPathAdapter<'_> {
+    fn tile_properties_with_detached(
+        &self,
+        x: i32,
+        y: i32,
+        detached: Option<&Building>,
+    ) -> Option<PathTileProperties> {
+        let tile = self.world.tiles.get(x, y)?;
+        let block = self.world.block(tile.block);
+        let floor = &self.world.floors[&tile.floor];
+        let building = tile.build.map(|id| {
+            if let Some(building) = detached.filter(|building| building.id == id) {
+                building
+            } else {
+                &self.world.buildings[&id]
+            }
+        });
+        Some(PathTileProperties {
+            solid: tile.solid(
+                block,
+                &floor.block,
+                building.is_some_and(self.building_solid),
+            ),
+            block_solid: block.solid,
+            floor_liquid: floor.is_liquid,
+            leg_solid: tile.leg_solid(block, &floor.block),
+            deep: block.is_air() && floor.is_deep(),
+            damages: floor.damages(self.status_damage),
+            team_passable: block.team_passable,
+            core: block.flags.contains(&BlockFlag::Core),
+            building_health: building.map(|build| build.health),
+            team: building.map_or(0, |build| build.team),
+        })
+    }
     pub fn dangerous(&self, x: i32, y: i32) -> bool {
         let tile = self.world.tiles.getn(x, y);
         let block = self.world.block(tile.block);
@@ -104,26 +138,64 @@ impl PathWorld for WorldPathAdapter<'_> {
         self.rules.core_capture
     }
     fn tile_properties(&self, x: i32, y: i32) -> Option<PathTileProperties> {
-        let tile = self.world.tiles.get(x, y)?;
-        let block = self.world.block(tile.block);
-        let floor = &self.world.floors[&tile.floor];
-        let building = tile.build.map(|id| &self.world.buildings[&id]);
+        self.tile_properties_with_detached(x, y, None)
+    }
+}
+
+struct DetachedPathWorld<'a, 'world> {
+    adapter: &'a WorldPathAdapter<'world>,
+    detached: &'a Building,
+}
+
+struct EmptyTilePathWorld<'a, 'world> {
+    adapter: &'a WorldPathAdapter<'world>,
+    x: i32,
+    y: i32,
+}
+impl PathWorld for EmptyTilePathWorld<'_, '_> {
+    fn width(&self) -> i32 {
+        self.adapter.width()
+    }
+    fn height(&self) -> i32 {
+        self.adapter.height()
+    }
+    fn core_capture(&self) -> bool {
+        self.adapter.core_capture()
+    }
+    fn tile_properties(&self, x: i32, y: i32) -> Option<PathTileProperties> {
+        if x != self.x || y != self.y {
+            return self.adapter.tile_properties(x, y);
+        }
+        // Vars.emptyTile is a real unplaced Tile with the canonical air block/floor.
+        let block = self.adapter.world.block(crate::content::Blocks::AIR);
+        let floor = &self.adapter.world.floors[&crate::content::Blocks::AIR];
         Some(PathTileProperties {
-            solid: tile.solid(
-                block,
-                &floor.block,
-                building.is_some_and(self.building_solid),
-            ),
+            solid: block.solid || floor.block.solid,
             block_solid: block.solid,
             floor_liquid: floor.is_liquid,
-            leg_solid: tile.leg_solid(block, &floor.block),
-            deep: block.is_air() && floor.is_deep(),
-            damages: floor.damages(self.status_damage),
+            leg_solid: floor.block.solid,
+            deep: floor.is_deep(),
+            damages: floor.damages(self.adapter.status_damage),
             team_passable: block.team_passable,
             core: block.flags.contains(&BlockFlag::Core),
-            building_health: building.map(|build| build.health),
-            team: building.map_or(0, |build| build.team),
+            building_health: None,
+            team: 0,
         })
+    }
+}
+impl PathWorld for DetachedPathWorld<'_, '_> {
+    fn width(&self) -> i32 {
+        self.adapter.width()
+    }
+    fn height(&self) -> i32 {
+        self.adapter.height()
+    }
+    fn core_capture(&self) -> bool {
+        self.adapter.core_capture()
+    }
+    fn tile_properties(&self, x: i32, y: i32) -> Option<PathTileProperties> {
+        self.adapter
+            .tile_properties_with_detached(x, y, Some(self.detached))
     }
 }
 
@@ -132,6 +204,7 @@ impl PathWorld for WorldPathAdapter<'_> {
 #[derive(Debug)]
 pub struct WorldPathfinder {
     pub pathfinder: Pathfinder,
+    core_fields: BTreeMap<(TeamId, PathCost), EnemyCoreField>,
     tile_changes: i32,
     floor_changes: i32,
 }
@@ -140,6 +213,7 @@ impl WorldPathfinder {
     pub fn new(adapter: &WorldPathAdapter<'_>) -> Self {
         Self {
             pathfinder: Pathfinder::new(adapter),
+            core_fields: BTreeMap::new(),
             tile_changes: adapter.world.tile_changes,
             floor_changes: adapter.world.floor_changes,
         }
@@ -151,6 +225,44 @@ impl WorldPathfinder {
         *self = Self::new(adapter);
     }
 
+    pub fn ensure_core_field(
+        &mut self,
+        adapter: &WorldPathAdapter<'_>,
+        state: &GameState,
+        spawn_positions: &[i32],
+        team: TeamId,
+        cost: PathCost,
+        now_ms: u64,
+        no_input: impl Fn(&Building) -> bool,
+    ) -> &mut Flowfield {
+        let key = (team, cost, super::pathfinder::FIELD_CORE);
+        if !self.pathfinder.fields.contains_key(&key) {
+            let target = self
+                .core_fields
+                .entry((team, cost))
+                .or_insert_with(|| EnemyCoreField::new(team as i32 * 6 + cost as i32));
+            let positions = adapter.core_targets(target, team, state, spawn_positions, no_input);
+            self.pathfinder
+                .get_field(team, cost, key.2, positions, now_ms);
+        }
+        self.pathfinder.fields.get_mut(&key).unwrap()
+    }
+
+    pub fn refresh_core_targets(
+        &mut self,
+        adapter: &WorldPathAdapter<'_>,
+        state: &GameState,
+        spawn_positions: &[i32],
+        now_ms: u64,
+        no_input: impl Fn(&Building) -> bool,
+    ) {
+        self.pathfinder.refresh_targets(now_ms, |team, cost, kind| {
+            assert_eq!(kind, super::pathfinder::FIELD_CORE);
+            let target = self.core_fields.get_mut(&(team, cost)).unwrap();
+            adapter.core_targets(target, team, state, spawn_positions, &no_input)
+        });
+    }
+
     /// Pathfinder.updateTile: repack linked tiles, notify ControlPathfinder, then
     /// request the next flowfield refresh. Building team changes call this before
     /// rebuilding proximity, in the original lifecycle order.
@@ -158,6 +270,64 @@ impl WorldPathfinder {
         &mut self,
         adapter: &WorldPathAdapter<'_>,
         tile: &Tile,
+        control: &mut ControlPathfinder,
+        network_client: bool,
+    ) {
+        self.update_tile_packed(adapter, tile, adapter, control, network_client);
+    }
+
+    pub fn update_tile_with_detached(
+        &mut self,
+        adapter: &WorldPathAdapter<'_>,
+        tile: &Tile,
+        detached: &Building,
+        control: &mut ControlPathfinder,
+        network_client: bool,
+    ) {
+        let packed = DetachedPathWorld { adapter, detached };
+        self.update_tile_packed(adapter, tile, &packed, control, network_client);
+    }
+
+    pub fn update_source_tile(
+        &mut self,
+        adapter: &WorldPathAdapter<'_>,
+        tile: SourceTileRef,
+        detached: &Building,
+        control: &mut ControlPathfinder,
+        network_client: bool,
+    ) {
+        if network_client {
+            return;
+        }
+        match tile {
+            SourceTileRef::World(position) => self.update_tile_with_detached(
+                adapter,
+                adapter.world.tile_at(position).unwrap(),
+                detached,
+                control,
+                false,
+            ),
+            SourceTileRef::Empty => {
+                let position = tile.position();
+                let x = crate::arc::math::Point2::x(position) as i32;
+                let y = crate::arc::math::Point2::y(position) as i32;
+                let index = (x + y * self.pathfinder.width) as usize;
+                if index < self.pathfinder.tiles.len() {
+                    let source = EmptyTilePathWorld { adapter, x, y };
+                    let packed = self.pathfinder.pack_tile(&source, x, y);
+                    self.pathfinder.tiles[index] = packed;
+                }
+                control.update_single_tile(x, y);
+                self.pathfinder.needs_refresh = true;
+            }
+        }
+    }
+
+    fn update_tile_packed(
+        &mut self,
+        adapter: &WorldPathAdapter<'_>,
+        tile: &Tile,
+        packed_world: &impl PathWorld,
         control: &mut ControlPathfinder,
         network_client: bool,
     ) {
@@ -182,9 +352,9 @@ impl WorldPathfinder {
         for linked in &linked {
             let position = linked.array(self.pathfinder.width);
             if position < self.pathfinder.tiles.len() {
-                let packed = self
-                    .pathfinder
-                    .pack_tile(adapter, linked.x as i32, linked.y as i32);
+                let packed =
+                    self.pathfinder
+                        .pack_tile(packed_world, linked.x as i32, linked.y as i32);
                 self.pathfinder.tiles[position] = packed;
             }
         }
@@ -208,6 +378,7 @@ impl WorldPathfinder {
         let height = adapter.world.tiles.height;
         if self.pathfinder.width != width || self.pathfinder.height != height {
             self.pathfinder = Pathfinder::new(adapter);
+            self.core_fields.clear();
         } else {
             self.pathfinder.update_tile(
                 adapter,

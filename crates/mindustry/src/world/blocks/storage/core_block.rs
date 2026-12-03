@@ -3,13 +3,12 @@
 use super::StorageBlock;
 use crate::{
     ContentId, TeamId,
-    arc::math::Vec2,
+    arc::math::{Interp, Vec2},
     world::{Block, meta::BlockFlag},
 };
 use std::io::{self, Read, Write};
 
-/// Core-specific simulation configuration. Launch visuals and player-spawn
-/// integration are separate portions of the upstream class still to migrate.
+/// Core-specific simulation configuration.
 #[derive(Debug, Clone)]
 pub struct CoreBlock {
     pub is_first_tier: bool,
@@ -20,6 +19,7 @@ pub struct CoreBlock {
     pub thruster_length: f32,
     pub thruster_offset: f32,
     pub land_duration: f32,
+    pub land_zoom_interp: Interp,
     pub land_zoom_from: f32,
     pub land_zoom_to: f32,
     pub capture_invincibility: f32,
@@ -36,6 +36,7 @@ impl Default for CoreBlock {
             thruster_length: 3.5,
             thruster_offset: 0.0,
             land_duration: 160.0,
+            land_zoom_interp: Interp::POW3,
             land_zoom_from: 0.02,
             land_zoom_to: 4.0,
             capture_invincibility: 900.0,
@@ -44,90 +45,119 @@ impl Default for CoreBlock {
 }
 
 impl CoreBlock {
+    pub const CLOUD_SCALING: f32 = 1700.0;
+    pub const C_FIN_SCL: f32 = -2.0;
+    pub const C_FIN_OFFSET: f32 = 0.3;
+    pub const C_ALPHA_FIN_OFFSET: f32 = 0.25;
+    pub const CLOUD_ALPHA: f32 = 0.81;
+    pub const CLOUD_ALPHAS: [f32; 6] = [0.0, 0.5, 1.0, 0.1, 0.0, 0.0];
+    pub const THRUSTER_SIZES: [f32; 14] = [
+        0.0, 0.0, 0.0, 0.0, 0.3, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0,
+    ];
     pub fn request_spawn(
         world: &mut crate::core::World,
-        position: crate::TilePosition,
         units: &mut crate::entities::UnitWorld,
-        player: &mut crate::entities::comp::player_comp::Player,
-        rules: &crate::game::Rules,
-        campaign: bool,
-    ) -> Option<crate::EntityId> {
-        let building = world.build_at(position)?;
+        combat: &mut crate::entities::CombatWorld,
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+        core: &crate::world::BuildingRef,
+        player: &crate::entities::entity_pool::EntityHandle,
+    ) -> io::Result<()> {
+        use crate::net::{rpc::RpcPacket, rpc_schema::RpcId};
+        let building = world.resolve_building_ref(units, core, None);
         let crate::world::blocks::distribution::runtime::LogisticsBlock::Core(config) =
-            world.logistics.definitions.get(&building.block)?
+            &world.logistics.definitions[&building.block]
         else {
-            return None;
+            unreachable!("CoreBuild.requestSpawn requires its CoreBlock definition")
         };
-        if !config.allow_spawn || !units.unit_type(config.unit_type).supports_env(rules.env) {
-            return None;
+        if !units.unit_type(config.unit_type).supports_env(frame.state.rules.env)
+            || !config.allow_spawn
+        {
+            return Ok(());
         }
-        if units.network_client {
-            world
-                .logistics
-                .core_spawn_events
-                .push(CoreSpawnEvent::Request {
-                    core: position,
-                    player: player.id,
-                });
-            return None;
+        let position = building.tile;
+        if frame.services.net.invokes_locally(RpcId::PlayerSpawn) {
+            Self::player_spawn(world, units, combat, frame, Some(position), Some(player))?;
         }
-        Self::player_spawn(world, position, units, player, rules, campaign)
+        if frame.services.net.transmits(RpcId::PlayerSpawn) {
+            frame.services.net.send_rpc(&RpcPacket::new(RpcId::PlayerSpawn, |output| {
+                output.write_i32(position)?;
+                output.write_i32(player.id())
+            })?)?;
+        }
+        Ok(())
     }
 
-    /// Server/local implementation of CoreBlock.playerSpawn. The unit is placed
-    /// in the canonical UnitWorld and controlled through Player's real handle.
+    /// The local CoreBlock.playerSpawn body, including its nullable RPC arguments.
     pub fn player_spawn(
         world: &mut crate::core::World,
-        position: crate::TilePosition,
         units: &mut crate::entities::UnitWorld,
-        player: &mut crate::entities::comp::player_comp::Player,
-        rules: &crate::game::Rules,
-        campaign: bool,
-    ) -> Option<crate::EntityId> {
-        let building = world.build_at(position)?;
-        let crate::world::blocks::distribution::runtime::LogisticsBlock::Core(config) =
-            world.logistics.definitions.get(&building.block)?
+        combat: &mut crate::entities::CombatWorld,
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+        position: Option<crate::TilePosition>,
+        player: Option<&crate::entities::entity_pool::EntityHandle>,
+    ) -> io::Result<()> {
+        let (Some(position), Some(player)) = (position, player) else {
+            return Ok(());
+        };
+        let Some(building) = world.build_at(position) else {
+            return Ok(());
+        };
+        let Some(crate::world::blocks::distribution::runtime::LogisticsBlock::Core(config)) =
+            world.logistics.definitions.get(&building.block)
         else {
-            return None;
+            return Ok(());
         };
-        let (type_id, team, x, y, visible) = (
-            config.unit_type,
-            building.team,
-            building.x,
-            building.y,
-            building.was_visible,
-        );
-        player.x = x;
-        player.y = y;
-        if visible {
-            world
-                .logistics
-                .core_spawn_events
-                .push(CoreSpawnEvent::Effect { x, y });
+        let spawn_type = units.unit_type_ref(config.unit_type);
+        let (team, x, y) = (building.team, building.x, building.y);
+        if building.was_visible {
+            frame.emit_position_effect(world, "spawn", x, y, 0.0, crate::arc::graphics::Color::WHITE);
         }
-        let id = if !units.network_client {
-            let mut unit = units.create_detached_with_rng(type_id, team, &mut world.rng);
-            for mount in &mut unit.mounts {
-                mount.reload = units.unit_type(type_id).weapons[mount.weapon_index].reload;
+        let player_body = frame.players.resolve_handle_mut(player);
+        player_body.x = x;
+        player_body.y = y;
+        if !frame.services.net.client() {
+            let mut detached = units.create_detached(
+                spawn_type.id, team, &frame.state.rules, world,
+            )?;
+            for mount in &mut detached.unit.mounts {
+                mount.reload = spawn_type.weapons[mount.weapon_index].reload;
             }
-            unit.x = x;
-            unit.y = y;
-            unit.rotation = 90.0;
-            unit.impulse(Vec2::new(0.0, 3.0));
-            unit.spawned_by_core = true;
-            let id = units.add(unit);
-            player.set_unit(Some(id), units, rules);
-            Some(id)
-        } else {
-            None
-        };
-        if campaign && player.local {
-            world
-                .logistics
-                .core_spawn_events
-                .push(CoreSpawnEvent::UnlockUnit(type_id));
+            detached.unit.x = x;
+            detached.unit.y = y;
+            detached.unit.rotation = 90.0;
+            detached.unit.impulse(Vec2::new(0.0, 3.0));
+            detached.unit.spawned_by_core = true;
+            // UnitComp.controller assigns the player before calling PlayerComp.unit.
+            // Consequently PlayerComp.unit does not save the discarded AI's command.
+            detached.unit.controller = crate::entities::units::UnitControllerKind::Player(player.id());
+            let reference = detached.unit.unit_ref();
+            drop(detached.controller);
+            units.retain_removed_with_controller(detached.unit, None);
+            frame.set_player_unit(world, units, player, Some(reference.clone()))?;
+            units.add_retained(
+                &reference,
+                &mut crate::entities::unit_creation::UnitCreateContext { world, frame },
+            )?;
         }
-        id
+        if frame.state.is_campaign()
+            && frame.services.local_player_id.is_some_and(|id| {
+                frame.players.player(id).reference.ptr_eq(player)
+            })
+        {
+            let mut event = None;
+            spawn_type.unlock(&mut crate::ctype::RuntimeUnlockContext {
+                state: frame.state,
+                network_client: frame.services.net.client(),
+                settings: frame.services.settings,
+                unlocked_event: |content| {
+                    event = Some(crate::game::event_type::UnlockEvent::new(content));
+                },
+            });
+            if let Some(mut event) = event {
+                frame.fire_combat_event(world, units, combat, &mut event, None, None, None)?;
+            }
+        }
+        Ok(())
     }
     pub fn apply(&self, block: &mut Block) {
         StorageBlock::default().apply(block);
@@ -147,21 +177,9 @@ impl CoreBlock {
         block.draw_dynamic = true;
         block.allowed_in_payloads = false;
         block.replaceable = false;
+        block.destroy_sound = "explosionCore".into();
         block.destroy_sound_volume = 1.6;
     }
-}
-
-#[derive(Clone, Debug)]
-pub enum CoreSpawnEvent {
-    Request {
-        core: crate::TilePosition,
-        player: crate::EntityId,
-    },
-    Effect {
-        x: f32,
-        y: f32,
-    },
-    UnlockUnit(ContentId),
 }
 
 #[derive(Debug, Clone)]

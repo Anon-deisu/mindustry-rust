@@ -2,12 +2,12 @@
 //! The item/content picker shared by configurable blocks. Holder and callbacks remain canonical world state.
 use super::{
     Bundle, Styles, UiInput,
-    element::{Bounds, WHITE, rgba},
+    element::{Bounds, TextMetrics, WHITE, rgba},
     fonts::icon_code,
 };
 use crate::{
     ContentId,
-    ctype::{UnlockContext, UnlockableContent},
+    ctype::{ContentKey, UnlockContext, UnlockableContent},
     graphics::draw::{DrawList, FontKind, align},
 };
 
@@ -26,8 +26,12 @@ pub struct ItemSelection {
     scale: f32,
     bounds: Bounds,
     pointer: [f32; 2],
-    pressed: Option<ContentId>,
+    pressed: Option<ContentKey>,
     search_focused: bool,
+    search_cursor: usize,
+    search_anchor: Option<usize>,
+    search_positions: Vec<(usize, f32)>,
+    search_offset: f32,
 }
 impl ItemSelection {
     pub fn new(rows: usize, columns: usize, close_select: bool) -> Self {
@@ -43,6 +47,10 @@ impl ItemSelection {
             pointer: [0.0, 0.0],
             pressed: None,
             search_focused: false,
+            search_cursor: 0,
+            search_anchor: None,
+            search_positions: Vec::new(),
+            search_offset: 0.0,
         }
     }
     pub fn rebuild(
@@ -53,6 +61,9 @@ impl ItemSelection {
         sun: ContentId,
     ) {
         self.search.clear();
+        self.search_cursor = 0;
+        self.search_anchor = None;
+        self.search_offset = 0.0;
         let count = self.filtered(items, unlocks, planet, sun).len();
         self.search_shown = (count / self.columns) as f32 > self.rows as f32 * 1.5;
     }
@@ -62,7 +73,7 @@ impl ItemSelection {
         unlocks: &impl UnlockContext,
         planet: ContentId,
         sun: ContentId,
-    ) -> Vec<ContentId> {
+    ) -> Vec<ContentKey> {
         let search = self.search.to_lowercase();
         items
             .iter()
@@ -72,7 +83,7 @@ impl ItemSelection {
                     && item.content.is_on_planet(Some(planet), sun)
                     && !item.hidden
             })
-            .map(|item| item.content.id)
+            .map(|item| item.content.key())
             .collect()
     }
     pub fn set_bounds(&mut self, x: f32, top: f32, scale: f32, count: usize) {
@@ -84,6 +95,55 @@ impl ItemSelection {
     }
     pub fn bounds(&self) -> Bounds {
         self.bounds
+    }
+    pub fn has_keyboard_focus(&self) -> bool {
+        self.search_focused
+    }
+    fn search_field(&self) -> Bounds {
+        Bounds::new(
+            self.bounds.x + 32.0 * self.scale,
+            self.bounds.y + self.bounds.height - 40.0 * self.scale,
+            self.bounds.width - 32.0 * self.scale,
+            36.0 * self.scale,
+        )
+    }
+    pub fn layout_text(&mut self, metrics: &impl TextMetrics) {
+        self.search_positions = self
+            .search
+            .char_indices()
+            .map(|(end, _)| {
+                (
+                    end,
+                    metrics.width(&self.search[..end], FontKind::Default, self.scale),
+                )
+            })
+            .collect();
+        self.search_positions.push((
+            self.search.len(),
+            metrics.width(&self.search, FontKind::Default, self.scale),
+        ));
+        let cursor = metrics.width(
+            &self.search[..self.search_cursor],
+            FontKind::Default,
+            self.scale,
+        );
+        let visible = self.search_field().width - 4.0 * self.scale;
+        if cursor < self.search_offset {
+            self.search_offset = cursor;
+        }
+        if cursor > self.search_offset + visible {
+            self.search_offset = cursor - visible;
+        }
+    }
+    fn erase_search_selection(&mut self) -> bool {
+        let Some(anchor) = self.search_anchor.take() else {
+            return false;
+        };
+        let start = anchor.min(self.search_cursor);
+        let end = anchor.max(self.search_cursor);
+        self.search.replace_range(start..end, "");
+        self.search_cursor = start;
+        start != end
     }
     fn pane(&self) -> Bounds {
         Bounds::new(
@@ -108,7 +168,7 @@ impl ItemSelection {
             40.0 * self.scale,
         )
     }
-    fn hit(&self, ids: &[ContentId]) -> Option<ContentId> {
+    fn hit(&self, ids: &[ContentKey]) -> Option<ContentKey> {
         if !self.pane().contains(self.pointer[0], self.pointer[1]) {
             return None;
         }
@@ -121,12 +181,12 @@ impl ItemSelection {
     pub fn input(
         &mut self,
         event: UiInput,
-        holder: Option<ContentId>,
+        holder: Option<ContentKey>,
         items: &[SelectableContent<'_>],
         unlocks: &impl UnlockContext,
         planet: ContentId,
         sun: ContentId,
-    ) -> Option<Option<ContentId>> {
+    ) -> Option<Option<ContentKey>> {
         let ids = self.filtered(items, unlocks, planet, sun);
         match event {
             UiInput::PointerMoved { x, y } => self.pointer = [x, y],
@@ -135,6 +195,15 @@ impl ItemSelection {
                 self.search_focused = self.search_shown
                     && self.bounds.contains(self.pointer[0], self.pointer[1])
                     && !self.pane().contains(self.pointer[0], self.pointer[1]);
+                self.search_anchor = None;
+                if self.search_focused {
+                    let x = self.pointer[0] - self.search_field().x + self.search_offset;
+                    self.search_cursor = self
+                        .search_positions
+                        .iter()
+                        .min_by(|a, b| (a.1 - x).abs().total_cmp(&(b.1 - x).abs()))
+                        .map_or(0, |position| position.0);
+                }
             }
             UiInput::PointerUp => {
                 let pressed = self.pressed.take();
@@ -155,13 +224,65 @@ impl ItemSelection {
                 );
             }
             UiInput::Text(text) if self.search_focused => {
-                self.search
-                    .extend(text.chars().filter(|character| !character.is_control()));
+                self.erase_search_selection();
+                for character in text.chars().filter(|character| !character.is_control()) {
+                    self.search.insert(self.search_cursor, character);
+                    self.search_cursor += character.len_utf8();
+                }
+                self.search_positions.clear();
                 self.scroll = 0.0;
             }
             UiInput::KeyBackspace if self.search_focused => {
-                self.search.pop();
+                if !self.erase_search_selection() && self.search_cursor > 0 {
+                    let previous = self.search[..self.search_cursor]
+                        .char_indices()
+                        .last()
+                        .unwrap()
+                        .0;
+                    self.search.replace_range(previous..self.search_cursor, "");
+                    self.search_cursor = previous;
+                }
+                self.search_positions.clear();
                 self.scroll = 0.0;
+            }
+            UiInput::KeyDelete if self.search_focused => {
+                if !self.erase_search_selection() && self.search_cursor < self.search.len() {
+                    let next = self.search_cursor
+                        + self.search[self.search_cursor..]
+                            .chars()
+                            .next()
+                            .unwrap()
+                            .len_utf8();
+                    self.search.replace_range(self.search_cursor..next, "");
+                }
+                self.search_positions.clear();
+                self.scroll = 0.0;
+            }
+            UiInput::KeyLeft if self.search_focused => {
+                self.search_anchor = None;
+                self.search_cursor = self.search[..self.search_cursor]
+                    .char_indices()
+                    .last()
+                    .map_or(0, |(index, _)| index);
+            }
+            UiInput::KeyRight if self.search_focused => {
+                self.search_anchor = None;
+                self.search_cursor += self.search[self.search_cursor..]
+                    .chars()
+                    .next()
+                    .map_or(0, char::len_utf8);
+            }
+            UiInput::KeyHome if self.search_focused => {
+                self.search_anchor = None;
+                self.search_cursor = 0;
+            }
+            UiInput::KeyEnd if self.search_focused => {
+                self.search_anchor = None;
+                self.search_cursor = self.search.len();
+            }
+            UiInput::SelectAll if self.search_focused => {
+                self.search_anchor = Some(0);
+                self.search_cursor = self.search.len();
             }
             _ => {}
         }
@@ -178,7 +299,7 @@ impl ItemSelection {
         Some(
             items
                 .iter()
-                .find(|item| item.content.id == id)
+                .find(|item| item.content.key() == id)
                 .unwrap()
                 .content
                 .localized_name
@@ -188,7 +309,7 @@ impl ItemSelection {
     pub fn draw(
         &self,
         list: &mut DrawList,
-        holder: Option<ContentId>,
+        holder: Option<ContentKey>,
         items: &[SelectableContent<'_>],
         unlocks: &impl UnlockContext,
         planet: ContentId,
@@ -198,12 +319,7 @@ impl ItemSelection {
     ) {
         styles.drawables["black6"].draw(list, self.bounds, self.scale, 1.0);
         if self.search_shown {
-            let field = Bounds::new(
-                self.bounds.x + 32.0 * self.scale,
-                self.bounds.y + self.bounds.height - 40.0 * self.scale,
-                self.bounds.width - 32.0 * self.scale,
-                36.0 * self.scale,
-            );
+            let field = self.search_field();
             list.color = WHITE;
             list.text(
                 icon_code("zoom").unwrap().to_string(),
@@ -221,6 +337,36 @@ impl ItemSelection {
                 .drawable("background")
                 .unwrap()
                 .draw(list, field, self.scale, 1.0);
+            list.push_clip(field.rect());
+            if let Some(anchor) = self.search_anchor {
+                let start = anchor.min(self.search_cursor);
+                let end = anchor.max(self.search_cursor);
+                let start_x = self
+                    .search_positions
+                    .iter()
+                    .find(|position| position.0 == start)
+                    .map_or(0.0, |position| position.1);
+                let end_x = self
+                    .search_positions
+                    .iter()
+                    .find(|position| position.0 == end)
+                    .map_or(start_x, |position| position.1);
+                styles
+                    .get("defaultField")
+                    .drawable("selection")
+                    .unwrap()
+                    .draw(
+                        list,
+                        Bounds::new(
+                            field.x + start_x - self.search_offset,
+                            field.y + 4.0 * self.scale,
+                            end_x - start_x,
+                            field.height - 8.0 * self.scale,
+                        ),
+                        self.scale,
+                        1.0,
+                    );
+            }
             list.color = if self.search.is_empty() {
                 rgba(0x7f7f7fff)
             } else {
@@ -232,12 +378,31 @@ impl ItemSelection {
                 } else {
                     &self.search
                 },
-                [field.x, field.y + field.height / 2.0],
+                [field.x - self.search_offset, field.y + field.height / 2.0],
                 self.scale,
                 0.0,
                 align::LEFT,
                 FontKind::Default,
             );
+            if self.search_focused {
+                let x = self
+                    .search_positions
+                    .iter()
+                    .find(|position| position.0 == self.search_cursor)
+                    .map_or(0.0, |position| position.1);
+                styles.get("defaultField").drawable("cursor").unwrap().draw(
+                    list,
+                    Bounds::new(
+                        field.x + x - self.search_offset,
+                        field.y + 4.0 * self.scale,
+                        self.scale,
+                        field.height - 8.0 * self.scale,
+                    ),
+                    self.scale,
+                    1.0,
+                );
+            }
+            list.pop_clip();
         }
         list.push_clip(self.pane().rect());
         for (index, id) in self
@@ -247,7 +412,7 @@ impl ItemSelection {
         {
             let item = items
                 .iter()
-                .find(|item| item.content.id == id)
+                .find(|item| item.content.key() == id)
                 .unwrap()
                 .content;
             let cell = self.cell(index);

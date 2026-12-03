@@ -31,7 +31,7 @@ pub struct LocateCache {
 #[derive(Clone, Debug)]
 pub enum ExecutionCache {
     Locate(LocateCache),
-    Radar(Option<EntityId>),
+    Radar(Option<crate::entities::unit_ref::UnitRef>),
 }
 #[derive(Clone, Debug)]
 pub struct LogicAI {

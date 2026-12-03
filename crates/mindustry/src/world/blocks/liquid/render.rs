@@ -30,6 +30,26 @@ impl LogisticsRuntime {
             return false;
         };
         let state = &world.logistics.states[&build.tile];
+        draw.z = Layer::BLOCK;
+        Self::draw_liquid_state(
+            world,
+            build,
+            config,
+            state,
+            regions,
+            draw,
+            crate::world::blocks::distribution::payload_render::PayloadDrawPhase::Complete,
+        )
+    }
+    pub(crate) fn draw_liquid_state(
+        world: &World,
+        build: &Building,
+        config: &LogisticsBlock,
+        state: &LogisticsState,
+        regions: &impl RegionSource,
+        draw: &mut DrawList,
+        phase: crate::world::blocks::distribution::payload_render::PayloadDrawPhase,
+    ) -> bool {
         let block = world.block(build.block);
         match (config, state) {
             (
@@ -37,6 +57,9 @@ impl LogisticsRuntime {
                 LogisticsState::Conduit(state),
             ) => {
                 for under in [true, false] {
+                    if (under && !phase.cached()) || (!under && !phase.dynamic()) {
+                        continue;
+                    }
                     if under {
                         draw.color = config.bottom_color;
                     }
@@ -107,7 +130,6 @@ impl LogisticsRuntime {
                 true
             }
             (LogisticsBlock::LiquidRouter(config), LogisticsState::LiquidRouter) => {
-                draw.z = Layer::BLOCK;
                 sprite(
                     regions,
                     draw,

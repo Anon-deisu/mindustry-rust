@@ -107,12 +107,11 @@ impl RepairFieldAbility {
             let limit = self.max_targets >= 0;
             let percent = self.heal_percent / 100.0;
             let (x, y) = unit.position();
-            for other in world.nearby_allied(unit.team(), x, y, self.range) {
+            for other in world.nearby_allied(unit, unit.team(), x, y, self.range) {
                 if limit && targets.len() as i32 >= self.max_targets + 2 {
                     continue;
                 }
                 if other.health < other.max_health {
-                    targets.push(other);
                     if self.smart_heal {
                         self.health_missing += other.max_health - other.health;
                         self.sum_max_health += other.max_health;
@@ -125,6 +124,7 @@ impl RepairFieldAbility {
                             self.heal_now = true;
                         }
                     }
+                    targets.push(other);
                 }
             }
             let count = targets.len();
@@ -170,10 +170,10 @@ impl RepairFieldAbility {
                             1.0
                         };
                         let amount = (self.amount + percent * other.max_health) * mult;
-                        if other.id == unit.id() {
+                        if other.reference == unit.unit_ref() {
                             unit.heal(amount);
                         } else {
-                            world.heal_unit(other.id, amount);
+                            world.heal_unit(&other.reference, amount);
                         }
                         world.effect(
                             &self.heal_effect,

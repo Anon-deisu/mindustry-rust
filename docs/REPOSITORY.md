@@ -120,3 +120,9 @@ git ls-tree -r --name-only HEAD
 同步工具仅访问目标仓库的 `api.github.com` 接口。认证从 Git Credential Manager 读入内存，不输出或写入凭据。远端分支有新进展时，先核对并重新整理父提交，不覆盖远端历史。
 
 当前同步结果以远端分支和验收记录为准；初始化完成不代表完整游戏移植完成。
+
+## Proposed unfinished source checkpoint diagnostic43
+
+This checkpoint is prepared from fixed diagnostic43 bytes, not the moving working tree. Workspace check failed (13 errors); no new native executable is approved. See `WIP43.md`. Publication SHA must be recorded only after root approval and remote tree verification.
+
+Root runnable-artifact policy: keep `Mindustry.exe` and its launcher on the local workspace, excluding the binary from Git. Only replace it after a successful new build and verified native startup; retain the old executable otherwise. Startup alone does not prove complete game/UI fidelity.

@@ -13,6 +13,7 @@ use std::io::{self, Read, Write};
 pub const MAX_ARRAY_SIZE: usize = 1000;
 pub const MAX_BYTE_ARRAY_SIZE: usize = 40_000;
 pub const MAX_SYNCED_PLANS: usize = 20;
+pub const MAX_PLAYER_PREVIEW_PLANS: i16 = 1000;
 
 #[derive(Clone, Debug)]
 pub enum Object {
@@ -21,6 +22,7 @@ pub enum Object {
     Long(i64),
     Float(f32),
     String(String),
+    StringUtf16(Vec<u16>),
     Content(ContentType, ContentId),
     IntSeq(Vec<i32>),
     Point2(Point2),
@@ -40,6 +42,16 @@ pub enum Object {
     Objects(Vec<Object>),
     UnitCommand(u16),
 }
+impl Object {
+    /// Rust strings cover well-formed UTF-16; the second representation retains
+    /// Java strings containing unpaired surrogate code units without alteration.
+    pub fn from_utf16(units: Vec<u16>) -> Self {
+        match String::from_utf16(&units) {
+            Ok(text) => Self::String(text),
+            Err(_) => Self::StringUtf16(units),
+        }
+    }
+}
 
 /// Applies readObject's immediate entity lookup after decoding a non-boxed value.
 /// Logic memory uses boxed references and deliberately does not call this step.
@@ -58,6 +70,79 @@ pub fn resolve_object_entities(
         }
         _ => {}
     }
+}
+
+/// Resolves ContentLoader's live lookup. A TechNode tag dereferences an actual
+/// UnlockableContent.techNode; an invalid content reference is not a null node.
+pub fn resolve_object_content(
+    object: &mut Object,
+    registry: &crate::content::ContentRegistry,
+    tech_node_exists: &impl Fn(crate::ctype::ContentKey) -> io::Result<bool>,
+) -> io::Result<()> {
+    match object {
+        Object::Content(kind, id) => {
+            if *id < 0 || *id as usize >= registry.count(*kind) {
+                *object = Object::Null;
+            }
+        }
+        Object::UnitCommand(id) => {
+            if *id as usize >= registry.count(ContentType::UnitCommand) {
+                *object = Object::Null;
+            }
+        }
+        Object::TechNode(kind, id) => {
+            if *id < 0
+                || *id as usize >= registry.count(*kind)
+                || !matches!(
+                    *kind,
+                    ContentType::Item
+                        | ContentType::Block
+                        | ContentType::Liquid
+                        | ContentType::Status
+                        | ContentType::Unit
+                        | ContentType::Weather
+                        | ContentType::Sector
+                        | ContentType::Planet
+                        | ContentType::Team
+                )
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "TechNode content is not a live UnlockableContent",
+                ));
+            }
+            if !tech_node_exists(crate::ctype::ContentKey {
+                content_type: *kind,
+                id: *id,
+            })? {
+                *object = Object::Null;
+            }
+        }
+        Object::Objects(values) => {
+            for value in values {
+                resolve_object_content(value, registry, tech_node_exists)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+pub fn read_object_net<R: Read>(
+    input: &mut Reads<R>,
+    world: &crate::core::World,
+    units: &crate::entities::UnitWorld,
+    registry: &crate::content::ContentRegistry,
+    tech_node_exists: &impl Fn(crate::ctype::ContentKey) -> io::Result<bool>,
+) -> io::Result<Object> {
+    let mut object = read_object(input)?;
+    resolve_object_content(&mut object, registry, tech_node_exists)?;
+    resolve_object_entities(
+        &mut object,
+        &|position| world.build_at(position).is_some(),
+        &|id| units.units.contains_key(&id),
+    );
+    Ok(object)
 }
 
 pub fn array_length(value: i32) -> io::Result<usize> {
@@ -105,6 +190,10 @@ pub fn write_object<W: Write>(output: &mut Writes<W>, object: &Object) -> io::Re
         Object::String(value) => {
             output.write_u8(4)?;
             write_string(output, Some(value))
+        }
+        Object::StringUtf16(value) => {
+            output.write_u8(4)?;
+            write_string_utf16(output, Some(value))
         }
         Object::Content(kind, id) => {
             output.write_u8(5)?;
@@ -200,8 +289,10 @@ pub fn write_object<W: Write>(output: &mut Writes<W>, object: &Object) -> io::Re
             Ok(())
         }
         Object::UnitCommand(id) => {
-            output.write_u8(23)?;
-            output.write_u16(*id)
+            // UnitCommand now extends MappableContent. The preceding Content
+            // branch in Java handles it; tag 23 remains readable for old data.
+            output.write_u8(5)?;
+            write_content(output, ContentType::UnitCommand, *id as ContentId)
         }
     }
 }
@@ -237,12 +328,16 @@ pub fn read_object_type<R: Read>(
             if input.read_i8()? == 0 {
                 Object::Null
             } else {
-                Object::String(input.read_utf_limited(if safe { 1200 } else { 0 })?)
+                Object::from_utf16(input.read_utf16_limited(if safe { 1200 } else { 0 })?)
             }
         }
         5 => {
             let (kind, id) = read_content(input)?;
-            Object::Content(kind, id)
+            if kind == ContentType::UnitCommand {
+                Object::UnitCommand(id as u16)
+            } else {
+                Object::Content(kind, id)
+            }
         }
         6 => {
             array_allowed(allow_arrays)?;
@@ -338,6 +433,25 @@ pub fn write_string<W: Write>(output: &mut Writes<W>, value: Option<&str>) -> io
 pub fn read_string<R: Read>(input: &mut Reads<R>) -> io::Result<Option<String>> {
     if input.read_i8()? != 0 {
         Ok(Some(input.read_utf()?))
+    } else {
+        Ok(None)
+    }
+}
+pub fn write_string_utf16<W: Write>(
+    output: &mut Writes<W>,
+    value: Option<&[u16]>,
+) -> io::Result<()> {
+    match value {
+        Some(value) => {
+            output.write_u8(1)?;
+            output.write_utf16(value)
+        }
+        None => output.write_u8(0),
+    }
+}
+pub fn read_string_utf16<R: Read>(input: &mut Reads<R>) -> io::Result<Option<Vec<u16>>> {
+    if input.read_i8()? != 0 {
+        Ok(Some(input.read_utf16()?))
     } else {
         Ok(None)
     }
@@ -547,4 +661,261 @@ pub fn read_rules<R: Read>(
     let bytes = input.read_bytes(length)?;
     super::json_io::read(&String::from_utf8_lossy(&bytes), registry)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+}
+
+pub fn read_plan<R: Read>(
+    input: &mut Reads<R>,
+    world: &crate::core::World,
+    units: &crate::entities::UnitWorld,
+    header: &super::save_version::ContentHeader,
+    registry: &crate::content::ContentRegistry,
+) -> io::Result<Option<crate::entities::units::BuildPlan>> {
+    use crate::entities::units::BuildPlan;
+    use std::rc::Rc;
+    let kind = input.read_u8()?;
+    let pos = input.read_i32()?;
+    // Matches TypeIO.readPlan's early return for plans outside the loaded world.
+    let Some(tile) = world.tiles.getp(pos) else {
+        return Ok(None);
+    };
+    let plan = if kind == 1 {
+        BuildPlan::breaking(tile.x as i32, tile.y as i32, world)
+    } else {
+        let block = header.map_id(registry, ContentType::Block, input.read_i16()?);
+        let rotation = input.read_i8()? as i32;
+        let has_config = input.read_u8()? == 1;
+        let mut config = read_object_safe(input)?;
+        header.map_object(registry, &mut config);
+        resolve_object_entities(
+            &mut config,
+            &|position| world.build_at(position).is_some(),
+            &|id| units.units.contains_key(&id),
+        );
+        let config = (has_config && !matches!(config, Object::Null)).then_some(Rc::new(config));
+        match block {
+            Some(block) => BuildPlan::configured(
+                tile.x as i32,
+                tile.y as i32,
+                rotation,
+                &world.blocks[block as usize],
+                config,
+            ),
+            None => BuildPlan {
+                x: tile.x as i32,
+                y: tile.y as i32,
+                config,
+                ..BuildPlan::default()
+            },
+        }
+    };
+    Ok(Some(plan))
+}
+
+pub fn write_plan<W: Write>(
+    out: &mut Writes<W>,
+    plan: &crate::entities::units::BuildPlan,
+) -> io::Result<()> {
+    out.write_u8(u8::from(plan.breaking))?;
+    out.write_i32(crate::arc::math::geom::Point2::pack(plan.x, plan.y))?;
+    if !plan.breaking {
+        out.write_i16(plan.block.unwrap())?;
+        out.write_i8(plan.rotation as i8)?;
+        out.write_u8(1)?;
+        write_object(out, plan.config.as_deref().unwrap_or(&Object::Null))?;
+    }
+    Ok(())
+}
+
+/// TypeIO.writePlans: a nullable short-count array, not the int-count builder queue.
+pub fn write_plans<W: Write>(
+    output: &mut Writes<W>,
+    plans: Option<&[crate::entities::units::BuildPlanRef]>,
+) -> io::Result<()> {
+    let Some(plans) = plans else {
+        return output.write_i16(-1);
+    };
+    output.write_i16(plans.len() as i16)?;
+    for plan in plans {
+        write_plan(output, &plan.borrow())?;
+    }
+    Ok(())
+}
+pub fn read_plans<R: Read>(
+    input: &mut Reads<R>,
+    world: &crate::core::World,
+    units: &crate::entities::UnitWorld,
+    header: &super::save_version::ContentHeader,
+    registry: &crate::content::ContentRegistry,
+) -> io::Result<Option<Vec<Option<crate::entities::units::BuildPlanRef>>>> {
+    let length = input.read_i16()?;
+    if length == -1 {
+        return Ok(None);
+    }
+    let mut plans = Vec::with_capacity(array_length(length as i32)?);
+    for _ in 0..length {
+        plans.push(read_plan(input, world, units, header, registry)?.map(Into::into));
+    }
+    Ok(Some(plans))
+}
+
+/// Player cursor previews use their own compact layout, not BuilderComp's queue.
+pub fn write_client_plans<W: Write>(
+    output: &mut Writes<W>,
+    plans: &[crate::entities::units::BuildPlan],
+    world: &crate::core::World,
+) -> io::Result<()> {
+    output.write_i16(plans.len() as i16)?;
+    for plan in plans {
+        if plan.breaking {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Breaking plans should not be sent.",
+            ));
+        }
+        output.write_i32(Point2::pack(plan.x, plan.y))?;
+        let block = &world.blocks[plan.block.unwrap() as usize];
+        output.write_i16(block.id)?;
+        if block.rotate {
+            output.write_i8(plan.rotation as i8)?;
+        }
+        let config = plan.config.as_deref().unwrap_or(&Object::Null);
+        write_object(
+            output,
+            match config {
+                Object::Null
+                | Object::Integer(_)
+                | Object::Long(_)
+                | Object::Float(_)
+                | Object::Content(_, _)
+                | Object::UnitCommand(_)
+                | Object::Boolean(_)
+                | Object::Double(_) => config,
+                _ => &Object::Null,
+            },
+        )?;
+    }
+    Ok(())
+}
+
+pub fn read_client_plans<R: Read>(
+    input: &mut Reads<R>,
+    world: &crate::core::World,
+    registry: &crate::content::ContentRegistry,
+) -> io::Result<Option<Vec<crate::entities::units::BuildPlan>>> {
+    use crate::entities::units::BuildPlan;
+    use std::rc::Rc;
+    let amount = input.read_i16()?;
+    if amount == 0 {
+        return Ok(None);
+    }
+    if amount > MAX_PLAYER_PREVIEW_PLANS {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("Too many plans: {amount}"),
+        ));
+    }
+    let mut plans = Vec::new();
+    for _ in 0..amount {
+        let x = input.read_u16()? as i32;
+        let y = input.read_u16()? as i32;
+        let block = world.blocks.get(input.read_u16()? as usize).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Invalid block ID in block plans! Client is likely using an incorrectly configured mod.",
+            )
+        })?;
+        let rotation = if block.rotate {
+            input.read_i8()? as i32
+        } else {
+            0
+        };
+        let kind = input.read_u8()?;
+        if !matches!(kind, 0 | 1 | 2 | 3 | 5 | 10 | 11) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("Unknown plan config object type: {kind}"),
+            ));
+        }
+        let mut config = read_object_type(input, kind, false, false)?;
+        if let Object::Content(kind, id) = config {
+            if id < 0 || id as usize >= registry.count(kind) {
+                config = Object::Null;
+            }
+        }
+        if let Object::UnitCommand(id) = config {
+            if (id as i16) < 0 || id as usize >= registry.count(ContentType::UnitCommand) {
+                config = Object::Null;
+            }
+        }
+        plans.push(BuildPlan::configured(
+            x,
+            y,
+            rotation,
+            block,
+            (!matches!(config, Object::Null)).then(|| Rc::new(config)),
+        ));
+    }
+    Ok(Some(plans))
+}
+
+/// Original getMaxPlans includes the plan which first exceeds 500 config bytes/chars.
+pub fn max_synced_plans(
+    plans: &std::collections::VecDeque<crate::entities::units::BuildPlanRef>,
+) -> usize {
+    let mut used = plans.len().min(MAX_SYNCED_PLANS);
+    let mut total = 0;
+    for (index, plan) in plans.iter().take(used).enumerate() {
+        match plan.borrow().config.as_deref() {
+            Some(Object::Bytes(bytes)) => total += bytes.len(),
+            Some(Object::String(text)) => total += text.encode_utf16().count(),
+            Some(Object::StringUtf16(text)) => total += text.len(),
+            _ => {}
+        }
+        if total > 500 {
+            used = index + 1;
+            break;
+        }
+    }
+    used
+}
+pub fn write_plans_queue_net<W: Write>(
+    output: &mut Writes<W>,
+    plans: Option<&std::collections::VecDeque<crate::entities::units::BuildPlanRef>>,
+) -> io::Result<()> {
+    let Some(plans) = plans else {
+        return output.write_i32(-1);
+    };
+    let used = max_synced_plans(plans);
+    output.write_i32(used as i32)?;
+    for plan in plans.iter().take(used) {
+        write_plan(output, &plan.borrow())?;
+    }
+    Ok(())
+}
+
+pub fn read_plans_queue_net<R: Read>(
+    input: &mut Reads<R>,
+    world: &crate::core::World,
+    units: &crate::entities::UnitWorld,
+    registry: &crate::content::ContentRegistry,
+) -> io::Result<Option<std::collections::VecDeque<Option<crate::entities::units::BuildPlanRef>>>> {
+    let used = input.read_i32()?;
+    if used == -1 {
+        return Ok(None);
+    }
+    if used > MAX_SYNCED_PLANS as i32 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("Queue too long: {used}"),
+        ));
+    }
+    let live = super::save_version::ContentHeader {
+        entries: Vec::new(),
+        mapped: None,
+    };
+    let mut plans = std::collections::VecDeque::new();
+    for _ in 0..used {
+        plans.push_back(read_plan(input, world, units, &live, registry)?.map(Into::into));
+    }
+    Ok(Some(plans))
 }

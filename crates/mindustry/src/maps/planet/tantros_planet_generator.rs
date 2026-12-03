@@ -7,13 +7,16 @@ use crate::{
         util::noise::Simplex,
     },
     content::Blocks,
-    core::World,
-    game::{GameState, Rules},
+    core::{World, runtime_context::UnitFrameContext},
+    entities::{CombatWorld, UnitCombatAccess},
+    game::Rules,
     maps::generators::{BasicGenerator, PlanetGenerator},
-    type_::Sector,
+    type_::{Sector, SectorId},
     world::{Tile, TileGen, WorldParams},
 };
+use std::io;
 
+#[derive(Clone)]
 pub struct TantrosPlanetGenerator {
     pub base: PlanetGenerator,
     pub c1: Color,
@@ -121,15 +124,25 @@ impl TantrosPlanetGenerator {
         ) as usize]
     }
 
-    pub fn generate<E>(
+    pub fn generate(
         &mut self,
         world: &mut World,
-        sector: &Sector,
-        state: &mut GameState,
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+        key: SectorId,
         params: &WorldParams,
         darkness: &impl Fn(&World, i32, i32) -> f32,
-        mut place_launch_loadout: impl FnMut(i32, i32, &mut World, &mut GameState) -> Result<(), E>,
-    ) -> Result<(), E> {
+        mut place_launch_loadout: impl FnMut(
+            i32,
+            i32,
+            &mut World,
+            &mut CombatWorld,
+            &mut UnitCombatAccess<'_>,
+            &mut UnitFrameContext<'_, '_>,
+        ) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let sector = &frame.services.planets[key.planet as usize].sectors[key.id as usize];
         self.base.prepare(sector, params);
         let (width, height) = (world.width(), world.height());
         let mut rect = sector.rect.clone();
@@ -146,7 +159,7 @@ impl TantrosPlanetGenerator {
                 );
             }
         }
-        BasicGenerator::pass(world, &mut self.base.rand, |world, _, x, y, tile| {
+        BasicGenerator::pass(world, combat, access, frame, &mut self.base.rand, |world, _, x, y, tile| {
             let mut maximum = 0.0f32;
             for offset in Geometry::D8 {
                 maximum = maximum.max(darkness(world, x + offset.x, y + offset.y));
@@ -156,7 +169,7 @@ impl TantrosPlanetGenerator {
             }
             // The original computes noise(x, y, 40, 1) here, but its only body is
             // a commented-out coral assignment. Pure noise has no side effects.
-        });
-        place_launch_loadout(width / 2, height / 2, world, state)
+        })?;
+        place_launch_loadout(width / 2, height / 2, world, combat, access, frame)
     }
 }

@@ -11,6 +11,8 @@ pub mod consume_liquid_filter;
 pub mod consume_liquid_flammable;
 pub mod consume_liquids;
 pub mod consume_power;
+pub mod landing_pad_liquid;
+pub use landing_pad_liquid::LandingPadLiquid;
 pub use consume::{Consume, ConsumeMultiplier, Consumer, ConsumerContext, ConsumptionState};
 pub use consume_coolant::ConsumeCoolant;
 pub use consume_item_efficiency::ConsumeItemEfficiency;

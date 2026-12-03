@@ -46,11 +46,40 @@ impl ModListing {
     }
 }
 
+impl std::fmt::Display for ModListing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "ModListing{{repo='{}', name='{}', internalName='{}', author='{}', lastUpdated='{}', description='{}', minGameVersion='{}', hasScripts={}, hasJava={}, stars={}}}",
+            self.repo.as_deref().unwrap_or("null"),
+            self.name.as_deref().unwrap_or("null"),
+            self.internal_name.as_deref().unwrap_or("null"),
+            self.author.as_deref().unwrap_or("null"),
+            self.last_updated.as_deref().unwrap_or("null"),
+            self.description.as_deref().unwrap_or("null"),
+            self.min_game_version.as_deref().unwrap_or("null"),
+            self.has_scripts,
+            self.has_java,
+            self.stars
+        )
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ModRelease {
     pub id: String,
     pub version: String,
+}
+
+impl std::fmt::Display for ModRelease {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "ModRelease{{id='{}', version='{}'}}",
+            self.id, self.version
+        )
+    }
 }
 
 mod ordered_releases {

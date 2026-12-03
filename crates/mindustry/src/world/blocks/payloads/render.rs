@@ -33,8 +33,23 @@ pub struct PayloadTransform {
     pub rotation: f32,
 }
 pub trait PayloadDraw {
-    fn draw_payload(&mut self, payload: &Payload, transform: PayloadTransform, draw: &mut DrawList);
+    fn draw_payload(
+        &mut self,
+        payload: &mut Payload,
+        transform: PayloadTransform,
+        draw: &mut DrawList,
+    );
+    fn payload_icon(&mut self, payload: &Payload) -> TextureRegion;
+    fn draw_payload_shadow(
+        &mut self,
+        payload: &Payload,
+        transform: PayloadTransform,
+        alpha: f32,
+        draw: &mut DrawList,
+    );
     fn generated_icons(&mut self, block: ContentId) -> Vec<TextureRegion>;
+    fn unit_full_icon(&mut self, unit: ContentId) -> TextureRegion;
+    fn animate_shields(&self) -> bool;
 }
 
 impl PayloadRuntime {
@@ -61,6 +76,8 @@ impl PayloadRuntime {
             }
             PayloadDefinition::Loader(config) => loader_icons(&config.payload, regions),
             PayloadDefinition::Unloader(config) => loader_icons(&config.loader.payload, regions),
+            PayloadDefinition::Units(config) => config.generated_icons(regions),
+            PayloadDefinition::Extra(config) => config.icons(regions),
             PayloadDefinition::Block(_) => {
                 let region = if block.variants == 0 {
                     region
@@ -82,9 +99,13 @@ impl PayloadRuntime {
         &self,
         world: &World,
         building: &Building,
+        state: &mut PayloadState,
+        units: &crate::entities::unit_world::UnitWorld,
+        game: &crate::game::GameState,
         regions: &impl RegionSource,
         draw: &mut DrawList,
         payload_draw: &mut impl PayloadDraw,
+        delta: f32,
     ) -> bool {
         let Some(definition) = self.definitions.get(&building.block) else {
             return false;
@@ -93,10 +114,13 @@ impl PayloadRuntime {
             world,
             building,
             definition,
-            &self.states[&building.id],
+            state,
+            units,
+            game,
             regions,
             draw,
             payload_draw,
+            delta,
         );
         true
     }
@@ -106,15 +130,31 @@ impl PayloadRuntime {
         world: &World,
         building: &Building,
         definition: &PayloadDefinition,
-        state: &PayloadState,
+        state: &mut PayloadState,
+        units: &crate::entities::unit_world::UnitWorld,
+        game: &crate::game::GameState,
         regions: &impl RegionSource,
         draw: &mut DrawList,
         payload_draw: &mut impl PayloadDraw,
+        delta: f32,
     ) {
         let block = definition.block();
         let (x, y, rotation) = (building.x, building.y, building.rotation as f32 * 90.0);
         let region = regions.region(&block.name);
         match (definition, state) {
+            (PayloadDefinition::Extra(config), PayloadState::Extra(state)) => {
+                config.draw(state, world, building, regions, draw, payload_draw, delta)
+            }
+            (PayloadDefinition::Units(config), PayloadState::Units(state)) => config.draw(
+                state,
+                world,
+                building,
+                units,
+                game,
+                regions,
+                draw,
+                payload_draw,
+            ),
             (PayloadDefinition::Block(_), PayloadState::Block(_)) => {
                 draw_base(building, block, regions, draw)
             }
@@ -182,7 +222,7 @@ impl PayloadRuntime {
                     }
                 }
                 draw.z = Layer::BLOCK_OVER;
-                if let Some(payload) = &state.item {
+                if let Some(payload) = &mut state.item {
                     draw_existing_payload(payload, draw, payload_draw);
                 }
             }
@@ -207,7 +247,7 @@ impl PayloadRuntime {
                     0.0,
                 );
                 draw.z = Layer::BLOCK_OVER;
-                if let Some(payload) = &state.conveyor.item {
+                if let Some(payload) = &mut state.conveyor.item {
                     draw_existing_payload(payload, draw, payload_draw);
                 }
             }
@@ -283,7 +323,7 @@ impl PayloadRuntime {
                     draw.line([line_x, y - half], [line_x, y + half]);
                     draw.reset();
                 }
-                draw_block_payload(building, &state.payload, draw, payload_draw);
+                draw_block_payload(building, &mut state.payload, draw, payload_draw);
                 draw.z = Layer::BLOCK_BUILDING + 1.1;
                 sprite(draw, &factory_region(config, "-top", regions), x, y, 0.0);
             }
@@ -291,7 +331,7 @@ impl PayloadRuntime {
                 world,
                 building,
                 &config.payload,
-                &state.base,
+                &mut state.base,
                 regions,
                 draw,
                 payload_draw,
@@ -300,7 +340,7 @@ impl PayloadRuntime {
                 world,
                 building,
                 &config.loader.payload,
-                &state.loader.base,
+                &mut state.loader.base,
                 regions,
                 draw,
                 payload_draw,
@@ -358,24 +398,26 @@ fn draw_base(building: &Building, block: &Block, regions: &impl RegionSource, dr
     );
     BlockRenderer::draw_team_top(building, block, regions, draw);
 }
-fn draw_existing_payload(payload: &Payload, draw: &mut DrawList, renderer: &mut impl PayloadDraw) {
-    renderer.draw_payload(
-        payload,
-        PayloadTransform {
-            x: payload.x(),
-            y: payload.y(),
-            rotation: payload.rotation(),
-        },
-        draw,
-    );
-}
-fn draw_block_payload(
-    building: &Building,
-    state: &PayloadBlockState,
+fn draw_existing_payload(
+    payload: &mut Payload,
     draw: &mut DrawList,
     renderer: &mut impl PayloadDraw,
 ) {
-    if let Some(payload) = &state.payload {
+    let transform = PayloadTransform {
+        x: payload.x(),
+        y: payload.y(),
+        rotation: payload.rotation(),
+    };
+    renderer.draw_payload(payload, transform, draw);
+}
+pub(crate) fn draw_block_payload(
+    building: &Building,
+    state: &mut PayloadBlockState,
+    draw: &mut DrawList,
+    renderer: &mut impl PayloadDraw,
+) {
+    state.update_payload(building);
+    if let Some(payload) = &mut state.payload {
         draw.z = Layer::BLOCK_OVER;
         renderer.draw_payload(
             payload,
@@ -392,7 +434,7 @@ fn draw_loader(
     world: &World,
     building: &Building,
     config: &PayloadBlock,
-    state: &PayloadBlockState,
+    state: &mut PayloadBlockState,
     regions: &impl RegionSource,
     draw: &mut DrawList,
     renderer: &mut impl PayloadDraw,

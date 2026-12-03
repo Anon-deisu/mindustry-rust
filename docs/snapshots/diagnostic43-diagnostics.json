@@ -1,0 +1,739 @@
+{
+  "crates\\desktop\\src\\launch_render.rs": [
+    {
+      "rendered": "error[E0422]: cannot find struct, variant or union type `CoreLandingTask` in module `mindustry::world::blocks::storage::core_lifecycle`\n   --> crates\\desktop\\src\\launch_render.rs:199:80\n    |\n199 | ...                   mindustry::world::blocks::storage::core_lifecycle::CoreLandingTask {\n    |                                                                          ^^^^^^^^^^^^^^^ not found in `mindustry::world::blocks::storage::core_lifecycle`\n\n",
+      "$message_type": "diagnostic",
+      "children": [],
+      "level": "error",
+      "message": "cannot find struct, variant or union type `CoreLandingTask` in module `mindustry::world::blocks::storage::core_lifecycle`",
+      "spans": [
+        {
+          "byte_end": 6980,
+          "byte_start": 6965,
+          "column_end": 95,
+          "column_start": 80,
+          "expansion": null,
+          "file_name": "crates\\desktop\\src\\launch_render.rs",
+          "is_primary": true,
+          "label": "not found in `mindustry::world::blocks::storage::core_lifecycle`",
+          "line_end": 199,
+          "line_start": 199,
+          "suggested_replacement": null,
+          "suggestion_applicability": null,
+          "text": [
+            {
+              "highlight_end": 95,
+              "highlight_start": 80,
+              "text": "                            mindustry::world::blocks::storage::core_lifecycle::CoreLandingTask {"
+            }
+          ]
+        }
+      ],
+      "code": {
+        "code": "E0422",
+        "explanation": "An identifier that is neither defined nor a struct was used.\n\nErroneous code example:\n\n```compile_fail,E0422\nfn main () {\n    let x = Foo { x: 1, y: 2 };\n}\n```\n\nIn this case, `Foo` is undefined, so it inherently isn't anything, and\ndefinitely not a struct.\n\n```compile_fail\nfn main () {\n    let foo = 1;\n    let x = foo { x: 1, y: 2 };\n}\n```\n\nIn this case, `foo` is defined, but is not a struct, so Rust can't use it as\none.\n"
+      }
+    },
+    {
+      "rendered": "error[E0609]: no field `launch_sound` on type `&CoreBlock`\n   --> crates\\desktop\\src\\launch_render.rs:182:30\n    |\n182 |                     (&config.launch_sound, config.launch_sound_volume)\n    |                              ^^^^^^^^^^^^ unknown field\n    |\n    = note: available fields are: `is_first_tier`, `allow_spawn`, `unit_type`, `requires_core_zone`, `incinerate_non_buildable` ... and 7 others\n\n",
+      "$message_type": "diagnostic",
+      "children": [
+        {
+          "children": [],
+          "code": null,
+          "level": "note",
+          "message": "available fields are: `is_first_tier`, `allow_spawn`, `unit_type`, `requires_core_zone`, `incinerate_non_buildable` ... and 7 others",
+          "rendered": null,
+          "spans": []
+        }
+      ],
+      "level": "error",
+      "message": "no field `launch_sound` on type `&CoreBlock`",
+      "spans": [
+        {
+          "byte_end": 6221,
+          "byte_start": 6209,
+          "column_end": 42,
+          "column_start": 30,
+          "expansion": null,
+          "file_name": "crates\\desktop\\src\\launch_render.rs",
+          "is_primary": true,
+          "label": "unknown field",
+          "line_end": 182,
+          "line_start": 182,
+          "suggested_replacement": null,
+          "suggestion_applicability": null,
+          "text": [
+            {
+              "highlight_end": 42,
+              "highlight_start": 30,
+              "text": "                    (&config.launch_sound, config.launch_sound_volume)"
+            }
+          ]
+        }
+      ],
+      "code": {
+        "code": "E0609",
+        "explanation": "Attempted to access a nonexistent field in a struct.\n\nErroneous code example:\n\n```compile_fail,E0609\nstruct StructWithFields {\n    x: u32,\n}\n\nlet s = StructWithFields { x: 0 };\nprintln!(\"{}\", s.foo); // error: no field `foo` on type `StructWithFields`\n```\n\nTo fix this error, check that you didn't misspell the field's name or that the\nfield actually exists. Example:\n\n```\nstruct StructWithFields {\n    x: u32,\n}\n\nlet s = StructWithFields { x: 0 };\nprintln!(\"{}\", s.x); // ok!\n```\n"
+      }
+    },
+    {
+      "rendered": "error[E0609]: no field `launch_sound_volume` on type `&CoreBlock`\n   --> crates\\desktop\\src\\launch_render.rs:182:51\n    |\n182 |                     (&config.launch_sound, config.launch_sound_volume)\n    |                                                   ^^^^^^^^^^^^^^^^^^^ unknown field\n    |\n    = note: available fields are: `is_first_tier`, `allow_spawn`, `unit_type`, `requires_core_zone`, `incinerate_non_buildable` ... and 7 others\n\n",
+      "$message_type": "diagnostic",
+      "children": [
+        {
+          "children": [],
+          "code": null,
+          "level": "note",
+          "message": "available fields are: `is_first_tier`, `allow_spawn`, `unit_type`, `requires_core_zone`, `incinerate_non_buildable` ... and 7 others",
+          "rendered": null,
+          "spans": []
+        }
+      ],
+      "level": "error",
+      "message": "no field `launch_sound_volume` on type `&CoreBlock`",
+      "spans": [
+        {
+          "byte_end": 6249,
+          "byte_start": 6230,
+          "column_end": 70,
+          "column_start": 51,
+          "expansion": null,
+          "file_name": "crates\\desktop\\src\\launch_render.rs",
+          "is_primary": true,
+          "label": "unknown field",
+          "line_end": 182,
+          "line_start": 182,
+          "suggested_replacement": null,
+          "suggestion_applicability": null,
+          "text": [
+            {
+              "highlight_end": 70,
+              "highlight_start": 51,
+              "text": "                    (&config.launch_sound, config.launch_sound_volume)"
+            }
+          ]
+        }
+      ],
+      "code": {
+        "code": "E0609",
+        "explanation": "Attempted to access a nonexistent field in a struct.\n\nErroneous code example:\n\n```compile_fail,E0609\nstruct StructWithFields {\n    x: u32,\n}\n\nlet s = StructWithFields { x: 0 };\nprintln!(\"{}\", s.foo); // error: no field `foo` on type `StructWithFields`\n```\n\nTo fix this error, check that you didn't misspell the field's name or that the\nfield actually exists. Example:\n\n```\nstruct StructWithFields {\n    x: u32,\n}\n\nlet s = StructWithFields { x: 0 };\nprintln!(\"{}\", s.x); // ok!\n```\n"
+      }
+    },
+    {
+      "rendered": "error[E0609]: no field `land_sound` on type `&CoreBlock`\n   --> crates\\desktop\\src\\launch_render.rs:184:30\n    |\n184 |                     (&config.land_sound, config.land_sound_volume)\n    |                              ^^^^^^^^^^ unknown field\n    |\n    = note: available fields are: `is_first_tier`, `allow_spawn`, `unit_type`, `requires_core_zone`, `incinerate_non_buildable` ... and 7 others\n\n",
+      "$message_type": "diagnostic",
+      "children": [
+        {
+          "children": [],
+          "code": null,
+          "level": "note",
+          "message": "available fields are: `is_first_tier`, `allow_spawn`, `unit_type`, `requires_core_zone`, `incinerate_non_buildable` ... and 7 others",
+          "rendered": null,
+          "spans": []
+        }
+      ],
+      "level": "error",
+      "message": "no field `land_sound` on type `&CoreBlock`",
+      "spans": [
+        {
+          "byte_end": 6315,
+          "byte_start": 6305,
+          "column_end": 40,
+          "column_start": 30,
+          "expansion": null,
+          "file_name": "crates\\desktop\\src\\launch_render.rs",
+          "is_primary": true,
+          "label": "unknown field",
+          "line_end": 184,
+          "line_start": 184,
+          "suggested_replacement": null,
+          "suggestion_applicability": null,
+          "text": [
+            {
+              "highlight_end": 40,
+              "highlight_start": 30,
+              "text": "                    (&config.land_sound, config.land_sound_volume)"
+            }
+          ]
+        }
+      ],
+      "code": {
+        "code": "E0609",
+        "explanation": "Attempted to access a nonexistent field in a struct.\n\nErroneous code example:\n\n```compile_fail,E0609\nstruct StructWithFields {\n    x: u32,\n}\n\nlet s = StructWithFields { x: 0 };\nprintln!(\"{}\", s.foo); // error: no field `foo` on type `StructWithFields`\n```\n\nTo fix this error, check that you didn't misspell the field's name or that the\nfield actually exists. Example:\n\n```\nstruct StructWithFields {\n    x: u32,\n}\n\nlet s = StructWithFields { x: 0 };\nprintln!(\"{}\", s.x); // ok!\n```\n"
+      }
+    },
+    {
+      "rendered": "error[E0609]: no field `land_sound_volume` on type `&CoreBlock`\n   --> crates\\desktop\\src\\launch_render.rs:184:49\n    |\n184 |                     (&config.land_sound, config.land_sound_volume)\n    |                                                 ^^^^^^^^^^^^^^^^^ unknown field\n    |\n    = note: available fields are: `is_first_tier`, `allow_spawn`, `unit_type`, `requires_core_zone`, `incinerate_non_buildable` ... and 7 others\n\n",
+      "$message_type": "diagnostic",
+      "children": [
+        {
+          "children": [],
+          "code": null,
+          "level": "note",
+          "message": "available fields are: `is_first_tier`, `allow_spawn`, `unit_type`, `requires_core_zone`, `incinerate_non_buildable` ... and 7 others",
+          "rendered": null,
+          "spans": []
+        }
+      ],
+      "level": "error",
+      "message": "no field `land_sound_volume` on type `&CoreBlock`",
+      "spans": [
+        {
+          "byte_end": 6341,
+          "byte_start": 6324,
+          "column_end": 66,
+          "column_start": 49,
+          "expansion": null,
+          "file_name": "crates\\desktop\\src\\launch_render.rs",
+          "is_primary": true,
+          "label": "unknown field",
+          "line_end": 184,
+          "line_start": 184,
+          "suggested_replacement": null,
+          "suggestion_applicability": null,
+          "text": [
+            {
+              "highlight_end": 66,
+              "highlight_start": 49,
+              "text": "                    (&config.land_sound, config.land_sound_volume)"
+            }
+          ]
+        }
+      ],
+      "code": {
+        "code": "E0609",
+        "explanation": "Attempted to access a nonexistent field in a struct.\n\nErroneous code example:\n\n```compile_fail,E0609\nstruct StructWithFields {\n    x: u32,\n}\n\nlet s = StructWithFields { x: 0 };\nprintln!(\"{}\", s.foo); // error: no field `foo` on type `StructWithFields`\n```\n\nTo fix this error, check that you didn't misspell the field's name or that the\nfield actually exists. Example:\n\n```\nstruct StructWithFields {\n    x: u32,\n}\n\nlet s = StructWithFields { x: 0 };\nprintln!(\"{}\", s.x); // ok!\n```\n"
+      }
+    },
+    {
+      "rendered": "error[E0599]: no variant or associated item named `CoreLanding` found for enum `SimulationTask` in the current scope\n   --> crates\\desktop\\src\\launch_render.rs:198:81\n    |\n198 |                         mindustry::entities::simulation_timers::SimulationTask::CoreLanding(\n    |                                                                                 ^^^^^^^^^^^ variant or associated item not found in `SimulationTask`\n\n",
+      "$message_type": "diagnostic",
+      "children": [],
+      "level": "error",
+      "message": "no variant or associated item named `CoreLanding` found for enum `SimulationTask` in the current scope",
+      "spans": [
+        {
+          "byte_end": 6884,
+          "byte_start": 6873,
+          "column_end": 92,
+          "column_start": 81,
+          "expansion": null,
+          "file_name": "crates\\desktop\\src\\launch_render.rs",
+          "is_primary": true,
+          "label": "variant or associated item not found in `SimulationTask`",
+          "line_end": 198,
+          "line_start": 198,
+          "suggested_replacement": null,
+          "suggestion_applicability": null,
+          "text": [
+            {
+              "highlight_end": 92,
+              "highlight_start": 81,
+              "text": "                        mindustry::entities::simulation_timers::SimulationTask::CoreLanding("
+            }
+          ]
+        }
+      ],
+      "code": {
+        "code": "E0599",
+        "explanation": "This error occurs when a method is used on a type which doesn't implement it:\n\nErroneous code example:\n\n```compile_fail,E0599\nstruct Mouth;\n\nlet x = Mouth;\nx.chocolate(); // error: no method named `chocolate` found for type `Mouth`\n               //        in the current scope\n```\n\nIn this case, you need to implement the `chocolate` method to fix the error:\n\n```\nstruct Mouth;\n\nimpl Mouth {\n    fn chocolate(&self) { // We implement the `chocolate` method here.\n        println!(\"Hmmm! I love chocolate!\");\n    }\n}\n\nlet x = Mouth;\nx.chocolate(); // ok!\n```\n"
+      }
+    }
+  ],
+  "crates\\server\\src\\runtime.rs": [
+    {
+      "rendered": "error: implementation of `FnOnce` is not general enough\n   --> crates\\server\\src\\runtime.rs:406:27\n    |\n406 |                 let ids = packet.read(mindustry::io::type_io::read_shorts)?;\n    |                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ implementation of `FnOnce` is not general enough\n    |\n    = note: `for<'a> fn(&'a mut Reads<&'2 [u8]>) -> Result<Vec<i16>, std::io::Error> {read_shorts::<&'2 [u8]>}` must implement `FnOnce<(&mut Reads<&'1 [u8]>,)>`, for any lifetime `'1`...\n    = note: ...but it actually implements `FnOnce<(&mut Reads<&'2 [u8]>,)>`, for some specific lifetime `'2`\n\n",
+      "$message_type": "diagnostic",
+      "children": [
+        {
+          "children": [],
+          "code": null,
+          "level": "note",
+          "message": "`for<'a> fn(&'a mut Reads<&'2 [u8]>) -> Result<Vec<i16>, std::io::Error> {read_shorts::<&'2 [u8]>}` must implement `FnOnce<(&mut Reads<&'1 [u8]>,)>`, for any lifetime `'1`...",
+          "rendered": null,
+          "spans": []
+        },
+        {
+          "children": [],
+          "code": null,
+          "level": "note",
+          "message": "...but it actually implements `FnOnce<(&mut Reads<&'2 [u8]>,)>`, for some specific lifetime `'2`",
+          "rendered": null,
+          "spans": []
+        }
+      ],
+      "level": "error",
+      "message": "implementation of `FnOnce` is not general enough",
+      "spans": [
+        {
+          "byte_end": 16063,
+          "byte_start": 16015,
+          "column_end": 75,
+          "column_start": 27,
+          "expansion": null,
+          "file_name": "crates\\server\\src\\runtime.rs",
+          "is_primary": true,
+          "label": "implementation of `FnOnce` is not general enough",
+          "line_end": 406,
+          "line_start": 406,
+          "suggested_replacement": null,
+          "suggestion_applicability": null,
+          "text": [
+            {
+              "highlight_end": 75,
+              "highlight_start": 27,
+              "text": "                let ids = packet.read(mindustry::io::type_io::read_shorts)?;"
+            }
+          ]
+        }
+      ],
+      "code": null
+    },
+    {
+      "rendered": "error: implementation of `FnOnce` is not general enough\n   --> crates\\server\\src\\runtime.rs:416:31\n    |\n416 |                 let message = packet.read(mindustry::io::type_io::read_string)?;\n    |                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ implementation of `FnOnce` is not general enough\n    |\n    = note: `for<'a> fn(&'a mut Reads<&'2 [u8]>) -> Result<Option<std::string::String>, std::io::Error> {read_string::<&'2 [u8]>}` must implement `FnOnce<(&mut Reads<&'1 [u8]>,)>`, for any lifetime `'1`...\n    = note: ...but it actually implements `FnOnce<(&mut Reads<&'2 [u8]>,)>`, for some specific lifetime `'2`\n\n",
+      "$message_type": "diagnostic",
+      "children": [
+        {
+          "children": [],
+          "code": null,
+          "level": "note",
+          "message": "`for<'a> fn(&'a mut Reads<&'2 [u8]>) -> Result<Option<std::string::String>, std::io::Error> {read_string::<&'2 [u8]>}` must implement `FnOnce<(&mut Reads<&'1 [u8]>,)>`, for any lifetime `'1`...",
+          "rendered": null,
+          "spans": []
+        },
+        {
+          "children": [],
+          "code": null,
+          "level": "note",
+          "message": "...but it actually implements `FnOnce<(&mut Reads<&'2 [u8]>,)>`, for some specific lifetime `'2`",
+          "rendered": null,
+          "spans": []
+        }
+      ],
+      "level": "error",
+      "message": "implementation of `FnOnce` is not general enough",
+      "spans": [
+        {
+          "byte_end": 16565,
+          "byte_start": 16517,
+          "column_end": 79,
+          "column_start": 31,
+          "expansion": null,
+          "file_name": "crates\\server\\src\\runtime.rs",
+          "is_primary": true,
+          "label": "implementation of `FnOnce` is not general enough",
+          "line_end": 416,
+          "line_start": 416,
+          "suggested_replacement": null,
+          "suggestion_applicability": null,
+          "text": [
+            {
+              "highlight_end": 79,
+              "highlight_start": 31,
+              "text": "                let message = packet.read(mindustry::io::type_io::read_string)?;"
+            }
+          ]
+        }
+      ],
+      "code": null
+    }
+  ],
+  "crates\\desktop\\src\\native_building_config.rs": [
+    {
+      "rendered": "error[E0599]: no method named `sync_native_modal_pause` found for mutable reference `&mut Application` in the current scope\n  --> crates\\desktop\\src\\native_building_config.rs:83:26\n   |\n83 |                     self.sync_native_modal_pause()?;\n   |                          ^^^^^^^^^^^^^^^^^^^^^^^ method not found in `&mut Application`\n\n",
+      "$message_type": "diagnostic",
+      "children": [],
+      "level": "error",
+      "message": "no method named `sync_native_modal_pause` found for mutable reference `&mut Application` in the current scope",
+      "spans": [
+        {
+          "byte_end": 4046,
+          "byte_start": 4023,
+          "column_end": 49,
+          "column_start": 26,
+          "expansion": null,
+          "file_name": "crates\\desktop\\src\\native_building_config.rs",
+          "is_primary": true,
+          "label": "method not found in `&mut Application`",
+          "line_end": 83,
+          "line_start": 83,
+          "suggested_replacement": null,
+          "suggestion_applicability": null,
+          "text": [
+            {
+              "highlight_end": 49,
+              "highlight_start": 26,
+              "text": "                    self.sync_native_modal_pause()?;"
+            }
+          ]
+        }
+      ],
+      "code": {
+        "code": "E0599",
+        "explanation": "This error occurs when a method is used on a type which doesn't implement it:\n\nErroneous code example:\n\n```compile_fail,E0599\nstruct Mouth;\n\nlet x = Mouth;\nx.chocolate(); // error: no method named `chocolate` found for type `Mouth`\n               //        in the current scope\n```\n\nIn this case, you need to implement the `chocolate` method to fix the error:\n\n```\nstruct Mouth;\n\nimpl Mouth {\n    fn chocolate(&self) { // We implement the `chocolate` method here.\n        println!(\"Hmmm! I love chocolate!\");\n    }\n}\n\nlet x = Mouth;\nx.chocolate(); // ok!\n```\n"
+      }
+    },
+    {
+      "rendered": "error[E0599]: no method named `sync_native_modal_pause` found for mutable reference `&mut Application` in the current scope\n   --> crates\\desktop\\src\\native_building_config.rs:156:22\n    |\n156 |                 self.sync_native_modal_pause()?;\n    |                      ^^^^^^^^^^^^^^^^^^^^^^^ method not found in `&mut Application`\n\n",
+      "$message_type": "diagnostic",
+      "children": [],
+      "level": "error",
+      "message": "no method named `sync_native_modal_pause` found for mutable reference `&mut Application` in the current scope",
+      "spans": [
+        {
+          "byte_end": 7330,
+          "byte_start": 7307,
+          "column_end": 45,
+          "column_start": 22,
+          "expansion": null,
+          "file_name": "crates\\desktop\\src\\native_building_config.rs",
+          "is_primary": true,
+          "label": "method not found in `&mut Application`",
+          "line_end": 156,
+          "line_start": 156,
+          "suggested_replacement": null,
+          "suggestion_applicability": null,
+          "text": [
+            {
+              "highlight_end": 45,
+              "highlight_start": 22,
+              "text": "                self.sync_native_modal_pause()?;"
+            }
+          ]
+        }
+      ],
+      "code": {
+        "code": "E0599",
+        "explanation": "This error occurs when a method is used on a type which doesn't implement it:\n\nErroneous code example:\n\n```compile_fail,E0599\nstruct Mouth;\n\nlet x = Mouth;\nx.chocolate(); // error: no method named `chocolate` found for type `Mouth`\n               //        in the current scope\n```\n\nIn this case, you need to implement the `chocolate` method to fix the error:\n\n```\nstruct Mouth;\n\nimpl Mouth {\n    fn chocolate(&self) { // We implement the `chocolate` method here.\n        println!(\"Hmmm! I love chocolate!\");\n    }\n}\n\nlet x = Mouth;\nx.chocolate(); // ok!\n```\n"
+      }
+    },
+    {
+      "rendered": "error[E0599]: no method named `sync_native_modal_pause` found for mutable reference `&mut Application` in the current scope\n   --> crates\\desktop\\src\\native_building_config.rs:200:22\n    |\n200 |                 self.sync_native_modal_pause()?;\n    |                      ^^^^^^^^^^^^^^^^^^^^^^^ method not found in `&mut Application`\n\n",
+      "$message_type": "diagnostic",
+      "children": [],
+      "level": "error",
+      "message": "no method named `sync_native_modal_pause` found for mutable reference `&mut Application` in the current scope",
+      "spans": [
+        {
+          "byte_end": 9581,
+          "byte_start": 9558,
+          "column_end": 45,
+          "column_start": 22,
+          "expansion": null,
+          "file_name": "crates\\desktop\\src\\native_building_config.rs",
+          "is_primary": true,
+          "label": "method not found in `&mut Application`",
+          "line_end": 200,
+          "line_start": 200,
+          "suggested_replacement": null,
+          "suggestion_applicability": null,
+          "text": [
+            {
+              "highlight_end": 45,
+              "highlight_start": 22,
+              "text": "                self.sync_native_modal_pause()?;"
+            }
+          ]
+        }
+      ],
+      "code": {
+        "code": "E0599",
+        "explanation": "This error occurs when a method is used on a type which doesn't implement it:\n\nErroneous code example:\n\n```compile_fail,E0599\nstruct Mouth;\n\nlet x = Mouth;\nx.chocolate(); // error: no method named `chocolate` found for type `Mouth`\n               //        in the current scope\n```\n\nIn this case, you need to implement the `chocolate` method to fix the error:\n\n```\nstruct Mouth;\n\nimpl Mouth {\n    fn chocolate(&self) { // We implement the `chocolate` method here.\n        println!(\"Hmmm! I love chocolate!\");\n    }\n}\n\nlet x = Mouth;\nx.chocolate(); // ok!\n```\n"
+      }
+    }
+  ],
+  "crates\\desktop\\src\\main.rs": [
+    {
+      "rendered": "error[E0283]: type annotations needed\n   --> crates\\desktop\\src\\main.rs:959:53\n    |\n959 |                         self.fail(event_loop, error.into());\n    |                              ----                   ^^^^\n    |                              |\n    |                              required by a bound introduced by this call\n    |\n    = note: cannot satisfy `_: std::fmt::Display`\nnote: required by a bound in `Application::fail`\n   --> crates\\desktop\\src\\main.rs:710:66\n    |\n710 |     fn fail(&mut self, event_loop: &ActiveEventLoop, error: impl std::fmt::Display) {\n    |                                                                  ^^^^^^^^^^^^^^^^^ required by this bound in `Application::fail`\nhelp: try using a fully qualified path to specify the expected types\n    |\n959 -                         self.fail(event_loop, error.into());\n959 +                         self.fail(event_loop, <std::io::Error as Into<T>>::into(error));\n    |\nhelp: consider removing this method call, as the receiver has type `std::io::Error` and `std::io::Error: std::fmt::Display` trivially holds\n    |\n959 -                         self.fail(event_loop, error.into());\n959 +                         self.fail(event_loop, error);\n    |\n\n",
+      "$message_type": "diagnostic",
+      "children": [
+        {
+          "children": [],
+          "code": null,
+          "level": "note",
+          "message": "cannot satisfy `_: std::fmt::Display`",
+          "rendered": null,
+          "spans": []
+        },
+        {
+          "children": [],
+          "code": null,
+          "level": "note",
+          "message": "required by a bound in `Application::fail`",
+          "rendered": null,
+          "spans": [
+            {
+              "byte_end": 29444,
+              "byte_start": 29427,
+              "column_end": 83,
+              "column_start": 66,
+              "expansion": null,
+              "file_name": "crates\\desktop\\src\\main.rs",
+              "is_primary": true,
+              "label": "required by this bound in `Application::fail`",
+              "line_end": 710,
+              "line_start": 710,
+              "suggested_replacement": null,
+              "suggestion_applicability": null,
+              "text": [
+                {
+                  "highlight_end": 83,
+                  "highlight_start": 66,
+                  "text": "    fn fail(&mut self, event_loop: &ActiveEventLoop, error: impl std::fmt::Display) {"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "children": [],
+          "code": null,
+          "level": "help",
+          "message": "try using a fully qualified path to specify the expected types",
+          "rendered": null,
+          "spans": [
+            {
+              "byte_end": 41158,
+              "byte_start": 41158,
+              "column_end": 47,
+              "column_start": 47,
+              "expansion": null,
+              "file_name": "crates\\desktop\\src\\main.rs",
+              "is_primary": true,
+              "label": null,
+              "line_end": 959,
+              "line_start": 959,
+              "suggested_replacement": "<std::io::Error as Into<T>>::into(",
+              "suggestion_applicability": "HasPlaceholders",
+              "text": [
+                {
+                  "highlight_end": 47,
+                  "highlight_start": 47,
+                  "text": "                        self.fail(event_loop, error.into());"
+                }
+              ]
+            },
+            {
+              "byte_end": 41170,
+              "byte_start": 41163,
+              "column_end": 59,
+              "column_start": 52,
+              "expansion": null,
+              "file_name": "crates\\desktop\\src\\main.rs",
+              "is_primary": true,
+              "label": null,
+              "line_end": 959,
+              "line_start": 959,
+              "suggested_replacement": ")",
+              "suggestion_applicability": "HasPlaceholders",
+              "text": [
+                {
+                  "highlight_end": 59,
+                  "highlight_start": 52,
+                  "text": "                        self.fail(event_loop, error.into());"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "children": [],
+          "code": null,
+          "level": "help",
+          "message": "consider removing this method call, as the receiver has type `std::io::Error` and `std::io::Error: std::fmt::Display` trivially holds",
+          "rendered": null,
+          "spans": [
+            {
+              "byte_end": 41170,
+              "byte_start": 41163,
+              "column_end": 59,
+              "column_start": 52,
+              "expansion": null,
+              "file_name": "crates\\desktop\\src\\main.rs",
+              "is_primary": true,
+              "label": null,
+              "line_end": 959,
+              "line_start": 959,
+              "suggested_replacement": "",
+              "suggestion_applicability": "MaybeIncorrect",
+              "text": [
+                {
+                  "highlight_end": 59,
+                  "highlight_start": 52,
+                  "text": "                        self.fail(event_loop, error.into());"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "level": "error",
+      "message": "type annotations needed",
+      "spans": [
+        {
+          "byte_end": 41145,
+          "byte_start": 41141,
+          "column_end": 34,
+          "column_start": 30,
+          "expansion": null,
+          "file_name": "crates\\desktop\\src\\main.rs",
+          "is_primary": false,
+          "label": "required by a bound introduced by this call",
+          "line_end": 959,
+          "line_start": 959,
+          "suggested_replacement": null,
+          "suggestion_applicability": null,
+          "text": [
+            {
+              "highlight_end": 34,
+              "highlight_start": 30,
+              "text": "                        self.fail(event_loop, error.into());"
+            }
+          ]
+        },
+        {
+          "byte_end": 41168,
+          "byte_start": 41164,
+          "column_end": 57,
+          "column_start": 53,
+          "expansion": null,
+          "file_name": "crates\\desktop\\src\\main.rs",
+          "is_primary": true,
+          "label": null,
+          "line_end": 959,
+          "line_start": 959,
+          "suggested_replacement": null,
+          "suggestion_applicability": null,
+          "text": [
+            {
+              "highlight_end": 57,
+              "highlight_start": 53,
+              "text": "                        self.fail(event_loop, error.into());"
+            }
+          ]
+        }
+      ],
+      "code": {
+        "code": "E0283",
+        "explanation": "The compiler could not infer a type and asked for a type annotation.\n\nErroneous code example:\n\n```compile_fail,E0283\nlet x = \"hello\".chars().rev().collect();\n```\n\nThis error indicates that type inference did not result in one unique possible\ntype, and extra information is required. In most cases this can be provided\nby adding a type annotation. Sometimes you need to specify a generic type\nparameter manually.\n\nA common example is the `collect` method on `Iterator`. It has a generic type\nparameter with a `FromIterator` bound, which for a `char` iterator is\nimplemented by `Vec` and `String` among others. Consider the following snippet\nthat reverses the characters of a string:\n\nIn the first code example, the compiler cannot infer what the type of `x` should\nbe: `Vec<char>` and `String` are both suitable candidates. To specify which type\nto use, you can use a type annotation on `x`:\n\n```\nlet x: Vec<char> = \"hello\".chars().rev().collect();\n```\n\nIt is not necessary to annotate the full type. Once the ambiguity is resolved,\nthe compiler can infer the rest:\n\n```\nlet x: Vec<_> = \"hello\".chars().rev().collect();\n```\n\nAnother way to provide the compiler with enough information, is to specify the\ngeneric type parameter:\n\n```\nlet x = \"hello\".chars().rev().collect::<Vec<char>>();\n```\n\nAgain, you need not specify the full type if the compiler can infer it:\n\n```\nlet x = \"hello\".chars().rev().collect::<Vec<_>>();\n```\n\nWe can see a self-contained example below:\n\n```compile_fail,E0283\nstruct Foo;\n\nimpl Into<u32> for Foo {\n    fn into(self) -> u32 { 1 }\n}\n\nlet foo = Foo;\nlet bar: u32 = foo.into() * 1u32;\n```\n\nThis error can be solved by adding type annotations that provide the missing\ninformation to the compiler. In this case, the solution is to specify the\ntrait's type parameter:\n\n```\nstruct Foo;\n\nimpl Into<u32> for Foo {\n    fn into(self) -> u32 { 1 }\n}\n\nlet foo = Foo;\nlet bar: u32 = Into::<u32>::into(foo) * 1u32;\n```\n"
+      }
+    },
+    {
+      "rendered": "error[E0061]: this method takes 3 arguments but 2 arguments were supplied\n    --> crates\\desktop\\src\\main.rs:1534:17\n     |\n1534 |         self.ui.sync_modal_pause(&mut self.logic, self.net.active());\n     |                 ^^^^^^^^^^^^^^^^------------------------------------ argument #3 of type `&mut RuntimeServices<'_>` is missing\n     |\nnote: method defined here\n    --> crates\\mindustry\\src\\ui\\mod.rs:432:12\n     |\n 432 |     pub fn sync_modal_pause(\n     |            ^^^^^^^^^^^^^^^^\nhelp: provide the argument\n     |\n1534 |         self.ui.sync_modal_pause(&mut self.logic, self.net.active(), /* &mut RuntimeServices<'_> */);\n     |                                                                    ++++++++++++++++++++++++++++++++\n\n",
+      "$message_type": "diagnostic",
+      "children": [
+        {
+          "children": [],
+          "code": null,
+          "level": "note",
+          "message": "method defined here",
+          "rendered": null,
+          "spans": [
+            {
+              "byte_end": 15935,
+              "byte_start": 15919,
+              "column_end": 28,
+              "column_start": 12,
+              "expansion": null,
+              "file_name": "crates\\mindustry\\src\\ui\\mod.rs",
+              "is_primary": true,
+              "label": null,
+              "line_end": 432,
+              "line_start": 432,
+              "suggested_replacement": null,
+              "suggestion_applicability": null,
+              "text": [
+                {
+                  "highlight_end": 28,
+                  "highlight_start": 12,
+                  "text": "    pub fn sync_modal_pause("
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "children": [],
+          "code": null,
+          "level": "help",
+          "message": "provide the argument",
+          "rendered": null,
+          "spans": [
+            {
+              "byte_end": 66824,
+              "byte_start": 66788,
+              "column_end": 69,
+              "column_start": 33,
+              "expansion": null,
+              "file_name": "crates\\desktop\\src\\main.rs",
+              "is_primary": true,
+              "label": null,
+              "line_end": 1534,
+              "line_start": 1534,
+              "suggested_replacement": "(&mut self.logic, self.net.active(), /* &mut RuntimeServices<'_> */)",
+              "suggestion_applicability": "HasPlaceholders",
+              "text": [
+                {
+                  "highlight_end": 69,
+                  "highlight_start": 33,
+                  "text": "        self.ui.sync_modal_pause(&mut self.logic, self.net.active());"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "level": "error",
+      "message": "this method takes 3 arguments but 2 arguments were supplied",
+      "spans": [
+        {
+          "byte_end": 66824,
+          "byte_start": 66788,
+          "column_end": 69,
+          "column_start": 33,
+          "expansion": null,
+          "file_name": "crates\\desktop\\src\\main.rs",
+          "is_primary": false,
+          "label": "argument #3 of type `&mut RuntimeServices<'_>` is missing",
+          "line_end": 1534,
+          "line_start": 1534,
+          "suggested_replacement": null,
+          "suggestion_applicability": null,
+          "text": [
+            {
+              "highlight_end": 69,
+              "highlight_start": 33,
+              "text": "        self.ui.sync_modal_pause(&mut self.logic, self.net.active());"
+            }
+          ]
+        },
+        {
+          "byte_end": 66788,
+          "byte_start": 66772,
+          "column_end": 33,
+          "column_start": 17,
+          "expansion": null,
+          "file_name": "crates\\desktop\\src\\main.rs",
+          "is_primary": true,
+          "label": null,
+          "line_end": 1534,
+          "line_start": 1534,
+          "suggested_replacement": null,
+          "suggestion_applicability": null,
+          "text": [
+            {
+              "highlight_end": 33,
+              "highlight_start": 17,
+              "text": "        self.ui.sync_modal_pause(&mut self.logic, self.net.active());"
+            }
+          ]
+        }
+      ],
+      "code": {
+        "code": "E0061",
+        "explanation": "An invalid number of arguments was passed when calling a function.\n\nErroneous code example:\n\n```compile_fail,E0061\nfn f(u: i32) {}\n\nf(); // error!\n```\n\nThe number of arguments passed to a function must match the number of arguments\nspecified in the function signature.\n\nFor example, a function like:\n\n```\nfn f(a: u16, b: &str) {}\n```\n\nMust always be called with exactly two arguments, e.g., `f(2, \"test\")`.\n\nNote that Rust does not have a notion of optional function arguments or\nvariadic functions (except for its C-FFI).\n"
+      }
+    }
+  ]
+}

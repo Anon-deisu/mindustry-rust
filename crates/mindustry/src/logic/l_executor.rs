@@ -14,6 +14,19 @@ use std::{
 
 #[derive(Clone, Debug)]
 pub enum LInstruction {
+    SetFlag {
+        flag: VarRef,
+        value: VarRef,
+    },
+    UnitLocate(Rc<super::unit_locate::UnitLocateInstruction>),
+    GetFlag {
+        result: VarRef,
+        flag: VarRef,
+    },
+    Radar(Rc<RefCell<super::radar::RadarInstruction>>),
+    SetRate {
+        amount: VarRef,
+    },
     UnitBind {
         kind: VarRef,
     },
@@ -134,6 +147,21 @@ pub struct LogicAccess {
 /// Implemented by the live world. Permission checks here correspond to
 /// LReadable/LWritable/LPrintable/Senseable, not a second simulation model.
 pub trait LogicHost {
+    fn set_objective_flag(&mut self, name: &[u16], value: bool) -> Result<(), LogicExecutionError>;
+    fn unit_locate(
+        &mut self,
+        instruction: &super::unit_locate::UnitLocateInstruction,
+        bound: Option<&crate::entities::unit_ref::UnitRef>,
+        access: LogicAccess,
+    );
+    fn objective_flag(&self, name: &[u16]) -> bool;
+    fn radar(
+        &mut self,
+        instruction: &mut super::radar::RadarInstruction,
+        bound: Option<&crate::entities::unit_ref::UnitRef>,
+        access: LogicAccess,
+    );
+    fn instruction_rate(&self, amount: i32, access: LogicAccess) -> Option<i32>;
     fn unit_bind(
         &mut self,
         kind: &LVar,
@@ -148,7 +176,13 @@ pub trait LogicHost {
         params: &[VarRef; 5],
         access: LogicAccess,
     ) -> Result<(), LogicExecutionError>;
-    fn control(&mut self, target: EntityId, kind: LAccess, params: &[LVar; 4], access: LogicAccess);
+    fn control(
+        &mut self,
+        target: EntityId,
+        kind: LAccess,
+        params: &[LVar; 4],
+        access: LogicAccess,
+    ) -> Result<(), LogicExecutionError>;
     fn get_block(&self, x: i32, y: i32, layer: super::TileLayer) -> Option<LogicObject>;
     fn set_block(
         &mut self,
@@ -158,7 +192,7 @@ pub trait LogicHost {
         block: crate::ContentId,
         team: TeamId,
         rotation: i32,
-    );
+    ) -> Result<(), LogicExecutionError>;
     fn headless(&self) -> bool;
     fn logic_font_metrics(&self) -> (i32, i32);
     fn logic_font_has_glyph(&self, character: u16) -> bool;
@@ -204,6 +238,8 @@ pub struct LExecutor {
     pub processor: Option<EntityId>,
     pub random: Rc<RefCell<Rand>>,
     pub binds: Vec<i32>,
+    /// SetRateI mutates the owning LogicBuild before its next instruction.
+    pub rate_change: Option<i32>,
 }
 impl LExecutor {
     pub fn run_logic_script(
@@ -271,6 +307,7 @@ impl LExecutor {
             processor: None,
             random: builder.random,
             binds: Vec::new(),
+            rate_change: None,
         }
     }
     pub fn initialized(&self) -> bool {
@@ -323,6 +360,43 @@ impl LExecutor {
         delta: f32,
     ) -> Result<(), LogicExecutionError> {
         match instruction {
+            LInstruction::SetFlag { flag, value } => {
+                let flag = flag.borrow().obj().cloned();
+                let value = value.borrow().bool();
+                if let Some(LogicObject::String(name)) = flag {
+                    if host.objective_flag(&name) != value {
+                        host.set_objective_flag(&name, value)?;
+                    }
+                }
+            }
+            LInstruction::UnitLocate(instruction) => {
+                let bound = match self.unit.borrow().obj() {
+                    Some(LogicObject::Unit(reference)) => Some(reference.clone()),
+                    _ => None,
+                };
+                host.unit_locate(&instruction, bound.as_ref(), self.access());
+            }
+            LInstruction::GetFlag { result, flag } => {
+                let flag = flag.borrow().obj().cloned();
+                if let Some(LogicObject::String(name)) = flag {
+                    result.borrow_mut().setbool(host.objective_flag(&name));
+                } else {
+                    result.borrow_mut().setobj(None);
+                }
+            }
+            LInstruction::Radar(instruction) => {
+                let bound = match self.unit.borrow().obj() {
+                    Some(LogicObject::Unit(reference)) => Some(reference.clone()),
+                    _ => None,
+                };
+                host.radar(&mut instruction.borrow_mut(), bound.as_ref(), self.access());
+            }
+            LInstruction::SetRate { amount } => {
+                if let Some(rate) = host.instruction_rate(amount.borrow().numi(), self.access()) {
+                    self.ipt.borrow_mut().numval = rate as f64;
+                    self.rate_change = Some(rate);
+                }
+            }
             LInstruction::UnitBind { kind } => {
                 let kind = kind.borrow().clone();
                 let access = self.access();
@@ -340,7 +414,7 @@ impl LExecutor {
                 let target = target.borrow().building();
                 if let Some(target) = target {
                     let params = params.each_ref().map(|p| p.borrow().clone());
-                    host.control(target, access, &params, self.access());
+                    host.control(target, access, &params, self.access())?;
                 }
             }
             LInstruction::GetBlock { layer, dest, x, y } => {
@@ -365,7 +439,7 @@ impl LExecutor {
                         id,
                         team.borrow().team().unwrap_or(0),
                         rotation.borrow().numi().clamp(0, 3),
-                    );
+                    )?;
                 }
             }
             LInstruction::Draw { kind, values } => self.draw(kind, &values, host),

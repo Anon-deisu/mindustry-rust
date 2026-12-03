@@ -1,5 +1,9 @@
 // Source: core/src/mindustry/world/blocks/distribution/ItemBridge.java
-use super::{item_bridge::ItemBridge, render::sprite, runtime::LogisticsRuntime};
+use super::{
+    payload_render::PayloadDrawPhase,
+    render::sprite,
+    runtime::{LogisticsBlock, LogisticsRuntime, LogisticsState},
+};
 use crate::{
     arc::{graphics::Color, math::Mathf},
     core::World,
@@ -15,10 +19,75 @@ impl LogisticsRuntime {
         lod: &Lod,
         bridge_opacity: f32,
     ) -> bool {
-        let Some(config) = ItemBridge::definition(world, build.tile) else {
-            return draw_direction_bridge(world, build, regions, draw, lod, bridge_opacity);
+        let Some(config) = world.logistics.definitions.get(&build.block) else {
+            return false;
         };
-        let state = ItemBridge::state(world, build.tile).unwrap();
+        draw.z = Layer::BLOCK;
+        Self::draw_bridge_state(
+            world,
+            build,
+            config,
+            &world.logistics.states[&build.tile],
+            regions,
+            draw,
+            lod,
+            bridge_opacity,
+            PayloadDrawPhase::Complete,
+        )
+    }
+    pub(crate) fn draw_bridge_state(
+        world: &World,
+        build: &Building,
+        definition: &LogisticsBlock,
+        state: &LogisticsState,
+        regions: &impl RegionSource,
+        draw: &mut DrawList,
+        lod: &Lod,
+        bridge_opacity: f32,
+        phase: PayloadDrawPhase,
+    ) -> bool {
+        let (config, state) = match (definition, state) {
+            (LogisticsBlock::ItemBridge(config), LogisticsState::ItemBridge(state)) => {
+                (config, state)
+            }
+            (
+                LogisticsBlock::BufferedItemBridge(config),
+                LogisticsState::BufferedItemBridge(state),
+            ) => (&config.bridge, &state.bridge),
+            (LogisticsBlock::LiquidBridge(config), LogisticsState::LiquidBridge(state)) => {
+                (&config.bridge, state)
+            }
+            (LogisticsBlock::DuctBridge(config), LogisticsState::DuctBridge(_)) => {
+                return draw_direction_bridge(
+                    world,
+                    build,
+                    &config.bridge,
+                    None,
+                    regions,
+                    draw,
+                    lod,
+                    bridge_opacity,
+                    phase,
+                );
+            }
+            (
+                LogisticsBlock::DirectionLiquidBridge(config),
+                LogisticsState::DirectionLiquidBridge(_),
+            ) => {
+                return draw_direction_bridge(
+                    world,
+                    build,
+                    &config.bridge,
+                    Some(config),
+                    regions,
+                    draw,
+                    lod,
+                    bridge_opacity,
+                    phase,
+                );
+            }
+            _ => return false,
+        };
         let block = world.block(build.block);
         draw.z = Layer::BLOCK;
         sprite(regions, draw, &block.name, build.x, build.y, 0.0);
@@ -109,33 +178,30 @@ impl LogisticsRuntime {
 fn draw_direction_bridge(
     world: &World,
     build: &Building,
+    config: &super::direction_bridge::DirectionBridge,
+    liquid_config: Option<&super::direction_liquid_bridge::DirectionLiquidBridge>,
     regions: &impl RegionSource,
     draw: &mut DrawList,
     lod: &Lod,
     opacity: f32,
+    phase: PayloadDrawPhase,
 ) -> bool {
-    use super::{direction_bridge::DirectionBridge, runtime::LogisticsBlock};
-    let Some(config) = DirectionBridge::definition(world, build.tile) else {
-        return false;
-    };
     let block = world.block(build.block);
-    let liquid_config = if let Some(LogisticsBlock::DirectionLiquidBridge(config)) =
-        world.logistics.definitions.get(&build.block)
-    {
-        Some(config)
-    } else {
-        None
-    };
     draw.z = Layer::BLOCK;
     if let Some(config) = liquid_config {
-        sprite(
-            regions,
-            draw,
-            &format!("{}-bottom", block.name),
-            build.x,
-            build.y,
-            0.0,
-        );
+        if phase.cached() {
+            sprite(
+                regions,
+                draw,
+                &format!("{}-bottom", block.name),
+                build.x,
+                build.y,
+                0.0,
+            );
+        }
+        if !phase.dynamic() {
+            return true;
+        }
         let fluids = build.liquids.as_ref().unwrap();
         if fluids.current_amount() > 0.001 {
             let liquid = &world.liquids[fluids.current() as usize];
@@ -166,16 +232,31 @@ fn draw_direction_bridge(
             draw.color = Color::WHITE;
         }
     }
-    sprite(regions, draw, &block.name, build.x, build.y, 0.0);
-    sprite(
-        regions,
-        draw,
-        &format!("{}-dir", block.name),
-        build.x,
-        build.y,
-        build.rotation as f32 * 90.0,
-    );
-    if let Some(link) = config.find_link(world, build.tile) {
+    if liquid_config.is_some() || phase.cached() {
+        sprite(regions, draw, &block.name, build.x, build.y, 0.0);
+        sprite(
+            regions,
+            draw,
+            &format!("{}-dir", block.name),
+            build.x,
+            build.y,
+            build.rotation as f32 * 90.0,
+        );
+    }
+    if !phase.dynamic() {
+        return true;
+    }
+    let [dx, dy] = crate::world::blocks::autotiler::direction(build.rotation);
+    let link = (1..=config.range).find_map(|distance| {
+        world
+            .build(
+                build.tile_x() + dx * distance,
+                build.tile_y() + dy * distance,
+            )
+            .filter(|other| other.block == build.block && other.team == build.team)
+            .map(|other| other.tile)
+    });
+    if let Some(link) = link {
         let other = world.build_at(link).unwrap();
         draw.z = Layer::POWER - 1.0;
         draw.color.a = opacity;

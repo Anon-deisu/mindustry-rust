@@ -24,10 +24,56 @@ use std::{
     rc::Rc,
 };
 pub mod effect_state;
+pub mod explosion_effect;
+pub use explosion_effect::ExplosionEffect;
+pub mod shockwave_dust;
+pub mod wave_effect;
 pub use effect_state::EffectState;
+pub use wave_effect::WaveEffect;
+
+/// Renderer-owned source resources; nullable Fire.regions preserves its
+/// original lazy initialization rather than testing atlas file existence.
+pub trait EffectRenderAssets: crate::graphics::draw::RegionSource {
+    fn bubbles(&self) -> &[crate::graphics::TextureRegion];
+    fn fire_regions(&self) -> Option<&[crate::graphics::TextureRegion]>;
+    fn warning_icon(&self) -> crate::graphics::TextureRegion;
+    fn cancel_icon(&self) -> crate::graphics::TextureRegion;
+    fn draw_scale(&self) -> f32;
+}
 
 pub type EffectData = Rc<dyn Any>;
-pub type EffectRenderer = fn(&mut EffectContainer, &mut DrawList, &mut LightRenderer, &Lighting);
+pub type EffectRenderer =
+    for<'world> fn(&mut EffectContainer<'world>, &mut DrawList, &mut LightRenderer, &Lighting);
+
+/// A content reference, resolved against the canonical World at render time.
+#[derive(Clone, Copy, Debug)]
+pub struct BlockEffectData {
+    pub block: crate::ContentId,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ItemEffectData {
+    pub item: crate::ContentId,
+}
+
+#[derive(Clone)]
+pub enum PayloadEffectContent {
+    Block(crate::ContentId),
+    UnitType(std::sync::Arc<crate::type_::UnitType>),
+}
+/// UnitAssembler.YeetData captures spawn.cpy(), but retains the actual content.
+#[derive(Clone)]
+pub struct PayloadDepositData {
+    pub target: Vec2,
+    pub item: PayloadEffectContent,
+}
+
+#[derive(Clone, Debug)]
+pub struct LegDestroyData {
+    pub region: crate::graphics::TextureRegion,
+    pub a: Vec2,
+    pub b: Vec2,
+}
 
 #[derive(Clone)]
 pub struct Effect {
@@ -42,6 +88,8 @@ pub struct Effect {
     pub layer: f32,
     pub layer_duration: f32,
     pub renderer: EffectRenderer,
+    /// The concrete effect definition, separate from per-spawn Effect.data.
+    pub definition_data: Option<EffectData>,
     pub is_none: bool,
 }
 impl Effect {
@@ -63,6 +111,7 @@ impl Effect {
             layer: Layer::EFFECT,
             layer_duration: 0.0,
             renderer,
+            definition_data: None,
             is_none: false,
         }
     }
@@ -78,6 +127,50 @@ impl Effect {
         (self.renderer)(container, draw, lights, lighting);
         draw.reset();
         container.lifetime
+    }
+    pub fn decal(
+        world: &mut crate::core::World,
+        regions: &impl crate::graphics::draw::RegionSource,
+        headless: bool,
+        region: Option<crate::graphics::TextureRegion>,
+        x: f32,
+        y: f32,
+        rotation: f32,
+    ) -> Option<EntityId> {
+        crate::entities::decals::Decals::decal(
+            world,
+            regions,
+            headless,
+            region,
+            x,
+            y,
+            rotation,
+            3600.0,
+            crate::graphics::Pal::RUBBLE,
+        )
+    }
+    pub fn scorch(
+        world: &mut crate::core::World,
+        regions: &impl crate::graphics::draw::RegionSource,
+        headless: bool,
+        x: f32,
+        y: f32,
+        size: i32,
+    ) -> Option<EntityId> {
+        crate::entities::decals::Decals::scorch(world, regions, headless, x, y, size)
+    }
+    pub fn rubble(
+        world: &mut crate::core::World,
+        regions: &impl crate::graphics::draw::RegionSource,
+        headless: bool,
+        x: f32,
+        y: f32,
+        block_size: i32,
+    ) -> Option<EntityId> {
+        crate::entities::decals::Decals::rubble(world, regions, headless, x, y, block_size)
+    }
+    pub fn shockwave_dust(world: &crate::core::World, x: f32, y: f32, radius: f32, density: f32) {
+        shockwave_dust::schedule(world, x, y, radius, density);
     }
     pub fn shake(intensity: f32, duration: f32, x: f32, y: f32, camera: Vec2) -> Shake {
         let distance = ((camera.x - x) * (camera.x - x) + (camera.y - y) * (camera.y - y)).sqrt();
@@ -96,7 +189,10 @@ pub struct Shake {
 }
 
 #[derive(Clone)]
-pub struct EffectContainer {
+pub struct EffectContainer<'world> {
+    pub world: &'world crate::core::World,
+    pub units: &'world crate::entities::UnitWorld,
+    pub assets: &'world dyn EffectRenderAssets,
     pub id: i32,
     pub x: f32,
     pub y: f32,
@@ -105,10 +201,12 @@ pub struct EffectContainer {
     pub rotation: f32,
     pub color: Color,
     pub data: Option<EffectData>,
+    pub definition_data: Option<EffectData>,
     pub delta: f32,
     pub paused: bool,
+    pub animate_shields: bool,
 }
-impl EffectContainer {
+impl EffectContainer<'_> {
     pub fn fin(&self) -> f32 {
         self.time / self.lifetime
     }
@@ -134,6 +232,9 @@ impl EffectContainer {
     }
     pub fn data<T: Any>(&self) -> Option<&T> {
         self.data.as_ref()?.downcast_ref()
+    }
+    pub fn definition_data<T: Any>(&self) -> Option<&T> {
+        self.definition_data.as_ref()?.downcast_ref()
     }
     pub fn scaled(&self, lifetime: f32, render: impl FnOnce(&mut Self)) {
         if self.time <= lifetime {
@@ -183,6 +284,7 @@ pub struct EffectSystem {
     pub states: Vec<EffectState>,
     retired: BTreeMap<EntityId, EffectState>,
     free_states: Vec<EffectState>,
+    overflow: Vec<EffectState>,
     next_effect: i32,
     creation: BTreeMap<i32, EffectCreation>,
 }
@@ -202,7 +304,20 @@ impl EffectSystem {
         state.reset_generated();
         if self.free_states.len() < 5000 {
             self.free_states.push(state);
+        } else {
+            // Java callers may still hold the discarded Pool allocation (for
+            // example WorldLabel.parent). Reset does not revoke that reference.
+            self.overflow.push(state);
         }
+    }
+    pub fn resolve(&self, handle: &EntityHandle) -> &EffectState {
+        self.states
+            .iter()
+            .chain(self.retired.values())
+            .chain(self.free_states.iter())
+            .chain(self.overflow.iter())
+            .find(|state| state.identity.ptr_eq(handle))
+            .unwrap()
     }
     pub fn new() -> Self {
         Self::default()
@@ -454,20 +569,28 @@ impl EffectSystem {
     }
     pub fn draw(
         &mut self,
+        world: &crate::core::World,
+        units: &crate::entities::UnitWorld,
+        assets: &dyn EffectRenderAssets,
         draw: &mut DrawList,
         lights: &mut LightRenderer,
         lighting: &Lighting,
         delta: f32,
         paused: bool,
+        animate_shields: bool,
     ) {
         for state in &mut self.states {
             state.draw(
                 &self.definitions[&state.effect],
+                world,
+                units,
+                assets,
                 draw,
                 lights,
                 lighting,
                 delta,
                 paused,
+                animate_shields,
             );
         }
     }

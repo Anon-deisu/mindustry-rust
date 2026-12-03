@@ -6,7 +6,6 @@ use super::{
     patch_fields::{Field, PatchObject, string},
 };
 use crate::{
-    ContentId,
     arc::graphics::Color,
     content::ContentRegistry,
     core::World,
@@ -15,6 +14,7 @@ use crate::{
     io::json_reader::{Jval, parse_hjson_document},
     type_::{CellLiquid, Item, Liquid, StatusEffect},
 };
+use std::path::Path;
 
 pub struct PendingContent {
     pub key: ContentKey,
@@ -31,12 +31,32 @@ impl ContentParser {
         units: Option<&mut UnitWorld>,
         registry: &mut ContentRegistry,
     ) -> Result<PendingContent, String> {
+        let name = format!("dp-{}", asset.base.name);
+        Self::declare_named(
+            asset,
+            asset_index,
+            &name,
+            ModOrigin::DataPatch,
+            world,
+            units,
+            registry,
+        )
+    }
+
+    fn declare_named(
+        asset: &mut ContentAsset,
+        asset_index: usize,
+        name: &str,
+        origin: ModOrigin,
+        world: &mut World,
+        units: Option<&mut UnitWorld>,
+        registry: &mut ContentRegistry,
+    ) -> Result<PendingContent, String> {
         let Jval::Object(mut fields) =
             parse_hjson_document(&asset.data).map_err(|error| error.to_string())?
         else {
             return Err("Content must be a JSON object".into());
         };
-        let name = format!("dp-{}", asset.base.name);
         for (name, value) in &fields {
             if name == "name" || name == "description" {
                 string(value)?;
@@ -50,10 +70,10 @@ impl ContentParser {
         match asset.content_type {
             ContentType::Item => {
                 let id = registry
-                    .register(ContentType::Item, &name)
+                    .register(ContentType::Item, name)
                     .map_err(|error| error.to_string())?;
-                let mut value = Item::new(id, &name, Color::BLACK);
-                metadata(&mut value.unlockable, asset, &mut fields)?;
+                let mut value = Item::new(id, name, Color::BLACK);
+                metadata(&mut value.unlockable, asset, origin, &mut fields)?;
                 world.items.push(value);
                 asset.content = Some(id);
             }
@@ -68,13 +88,13 @@ impl ContentParser {
                     }
                 };
                 let id = registry
-                    .register(ContentType::Liquid, &name)
+                    .register(ContentType::Liquid, name)
                     .map_err(|error| error.to_string())?;
-                let mut value = Liquid::new(id, &name, Color::BLACK);
+                let mut value = Liquid::new(id, name, Color::BLACK);
                 if cell {
                     value.cell = Some(CellLiquid::default());
                 }
-                metadata(&mut value.unlockable, asset, &mut fields)?;
+                metadata(&mut value.unlockable, asset, origin, &mut fields)?;
                 if let Some(index) = fields.iter().position(|(key, _)| key == "type") {
                     fields.remove(index);
                 }
@@ -84,10 +104,10 @@ impl ContentParser {
             ContentType::Status => {
                 let units = units.ok_or("New StatusEffect requires the canonical UnitWorld")?;
                 let id = registry
-                    .register(ContentType::Status, &name)
+                    .register(ContentType::Status, name)
                     .map_err(|error| error.to_string())?;
-                let mut value = StatusEffect::new(id, &name);
-                metadata(&mut value.unlockable, asset, &mut fields)?;
+                let mut value = StatusEffect::new(id, name);
+                metadata(&mut value.unlockable, asset, origin, &mut fields)?;
                 units.status_effects.push(value);
                 asset.content = Some(id);
             }
@@ -110,6 +130,124 @@ impl ContentParser {
         })
     }
 
+    /// Binds mod declarations before their deferred fields, including vanilla
+    /// replacement through the original locate(name, mod-name) order.
+    pub fn declare_mod(
+        loaded: &super::mods::LoadedMod,
+        file: &Path,
+        content_type: ContentType,
+        json: String,
+        world: &mut World,
+        units: Option<&mut UnitWorld>,
+        registry: &mut ContentRegistry,
+    ) -> Result<PendingContent, String> {
+        let name = file.file_stem().unwrap().to_string_lossy();
+        let full_name = format!("{}-{name}", loaded.name);
+        let mut asset = ContentAsset::new(&file.to_string_lossy(), content_type, json);
+        if let Some(id) = registry
+            .id(content_type, &name)
+            .or_else(|| registry.id(content_type, &full_name))
+        {
+            let Jval::Object(mut fields) =
+                parse_hjson_document(&asset.data).map_err(|error| error.to_string())?
+            else {
+                return Err("Content must be a JSON object".into());
+            };
+            let key = ContentKey { content_type, id };
+            let value = unlockable_mut(world, units, key)?;
+            // Replacements preserve the definition's original mod ownership.
+            value.minfo.source_file = Some(file.to_owned());
+            read_metadata(value, &mut fields)?;
+            return Ok(PendingContent {
+                key,
+                asset_index: 0,
+                fields,
+            });
+        }
+        Self::declare_named(
+            &mut asset,
+            0,
+            &full_name,
+            ModOrigin::Mod {
+                name: loaded.name.clone(),
+                display_name: loaded.meta.display_name.clone().unwrap(),
+            },
+            world,
+            units,
+            registry,
+        )
+    }
+
+    pub fn declare_mod_with_bundle(
+        loaded: &super::mods::LoadedMod,
+        file: &Path,
+        content_type: ContentType,
+        json: String,
+        world: &mut World,
+        mut units: Option<&mut UnitWorld>,
+        registry: &mut ContentRegistry,
+        bundle: Option<&mut crate::ui::Bundle>,
+    ) -> Result<PendingContent, String> {
+        let Some(bundle) = bundle else {
+            return Self::declare_mod(loaded, file, content_type, json, world, units, registry);
+        };
+        let name = file.file_stem().unwrap().to_string_lossy();
+        let full_name = format!("{}-{name}", loaded.name);
+        let existing = registry
+            .id(content_type, &name)
+            .or_else(|| registry.id(content_type, &full_name));
+        let entry_name = match existing {
+            Some(id) => registry.name(content_type, id).unwrap(),
+            None => &full_name,
+        };
+        let prefix = format!("{content_type}.{entry_name}.");
+        let Jval::Object(fields) =
+            parse_hjson_document(&json).map_err(|error| error.to_string())?
+        else {
+            return Err("Content must be a JSON object".into());
+        };
+        for field in ["name", "description"] {
+            if let Some((_, value)) = fields.iter().find(|(key, _)| key == field) {
+                let key = format!("{prefix}{field}");
+                let text = string(value)?;
+                if bundle.get(&key).is_none() {
+                    put_base_bundle(bundle, key, text);
+                }
+            }
+        }
+        let pending = Self::declare_mod(
+            loaded,
+            file,
+            content_type,
+            json,
+            world,
+            units.as_deref_mut(),
+            registry,
+        )?;
+        let value = unlockable_mut(world, units, pending.key)?;
+        if let Some(name) = bundle.get(&format!("{prefix}name")) {
+            value.localized_name = name.into();
+        }
+        if let Some(description) = bundle.get(&format!("{prefix}description")) {
+            value.description = Some(description.into());
+        }
+        Ok(pending)
+    }
+
+    pub fn finish_mod_content(
+        pending: &PendingContent,
+        mod_name: &str,
+        world: &mut World,
+        units: Option<&mut UnitWorld>,
+        registry: &mut ContentRegistry,
+    ) -> Result<(), String> {
+        registry.set_current_mod(Some(mod_name.into()));
+        let result = definition_mut(world, units, pending.key)
+            .and_then(|object| Self::read_fields(object, &pending.fields, registry));
+        registry.set_current_mod(None);
+        result
+    }
+
     pub(crate) fn read_fields(
         object: &mut dyn PatchObject,
         fields: &[(String, Jval)],
@@ -126,14 +264,31 @@ impl ContentParser {
     }
 }
 
+fn put_base_bundle(bundle: &mut crate::ui::Bundle, key: String, value: String) {
+    if let Some(parent) = bundle.parent_mut() {
+        put_base_bundle(parent, key, value);
+    } else {
+        bundle.put(key, value);
+    }
+}
+
 fn metadata(
     value: &mut UnlockableContent,
     asset: &ContentAsset,
+    origin: ModOrigin,
     fields: &mut Vec<(String, Jval)>,
 ) -> Result<(), String> {
-    value.minfo.origin = Some(ModOrigin::DataPatch);
+    let data_patch = matches!(origin, ModOrigin::DataPatch);
+    value.minfo.origin = Some(origin);
     value.minfo.source_file = Some(asset.base.path.clone().into());
-    value.minfo.asset = Some(asset.base.path.clone());
+    value.minfo.asset = data_patch.then(|| asset.base.path.clone());
+    read_metadata(value, fields)
+}
+
+fn read_metadata(
+    value: &mut UnlockableContent,
+    fields: &mut Vec<(String, Jval)>,
+) -> Result<(), String> {
     if let Some(index) = fields.iter().position(|(key, _)| key == "name") {
         value.localized_name = string(&fields.remove(index).1)?;
     }
@@ -141,6 +296,26 @@ fn metadata(
         value.description = Some(string(&fields.remove(index).1)?);
     }
     Ok(())
+}
+
+pub(crate) fn unlockable_mut<'a>(
+    world: &'a mut World,
+    units: Option<&'a mut UnitWorld>,
+    key: ContentKey,
+) -> Result<&'a mut UnlockableContent, String> {
+    Ok(match key.content_type {
+        ContentType::Item => &mut world.items[key.id as usize].unlockable,
+        ContentType::Liquid => &mut world.liquids[key.id as usize].unlockable,
+        ContentType::Status => {
+            &mut units.ok_or("Missing status owner")?.status_effects[key.id as usize].unlockable
+        }
+        _ => {
+            return Err(format!(
+                "{} content metadata owner has not been ported",
+                key.content_type
+            ));
+        }
+    })
 }
 
 fn read_field(field: Field<'_>, value: &Jval, registry: &ContentRegistry) -> Result<(), String> {

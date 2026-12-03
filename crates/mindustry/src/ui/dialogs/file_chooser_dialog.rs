@@ -144,8 +144,8 @@ impl FileChooserDialog {
             if name.to_string_lossy().starts_with('.') {
                 continue;
             }
-            let directory = entry.file_type()?.is_dir();
             let path = entry.path();
+            let directory = path.is_dir();
             if directory
                 || self.request.extensions.iter().any(|extension| {
                     path.extension()
@@ -301,7 +301,7 @@ impl FileChooserDialog {
         self.shown = false;
         let mut path = self.directory.join(&self.file_name);
         if !self.request.open {
-            path.set_extension(&self.request.extensions[0]);
+            crate::ui::file_chooser::replace_extension(&mut path, &self.request.extensions[0]);
         }
         Some(path)
     }
@@ -311,6 +311,7 @@ impl FileChooserDialog {
         settings: &mut Settings,
     ) -> io::Result<Option<PathBuf>> {
         match event {
+            UiInput::KeyEnter => return Ok(self.enter()),
             UiInput::PointerMoved { x, y } => self.pointer = [x, y],
             UiInput::KeyEscape => self.shown = false,
             UiInput::PointerDown => {

@@ -47,15 +47,16 @@ impl HeatProducerBuild {
         block: &HeatProducer,
         delta: f32,
         context: &mut impl ProductionContext,
-    ) {
+    ) -> std::io::Result<()> {
         self.crafter
-            .update_tile(&block.crafter, delta, CrafterModifiers::default(), context);
+            .update_tile(&block.crafter, delta, CrafterModifiers::default(), context)?;
         self.heat_output = block.heat_output;
         self.heat = approach(
             self.heat,
             block.heat_output * self.crafter.base.efficiency,
             block.warmup_rate * self.crafter.base.delta(delta) * delta,
         );
+        Ok(())
     }
     pub fn write_state(&self, block: &HeatProducer, write: &mut impl Write) -> std::io::Result<()> {
         self.crafter.write_state(&block.crafter, write)?;

@@ -77,6 +77,9 @@ impl ItemTurret {
                 .events
                 .push(TurretEvent::Trigger("resupplyTurret".into()));
         }
+        self.handle_item_ammo(state, item);
+    }
+    pub fn handle_item_ammo(&self, state: &mut TurretBuild, item: ContentId) {
         let Some(&multiplier) = self.ammo_multipliers.get(&item) else {
             return;
         };

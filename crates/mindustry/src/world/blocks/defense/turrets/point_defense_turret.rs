@@ -1,14 +1,13 @@
 // Source: core/src/mindustry/world/blocks/defense/turrets/PointDefenseTurret.java
 use super::{ReloadTurret, ReloadTurretBuild, turret::TurretEvent};
 use crate::{
-    ContentId, EntityId,
+    ContentId,
     arc::{
         graphics::Color,
         math::{Angles, Mathf, Rect, Vec2},
     },
-    core::World,
+    core::{World, runtime_context::UnitFrameContext},
     entities::{CombatWorld, UnitCombatAccess, UnitWorld},
-    game::Rules,
     graphics::{
         Drawf,
         draw::{DrawList, RegionSource},
@@ -83,7 +82,7 @@ impl PointDefenseTurret {
 pub struct PointDefenseBuild {
     pub block: ContentId,
     pub base: ReloadTurretBuild,
-    pub target: Option<EntityId>,
+    pub target: Option<crate::entities::entity_pool::EntityHandle>,
 }
 impl std::ops::Deref for PointDefenseBuild {
     type Target = ReloadTurretBuild;
@@ -107,17 +106,17 @@ impl PointDefenseBuild {
         world: &mut World,
         combat: &mut CombatWorld,
         units: &mut UnitWorld,
-        rules: &Rules,
+        frame: &mut UnitFrameContext<'_, '_>,
         delta: f32,
         events: &mut Vec<TurretEvent>,
-    ) {
+    ) -> std::io::Result<()> {
         if building.timer(
             config.timer_target as usize,
             config.retarget_time,
             world.time,
         ) {
             let mut nearest = None;
-            let mut distance = f32::INFINITY;
+            let mut distance = f32::MAX;
             for id in combat.intersect_bullets(Rect::new(
                 building.x - config.range,
                 building.y - config.range,
@@ -128,8 +127,8 @@ impl PointDefenseBuild {
                 let definition = &combat.bullet_types[bullet.type_id as usize];
                 if bullet.team != building.team && definition.hittable {
                     let cost = Mathf::dst2(bullet.x, bullet.y, building.x, building.y);
-                    if cost < distance {
-                        nearest = Some(bullet.id);
+                    if cost <= distance {
+                        nearest = Some(bullet.identity.clone());
                         distance = cost;
                     }
                 }
@@ -138,7 +137,8 @@ impl PointDefenseBuild {
         }
         if self
             .target
-            .is_some_and(|id| combat.bullets.get(&id).is_none_or(|bullet| !bullet.added))
+            .as_ref()
+            .is_some_and(|handle| !combat.captured_bullet_ref(handle).added)
         {
             self.target = None;
         }
@@ -161,8 +161,8 @@ impl PointDefenseBuild {
                 },
             );
         }
-        if let Some(id) = self.target {
-            let bullet = &combat.bullets[&id];
+        if let Some(handle) = self.target.clone() {
+            let bullet = combat.captured_bullet_ref(&handle);
             if Mathf::within(building.x, building.y, bullet.x, bullet.y, config.range)
                 && bullet.team != building.team
                 && combat.bullet_types[bullet.type_id as usize].hittable
@@ -177,13 +177,21 @@ impl PointDefenseBuild {
                 if Angles::within(self.rotation, destination, config.shoot_cone)
                     && self.reload_counter >= config.reload
                 {
-                    let position = Vec2::new(bullet.x, bullet.y);
-                    let damage = config.bullet_damage * rules.block_damage(building.team);
+                    let damage =
+                        config.bullet_damage * frame.state.rules.block_damage(building.team);
                     if bullet.damage > damage {
-                        combat.bullets.get_mut(&id).unwrap().damage -= damage;
+                        combat.captured_bullet_mut(&handle).damage -= damage;
                     } else {
-                        combat.remove_bullet(world, id, &mut UnitCombatAccess::new(units, rules));
+                        let id = handle.id();
+                        combat.remove_bullet(
+                            world,
+                            id,
+                            &mut UnitCombatAccess::new(units),
+                            frame,
+                        )?;
                     }
+                    let target = combat.captured_bullet_ref(&handle);
+                    let position = Vec2::new(target.x, target.y);
                     let (x, y) = (
                         building.x + Angles::trnsx(self.rotation, config.shoot_length),
                         building.y + Angles::trnsy(self.rotation, config.shoot_length),
@@ -221,6 +229,7 @@ impl PointDefenseBuild {
                 }
             }
         }
+        Ok(())
     }
     pub fn draw(
         &self,

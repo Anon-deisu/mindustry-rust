@@ -73,20 +73,21 @@ pub fn get_meta<R: Read>(
     registry: &crate::content::ContentRegistry,
     maps: Option<&[crate::maps::Map]>,
 ) -> io::Result<super::SaveMeta> {
-    let (_, tags) = read_metadata(input)?;
+    read_header(input)?;
+    read_version(input)?;
+    input.read_i32()?; // SaveVersion.getMeta deliberately ignores the metadata region length.
+    let tags = read_string_map(input)?;
     let rules = super::json_io::read(tags.get("rules").map_or("{}", String::as_str), registry)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    let version = tags
-        .get("version")
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0);
-    let saved = tags.get("saved").and_then(|v| v.parse().ok()).unwrap_or(0);
-    let playtime = tags
-        .get("playtime")
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0);
-    let build = tags.get("build").and_then(|v| v.parse().ok()).unwrap_or(0);
-    let wave = tags.get("wave").and_then(|v| v.parse().ok()).unwrap_or(0);
+    let integer =
+        |key| crate::arc::util::strings::parse_int(tags.get(key).map_or("", String::as_str), 0);
+    let long =
+        |key| crate::arc::util::strings::parse_long(tags.get(key).map_or("", String::as_str), 0);
+    let version = integer("version");
+    let saved = long("saved");
+    let playtime = long("playtime");
+    let build = integer("build");
+    let wave = integer("wave");
     let name = tags.get("mapname").cloned().unwrap_or_default();
     super::SaveMeta::new(
         version, saved, playtime, build, &name, wave, rules, tags, maps,

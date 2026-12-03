@@ -80,12 +80,12 @@ impl ForceFieldAbility {
     pub fn created(&self, unit: &mut impl AbilityUnit, world: &impl AbilityWorld) {
         unit.set_shield(self.scaled_max(unit, world));
     }
-    pub fn update(
+    pub fn update<W: AbilityWorld>(
         &mut self,
-        unit: &mut impl AbilityUnit,
-        world: &mut impl AbilityWorld,
+        unit: &mut W::Unit,
+        world: &mut W,
         delta: f32,
-    ) {
+    ) -> std::io::Result<()> {
         let (x, y) = unit.position();
         if unit.shield() <= 0.0 && !self.was_broken {
             unit.set_shield(unit.shield() - self.cooldown * self.regen);
@@ -94,7 +94,7 @@ impl ForceFieldAbility {
                 x,
                 y,
                 self.radius,
-                unit.shield_color(),
+                world.unit_shield_color(unit),
                 None,
                 Some(ShieldEffectData::ForceField {
                     sides: self.sides,
@@ -126,7 +126,7 @@ impl ForceFieldAbility {
                     )
                     && unit.shield() > 0.0
                 {
-                    world.absorb_bullet(bullet.id);
+                    world.absorb_bullet(unit, bullet.id)?;
                     world.effect("absorb", bullet.x, bullet.y, 0.0, None);
                     let pitch = 1.0 + world.random_signed(0.1);
                     world.sound(
@@ -143,6 +143,7 @@ impl ForceFieldAbility {
         } else {
             self.radius_scale = 0.0;
         }
+        Ok(())
     }
     pub fn death(&self, unit: &impl AbilityUnit, world: &mut impl AbilityWorld) {
         if unit.shield() > 0.0 && !self.was_broken {
@@ -152,7 +153,7 @@ impl ForceFieldAbility {
                 x,
                 y,
                 self.radius,
-                unit.shield_color(),
+                world.unit_shield_color(unit),
                 None,
                 Some(ShieldEffectData::Integer(self.sides)),
             );
@@ -162,10 +163,16 @@ impl ForceFieldAbility {
     pub fn shield_fraction(&self, unit: &impl AbilityUnit, world: &impl AbilityWorld) -> f32 {
         unit.shield() / self.scaled_max(unit, world)
     }
-    pub fn draw(&self, unit: &impl AbilityUnit, draw: &mut DrawList, animate: bool) {
+    pub fn draw(
+        &self,
+        unit: &impl AbilityUnit,
+        draw: &mut DrawList,
+        animate: bool,
+        shield_color: Color,
+    ) {
         if unit.shield() > 0.0 {
             let (x, y) = unit.position();
-            draw.color = unit.shield_color();
+            draw.color = shield_color;
             draw.color.lerp(Color::WHITE, Mathf::clamp(self.alpha));
             let points = |radius: f32| {
                 (0..self.sides)

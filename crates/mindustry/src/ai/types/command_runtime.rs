@@ -14,7 +14,7 @@ use super::{
 use crate::{
     EntityId,
     ai::{
-        ControlPathfinder, UnitGroup, WorldPathfinder,
+        ControlPathfinder,
         control_pathfinder::ControlPathGrid,
         unit_command::UnitCommand,
         unit_stance::{StanceBits, UnitStance, UnitStances},
@@ -30,39 +30,29 @@ use crate::{
             weapon_mount::WeaponTargetId,
         },
     },
-    game::{FogControl, GameState},
     type_::{ControllerFactory, UnitType},
 };
-use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub struct CommandWorld<'a> {
+pub struct CommandWorld<'a, 'frame, 'services> {
     pub world: &'a mut World,
     pub units: &'a mut UnitWorld,
-    pub state: &'a GameState,
-    pub paths: &'a WorldPathfinder,
-    pub control: &'a mut ControlPathfinder,
-    pub groups: &'a mut Vec<UnitGroup>,
-    pub controllers: &'a mut BTreeMap<EntityId, ControllerState>,
-    pub combat: &'a CombatWorld,
-    pub fog: &'a FogControl,
-    pub spawns: &'a [Vec2],
-    pub avoidance: Option<&'a [i32]>,
+    pub frame: &'a mut crate::core::runtime_context::UnitFrameContext<'frame, 'services>,
+    pub combat: &'a mut CombatWorld,
     pub time: f32,
     pub delta: f32,
-    pub build_environment: &'a crate::world::build::BuildEnvironment<'a>,
 }
-impl CommandContext for CommandWorld<'_> {
+impl CommandContext for CommandWorld<'_, '_, '_> {
     fn ai(&self) -> AiContext<'_> {
         AiContext {
             world: self.world,
             units: self.units,
-            state: self.state,
-            paths: self.paths,
+            state: self.frame.state,
+            paths: self.frame.paths,
             combat: self.combat,
-            fog: self.fog,
-            spawns: self.spawns,
-            avoidance: self.avoidance,
+            fog: self.frame.fog,
+            spawns: &self.units.ai.frame_spawns,
+            avoidance: self.units.ai.avoidance.visible_avoidance(),
             time: self.time,
             delta: self.delta,
         }
@@ -74,14 +64,14 @@ impl CommandContext for CommandWorld<'_> {
         &self.world.unit_stances
     }
     fn network_client(&self) -> bool {
-        self.units.network_client
+        self.frame.services.net.client()
     }
     fn create_controller(
         &mut self,
         factory: ControllerFactory,
         unit: &Unit,
     ) -> Result<Box<dyn CommandBehavior>, CommandError> {
-        let controller = match factory {
+        let mut controller = match factory {
             ControllerFactory::Missile => {
                 NestedController::Missile(MissileAI::new(unit.id, self.time))
             }
@@ -105,6 +95,9 @@ impl CommandContext for CommandWorld<'_> {
             }
             factory => return Err(CommandError::ControllerUnavailable(factory)),
         };
+        if let Some(base) = controller.base_mut() {
+            base.bind_unit_object(unit);
+        }
         Ok(Box::new(controller))
     }
     fn path_position(
@@ -116,8 +109,8 @@ impl CommandContext for CommandWorld<'_> {
     ) -> CommandPathResult {
         let grid = ControlPathGrid::for_unit(
             self.world,
-            &self.state.rules,
-            &self.paths.pathfinder.tiles,
+            &self.frame.state.rules,
+            &self.frame.paths.pathfinder.tiles,
             unit,
             definition,
         );
@@ -129,15 +122,15 @@ impl CommandContext for CommandWorld<'_> {
             !world.block(tile.block).solid
                 && (floor.is_deep() || floor.damages(|id| statuses[id as usize].damage))
         };
-        let result = self.control.get_path_position(
+        let result = self.units.ai.control_pathfinder.get_path_position(
             unit,
             definition,
             world,
-            &self.state.rules,
+            &self.frame.state.rules,
             &grid,
             destination,
             main_destination,
-            self.state.update_id,
+            self.frame.state.update_id,
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
@@ -154,8 +147,8 @@ impl CommandContext for CommandWorld<'_> {
     fn is_near_obstacle(&self, unit: &Unit, other: &Unit) -> bool {
         let grid = ControlPathGrid::for_unit(
             self.world,
-            &self.state.rules,
-            &self.paths.pathfinder.tiles,
+            &self.frame.state.rules,
+            &self.frame.paths.pathfinder.tiles,
             unit,
             self.units.unit_type(unit.type_id),
         );
@@ -166,40 +159,44 @@ impl CommandContext for CommandWorld<'_> {
             && self.world.tile(x, y).is_some()
             && ControlPathGrid::for_unit(
                 self.world,
-                &self.state.rules,
-                &self.paths.pathfinder.tiles,
+                &self.frame.state.rules,
+                &self.frame.paths.pathfinder.tiles,
                 unit,
                 definition,
             )
             .raw_cost(x + y * self.world.width())
                 == crate::ai::pathfinder::IMPASSABLE
     }
-    fn peer_target_position(&self, unit: EntityId) -> Option<Vec2> {
-        match self.controllers.get(&unit) {
+    fn peer_target_position(&self, unit: &crate::entities::unit_ref::UnitRef) -> Option<Vec2> {
+        match self
+            .units
+            .ai
+            .controllers
+            .get(&unit.id())
+            .or_else(|| self.units.controller_ref(self.world, unit))
+        {
             Some(ControllerState::Command(ai)) => ai.target_pos,
             _ => None,
         }
     }
     fn formation_offset(&self, group: usize, index: usize) -> Option<Vec2> {
-        self.groups[group].offset(index)
+        self.units.ai.groups[group].offset(index)
     }
     fn update_group_raycast(&mut self, unit: &Unit, group: usize, index: usize, destination: Vec2) {
         let grid = ControlPathGrid::for_unit(
             self.world,
-            &self.state.rules,
-            &self.paths.pathfinder.tiles,
+            &self.frame.state.rules,
+            &self.frame.paths.pathfinder.tiles,
             unit,
             self.units.unit_type(unit.type_id),
         );
-        self.groups[group].update_raycast(index, destination, &grid);
+        self.units.ai.groups[group].update_raycast(index, destination, &grid);
     }
     fn attack_target_position(&self, target: WeaponTargetId) -> Option<Vec2> {
         if let WeaponTargetId::Unit(id) = target {
             let unit = self.units.units.get(&id)?;
-            if let Some(building) = unit
-                .target_dummy_building
-                .and_then(|id| self.world.buildings.get(&id))
-            {
+            if let Some(reference) = &unit.target_dummy_building {
+                let building = self.world.resolve_building_ref(self.units, reference, None);
                 return Some(Vec2::new(building.x, building.y));
             }
         }
@@ -210,8 +207,7 @@ impl CommandContext for CommandWorld<'_> {
             .can_pickup_unit_payload(self.world, carrier, definition, target)
     }
     fn pickup_unit(&mut self, carrier: &mut Unit, _definition: &UnitType, target: EntityId) {
-        self.units
-            .pickup_unit_payload(self.world, carrier, target, self.controllers);
+        self.units.pickup_unit_payload(self.world, carrier, target);
     }
     fn can_pickup_build_payload(
         &self,
@@ -226,7 +222,7 @@ impl CommandContext for CommandWorld<'_> {
                     carrier.can_pickup_payload(definition, payload, self.world)
                 })
             })
-            .map_err(|error| CommandError::PayloadRuntimeUnavailable(error.block()))
+            .map_err(CommandError::Payload)
     }
     fn can_pickup_building(
         &self,
@@ -245,7 +241,7 @@ impl CommandContext for CommandWorld<'_> {
                         + (block.size * block.size * 64) as f32
                         <= definition.payload_capacity + 0.001
             })
-            .map_err(|error| CommandError::PayloadRuntimeUnavailable(error.block()))
+            .map_err(CommandError::Payload)
     }
     fn pickup_build_payload(
         &mut self,
@@ -255,8 +251,8 @@ impl CommandContext for CommandWorld<'_> {
         whole_building: bool,
     ) -> Result<(), CommandError> {
         self.units
-            .pickup_build_payload(self.world, carrier, building, whole_building)
-            .map_err(|error| CommandError::PayloadRuntimeUnavailable(error.block()))
+            .pickup_build_payload(self.world, carrier, building, whole_building, self.combat, self.frame)
+            .map_err(CommandError::Payload)
     }
     fn drop_payload(
         &mut self,
@@ -264,24 +260,49 @@ impl CommandContext for CommandWorld<'_> {
         definition: &UnitType,
     ) -> Result<(), CommandError> {
         self.units
-            .drop_last_carried_payload(
-                self.world,
-                carrier,
-                definition,
-                self.controllers,
-                self.build_environment,
-            )
+            .drop_last_carried_payload(self.world, self.combat, carrier, definition, self.frame)
             .map(|_| ())
-            .map_err(|error| CommandError::PayloadRuntimeUnavailable(error.block()))
+            .map_err(|error| CommandError::Operation(error.to_string()))
     }
-    fn can_enter_payload(&self, unit: &Unit, building: EntityId) -> Result<bool, CommandError> {
+    fn can_enter_payload(
+        &mut self,
+        unit: &mut Unit,
+        building: EntityId,
+    ) -> Result<Option<crate::world::BuildingRef>, CommandError> {
+        if self.world.buildings[&building].team != unit.team {
+            return Ok(None);
+        }
+        let definition = self.units.unit_type(unit.type_id);
+        if !self
+            .world
+            .can_enter_unit_payload(building, unit, definition, self.units, self.frame.state)
+            .map_err(CommandError::Payload)?
+        {
+            return Ok(None);
+        }
+        let receiver = self.world.buildings[&building].object_ref();
         self.world
-            .can_enter_unit_payload(building, unit, self.units.unit_type(unit.type_id))
-            .map_err(|error| CommandError::PayloadRuntimeUnavailable(error.block()))
+            .accept_unit_payload_ref_with_frame(&receiver, &receiver, unit, self.units, self.frame)
+            .map(|accepted| accepted.then_some(receiver))
+            .map_err(CommandError::Payload)
     }
     fn ground_stuck(&mut self, unit: &Unit, radius: f32) {
-        for other in self.units.units.values() {
-            if other.team == unit.team
+        for reference in self.units.units_in_rect_with(
+            self.world,
+            Some(unit.team),
+            crate::arc::math::Rect::new(
+                unit.x - radius,
+                unit.y - radius,
+                radius * 2.0,
+                radius * 2.0,
+            ),
+            Some(unit),
+        ) {
+            if reference.object_id() == unit.object_id {
+                continue;
+            }
+            let other = self.units.resolve_ref(self.world, &reference, Some(unit));
+            if other.within(unit.x, unit.y, radius + other.hit_size / 2.0)
                 && crate::arc::math::Mathf::within(
                     other.x,
                     other.y,
@@ -290,27 +311,48 @@ impl CommandContext for CommandWorld<'_> {
                     radius + other.hit_size * 0.6,
                 )
             {
-                if let Some(ControllerState::Ground(ai)) = self.controllers.get_mut(&other.id) {
-                    ai.stuck_x = other.x;
-                    ai.stuck_y = other.y;
-                    ai.stuck_time = (super::ground_ai::STUCK_RANGE * 2.0
-                        / self.units.unit_type(other.type_id).speed)
-                        .max(1.0)
-                        + 1.0;
+                let (id, x, y) = (other.id, other.x, other.y);
+                let stuck_time = (super::ground_ai::STUCK_RANGE * 2.0
+                    / self.units.unit_type(other.type_id).speed)
+                    .max(1.0)
+                    + 1.0;
+                let apply = |controller: &mut ControllerState| {
+                    if let ControllerState::Ground(ai) = controller {
+                        ai.stuck_x = x;
+                        ai.stuck_y = y;
+                        ai.stuck_time = stuck_time;
+                    }
+                };
+                if let Some(controller) = self.units.ai.controllers.get_mut(&id) {
+                    apply(controller);
+                } else if let Some(mut controller) =
+                    self.units.take_controller_ref(self.world, &reference)
+                {
+                    apply(&mut controller);
+                    self.units
+                        .put_controller_ref(self.world, &reference, controller);
                 }
             }
         }
     }
-    fn transfer_mined_items(&mut self, unit: &mut Unit, transfer: MinerTransfer) {
-        self.units.mining.transfer_to_building(
+    fn transfer_mined_items(
+        &mut self,
+        unit: &mut Unit,
+        transfer: MinerTransfer,
+    ) -> Result<(), CommandError> {
+        crate::entities::comp::miner_comp::MiningRuntime::transfer_to_building(
             unit,
             self.world,
             transfer.item,
             transfer.amount,
             transfer.x,
             transfer.y,
-            transfer.building,
-        );
+            &transfer.building,
+            self.combat,
+            &mut crate::entities::UnitCombatAccess::new(self.units),
+            self.frame,
+        )
+        .map_err(|error| CommandError::Operation(error.to_string()))
     }
 }
 
@@ -437,7 +479,7 @@ impl CommandBehavior for NestedController {
                     ai.update_movement(unit, definition, &view, Some((stances, context.stances())))
                 };
                 if let Some(transfer) = transfer {
-                    context.transfer_mined_items(unit, transfer);
+                    context.transfer_mined_items(unit, transfer)?;
                 }
             }
             Self::None(ai) => ai.update_unit(),

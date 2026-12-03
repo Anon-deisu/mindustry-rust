@@ -1,9 +1,16 @@
 // Source: core/src/mindustry/entities/comp/BuildingComp.java
 // Source: core/src/mindustry/world/blocks/heat/HeatConductor.java
 use crate::{
-    ContentId, EntityId, TeamId, TilePosition,
     core::World,
-    world::{Building, TILE_SIZE, Tile, blocks::production::ProductionBlock},
+    world::{
+        blocks::{
+            distribution::runtime::{LogisticsBlock, LogisticsState},
+            heat::HeatBlock,
+            production::ProductionBlock,
+        },
+        Building, Tile, TILE_SIZE,
+    },
+    ContentId, EntityId, TeamId, TilePosition,
 };
 use std::collections::BTreeSet;
 
@@ -73,14 +80,30 @@ fn calculate(
         if other.team != source.team {
             continue;
         }
-        let Some(definition) = world.production.blocks.get(&other.block) else {
-            continue;
-        };
-        let (split, conductor) = match definition {
-            ProductionBlock::HeatProducer(_) => (false, false),
-            ProductionBlock::HeatConductor(block) => (block.split_heat, true),
-            _ => continue,
-        };
+        let (split, conductor_state, neighbor_heat) =
+            match world.production.blocks.get(&other.block) {
+                Some(ProductionBlock::HeatProducer(_)) => {
+                    (false, None, world.production.heat_states[&other.id].heat)
+                }
+                Some(ProductionBlock::HeatConductor(block)) => {
+                    let state = &world.production.heat_states[&other.id];
+                    (block.split_heat, Some(state), state.heat)
+                }
+                _ => {
+                    let Some(LogisticsBlock::NuclearReactor(config)) =
+                        world.logistics.definitions.get(&other.block)
+                    else {
+                        continue;
+                    };
+                    let LogisticsState::NuclearReactor(state) =
+                        world.logistics.states.get_ref(&other.reference).unwrap()
+                    else {
+                        unreachable!("nuclear reactor state matches its registered definition")
+                    };
+                    (false, None, state.heat_block(config).heat())
+                }
+            };
+        let conductor = conductor_state.is_some();
         let relative = Tile::relative_float(source.x, source.y, other.x, other.y) as i32;
         let other_block = world.block(other.block);
         if !other_block.rotate
@@ -89,13 +112,12 @@ fn calculate(
         {
             let id = other.id;
             let source_size = world.block(source.block).size;
-            let state = &world.production.heat_states[&id];
-            if !(conductor && state.came_from.contains(&source.id)) {
+            if !conductor_state.is_some_and(|state| state.came_from.contains(&source.id)) {
                 let diff = (other.x - source.x).abs().min((other.y - source.y).abs()) / TILE_SIZE;
                 let contact_points = ((source_size as f32 / 2.0 + other_block.size as f32 / 2.0
                     - diff) as i32)
                     .min(other_block.size.min(source_size));
-                let mut add = state.heat / other_block.size as f32 * contact_points as f32;
+                let mut add = neighbor_heat / other_block.size as f32 * contact_points as f32;
                 if split {
                     add /= 3.0;
                 }
@@ -104,7 +126,7 @@ fn calculate(
             }
             if track_cycles {
                 came_from.insert(id);
-                if conductor {
+                if let Some(state) = conductor_state {
                     came_from.extend(state.came_from.iter().copied());
                 }
                 world
