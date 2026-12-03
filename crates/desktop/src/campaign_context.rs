@@ -50,6 +50,7 @@ macro_rules! borrow_services {
             None => (None, None),
         };
         RuntimeServices {
+            announcements: Some($hooks.world_ui.announcements.clone()),
             events: $hooks.runtime_events.clone(),
             net: &mut *$hooks.net,
             net_server: &mut *$hooks.net_server,

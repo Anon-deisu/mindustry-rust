@@ -26,6 +26,8 @@ use crate::{
 /// service means it was not activated/registered. A missing atlas is the
 /// source headless branch, not a synthesized texture provider.
 pub struct RuntimeServices<'a> {
+    /// Same UI announcement state, absent only in the headless application.
+    pub announcements: Option<crate::ui::announcements::Announcements>,
     pub events: SimulationEventBus,
     pub net: &'a mut Net,
     pub net_server: &'a mut NetServer,

@@ -458,6 +458,10 @@ impl Application {
             &native.renderer,
             native.renderer.font_metrics(),
         );
+        self.ui.draw_announcements(
+            &mut self.draw_list, native.renderer.content_icons(),
+            native.renderer.font_metrics(), self.logic.state.is_menu(),
+        );
         self.ui.draw_overlays(
             &mut self.draw_list,
             &native.renderer,

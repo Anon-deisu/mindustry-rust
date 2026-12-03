@@ -170,14 +170,16 @@ impl EnergyFieldWorld for UnitAbilityContext<'_, '_, '_> {
     ) -> std::io::Result<()> {
         match target {
             AbilityHealthRef::Unit(reference) => {
-                self.units.damage_ref(
+                UnitCombatAccess::new(self.units).damage_ref_frame(
                     self.world,
+                    self.combat,
+                    self.frame,
                     reference,
                     amount,
-                    &self.frame.state.rules,
+                    Some(1.0),
+                    true,
                     Some(owner),
-                );
-                Ok(())
+                )
             }
             AbilityHealthRef::Building(reference) => {
                 let team = owner.team;

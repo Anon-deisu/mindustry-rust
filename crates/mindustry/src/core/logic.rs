@@ -732,6 +732,12 @@ impl Logic {
                 SimulationTask::MassDriverRelease(task) => {
                     task.run(&mut self.world, &mut self.units)
                 }
+                SimulationTask::CoreLanding(task) => {
+                    let mut access = crate::entities::UnitCombatAccess::new(&mut self.units);
+                    crate::world::blocks::storage::core_lifecycle::run_core_landing(
+                        &mut self.world, &mut self.combat, &mut access, &mut frame, task,
+                    );
+                }
                 SimulationTask::CoreCapture(task) => {
                     let mut access = crate::entities::UnitCombatAccess::new(&mut self.units);
                     crate::world::blocks::storage::core_lifecycle::run_core_capture(

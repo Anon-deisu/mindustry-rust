@@ -1,4 +1,5 @@
 //! Native UI components translated from `mindustry.ui`; game actions are dispatched by core/desktop.
+pub mod announcements;
 pub mod bar;
 pub mod bundle;
 pub mod core_items_display;
@@ -121,6 +122,62 @@ struct DialogPause {
     was_paused: bool,
 }
 
+/// Canonical pause bookkeeping, separately borrowed from UI Settings.
+#[derive(Default)]
+pub struct ModalPauseState {
+    dialogs: [DialogPause; 7],
+    logic_variables_shown: bool,
+}
+
+/// Presentation inputs at the actual show/hide synchronization point.
+pub struct ModalPauseInput {
+    shown: [bool; 7],
+    variables: bool,
+}
+
+impl ModalPauseState {
+    pub fn sync(
+        &mut self,
+        input: ModalPauseInput,
+        logic: &mut crate::core::Logic,
+        network_active: bool,
+        services: &mut crate::core::runtime_context::RuntimeServices<'_>,
+    ) -> std::io::Result<()> {
+        use crate::game::State;
+        let ModalPauseInput { shown, variables } = input;
+        if variables != self.logic_variables_shown
+            && self.dialogs[0].shown
+            && !self.dialogs[0].was_paused
+            && !network_active
+            && logic.state.is_game()
+        {
+            logic.set_state(
+                if variables { State::Playing } else { State::Paused },
+                services,
+            )?;
+        }
+        self.logic_variables_shown = variables;
+        for index in (0..shown.len()).rev() {
+            if self.dialogs[index].shown && !shown[index] {
+                if logic.state.is_game() && !network_active && !self.dialogs[index].was_paused {
+                    logic.set_state(State::Playing, services)?;
+                }
+                self.dialogs[index].shown = false;
+            }
+        }
+        for (index, shown) in shown.into_iter().enumerate() {
+            if shown && !self.dialogs[index].shown {
+                if logic.state.is_game() && !network_active {
+                    self.dialogs[index].was_paused = logic.state.is_paused();
+                    logic.set_state(State::Paused, services)?;
+                }
+                self.dialogs[index].shown = true;
+            }
+        }
+        Ok(())
+    }
+}
+
 pub struct LaunchUiContext<'a> {
     pub logic: &'a crate::core::Logic,
     pub planets: &'a crate::content::Planets,
@@ -131,6 +188,7 @@ pub struct LaunchUiContext<'a> {
     pub loadouts: &'a crate::content::Loadouts,
 }
 pub struct WorldUiReset<'a> {
+    pub announcements: announcements::Announcements,
     pub labels: &'a mut crate::entities::world_labels::WorldLabelUi,
     pub config: &'a mut fragments::block_config_fragment::BlockConfigFragment,
     pub research_dialog: &'a mut dialogs::research_dialog::ResearchDialog,
@@ -149,6 +207,7 @@ impl WorldUiReset<'_> {
 }
 
 pub struct Ui {
+    pub announcements: announcements::Announcements,
     pub bundle: Bundle,
     pub styles: Styles,
     pub menu: MenuFragment,
@@ -189,8 +248,7 @@ pub struct Ui {
     pub message_config: dialogs::message_config_dialog::MessageConfigDialog,
     building_color_target: Option<crate::world::BuildingRef>,
     pending_actions: Vec<UiAction>,
-    dialog_pause: [DialogPause; 7],
-    logic_variables_shown: bool,
+    pub modal_pause: ModalPauseState,
     active_stat_planet: Option<crate::ContentId>,
     pub game_rules: dialogs::custom_rules_dialog::CustomRulesDialog,
     game_rules_value: Option<crate::game::Rules>,
@@ -324,6 +382,7 @@ impl Ui {
     /// ResetEvent UI listeners; these only release references and presentation state.
     pub fn reset_world_ui(&mut self) {
         WorldUiReset {
+            announcements: self.announcements.clone(),
             labels: &mut self.labels,
             config: &mut self.config,
             research_dialog: &mut self.research_dialog,
@@ -427,60 +486,29 @@ impl Ui {
             );
         }
     }
-    /// Called after actual dialog show/hide and before simulation update. State changes use
-    /// Logic's canonical StateChangeEvent dispatcher, not a second UI pause flag.
+    pub fn modal_pause_input(&self) -> ModalPauseInput {
+        ModalPauseInput {
+            shown: [
+                self.logic_dialog.shown,
+                self.planet_dialog.shown,
+                self.research_dialog.shown,
+                self.settings.shown,
+                self.schematics.shown && self.schematics.should_pause,
+                self.campaign_complete.shown,
+                self.full_text.shown,
+            ],
+            variables: self.logic_dialog.shown && self.logic_dialog.showing_variables(),
+        }
+    }
+    /// Called after actual dialog show/hide and before simulation update.
     pub fn sync_modal_pause(
         &mut self,
         logic: &mut crate::core::Logic,
         network_active: bool,
         services: &mut crate::core::runtime_context::RuntimeServices<'_>,
     ) -> std::io::Result<()> {
-        use crate::game::State;
-        let shown = [
-            self.logic_dialog.shown,
-            self.planet_dialog.shown,
-            self.research_dialog.shown,
-            self.settings.shown,
-            self.schematics.shown && self.schematics.should_pause,
-            self.campaign_complete.shown,
-            self.full_text.shown,
-        ];
-        let variables = self.logic_dialog.shown && self.logic_dialog.showing_variables();
-        if variables != self.logic_variables_shown
-            && self.dialog_pause[0].shown
-            && !self.dialog_pause[0].was_paused
-            && !network_active
-            && logic.state.is_game()
-        {
-            logic.set_state(
-                if variables {
-                    State::Playing
-                } else {
-                    State::Paused
-                },
-                services,
-            )?;
-        }
-        self.logic_variables_shown = variables;
-        for index in (0..shown.len()).rev() {
-            if self.dialog_pause[index].shown && !shown[index] {
-                if logic.state.is_game() && !network_active && !self.dialog_pause[index].was_paused
-                {
-                    logic.set_state(State::Playing, services)?;
-                }
-                self.dialog_pause[index].shown = false;
-            }
-        }
-        for (index, shown) in shown.into_iter().enumerate() {
-            if shown && !self.dialog_pause[index].shown {
-                if logic.state.is_game() && !network_active {
-                    self.dialog_pause[index].was_paused = logic.state.is_paused();
-                    logic.set_state(State::Paused, services)?;
-                }
-                self.dialog_pause[index].shown = true;
-            }
-        }
-        Ok(())
+        let input = self.modal_pause_input();
+        self.modal_pause.sync(input, logic, network_active, services)
     }
     pub fn wants_key_capture(&self) -> bool {
         self.controls.shown
@@ -760,6 +788,7 @@ impl Ui {
         Self {
             bundle,
             styles: Styles::load(),
+            announcements: announcements::Announcements::default(),
             menu: MenuFragment::new(version),
             menus: menus::Menus::default(),
             labels: crate::entities::world_labels::WorldLabelUi::default(),
@@ -798,8 +827,7 @@ impl Ui {
             message_config: dialogs::message_config_dialog::MessageConfigDialog::default(),
             building_color_target: None,
             pending_actions: Vec::new(),
-            dialog_pause: [DialogPause::default(); 7],
-            logic_variables_shown: false,
+            modal_pause: ModalPauseState::default(),
             active_stat_planet: None,
             game_rules: dialogs::custom_rules_dialog::CustomRulesDialog::new(false),
             game_rules_value: None,
@@ -1436,6 +1464,7 @@ impl Ui {
         actions
     }
     pub fn update(&mut self, delta_seconds: f32) {
+        self.announcements.update(delta_seconds, self.hud.shown);
         self.restart.update(delta_seconds);
         self.campaign_complete.update(delta_seconds);
         self.loading.update(delta_seconds);
@@ -1869,6 +1898,13 @@ impl Ui {
     }
     /// Draw exactly once, after all context-backed dialogs, so global modal overlays are not
     /// composited repeatedly or covered by an editor/campaign child.
+    pub fn draw_announcements(
+        &self, list: &mut DrawList, icons: &fonts::ContentIcons,
+        metrics: &impl element::TextMetrics, in_menu: bool,
+    ) {
+        self.announcements.update(0.0, !in_menu && self.hud.shown);
+        self.announcements.draw(list, &self.bundle, icons, metrics, self.viewport, self.scale);
+    }
     pub fn draw_overlays(
         &mut self,
         list: &mut DrawList,

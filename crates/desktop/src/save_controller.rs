@@ -151,6 +151,7 @@ impl super::Application {
                 local_player_id: self.local_player_id,
                 effect_viewport,
                 world_ui: mindustry::ui::WorldUiReset {
+                    announcements: self.ui.announcements.clone(),
                     labels: &mut self.ui.labels,
                     config: &mut self.ui.config,
                     research_dialog: &mut self.ui.research_dialog,

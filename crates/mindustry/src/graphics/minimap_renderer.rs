@@ -116,13 +116,14 @@ impl MinimapRenderer {
         self.update_counter += delta;
         if self.update_counter >= UPDATE_INTERVAL {
             self.update_counter %= UPDATE_INTERVAL;
-            let pixmap = self.pixmap.as_mut().unwrap();
             for position in std::mem::take(&mut self.updates) {
                 let Some(tile) = context.world.tile_at(position) else { continue; };
+                let rgba = color_for(context, tile).to_be_bytes();
+                let pixmap = self.pixmap.as_mut().unwrap();
                 let pixel = PixelUpdate {
                     x: tile.x as u32,
                     y: pixmap.height - 1 - tile.y as u32,
-                    rgba: color_for(context, tile).to_be_bytes(),
+                    rgba,
                 };
                 pixmap.set_raw(pixel.x, pixel.y, pixel.rgba);
                 self.texture_updates.pixels.push(pixel);

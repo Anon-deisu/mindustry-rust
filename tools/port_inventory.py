@@ -231,6 +231,38 @@ def render_summary(manifest: dict) -> str:
     return "\n".join(lines)
 
 
+def stage_generated_indexes(upstream: Path, output: Path, staged: list[dict]) -> list[dict]:
+    # Source: pinned Mindustry build.gradle, generateLocales closure. These
+    # files are build outputs, so they do not appear in the tracked asset tree.
+    baseparts = sorted(
+        entry["path"].removeprefix("baseparts/") for entry in staged
+        if entry["path"].startswith("baseparts/")
+        and "/" not in entry["path"].removeprefix("baseparts/")
+        and entry["path"].endswith(".msch")
+    )
+    bundles = sorted(
+        entry["path"].removeprefix("bundles/") for entry in staged
+        if entry["path"].startswith("bundles/")
+        and "/" not in entry["path"].removeprefix("bundles/")
+    )
+    locales = "en\n" + "".join(
+        name[len("bundle") + 1:name.rindex(".")] + "\n"
+        for name in bundles if name not in ("bundle.properties", "global.properties")
+    )
+    generated = []
+    for relative, text in (("basepartnames", "\n".join(baseparts)), ("locales", locales)):
+        target = output / relative
+        target.write_bytes(text.encode("utf-8"))
+        generated.append({
+            "path": relative,
+            "source": "build.gradle:generateLocales",
+            "generator_source_sha256": sha256(upstream / "build.gradle"),
+            "sha256": sha256(target),
+            "inputs": baseparts if relative == "basepartnames" else bundles,
+        })
+    return generated
+
+
 def stage_assets(manifest: dict, upstream: Path, output: Path, platform: str) -> None:
     prefixes = {"core/assets/": "", "core/assets-raw/sprites/": "sprites-raw/"}
     selected = []
@@ -255,6 +287,7 @@ def stage_assets(manifest: dict, upstream: Path, output: Path, platform: str) ->
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(upstream / entry["path"], target)
         staged.append({"path": relative, "source": entry["path"], "sha256": entry["sha256"]})
+    generated = stage_generated_indexes(upstream, output, staged)
     notices = []
     for name in ["LICENSE", "NOTICE", "docs/licenses/ARC-LICENSE", "docs/licenses/SOURCES.json"]:
         target = output / name
@@ -263,10 +296,10 @@ def stage_assets(manifest: dict, upstream: Path, output: Path, platform: str) ->
         notices.append({"path": name, "sha256": sha256(target)})
     (output / "upstream-assets.json").write_text(
         json.dumps({"upstream": manifest["upstream"], "asset_platform": platform, "files": staged,
-                    "notices": notices, "excluded": excluded}, ensure_ascii=False, indent=2) + "\n",
+                    "generated": generated, "notices": notices, "excluded": excluded}, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
-    print(f"Staged {len(staged)} official assets in {output}")
+    print(f"Staged {len(staged)} official assets and {len(generated)} generated indexes in {output}")
 
 
 def main() -> None:

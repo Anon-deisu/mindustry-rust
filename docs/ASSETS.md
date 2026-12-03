@@ -12,7 +12,7 @@
 python tools/port_inventory.py --stage-assets target/assets
 ```
 
-全部 2,874 个官方运行资源已经齐备，当前 `target/assets` 使用完整 `all` 配置。仅打包 Windows 所需资源时可以显式选择：
+全部 2,874 个受版本控制的官方运行资源已经齐备。暂存同时按固定上游 `build.gradle` 的 `generateLocales` 规则生成 `basepartnames` 和 `locales` 两个构建索引；它们不在官方 Git 资源树中，不能只复制跟踪文件而遗漏。当前 `target/assets` 使用完整 `all` 配置。仅打包 Windows 所需资源时可以显式选择：
 
 ```powershell
 python tools/port_inventory.py --stage-assets target/assets --asset-platform windows
@@ -29,6 +29,7 @@ python tools/port_inventory.py --stage-assets target/assets --asset-platform win
 | 仓库 `LICENSE`、`NOTICE` | `LICENSE`、`NOTICE` | 源码及资源来源说明 |
 | 仓库 `docs/licenses/` | `docs/licenses/` | Arc 许可全文及许可证来源、内容哈希 |
 | 清单生成器输出 | `upstream-assets.json` | 每个发行资源的官方路径及 SHA256 |
+| `build.gradle:generateLocales` | `basepartnames`、`locales` | 官方排序及换行规则生成的索引；清单 `generated` 保存输入名称、生成器源码哈希和输出哈希 |
 
 `target/assets` 是开发暂存目录，不提交二进制资源到源码仓库。发行打包时改用独立目录，例如 `--stage-assets dist/assets`，将资产目录与二进制一同提供，并附带 `docs/licenses/` 中的第三方许可。
 

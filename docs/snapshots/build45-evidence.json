@@ -1,0 +1,20 @@
+{
+  "snapshot": "snapshot45-src",
+  "manifest_sha256": "f62930b216309bc56aa5a5a88533b172c5d5bbe4b726a92e557f518bf8c157da",
+  "snapshot_hash_mismatches": [],
+  "workspace_check_exit": 0,
+  "desktop_build_exit": 0,
+  "executable": "D:\\MDT\\mindustryrust\\target\\diagnostic35\\debug\\mindustry-desktop.exe",
+  "exe_sha256": "5a1d4e0f9dde67e45081671a97500e21c0fb9cc00368c68a06a4802f36800a40",
+  "exe_size": 30554624,
+  "root_exe_sha256": "50b0d0e56321144c8d7c2837f2d7ac0bc5106a6d83ad4c9b344bfdf55e77a8d1",
+  "root_exe_replaced": false,
+  "runtime_verified": false,
+  "changed_since_snapshot44b": [
+    "crates/mindustry/src/entities/comp/fire_comp.rs",
+    "crates/mindustry/src/entities/unit_ability_adapters.rs",
+    "crates/mindustry/src/entities/unit_combat_access.rs",
+    "crates/mindustry/src/ui/dialogs/map_editor_dialog.rs"
+  ],
+  "recorded_utc": "2026-12-03T07:33:40.854190+00:00"
+}

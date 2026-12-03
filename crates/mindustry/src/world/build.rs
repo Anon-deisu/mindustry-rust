@@ -59,6 +59,21 @@ impl Build {
         check_visible: bool,
         check_core_radius: bool,
     ) -> bool {
+        Self::valid_place_with_detached(
+            context, block, team, x, y, rotation, check_visible, check_core_radius, None,
+        )
+    }
+    pub fn valid_place_with_detached(
+        context: &BuildContext<'_>,
+        block: ContentId,
+        team: TeamId,
+        x: i32,
+        y: i32,
+        rotation: i32,
+        check_visible: bool,
+        check_core_radius: bool,
+        detached: Option<&crate::entities::Unit>,
+    ) -> bool {
         Self::valid_place_ignore_units(
             context,
             block,
@@ -68,12 +83,13 @@ impl Build {
             rotation,
             check_visible,
             check_core_radius,
-        ) && Self::check_no_unit_overlap(
+        ) && Self::check_no_unit_overlap_with(
             context.world.block(block),
             x,
             y,
             context.world,
             context.units,
+            detached,
         )
     }
     pub fn check_no_unit_overlap(
@@ -399,6 +415,7 @@ impl Build {
         y: i32,
         combat: &mut CombatWorld,
         frame: &mut UnitFrameContext<'_, '_>,
+        mut detached: Option<&mut crate::entities::Unit>,
     ) -> std::io::Result<Option<EntityId>> {
         use super::blocks::construct_block::{ConstructEvent, ConstructRuntime};
         let valid = {
@@ -418,9 +435,9 @@ impl Build {
         let builder = actor.map(|a| a.id);
         if world.block(previous).instant_deconstruct {
             if let Some(old) = old {
-                world.remove_building_with_context(old.id, combat, access, frame, None)?;
+                world.remove_building_with_context(old.id, combat, access, frame, detached.as_deref_mut())?;
             } else {
-                world.set_block(x, y, 0, team, 0, combat, access, frame)?;
+                world.set_block_with_detached(x, y, 0, team, 0, combat, access, frame, detached.as_deref_mut())?;
             }
             world
                 .construction
@@ -453,6 +470,7 @@ impl Build {
             combat,
             access,
             frame,
+            detached.as_deref_mut(),
         )?;
         world.construction.events.push(ConstructEvent::BuildBegin {
             tile: position,
@@ -475,13 +493,14 @@ impl Build {
         config: Option<std::rc::Rc<crate::io::type_io::Object>>,
         combat: &mut CombatWorld,
         frame: &mut UnitFrameContext<'_, '_>,
+        mut detached: Option<&mut crate::entities::Unit>,
     ) -> std::io::Result<Option<EntityId>> {
         use super::blocks::construct_block::{ConstructEvent, ConstructRuntime};
         let valid = {
             let visibility = crate::core::logic::frame_build_visibility(world, frame);
             let environment =
                 crate::core::logic::frame_build_environment(world, frame, &visibility);
-            Self::valid_place(
+            Self::valid_place_with_detached(
                 &environment.context(world, access.world),
                 result,
                 team,
@@ -490,6 +509,7 @@ impl Build {
                 rotation,
                 true,
                 true,
+                detached.as_deref(),
             )
         };
         if !valid {
@@ -551,7 +571,7 @@ impl Build {
                         tile: tile.pos(),
                         block: tile.block,
                     };
-                    world.set_block(
+                    world.set_block_with_detached(
                         x + offset + dx,
                         y + offset + dy,
                         0,
@@ -560,6 +580,7 @@ impl Build {
                         combat,
                         access,
                         frame,
+                        detached.as_deref_mut(),
                     )?;
                     world.construction.events.push(event);
                 }
@@ -577,7 +598,7 @@ impl Build {
                 && builder == world.construction.local_player;
             return ConstructRuntime::finish_at(
                 world, x, y, result, team, rotation, 1.0, builder, config, None, local, combat,
-                access, frame,
+                access, frame, detached.as_deref_mut(),
             );
         }
         let previous = world.raw_tile(x, y).block;
@@ -604,6 +625,7 @@ impl Build {
             combat,
             access,
             frame,
+            detached.as_deref_mut(),
         )?))
     }
 }

@@ -394,6 +394,7 @@ impl Unit {
                             config,
                             combat,
                             frame,
+                            Some(self),
                         )?;
                         current = current_handle.borrow_mut();
                         if !network_client && instant_block {
@@ -435,6 +436,7 @@ impl Unit {
                     y,
                     combat,
                     frame,
+                    Some(self),
                 )?;
                 current = current_handle.borrow_mut();
             } else {
@@ -492,6 +494,7 @@ impl Unit {
                     combat,
                     &mut crate::entities::UnitCombatAccess::new(units),
                     frame,
+                    Some(self),
                 )?;
                 current = current_handle.borrow_mut();
                 finished
@@ -522,6 +525,7 @@ impl Unit {
                     combat,
                     &mut crate::entities::UnitCombatAccess::new(units),
                     frame,
+                    Some(self),
                 )?;
                 current = current_handle.borrow_mut();
                 finished

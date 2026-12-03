@@ -956,7 +956,7 @@ impl Application {
                     if let Err(error) =
                         self.with_simulation(|logic, services| logic.set_state(state, services))
                     {
-                        self.fail(event_loop, error.into());
+                        self.fail(event_loop, error);
                     }
                 }
                 UiAction::PauseCommand(
@@ -964,14 +964,14 @@ impl Application {
                 ) => {
                     self.ui.inventory.force_hide();
                     if let Err(error) = self.reset_saved_game() {
-                        self.fail(event_loop, error.into());
+                        self.fail(event_loop, error);
                     }
                 }
                 UiAction::PauseCommand(
                     mindustry::ui::dialogs::paused_dialog::PauseCommand::SaveAndReset,
                 ) => {
                     if let Err(error) = self.run_exit_save(true) {
-                        self.fail(event_loop, error.into());
+                        self.fail(event_loop, error);
                     }
                 }
                 UiAction::PlayMap { path, mode } => {
@@ -988,7 +988,7 @@ impl Application {
                     if let Err(error) =
                         self.with_simulation(|logic, services| logic.set_state(state, services))
                     {
-                        self.fail(event_loop, error.into());
+                        self.fail(event_loop, error);
                     }
                 }
                 action => {
@@ -1035,6 +1035,24 @@ impl Application {
             &mut mindustry::core::runtime_context::RuntimeServices<'_>,
         ) -> std::io::Result<R>,
     ) -> std::io::Result<R> {
+        self.with_ui_simulation(|editor, _, logic, services| action(editor, logic, services))
+    }
+    fn sync_native_modal_pause(&mut self) -> std::io::Result<()> {
+        let input = self.ui.modal_pause_input();
+        let network_active = self.net.active();
+        self.with_ui_simulation(|_, modal_pause, logic, services| {
+            modal_pause.sync(input, logic, network_active, services)
+        })
+    }
+    fn with_ui_simulation<R>(
+        &mut self,
+        action: impl FnOnce(
+            &mut mindustry::ui::dialogs::map_editor_dialog::MapEditorDialog,
+            &mut mindustry::ui::ModalPauseState,
+            &mut Logic,
+            &mut mindustry::core::runtime_context::RuntimeServices<'_>,
+        ) -> std::io::Result<R>,
+    ) -> std::io::Result<R> {
         let size = self.native.as_ref().unwrap().window.inner_size();
         let effect_viewport = self.camera.view(size.width, size.height);
         let (regions, minimap) = self
@@ -1044,6 +1062,7 @@ impl Application {
             .renderer
             .runtime_region_parts();
         let mut services = mindustry::core::runtime_context::RuntimeServices {
+            announcements: Some(self.ui.announcements.clone()),
             events: self.simulation_events.clone(),
             net: &mut self.net,
             net_server: &mut self.net_server,
@@ -1067,7 +1086,7 @@ impl Application {
             local_player_id: Some(self.local_player_id),
             headless: false,
         };
-        action(&mut self.ui.editor, &mut self.logic, &mut services)
+        action(&mut self.ui.editor, &mut self.ui.modal_pause, &mut self.logic, &mut services)
     }
     // Split native input state from the canonical simulation service borrows.
     fn with_input_simulation<R>(
@@ -1092,6 +1111,7 @@ impl Application {
             .renderer
             .runtime_region_parts();
         let mut services = mindustry::core::runtime_context::RuntimeServices {
+            announcements: Some(self.ui.announcements.clone()),
             events: self.simulation_events.clone(),
             net: &mut self.net,
             net_server: &mut self.net_server,
@@ -1531,7 +1551,7 @@ impl Application {
             return Ok(());
         }
         self.update_input(delta, event_loop)?;
-        self.ui.sync_modal_pause(&mut self.logic, self.net.active());
+        self.sync_native_modal_pause()?;
         self.update_native_campaign(delta)?;
         self.with_simulation(|logic, services| logic.update(delta, services))?;
         if !self.logic.player_errors.is_empty() {
@@ -1590,7 +1610,9 @@ impl Application {
         self.ui.update(delta);
         self.ui.update_canvas(&self.logic, delta * 60.0);
         self.ui.update_logic_dialog(&self.logic, delta * 60.0);
-        self.update_minimap(delta * 60.0)?;
+        if !self.logic.state.is_menu() {
+            self.update_minimap(delta * 60.0)?;
+        }
         self.update_save_controller(delta * 60.0)?;
         let actions = self.ui.take_actions();
         self.dispatch_ui_actions(actions, event_loop);
@@ -1599,7 +1621,7 @@ impl Application {
         if self.logic.state.is_game() {
             self.camera.update(delta * 60.0);
         }
-        self.update_native_launch(delta * 60.0)?;
+        self.update_native_launch(self.logic.time.delta)?;
         let native = self.native.as_mut().unwrap();
         native
             .renderer

@@ -2,6 +2,48 @@
 
 use std::io;
 
+#[derive(Clone)]
+pub struct CoreLandingTask {
+    pub source: crate::world::BuildingRef,
+}
+
+/// CoreBuild.beginLaunch(false)'s closure on the single Arc Time.run queue.
+pub fn run_core_landing(
+    world: &mut crate::core::World,
+    combat: &mut crate::entities::CombatWorld,
+    access: &mut crate::entities::UnitCombatAccess<'_>,
+    frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+    task: CoreLandingTask,
+) {
+    let source = block_unit_world::resolve_building(world, access, &task.source, None, None);
+    let (x, y, block) = (source.x, source.y, source.block);
+    let LogisticsBlock::Core(config) = &world.logistics.definitions[&block] else {
+        unreachable!("CoreLandingTask retains a CoreBuild");
+    };
+    frame.emit_position_effect(world, &config.launch_effect, x, y, 0.0, Color::WHITE);
+    combat.events.push(CombatEvent::Shake { x, y, intensity: 5.0, duration: 5.0 });
+    let LogisticsState::Core(core) = crate::world::blocks::distribution::state_refs::state_mut(
+        world, access, &task.source, None, None,
+    ).unwrap() else {
+        unreachable!("CoreLandingTask retains its original CoreBuild state");
+    };
+    core.thruster_time = 1.0;
+    if let Some(key) = frame.state.rules.sector {
+        let announcements = frame.services.announcements.as_ref().unwrap();
+        if announcements.show_sector_land_info() {
+            let planet = &frame.services.planets[key.planet as usize];
+            let sector = &planet.sectors[key.id as usize];
+            let preset = sector.preset.map(|id| &frame.services.presets[id as usize]);
+            if preset.is_none_or(|preset| preset.show_sector_land_info) {
+                let names = sector.info.resources.iter().map(|key| {
+                    frame.services.registry.name(key.content_type, key.id).unwrap().to_owned()
+                }).collect();
+                announcements.sector_landed(sector.name(planet, preset), names);
+            }
+        }
+    }
+}
+
 use super::CoreBuild;
 use crate::{
     ContentId, TeamId, TilePosition,

@@ -155,6 +155,7 @@ impl SaveRuntimeHooks for ServerSaveHooks<'_> {
         ) -> io::Result<()>,
     ) -> io::Result<()> {
         let mut services = mindustry::core::runtime_context::RuntimeServices {
+            announcements: None,
             events: self.simulation_events.clone(),
             net: self.net,
             net_server: self.net_server,

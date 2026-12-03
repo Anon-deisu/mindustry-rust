@@ -99,6 +99,9 @@ impl<'a> UnitCombatAccess<'a> {
     }
     /// ShieldComp damage -> virtual rawDamage -> synchronous kill RPC. None
     /// armor multiplier is damagePierce; Some(multiplier) applies the source armor path.
+    /// This source-void operation consumes the damage outcome here: callers
+    /// receive only a failure from synchronous kill/event dispatch, not a second
+    /// outcome to process after those effects have already run.
     pub fn damage_ref_frame(
         &mut self,
         world: &mut crate::core::World,
@@ -109,7 +112,7 @@ impl<'a> UnitCombatAccess<'a> {
         armor_multiplier: Option<f32>,
         with_effect: bool,
         mut detached: Option<&mut Unit>,
-    ) -> std::io::Result<ShieldDamage> {
+    ) -> std::io::Result<()> {
         use crate::entities::comp::{HealthEvent, unit_comp::UnitEvent};
         let unit = self.resolve_ref(world, reference, detached.as_deref());
         let definition = self.world.unit_type_ref(unit.type_id);
@@ -162,10 +165,7 @@ impl<'a> UnitCombatAccess<'a> {
                     },
                 );
             }
-            return Ok(ShieldDamage {
-                health_event: HealthEvent::Unchanged,
-                shield_broken: false,
-            });
+            return Ok(());
         }
         let had_shields = unit.shield_comp.shield > 0.0001;
         let remainder = if scaled.is_nan() || unit.shield_comp.shield.is_nan() {
@@ -191,7 +191,7 @@ impl<'a> UnitCombatAccess<'a> {
         if !with_effect {
             unit.hit_time = previous_hit_time;
         }
-        Ok(result)
+        Ok(())
     }
     pub fn controller_hit_ref(
         &mut self,

@@ -233,7 +233,16 @@ impl Fire {
                         {
                             continue;
                         }
-                        units.damage_ref(world, &unit, Self::UNIT_DAMAGE, &frame.state.rules, None);
+                        crate::entities::UnitCombatAccess::new(units).damage_ref_frame(
+                            world,
+                            combat,
+                            frame,
+                            &unit,
+                            Self::UNIT_DAMAGE,
+                            Some(1.0),
+                            true,
+                            None,
+                        )?;
                         units.apply_status_ref(
                             world,
                             &unit,

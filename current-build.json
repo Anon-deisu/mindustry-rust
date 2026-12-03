@@ -1,0 +1,19 @@
+{
+  "executable": "Mindustry.exe",
+  "launcher": "Play-Mindustry.cmd",
+  "snapshot": "snapshot45",
+  "base_source_commit": "69680e06afc9d42c16f8245188c5242e6535619a",
+  "source_manifest": "docs/snapshots/snapshot45-src.json",
+  "sha256": "5a1d4e0f9dde67e45081671a97500e21c0fb9cc00368c68a06a4802f36800a40",
+  "assets": "target/assets",
+  "verification": [
+    "docs/snapshots/build45-evidence.json",
+    "docs/snapshots/native45-candidate-run.json"
+  ],
+  "verified_scope": "Workspace check and desktop build; native map startup, player spawn, physical Duo construction/deconstruction copper200->165->183. Prior44b inventory/combat accepted separately; not full gameplay/UI acceptance.",
+  "performance_feature": "OS sampler and menu setting were verified in base44a; same source retained",
+  "visual_fidelity": "Pending visual inspection",
+  "previous_sha256": "50b0d0e56321144c8d7c2837f2d7ac0bc5106a6d83ad4c9b344bfdf55e77a8d1",
+  "updated_utc": "2026-12-03T07:45:37.096354+00:00",
+  "replacement_policy": "Replace only after successful build, native startup and previously working basic build interaction; otherwise retain verified artifact."
+}

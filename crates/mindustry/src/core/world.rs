@@ -458,6 +458,23 @@ impl World {
     ) -> std::io::Result<Option<EntityId>> {
         self.set_block(x, y, block, team, rotation, combat, access, frame)
     }
+    /// Tile.setBlock while the updating builder is borrowed outside UnitWorld.
+    pub fn set_block_with_detached(
+        &mut self,
+        x: i32,
+        y: i32,
+        block: ContentId,
+        team: TeamId,
+        rotation: i32,
+        combat: &mut crate::entities::CombatWorld,
+        access: &mut crate::entities::UnitCombatAccess<'_>,
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+        detached_unit: Option<&mut crate::entities::Unit>,
+    ) -> std::io::Result<Option<EntityId>> {
+        self.change_block(
+            x, y, block, team, rotation, None, true, combat, access, frame, detached_unit,
+        )
+    }
     /// Structural writes used by static map generation. Runtime changes,
     /// including replacing a building with air, use set_block with its frame.
     pub fn set_block_static(
@@ -484,7 +501,7 @@ impl World {
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
     ) -> std::io::Result<Option<EntityId>> {
         self.change_block(
-            x, y, block, team, rotation, None, false, combat, access, frame,
+            x, y, block, team, rotation, None, false, combat, access, frame, None,
         )
     }
     pub fn set_block_with(
@@ -500,7 +517,7 @@ impl World {
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
     ) -> std::io::Result<Option<EntityId>> {
         self.change_block(
-            x, y, block, team, rotation, existing, true, combat, access, frame,
+            x, y, block, team, rotation, existing, true, combat, access, frame, None,
         )
     }
     fn change_block(
@@ -515,6 +532,7 @@ impl World {
         combat: &mut crate::entities::CombatWorld,
         access: &mut crate::entities::UnitCombatAccess<'_>,
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+        mut detached_unit: Option<&mut crate::entities::Unit>,
     ) -> std::io::Result<Option<EntityId>> {
         use crate::game::event_type::{TileChangeEvent, TilePreChangeEvent};
         use crate::world::blocks::defense::block_unit_world;
@@ -531,13 +549,13 @@ impl World {
                 &mut TilePreChangeEvent {
                     tile: Some(position),
                 },
-                None,
+                detached_unit.as_deref_mut(),
                 None,
             )?;
         }
         if let Some(id) = self.tiles.getn(x, y).build {
             self.remove_building_for_change_with_context(
-                id, position, combat, access, frame, None,
+                id, position, combat, access, frame, detached_unit.as_deref_mut(),
             )?;
         }
         {
@@ -617,7 +635,7 @@ impl World {
                 self.payloads.on_added(id, self.buildings[&id].rotation);
                 self.processors.added(id);
             }
-            block_unit_world::check_allow_update(self, access, frame, &reference, None, None);
+            block_unit_world::check_allow_update(self, access, frame, &reference, detached_unit.as_deref_mut(), None);
             self.production.created(id, block_id, position);
             self.defense.created(&self.buildings[&id]);
             self.payloads.created(
@@ -633,7 +651,7 @@ impl World {
                 self.logistics.definitions.get(&block_id),
                 Some(LogisticsBlock::Core(_))
             ) {
-                core_lifecycle::created(self, access, frame, &reference, None, None)?;
+                core_lifecycle::created(self, access, frame, &reference, detached_unit.as_deref_mut(), None)?;
             }
             // Java assigns Tile.build only after Building.init/created returns.
             self.tiles.getn_mut(x, y).build = Some(id);
@@ -656,7 +674,7 @@ impl World {
                     self.logistics.graphs.insert(graph.id(), graph);
                 }
             }
-            block_unit_world::resolve_building_mut(self, access, &reference, None, None).team =
+            block_unit_world::resolve_building_mut(self, access, &reference, detached_unit.as_deref_mut(), None).team =
                 team;
             Some(id)
         } else {
@@ -675,7 +693,7 @@ impl World {
                         let (wx, wy) = (x + offset + dx, y + offset + dy);
                         if (wx != x || wy != y) && self.tile(wx, wy).is_some() {
                             if pass == 0 {
-                                self.set_block(
+                                self.set_block_with_detached(
                                     wx,
                                     wy,
                                     crate::content::Blocks::AIR,
@@ -684,6 +702,7 @@ impl World {
                                     combat,
                                     access,
                                     frame,
+                                    detached_unit.as_deref_mut(),
                                 )?;
                             } else {
                                 let tile = self.tiles.getn_mut(wx, wy);
@@ -736,7 +755,7 @@ impl World {
                 &mut TileChangeEvent {
                     tile: Some(position),
                 },
-                None,
+                detached_unit.as_deref_mut(),
                 None,
             )?;
         }

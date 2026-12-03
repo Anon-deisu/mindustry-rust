@@ -403,7 +403,7 @@ impl ServerRuntime {
                 })
             }
             RpcId::RequestAssets => {
-                let ids = packet.read(mindustry::io::type_io::read_shorts)?;
+                let ids = packet.read(|input| mindustry::io::type_io::read_shorts(input))?;
                 self.with_world_writer(|server, net, logic, cache, writer| {
                     server.request_assets(net, logic, connection, &ids, cache, writer)
                 })
@@ -413,7 +413,7 @@ impl ServerRuntime {
                 self.net_server.ping(&mut self.network, connection, time)
             }
             RpcId::SendChatMessage => {
-                let message = packet.read(mindustry::io::type_io::read_string)?;
+                let message = packet.read(|input| mindustry::io::type_io::read_string(input))?;
                 self.receive_chat(connection, message.as_deref())
             }
             RpcId::ClientPlanSnapshot => self.net_server.client_plan_snapshot(
@@ -473,6 +473,7 @@ impl ServerRuntime {
                     &params,
                     |server, net, logic| {
                         let mut services = mindustry::core::runtime_context::RuntimeServices {
+            announcements: None,
                             events: self.simulation_events.clone(),
                             net,
                             net_server: server,
@@ -589,6 +590,7 @@ impl ServerRuntime {
         ) -> io::Result<T>,
     ) -> io::Result<T> {
         let mut services = mindustry::core::runtime_context::RuntimeServices {
+            announcements: None,
             events: self.simulation_events.clone(),
             net: &mut self.network,
             net_server: &mut self.net_server,

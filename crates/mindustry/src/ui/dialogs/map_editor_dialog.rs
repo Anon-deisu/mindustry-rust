@@ -477,6 +477,7 @@ impl MapEditorDialog {
                         self.offset[0] += (x - previous[0]) / self.zoom;
                         self.offset[1] += (y - previous[1]) / self.zoom;
                     } else if self.tool.draggable() && next != self.last {
+                        self.saved = false;
                         for (x, y) in line_tiles(self.last, next) {
                             self.tool.touched(
                                 &mut self.editor,
@@ -487,9 +488,8 @@ impl MapEditorDialog {
                                 combat,
                                 access,
                                 frame,
-                            );
+                            )?;
                         }
-                        self.saved = false;
                     }
                     self.last = next;
                 }

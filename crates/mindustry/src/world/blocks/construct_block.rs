@@ -625,11 +625,12 @@ impl ConstructRuntime {
         combat: &mut CombatWorld,
         access: &mut UnitCombatAccess<'_>,
         frame: &mut UnitFrameContext<'_, '_>,
+        detached: Option<&mut crate::entities::Unit>,
     ) -> std::io::Result<EntityId> {
         let size = world.block(target).size;
         let construction = ConstructBlock::get(world, size);
         let id = world
-            .set_block(x, y, construction, team, rotation, combat, access, frame)?
+            .set_block_with_detached(x, y, construction, team, rotation, combat, access, frame, detached)?
             .unwrap();
         let mut state = ConstructState::default();
         let previous = if world.block(previous).size == size {
@@ -658,10 +659,11 @@ impl ConstructRuntime {
         combat: &mut CombatWorld,
         access: &mut UnitCombatAccess<'_>,
         frame: &mut UnitFrameContext<'_, '_>,
+        detached: Option<&mut crate::entities::Unit>,
     ) -> std::io::Result<EntityId> {
         let construction = ConstructBlock::get(world, world.block(previous).size);
         let id = world
-            .set_block(x, y, construction, team, rotation, combat, access, frame)?
+            .set_block_with_detached(x, y, construction, team, rotation, combat, access, frame, detached)?
             .unwrap();
         let mut state = ConstructState::default();
         state.set_deconstruct(world.block(previous), &frame.state.rules);
@@ -708,6 +710,7 @@ impl ConstructRuntime {
         combat: &mut CombatWorld,
         access: &mut UnitCombatAccess<'_>,
         frame: &mut UnitFrameContext<'_, '_>,
+        detached: Option<&mut crate::entities::Unit>,
     ) -> std::io::Result<bool> {
         let team = world.buildings[&id].team;
         let mut state = world.construction.states.remove(&id).unwrap();
@@ -743,6 +746,7 @@ impl ConstructRuntime {
                 combat,
                 access,
                 frame,
+                detached,
             )?;
         }
         Ok(finished)
@@ -758,6 +762,7 @@ impl ConstructRuntime {
         combat: &mut CombatWorld,
         access: &mut UnitCombatAccess<'_>,
         frame: &mut UnitFrameContext<'_, '_>,
+        detached: Option<&mut crate::entities::Unit>,
     ) -> std::io::Result<bool> {
         let mut state = world.construction.states.remove(&id).unwrap();
         let block = &world.blocks[state.current as usize];
@@ -781,7 +786,7 @@ impl ConstructRuntime {
         );
         world.construction.states.insert(id, state);
         if finished {
-            Self::finish_deconstruct(world, id, Some(actor.id), combat, access, frame)?;
+            Self::finish_deconstruct(world, id, Some(actor.id), combat, access, frame, detached)?;
         }
         Ok(finished)
     }
@@ -792,6 +797,7 @@ impl ConstructRuntime {
         combat: &mut CombatWorld,
         access: &mut UnitCombatAccess<'_>,
         frame: &mut UnitFrameContext<'_, '_>,
+        detached: Option<&mut crate::entities::Unit>,
     ) -> std::io::Result<()> {
         let state = world.construction.states.remove(&id).unwrap();
         let building = &world.buildings[&id];
@@ -813,7 +819,7 @@ impl ConstructRuntime {
             breaking: true,
             config: None,
         });
-        world.remove_building_with_context(id, combat, access, frame, None)?;
+        world.remove_building_with_context(id, combat, access, frame, detached)?;
         Ok(())
     }
     pub fn finish_construct(
@@ -826,6 +832,7 @@ impl ConstructRuntime {
         combat: &mut CombatWorld,
         access: &mut UnitCombatAccess<'_>,
         frame: &mut UnitFrameContext<'_, '_>,
+        detached: Option<&mut crate::entities::Unit>,
     ) -> std::io::Result<Option<EntityId>> {
         let mut state = world.construction.states.remove(&id).unwrap();
         let building = &world.buildings[&id];
@@ -856,6 +863,7 @@ impl ConstructRuntime {
             combat,
             access,
             frame,
+            detached,
         )?;
         if call_placed {
             if let Some(id) = new_id {
@@ -884,6 +892,7 @@ impl ConstructRuntime {
         combat: &mut CombatWorld,
         access: &mut UnitCombatAccess<'_>,
         frame: &mut UnitFrameContext<'_, '_>,
+        detached: Option<&mut crate::entities::Unit>,
     ) -> std::io::Result<Option<EntityId>> {
         let kind = world.block(block).kind;
         let new_id = match kind {
@@ -900,7 +909,7 @@ impl ConstructRuntime {
                 None
             }
             crate::world::BlockKind::Block => {
-                world.set_block(x, y, block, team, rotation, combat, access, frame)?
+                world.set_block_with_detached(x, y, block, team, rotation, combat, access, frame, detached)?
             }
         };
         if let Some(id) = new_id {

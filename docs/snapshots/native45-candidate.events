@@ -1,0 +1,20 @@
+60 trace spawned
+65 key 1 down
+66 key 1 up
+67 key 1 down
+68 key 1 up
+70 move 771 525
+71 left down
+73 left up
+75 trace build-start
+160 trace build-finish
+160 capture target/verification/native45-candidate-built.png
+180 right down
+181 right up
+190 move 771 525
+191 right down
+192 move 772 525
+193 right up
+200 trace demolition-start
+320 trace demolition-finish
+320 capture target/verification/native45-candidate-demolished.png

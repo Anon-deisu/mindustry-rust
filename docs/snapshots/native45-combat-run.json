@@ -1,0 +1,32 @@
+{
+  "command": [
+    "D:\\MDT\\mindustryrust\\Mindustry.exe",
+    "--assets",
+    "D:\\MDT\\mindustryrust\\target\\assets",
+    "--locale",
+    "zh_CN",
+    "-width",
+    "900",
+    "-height",
+    "700",
+    "-maximized",
+    "false",
+    "--data-dir",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native45-combat-data",
+    "--hidden",
+    "--frames",
+    "4270",
+    "--capture",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native45-combat-final.png",
+    "--map",
+    "D:\\MDT\\mindustryrust\\target\\assets\\maps\\default\\maze.msav",
+    "--input-script",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native45-combat.events"
+  ],
+  "source_manifest": "snapshot44b-src.json",
+  "exe_sha256": "50b0d0e56321144c8d7c2837f2d7ac0bc5106a6d83ad4c9b344bfdf55e77a8d1",
+  "input_sha256": "63c811748dbbc8d41b417fffbd8b972336bc919ad996d7fd70d04cdd7627eee9",
+  "pid": 27956,
+  "exit_code": 0,
+  "end_reason": "completed"
+}

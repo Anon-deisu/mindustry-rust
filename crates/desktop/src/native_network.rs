@@ -108,6 +108,7 @@ struct ConnectAttempt {
 }
 
 struct DesktopReadHooks<'a> {
+    announcements: mindustry::ui::announcements::Announcements,
     events: &'a mut CampaignEvents,
     simulation_events: &'a SimulationEventBus,
     net: &'a mut Net,
@@ -153,6 +154,7 @@ impl NetworkReadHooks for DesktopReadHooks<'_> {
             None => (None, None),
         };
         let mut services = RuntimeServices {
+            announcements: Some(self.announcements.clone()),
             events: self.simulation_events.clone(),
             net: self.net,
             net_server: self.server,
@@ -411,6 +413,7 @@ impl DesktopClientContext<'_> {
                 local_player: self.local_player,
                 player_units: self.player_units,
                 hooks: &mut DesktopReadHooks {
+                    announcements: self.ui.announcements.clone(),
                     events: self.events,
                     simulation_events: &self.simulation_events,
                     net,
@@ -477,6 +480,7 @@ impl DesktopClientContext<'_> {
             fog_renderer: self.fog_renderer,
             local_player_id: *self.local_player,
             world_ui: mindustry::ui::WorldUiReset {
+                    announcements: self.ui.announcements.clone(),
                 labels: &mut self.ui.labels,
                 config: &mut self.ui.config,
                 research_dialog: &mut self.ui.research_dialog,
@@ -597,6 +601,7 @@ impl DesktopClientContext<'_> {
             .renderer
             .runtime_region_parts();
         let mut services = RuntimeServices {
+            announcements: Some(self.ui.announcements.clone()),
             events: self.simulation_events.clone(),
             net,
             net_server: self.server,
@@ -889,6 +894,7 @@ impl super::Application {
                                 .renderer
                                 .runtime_region_parts();
                             let mut services = RuntimeServices {
+            announcements: Some(self.ui.announcements.clone()),
                                 events: self.simulation_events.clone(),
                                 net,
                                 net_server: &mut self.net_server,
@@ -1690,6 +1696,7 @@ fn admin_request(
     params: &Object,
 ) -> io::Result<AdminRequestResult> {
     let RuntimeServices {
+        announcements,
         events,
         net,
         net_server,
@@ -1719,6 +1726,7 @@ fn admin_request(
         params,
         |server, net, logic| {
             let mut services = RuntimeServices {
+            announcements: announcements.clone(),
                 events: events.clone(),
                 net,
                 net_server: server,
