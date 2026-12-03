@@ -71,6 +71,7 @@ pub enum LogisticsBlock {
     Sorter(Sorter),
     Conduit(Conduit),
     ArmoredConduit(Conduit),
+    LiquidBlock,
     LiquidRouter(LiquidRouter),
     LiquidJunction,
     Storage(StorageBlock),
@@ -118,6 +119,7 @@ pub enum LogisticsState {
     OverflowGate,
     Sorter(SorterBuild),
     Conduit(ConduitBuild),
+    LiquidBlock,
     LiquidRouter,
     LiquidJunction,
     Storage {
@@ -271,6 +273,8 @@ impl LogisticsBlock {
                 block.priority = -1.0;
                 block.conveyor_placement = true;
                 block.under_bullets = true;
+                block.ambient_sound = "loopConveyor".into();
+                block.ambient_sound_volume = 0.0022;
                 block.unloadable = false;
                 block.no_update_disabled = false;
                 if matches!(self, Self::ArmoredConveyor(_)) {
@@ -325,7 +329,8 @@ impl LogisticsBlock {
                 block.draw_cached = true;
                 block.draw_dynamic = false;
             }
-            Self::Conduit(_)
+            Self::LiquidBlock
+            | Self::Conduit(_)
             | Self::ArmoredConduit(_)
             | Self::LiquidRouter(_)
             | Self::LiquidJunction => {
@@ -336,6 +341,7 @@ impl LogisticsBlock {
                 block.outputs_liquid = true;
                 block.env_enabled |= 2 | 4;
                 match self {
+                    Self::LiquidBlock => {},
                     Self::Conduit(_) | Self::ArmoredConduit(_) => {
                         block.rotate = true;
                         block.solid = false;
@@ -346,6 +352,8 @@ impl LogisticsBlock {
                         block.can_overdrive = false;
                         block.priority = -1.0;
                         block.draw_cached = true;
+                        block.building_cache_layer =
+                            crate::graphics::building_cache_layer::BuildingCacheLayer::Under;
                         block.timers += 1;
                     }
                     Self::LiquidRouter(_) => {
@@ -425,6 +433,7 @@ impl LogisticsBlock {
             Self::Conduit(_) | Self::ArmoredConduit(_) => {
                 LogisticsState::Conduit(ConduitBuild::default())
             }
+            Self::LiquidBlock => LogisticsState::LiquidBlock,
             Self::LiquidRouter(_) => LogisticsState::LiquidRouter,
             Self::LiquidSource(_) => LogisticsState::LiquidSource(Default::default()),
             Self::LiquidVoid(_) => LogisticsState::LiquidVoid,
@@ -751,7 +760,7 @@ impl World {
         let receiver = b.object_ref();
         match self.logistics.definitions[&id] {
             LogisticsBlock::ItemSource(_) => return crate::world::blocks::sandbox::item_runtime::update(self, combat, access, frame, &receiver, delta),
-            LogisticsBlock::ItemVoid(_) => return Ok(()),
+            LogisticsBlock::ItemVoid(_) | LogisticsBlock::LiquidBlock => return Ok(()),
             LogisticsBlock::LiquidSource(_) => {
                 let LogisticsState::LiquidSource(state)=self.logistics.states.get_ref(&receiver).unwrap() else {unreachable!()};
                 let source=state.source;

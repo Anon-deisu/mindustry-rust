@@ -132,10 +132,7 @@ pub fn conduit(
         unreachable!()
     };
     state.smooth_liquid = Mathf::lerp_delta(state.smooth_liquid, fraction, 0.05, delta);
-    let timer_flow = world
-        .block(resolve_building(world, access, receiver, None, None).block)
-        .timers as usize
-        - 1;
+    let timer_flow = super::conduit::TIMER_FLOW;
     let time = world.time;
     if resolve_building(world, access, receiver, None, None)
         .liquids

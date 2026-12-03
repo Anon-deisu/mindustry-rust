@@ -1,0 +1,21 @@
+{
+  "executable": "Mindustry.exe",
+  "launcher": "Play-Mindustry.cmd",
+  "snapshot": "snapshot89",
+  "base_source_commit": "a6fb437c2666e75ffa4b1f0d81179d919ea4e7f7",
+  "source_manifest": "target/verification/diagnostic89-src.json",
+  "sha256": "d8863e4921cd79641b53c69ffeeb53697da38751e88331011bbb6257505cf5fe",
+  "assets": "target/assets",
+  "verification": [
+    "target/verification/check89-exit.txt",
+    "target/verification/build89-exit.txt",
+    "target/verification/native89-save-run.json",
+    "target/verification/native89-liquid-run.json"
+  ],
+  "verified_scope": "89 full workspace check and desktop build; actual Maze save165/demolish183/reset/load165+Duo250/post183; Water Source->Conduit(timerFlow1)->Void sampled620.00006u/s, clear source->zero. New declarative Conveyor/Liquid classes compiled but their Mod runtime acceptance pending. Not full gameplay/UI acceptance.",
+  "performance_feature": "OS sampler and menu setting were verified in base44a; same source retained",
+  "visual_fidelity": "Pending visual inspection",
+  "previous_sha256": "dcdc6f0e971f7bff1eee9aeb8b33b1e776954984d54cb62f19178d0e8634438b",
+  "updated_utc": "2026-12-03T11:54:40.206909+00:00",
+  "replacement_policy": "Replace only after successful build, native startup and previously working basic build interaction; otherwise retain verified artifact."
+}

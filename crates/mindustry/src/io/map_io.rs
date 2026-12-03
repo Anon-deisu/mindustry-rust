@@ -367,6 +367,7 @@ pub fn apply_document_patches(
         headless: context.headless,
         editor: false,
         planet: context.planet,
+        world_lifecycle: None,
     };
     let mut runtime = context.runtime;
     let report = match runtime.as_mut() {

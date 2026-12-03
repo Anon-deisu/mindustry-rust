@@ -5,6 +5,7 @@ mod audio_backend;
 mod camera;
 mod campaign_context;
 mod construct_gpu;
+mod data_patch_editor;
 mod desktop_launcher;
 mod effects;
 mod editor_image_import;
@@ -645,6 +646,7 @@ impl Application {
                 combat: Some(&mut self.logic.combat), registry: &mut self.content,
                 headless: false, editor: self.logic.state.rules.editor,
                 planet: Some(self.planets.all[self.logic.state.rules.planet as usize].name.as_str()),
+                world_lifecycle: None,
             };
             for message in mod_load_messages(self.mods.load_mod_patches(&mut patch_context)) {
                 eprintln!("[Mods] {message}");
@@ -1768,6 +1770,9 @@ impl Application {
                         &name, capture.as_deref().map(Path::new),
                     )?;
                     eprintln!("[AtlasTrace] frame={} {observation}", self.frames);
+                }
+                inspection::InspectionEvent::Block(name) => {
+                    inspection::trace_block(self.frames, &name, &self.logic.world, &self.content);
                 }
             }
         }

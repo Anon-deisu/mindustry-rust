@@ -126,3 +126,8 @@ git ls-tree -r --name-only HEAD
 This checkpoint is prepared from fixed diagnostic43 bytes, not the moving working tree. Workspace check failed (13 errors); no new native executable is approved. See `WIP43.md`. Publication SHA must be recorded only after root approval and remote tree verification.
 
 Root runnable-artifact policy: keep `Mindustry.exe` and its launcher on the local workspace, excluding the binary from Git. Only replace it after a successful new build and verified native startup; retain the old executable otherwise. Startup alone does not prove complete game/UI fidelity.
+
+
+## Snapshot89a fixed source checkpoint
+
+Parent is published snapshot81c `a6fb437c2666e75ffa4b1f0d81179d919ea4e7f7`. Candidate source is the exact1,664-file snapshot89a manifest; non-source history and unchanged licensed/vendor metadata are inherited from that parent. Base89 workspace check and desktop build passed, and its actual Maze save/liquid routes passed. Exact89a adds only two read-only inspection overlays and has a successful desktop build. Its new Mod-family results are separately recorded, never inferred from base89. See `SNAPSHOT89A.md`. This preparation uses a separate Git index and does not itself commit, update refs or push. Publication is established only by root approval and complete remote-tree verification.

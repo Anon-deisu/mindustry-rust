@@ -1,3 +1,4 @@
+// Source: core/src/mindustry/world/blocks/liquid/LiquidBlock.java
 // Source: core/src/mindustry/world/blocks/liquid/Conduit.java
 // Source: core/src/mindustry/world/blocks/liquid/LiquidRouter.java
 // Source: core/src/mindustry/world/blocks/sandbox/LiquidSource.java
@@ -54,6 +55,27 @@ impl LogisticsRuntime {
     ) -> bool {
         let block = world.block(build.block);
         match (config, state) {
+            (LogisticsBlock::LiquidBlock, LogisticsState::LiquidBlock) => {
+                if !phase.dynamic() {
+                    return true;
+                }
+                let rotation = if block.rotate { build.rotation as f32 * 90.0 } else { 0.0 };
+                sprite(regions, draw, &format!("{}-bottom", block.name), build.x, build.y, rotation);
+                let liquids = build.liquids.as_ref().unwrap();
+                if liquids.current_amount() > 0.001 {
+                    crate::graphics::Drawf::liquid(
+                        draw,
+                        &regions.region(&format!("{}-liquid", block.name)),
+                        build.x,
+                        build.y,
+                        liquids.current_amount() / block.liquid_capacity,
+                        world.liquids[liquids.current() as usize].color,
+                        0.0,
+                    );
+                }
+                sprite(regions, draw, &format!("{}-top", block.name), build.x, build.y, rotation);
+                true
+            }
             (LogisticsBlock::LiquidSource(_), LogisticsState::LiquidSource(state)) => {
                 if !phase.dynamic() {
                     return true;

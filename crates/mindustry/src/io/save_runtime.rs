@@ -837,6 +837,8 @@ pub fn reset_game(
                     headless,
                     editor: logic.state.rules.editor,
                     planet: planet.as_deref(),
+                    // Logic.reset has already replaced the current grid with 0x0.
+                    world_lifecycle: None,
                 };
                 match runtime.borrow_mut().as_mut() {
                     Some(backend) => {

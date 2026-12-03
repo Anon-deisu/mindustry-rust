@@ -20,7 +20,7 @@ pub(crate) fn resolve_class(
     };
     let class = super::block_class_map::CLASSES
         .iter()
-        .find(|(simple, qualified)| *simple == mapped || *qualified == name);
+        .find(|(simple, qualified)| *simple == mapped || (allow_patching && *qualified == name));
     let simple = match class {
         Some((simple, _)) => *simple,
         None if allow_patching => {
@@ -37,6 +37,13 @@ pub(crate) fn resolve_class(
         "Junction" => Ok(BlockClass::Junction),
         "Sorter" => Ok(BlockClass::Sorter),
         "OverflowGate" => Ok(BlockClass::OverflowGate),
+        "Conveyor" => Ok(BlockClass::Conveyor),
+        "ArmoredConveyor" => Ok(BlockClass::ArmoredConveyor),
+        "LiquidBlock" => Ok(BlockClass::LiquidBlock),
+        "Conduit" => Ok(BlockClass::Conduit),
+        "ArmoredConduit" => Ok(BlockClass::ArmoredConduit),
+        "LiquidRouter" => Ok(BlockClass::LiquidRouter),
+        "LiquidJunction" => Ok(BlockClass::LiquidJunction),
         _ => Err(format!(
             "Concrete class '{simple}' has no native Block content constructor"
         )),

@@ -15,6 +15,19 @@ use std::{collections::HashSet, sync::Arc};
 pub const MAX_IMAGE_SIZE: i32 = 2000;
 pub const PATCH_FORMAT_VERSION: i32 = 2;
 
+/// A synchronous host borrows application services separately from content
+/// mutation, then binds the current registry for each original Tile.remove.
+pub trait PatchWorldLifecycle {
+    fn remove_tile(
+        &mut self,
+        world: &mut World,
+        units: &mut UnitWorld,
+        combat: &mut CombatWorld,
+        registry: &ContentRegistry,
+        tile: &crate::world::TileRef,
+    ) -> std::io::Result<()>;
+}
+
 /// The canonical owners are borrowed, never copied into a parallel patch model.
 /// Maps can omit a unit owner only when their patches do not address unit/status content.
 pub struct PatchContext<'a> {
@@ -25,6 +38,7 @@ pub struct PatchContext<'a> {
     pub headless: bool,
     pub editor: bool,
     pub planet: Option<&'a str>,
+    pub world_lifecycle: Option<&'a mut dyn PatchWorldLifecycle>,
 }
 
 impl PatchContext<'_> {
@@ -333,7 +347,7 @@ impl DataPatcher {
                 ContentType::Item | ContentType::Liquid | ContentType::Block
             )
         }) {
-            fix_content_arrays(context.world, context.editor && !context.headless);
+            fix_content_arrays(context)?;
             context.world.processors.registry = context.registry.clone();
         }
         let mut index = 0;
@@ -616,11 +630,6 @@ impl DataPatcher {
         if !self.applied {
             return Ok(());
         }
-        for record in self.records.drain(..).rev() {
-            context
-                .field(record.content, &record.path)?
-                .restore(record.previous)?;
-        }
         for &key in &self.added_content {
             match key.content_type {
                 ContentType::Item => context.world.items[key.id as usize].removed = true,
@@ -639,6 +648,32 @@ impl DataPatcher {
                 _ => {}
             }
         }
+        // Restore loader membership before resetters, while the removed original
+        // definitions still exist for source-object restores and Tile callbacks.
+        *context.registry = self.original_registry.take().unwrap();
+        context.world.processors.registry = context.registry.clone();
+        self.applied = false;
+        for record in self.records.drain(..).rev() {
+            // Java logs a failing resetter and continues with the remaining ones.
+            if let Err(error) = context.field(record.content, &record.path)
+                .and_then(|field| field.restore(record.previous))
+            {
+                eprintln!("Failed to un-apply patch: {error}");
+            }
+        }
+        for variable in self.added_vars.drain(..) {
+            context.world.processors.globals.vars.remove(&variable);
+        }
+        for &content in &self.after_callbacks {
+            context.after_patch(content)?;
+        }
+        if self.added_content.iter().any(|value| {
+            matches!(value.content_type, ContentType::Item | ContentType::Liquid | ContentType::Block)
+        }) {
+            fix_content_arrays(context)?;
+        }
+        // Current editor Tiles have now run original remove/remap while their
+        // old definitions and real subtype state were still available.
         context.world.items.truncate(self.original_item_count);
         context.world.liquids.truncate(self.original_liquid_count);
         context.world.blocks.truncate(self.original_block_count);
@@ -661,24 +696,6 @@ impl DataPatcher {
                     .retain(|id, _| (*id as usize) < original_status_count);
             }
         }
-        *context.registry = self.original_registry.take().unwrap();
-        context.world.processors.registry = context.registry.clone();
-        for variable in self.added_vars.drain(..) {
-            context.world.processors.globals.vars.remove(&variable);
-        }
-        for &content in &self.after_callbacks {
-            if !self.added_content.contains(&content) {
-                context.after_patch(content)?;
-            }
-        }
-        if self.added_content.iter().any(|value| {
-            matches!(
-                value.content_type,
-                ContentType::Item | ContentType::Liquid | ContentType::Block
-            )
-        }) {
-            fix_content_arrays(context.world, context.editor && !context.headless);
-        }
         self.added_content.clear();
         context.refresh_ammo_views();
         self.recorded.clear();
@@ -689,28 +706,89 @@ impl DataPatcher {
     }
 }
 
-fn fix_content_arrays(world: &mut World, editor: bool) {
-    world.item_count = world.items.len();
-    world.liquid_count = world.liquids.len();
-    for block in &mut world.blocks {
+fn replacement_block(context: &PatchContext<'_>, id: crate::ContentId) -> crate::ContentId {
+    let old = context.world.block(id);
+    let Some(replacement) = context.registry.id(ContentType::Block, &old.name) else {
+        return crate::content::Blocks::AIR;
+    };
+    // The concrete runtime class must match, not merely its parent Block type.
+    if context.world.block(replacement).subclass == old.subclass {
+        replacement
+    } else {
+        crate::content::Blocks::AIR
+    }
+}
+
+fn fix_content_arrays(context: &mut PatchContext<'_>) -> Result<(), String> {
+    let item_count = context.registry.count(ContentType::Item);
+    let liquid_count = context.registry.count(ContentType::Liquid);
+    context.world.item_count = item_count;
+    context.world.liquid_count = liquid_count;
+    for index in 0..context.registry.count(ContentType::Block) {
+        let block = &context.world.blocks[index];
         if block.synthetic() {
-            block.item_filter.resize(world.item_count, false);
-            block.liquid_filter.resize(world.liquid_count, false);
+            let clear_config = block.last_config.as_deref().is_some_and(|config| {
+                if let crate::io::type_io::Object::Content(kind, id) = config {
+                    let index = *id as usize;
+                    match kind {
+                        ContentType::Block => context.world.blocks[index].content.removed,
+                        ContentType::Item => context.world.items[index].removed,
+                        ContentType::Liquid => context.world.liquids[index].removed,
+                        ContentType::Status => context.units.as_deref().unwrap().status_effects[index].removed,
+                        _ => false,
+                    }
+                } else { false }
+            });
+            let block = &mut context.world.blocks[index];
+            if clear_config { block.last_config = None; }
+            block.check_content_array_capacity(item_count, liquid_count);
         }
     }
-    for index in 0..world.blocks.len() {
-        refresh_block_views(world, index as crate::ContentId);
+    for index in 0..context.registry.count(ContentType::Block) {
+        refresh_block_views(context.world, index as crate::ContentId);
     }
-    if editor {
-        for building in world.buildings.values_mut() {
-            if let Some(items) = &mut building.items {
-                items.check_array_capacity(world.item_count);
-            }
-            if let Some(liquids) = &mut building.liquids {
-                liquids.check_array_capacity(world.liquid_count);
+    if !context.editor || context.headless { return Ok(()); }
+    let size = context.world.width() * context.world.height();
+    for index in 0..size as usize {
+        // Source captures this exact Tile before any reentrant mutation.
+        let tile = context.world.tiles.geti(index).object_ref();
+        let floor = context.world.resolve_tile(&tile).floor;
+        if context.world.block(floor).content.removed {
+            let mapped = replacement_block(context, floor);
+            context.world.set_floor_on_tile(&tile, mapped);
+        }
+        let overlay = context.world.resolve_tile(&tile).overlay;
+        if context.world.block(overlay).content.removed {
+            let mapped = replacement_block(context, overlay);
+            context.world.set_overlay_on_tile(&tile, mapped);
+        }
+        let block = context.world.resolve_tile(&tile).block;
+        if context.world.block(block).content.removed {
+            let mapped = replacement_block(context, block);
+            if mapped == crate::content::Blocks::AIR {
+                let host = context.world_lifecycle.as_deref_mut()
+                    .ok_or("Editor data patch removal requires its actual world lifecycle host")?;
+                let units = context.units.as_deref_mut()
+                    .ok_or("Editor data patch removal requires the actual UnitWorld")?;
+                let combat = context.combat.as_deref_mut()
+                    .ok_or("Editor data patch removal requires the actual CombatWorld")?;
+                host.remove_tile(context.world, units, combat, context.registry, &tile)
+                    .map_err(|error| error.to_string())?;
+            } else {
+                context.world.resolve_tile_mut(&tile).update_block_reference(mapped);
             }
         }
+        let building = context.world.resolve_tile(&tile).build.clone();
+        if let Some(reference) = building {
+            let units = context.units.as_deref_mut()
+                .ok_or("Editor data patch modules require the actual UnitWorld")?;
+            let building = context.world.resolve_building_ref_mut(units, &reference, None);
+            if building.tile_ref() != &tile { continue; }
+            if let Some(items) = &mut building.items { items.check_array_capacity(item_count); }
+            if let Some(liquids) = &mut building.liquids { liquids.check_array_capacity(liquid_count); }
+        }
     }
+    Ok(())
 }
 
 pub(crate) fn refresh_block_views(world: &mut World, id: crate::ContentId) {

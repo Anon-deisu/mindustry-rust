@@ -1,0 +1,606 @@
+{
+  "created_utc": "2026-12-03T11:53:32.737035+00:00",
+  "source_manifest": "diagnostic89-src.json",
+  "source_manifest_sha256": "713a0f45d5d36b7555880d869f8f97703c56e6fe8e8a22a41d8aa6a6ec908c42",
+  "build_evidence_sha256": "6790ef5b00c8b3ce77317d1ed6457c56bcec50de72c4991d731c65b8d014361e",
+  "runs": {
+    "native89-save": {
+      "record": "native89-save-run.json",
+      "record_sha256": "5ab1e5bbe13f42ab40b689a2a8b133882d7693108fe9a04841d0864039f7bfff",
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_sha256": "5fdcbbdb7cb099c422f2dc841422ce53fb940a5de35b5c570952edfd78e91425",
+      "pid": 46964,
+      "exit_code": 0,
+      "selected_actual_traces": [
+        "[InputTrace] label=\"build-finish\" frame=230 tick=464.3291730087949 player=Some(248) selected=Some(349) carried=Some((888.0, 672.29846, ItemStack { item: 0, amount: 0 })) turrets=[(375, 0, None)] wave=1 enemies=0 bullets=0 units=[(248, 35, 1, 888.0, 672.29846, 150.0)] inventory=[(\"copper\", 165), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0), (114, 84, \"duo\", 1, 250.0)]",
+        "[BuildingTrace] label=\"build-finish\" frame=230 object=0 id=1 tile=(111, 84) block=\"core-shard\" enabled=true items=Some((165, [(0, \"copper\", 165)])) liquids=None item_source=None liquid_source=None conveyor=None item_void_flow=None liquid_flow=None",
+        "[BuildingTrace] label=\"build-finish\" frame=230 object=2 id=375 tile=(114, 84) block=\"duo\" enabled=true items=Some((0, [])) liquids=Some((0, 0.0, [])) item_source=None liquid_source=None conveyor=None item_void_flow=None liquid_flow=Some([(0, \"water\", false, 0.0), (1, \"slag\", false, 0.0), (2, \"oil\", false, 0.0), (3, \"cryofluid\", false, 0.0), (4, \"neoplasm\", false, 0.0), (5, \"arkycite\", false, 0.0), (6, \"gallium\", false, 0.0), (7, \"ozone\", false, 0.0), (8, \"hydrogen\", false, 0.0), (9, \"nitrogen\", false, 0.0), (10, \"cyanogen\", false, 0.0)])",
+        "[UiTrace] label=\"build-finish\" frame=230 state=Playing menu_visible=false menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+        "[InputTrace] label=\"demolished\" frame=490 tick=774.4856720370008 player=Some(248) selected=None carried=Some((888.0, 672.29846, ItemStack { item: 0, amount: 0 })) turrets=[] wave=1 enemies=0 bullets=0 units=[(248, 35, 1, 888.0, 672.29846, 150.0)] inventory=[(\"copper\", 183), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0)]",
+        "[BuildingTrace] label=\"demolished\" frame=490 object=0 id=1 tile=(111, 84) block=\"core-shard\" enabled=true items=Some((183, [(0, \"copper\", 183)])) liquids=None item_source=None liquid_source=None conveyor=None item_void_flow=None liquid_flow=None",
+        "[UiTrace] label=\"demolished\" frame=490 state=Playing menu_visible=false menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+        "[InputTrace] label=\"reset\" frame=550 tick=0 player=None selected=None carried=None turrets=[] wave=1 enemies=0 bullets=0 units=[] inventory=[] construction=[] plans=[] buildings=[]",
+        "[UiTrace] label=\"reset\" frame=550 state=Menu menu_visible=true menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+        "[InputTrace] label=\"loaded\" frame=670 tick=612.4045034945011 player=Some(248) selected=None carried=Some((888.0, 672.29846, ItemStack { item: 0, amount: 0 })) turrets=[(381, 0, None)] wave=1 enemies=0 bullets=0 units=[(248, 35, 1, 888.0, 672.29846, 150.0)] inventory=[(\"copper\", 165), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0), (114, 84, \"duo\", 1, 250.0)]",
+        "[BuildingTrace] label=\"loaded\" frame=670 object=4 id=380 tile=(111, 84) block=\"core-shard\" enabled=true items=Some((165, [(0, \"copper\", 165)])) liquids=None item_source=None liquid_source=None conveyor=None item_void_flow=None liquid_flow=None",
+        "[BuildingTrace] label=\"loaded\" frame=670 object=5 id=381 tile=(114, 84) block=\"duo\" enabled=true items=Some((0, [])) liquids=Some((0, 0.0, [])) item_source=None liquid_source=None conveyor=None item_void_flow=None liquid_flow=Some([(0, \"water\", false, -1.0), (1, \"slag\", false, -1.0), (2, \"oil\", false, -1.0), (3, \"cryofluid\", false, -1.0), (4, \"neoplasm\", false, -1.0), (5, \"arkycite\", false, -1.0), (6, \"gallium\", false, -1.0), (7, \"ozone\", false, -1.0), (8, \"hydrogen\", false, -1.0), (9, \"nitrogen\", false, -1.0), (10, \"cyanogen\", false, -1.0)])",
+        "[UiTrace] label=\"loaded\" frame=670 state=Playing menu_visible=false menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+        "[InputTrace] label=\"post-load-demolished\" frame=820 tick=912.5512098371983 player=Some(248) selected=None carried=Some((888.0, 672.29846, ItemStack { item: 0, amount: 0 })) turrets=[] wave=1 enemies=0 bullets=0 units=[(248, 35, 1, 888.0, 672.29846, 150.0)] inventory=[(\"copper\", 183), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0)]",
+        "[BuildingTrace] label=\"post-load-demolished\" frame=820 object=4 id=380 tile=(111, 84) block=\"core-shard\" enabled=true items=Some((183, [(0, \"copper\", 183)])) liquids=None item_source=None liquid_source=None conveyor=None item_void_flow=None liquid_flow=None",
+        "[UiTrace] label=\"post-load-demolished\" frame=820 state=Playing menu_visible=false menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false"
+      ]
+    },
+    "native89-liquid": {
+      "record": "native89-liquid-run.json",
+      "record_sha256": "64b7f1941caffad2043aa8a9ebad3434b8a7d0533a77ae9145757d26c8775b2c",
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_sha256": "17c245e20f753c52e50f0ec5ba4bb9ead4e106b4fe4a8445b9d759774a4cce12",
+      "pid": 62116,
+      "exit_code": 0,
+      "selected_actual_traces": [
+        "[InputTrace] label=\"source-water\" frame=620 tick=1075.840335816145 player=Some(259) selected=None carried=Some((888.0, 672.2978, ItemStack { item: 0, amount: 0 })) turrets=[] wave=1 enemies=0 bullets=0 units=[(259, 35, 1, 888.0, 672.2978, 150.0)] inventory=[(\"copper\", 200), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0), (114, 84, \"liquid-source\", 1, 40.0), (116, 84, \"liquid-void\", 1, 40.0), (115, 84, \"conduit\", 1, 45.0)]",
+        "[BuildingTrace] label=\"source-water\" frame=620 object=0 id=1 tile=(111, 84) block=\"core-shard\" enabled=true items=Some((200, [(0, \"copper\", 200)])) liquids=None item_source=None liquid_source=None conveyor=None item_void_flow=None liquid_flow=None",
+        "[BuildingTrace] label=\"source-water\" frame=620 object=2 id=391 tile=(114, 84) block=\"liquid-source\" enabled=true items=None liquids=Some((0, 9980.0, [(0, \"water\", 9980.0)])) item_source=None liquid_source=Some(Some(0)) conveyor=None item_void_flow=None liquid_flow=Some([(0, \"water\", false, 0.0), (1, \"slag\", false, 0.0), (2, \"oil\", false, 0.0), (3, \"cryofluid\", false, 0.0), (4, \"neoplasm\", false, 0.0), (5, \"arkycite\", false, 0.0), (6, \"gallium\", false, 0.0), (7, \"ozone\", false, 0.0), (8, \"hydrogen\", false, 0.0), (9, \"nitrogen\", false, 0.0), (10, \"cyanogen\", false, 0.0)])",
+        "[BuildingTrace] label=\"source-water\" frame=620 object=4 id=394 tile=(116, 84) block=\"liquid-void\" enabled=true items=None liquids=Some((0, 0.0, [])) item_source=None liquid_source=None conveyor=None item_void_flow=None liquid_flow=Some([(0, \"water\", false, -1.0), (1, \"slag\", false, -1.0), (2, \"oil\", false, -1.0), (3, \"cryofluid\", false, -1.0), (4, \"neoplasm\", false, -1.0), (5, \"arkycite\", false, -1.0), (6, \"gallium\", false, -1.0), (7, \"ozone\", false, -1.0), (8, \"hydrogen\", false, -1.0), (9, \"nitrogen\", false, -1.0), (10, \"cyanogen\", false, -1.0)])",
+        "[BuildingTrace] label=\"source-water\" frame=620 object=6 id=397 tile=(115, 84) block=\"conduit\" enabled=true items=None liquids=Some((0, 0.0, [])) item_source=None liquid_source=None conveyor=None item_void_flow=None liquid_flow=Some([(0, \"water\", false, -1.0), (1, \"slag\", false, -1.0), (2, \"oil\", false, -1.0), (3, \"cryofluid\", false, -1.0), (4, \"neoplasm\", false, -1.0), (5, \"arkycite\", false, -1.0), (6, \"gallium\", false, -1.0), (7, \"ozone\", false, -1.0), (8, \"hydrogen\", false, -1.0), (9, \"nitrogen\", false, -1.0), (10, \"cyanogen\", false, -1.0)])",
+        "[UiTrace] label=\"source-water\" frame=620 state=Playing menu_visible=false menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+        "[InputTrace] label=\"liquid-flow-early\" frame=650 tick=1135.8809013068676 player=Some(259) selected=None carried=Some((888.0, 672.2978, ItemStack { item: 0, amount: 0 })) turrets=[] wave=1 enemies=0 bullets=0 units=[(259, 35, 1, 888.0, 672.2978, 150.0)] inventory=[(\"copper\", 200), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0), (114, 84, \"liquid-source\", 1, 40.0), (116, 84, \"liquid-void\", 1, 40.0), (115, 84, \"conduit\", 1, 45.0)]",
+        "[BuildingTrace] label=\"liquid-flow-early\" frame=650 object=0 id=1 tile=(111, 84) block=\"core-shard\" enabled=true items=Some((200, [(0, \"copper\", 200)])) liquids=None item_source=None liquid_source=None conveyor=None item_void_flow=None liquid_flow=None",
+        "[BuildingTrace] label=\"liquid-flow-early\" frame=650 object=2 id=391 tile=(114, 84) block=\"liquid-source\" enabled=true items=None liquids=Some((0, 9980.0, [(0, \"water\", 9980.0)])) item_source=None liquid_source=Some(Some(0)) conveyor=None item_void_flow=None liquid_flow=Some([(0, \"water\", false, -1.0), (1, \"slag\", false, -1.0), (2, \"oil\", false, -1.0), (3, \"cryofluid\", false, -1.0), (4, \"neoplasm\", false, -1.0), (5, \"arkycite\", false, -1.0), (6, \"gallium\", false, -1.0), (7, \"ozone\", false, -1.0), (8, \"hydrogen\", false, -1.0), (9, \"nitrogen\", false, -1.0), (10, \"cyanogen\", false, -1.0)])",
+        "[BuildingTrace] label=\"liquid-flow-early\" frame=650 object=4 id=394 tile=(116, 84) block=\"liquid-void\" enabled=true items=None liquids=Some((0, 0.0, [])) item_source=None liquid_source=None conveyor=None item_void_flow=None liquid_flow=Some([(0, \"water\", true, -60.0), (1, \"slag\", false, -60.0), (2, \"oil\", false, -60.0), (3, \"cryofluid\", false, -60.0), (4, \"neoplasm\", false, -60.0), (5, \"arkycite\", false, -60.0), (6, \"gallium\", false, -60.0), (7, \"ozone\", false, -60.0), (8, \"hydrogen\", false, -60.0), (9, \"nitrogen\", false, -60.0), (10, \"cyanogen\", false, -60.0)])",
+        "[BuildingTrace] label=\"liquid-flow-early\" frame=650 object=6 id=397 tile=(115, 84) block=\"conduit\" enabled=true items=None liquids=Some((0, 0.0, [])) item_source=None liquid_source=None conveyor=None item_void_flow=None liquid_flow=Some([(0, \"water\", false, -1.0), (1, \"slag\", false, -1.0), (2, \"oil\", false, -1.0), (3, \"cryofluid\", false, -1.0), (4, \"neoplasm\", false, -1.0), (5, \"arkycite\", false, -1.0), (6, \"gallium\", false, -1.0), (7, \"ozone\", false, -1.0), (8, \"hydrogen\", false, -1.0), (9, \"nitrogen\", false, -1.0), (10, \"cyanogen\", false, -1.0)])",
+        "[UiTrace] label=\"liquid-flow-early\" frame=650 state=Playing menu_visible=false menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+        "[InputTrace] label=\"liquid-flow-late\" frame=800 tick=1435.988749831915 player=Some(259) selected=None carried=Some((888.0, 672.2978, ItemStack { item: 0, amount: 0 })) turrets=[] wave=1 enemies=0 bullets=0 units=[(259, 35, 1, 888.0, 672.2978, 150.0)] inventory=[(\"copper\", 200), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0), (114, 84, \"liquid-source\", 1, 40.0), (116, 84, \"liquid-void\", 1, 40.0), (115, 84, \"conduit\", 1, 45.0)]",
+        "[BuildingTrace] label=\"liquid-flow-late\" frame=800 object=0 id=1 tile=(111, 84) block=\"core-shard\" enabled=true items=Some((200, [(0, \"copper\", 200)])) liquids=None item_source=None liquid_source=None conveyor=None item_void_flow=None liquid_flow=None",
+        "[BuildingTrace] label=\"liquid-flow-late\" frame=800 object=2 id=391 tile=(114, 84) block=\"liquid-source\" enabled=true items=None liquids=Some((0, 9980.0, [(0, \"water\", 9980.0)])) item_source=None liquid_source=Some(Some(0)) conveyor=None item_void_flow=None liquid_flow=Some([(0, \"water\", false, -1.0), (1, \"slag\", false, -1.0), (2, \"oil\", false, -1.0), (3, \"cryofluid\", false, -1.0), (4, \"neoplasm\", false, -1.0), (5, \"arkycite\", false, -1.0), (6, \"gallium\", false, -1.0), (7, \"ozone\", false, -1.0), (8, \"hydrogen\", false, -1.0), (9, \"nitrogen\", false, -1.0), (10, \"cyanogen\", false, -1.0)])",
+        "[BuildingTrace] label=\"liquid-flow-late\" frame=800 object=4 id=394 tile=(116, 84) block=\"liquid-void\" enabled=true items=None liquids=Some((0, 0.0, [])) item_source=None liquid_source=None conveyor=None item_void_flow=None liquid_flow=Some([(0, \"water\", true, 620.00006), (1, \"slag\", false, 0.0), (2, \"oil\", false, 0.0), (3, \"cryofluid\", false, 0.0), (4, \"neoplasm\", false, 0.0), (5, \"arkycite\", false, 0.0), (6, \"gallium\", false, 0.0), (7, \"ozone\", false, 0.0), (8, \"hydrogen\", false, 0.0), (9, \"nitrogen\", false, 0.0), (10, \"cyanogen\", false, 0.0)])",
+        "[BuildingTrace] label=\"liquid-flow-late\" frame=800 object=6 id=397 tile=(115, 84) block=\"conduit\" enabled=true items=None liquids=Some((0, 0.0, [])) item_source=None liquid_source=None conveyor=None item_void_flow=None liquid_flow=Some([(0, \"water\", false, -1.0), (1, \"slag\", false, -1.0), (2, \"oil\", false, -1.0), (3, \"cryofluid\", false, -1.0), (4, \"neoplasm\", false, -1.0), (5, \"arkycite\", false, -1.0), (6, \"gallium\", false, -1.0), (7, \"ozone\", false, -1.0), (8, \"hydrogen\", false, -1.0), (9, \"nitrogen\", false, -1.0), (10, \"cyanogen\", false, -1.0)])",
+        "[UiTrace] label=\"liquid-flow-late\" frame=800 state=Playing menu_visible=false menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+        "[InputTrace] label=\"source-water-cleared\" frame=940 tick=1716.1453756988049 player=Some(259) selected=None carried=Some((888.0, 672.2978, ItemStack { item: 0, amount: 0 })) turrets=[] wave=1 enemies=0 bullets=0 units=[(259, 35, 1, 888.0, 672.2978, 150.0)] inventory=[(\"copper\", 200), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0), (114, 84, \"liquid-source\", 1, 40.0), (116, 84, \"liquid-void\", 1, 40.0), (115, 84, \"conduit\", 1, 45.0)]",
+        "[BuildingTrace] label=\"source-water-cleared\" frame=940 object=0 id=1 tile=(111, 84) block=\"core-shard\" enabled=true items=Some((200, [(0, \"copper\", 200)])) liquids=None item_source=None liquid_source=None conveyor=None item_void_flow=None liquid_flow=None",
+        "[BuildingTrace] label=\"source-water-cleared\" frame=940 object=2 id=391 tile=(114, 84) block=\"liquid-source\" enabled=true items=None liquids=Some((0, 0.0, [])) item_source=None liquid_source=Some(None) conveyor=None item_void_flow=None liquid_flow=Some([(0, \"water\", false, 0.0), (1, \"slag\", false, 0.0), (2, \"oil\", false, 0.0), (3, \"cryofluid\", false, 0.0), (4, \"neoplasm\", false, 0.0), (5, \"arkycite\", false, 0.0), (6, \"gallium\", false, 0.0), (7, \"ozone\", false, 0.0), (8, \"hydrogen\", false, 0.0), (9, \"nitrogen\", false, 0.0), (10, \"cyanogen\", false, 0.0)])",
+        "[BuildingTrace] label=\"source-water-cleared\" frame=940 object=4 id=394 tile=(116, 84) block=\"liquid-void\" enabled=true items=None liquids=Some((0, 0.0, [])) item_source=None liquid_source=None conveyor=None item_void_flow=None liquid_flow=Some([(0, \"water\", false, -1.0), (1, \"slag\", false, -1.0), (2, \"oil\", false, -1.0), (3, \"cryofluid\", false, -1.0), (4, \"neoplasm\", false, -1.0), (5, \"arkycite\", false, -1.0), (6, \"gallium\", false, -1.0), (7, \"ozone\", false, -1.0), (8, \"hydrogen\", false, -1.0), (9, \"nitrogen\", false, -1.0), (10, \"cyanogen\", false, -1.0)])",
+        "[BuildingTrace] label=\"source-water-cleared\" frame=940 object=6 id=397 tile=(115, 84) block=\"conduit\" enabled=true items=None liquids=Some((0, 0.0, [])) item_source=None liquid_source=None conveyor=None item_void_flow=None liquid_flow=Some([(0, \"water\", false, -1.0), (1, \"slag\", false, -1.0), (2, \"oil\", false, -1.0), (3, \"cryofluid\", false, -1.0), (4, \"neoplasm\", false, -1.0), (5, \"arkycite\", false, -1.0), (6, \"gallium\", false, -1.0), (7, \"ozone\", false, -1.0), (8, \"hydrogen\", false, -1.0), (9, \"nitrogen\", false, -1.0), (10, \"cyanogen\", false, -1.0)])",
+        "[UiTrace] label=\"source-water-cleared\" frame=940 state=Playing menu_visible=false menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+        "[InputTrace] label=\"conduit-drained\" frame=1000 tick=1836.183931082487 player=Some(259) selected=None carried=Some((888.0, 672.2978, ItemStack { item: 0, amount: 0 })) turrets=[] wave=1 enemies=0 bullets=0 units=[(259, 35, 1, 888.0, 672.2978, 150.0)] inventory=[(\"copper\", 200), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0), (114, 84, \"liquid-source\", 1, 40.0), (116, 84, \"liquid-void\", 1, 40.0), (115, 84, \"conduit\", 1, 45.0)]",
+        "[BuildingTrace] label=\"conduit-drained\" frame=1000 object=0 id=1 tile=(111, 84) block=\"core-shard\" enabled=true items=Some((200, [(0, \"copper\", 200)])) liquids=None item_source=None liquid_source=None conveyor=None item_void_flow=None liquid_flow=None",
+        "[BuildingTrace] label=\"conduit-drained\" frame=1000 object=2 id=391 tile=(114, 84) block=\"liquid-source\" enabled=true items=None liquids=Some((0, 0.0, [])) item_source=None liquid_source=Some(None) conveyor=None item_void_flow=None liquid_flow=Some([(0, \"water\", false, -1.0), (1, \"slag\", false, -1.0), (2, \"oil\", false, -1.0), (3, \"cryofluid\", false, -1.0), (4, \"neoplasm\", false, -1.0), (5, \"arkycite\", false, -1.0), (6, \"gallium\", false, -1.0), (7, \"ozone\", false, -1.0), (8, \"hydrogen\", false, -1.0), (9, \"nitrogen\", false, -1.0), (10, \"cyanogen\", false, -1.0)])",
+        "[BuildingTrace] label=\"conduit-drained\" frame=1000 object=4 id=394 tile=(116, 84) block=\"liquid-void\" enabled=true items=None liquids=Some((0, 0.0, [])) item_source=None liquid_source=None conveyor=None item_void_flow=None liquid_flow=Some([(0, \"water\", false, 0.0), (1, \"slag\", false, 0.0), (2, \"oil\", false, 0.0), (3, \"cryofluid\", false, 0.0), (4, \"neoplasm\", false, 0.0), (5, \"arkycite\", false, 0.0), (6, \"gallium\", false, 0.0), (7, \"ozone\", false, 0.0), (8, \"hydrogen\", false, 0.0), (9, \"nitrogen\", false, 0.0), (10, \"cyanogen\", false, 0.0)])",
+        "[BuildingTrace] label=\"conduit-drained\" frame=1000 object=6 id=397 tile=(115, 84) block=\"conduit\" enabled=true items=None liquids=Some((0, 0.0, [])) item_source=None liquid_source=None conveyor=None item_void_flow=None liquid_flow=Some([(0, \"water\", false, -1.0), (1, \"slag\", false, -1.0), (2, \"oil\", false, -1.0), (3, \"cryofluid\", false, -1.0), (4, \"neoplasm\", false, -1.0), (5, \"arkycite\", false, -1.0), (6, \"gallium\", false, -1.0), (7, \"ozone\", false, -1.0), (8, \"hydrogen\", false, -1.0), (9, \"nitrogen\", false, -1.0), (10, \"cyanogen\", false, -1.0)])",
+        "[UiTrace] label=\"conduit-drained\" frame=1000 state=Playing menu_visible=false menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false"
+      ]
+    }
+  },
+  "actual_state_checks": {
+    "save": {
+      "build-finish": {
+        "tick": 464.3291730087949,
+        "buildings": [
+          [
+            111,
+            84,
+            "core-shard",
+            1,
+            1100.0
+          ],
+          [
+            114,
+            84,
+            "duo",
+            1,
+            250.0
+          ]
+        ],
+        "inventory": [
+          [
+            "copper",
+            165
+          ],
+          [
+            "lead",
+            0
+          ],
+          [
+            "metaglass",
+            0
+          ],
+          [
+            "graphite",
+            0
+          ],
+          [
+            "sand",
+            0
+          ],
+          [
+            "coal",
+            0
+          ],
+          [
+            "titanium",
+            0
+          ],
+          [
+            "thorium",
+            0
+          ],
+          [
+            "scrap",
+            0
+          ],
+          [
+            "silicon",
+            0
+          ],
+          [
+            "plastanium",
+            0
+          ],
+          [
+            "phase-fabric",
+            0
+          ],
+          [
+            "surge-alloy",
+            0
+          ],
+          [
+            "spore-pod",
+            0
+          ],
+          [
+            "blast-compound",
+            0
+          ],
+          [
+            "pyratite",
+            0
+          ],
+          [
+            "beryllium",
+            0
+          ],
+          [
+            "tungsten",
+            0
+          ],
+          [
+            "oxide",
+            0
+          ],
+          [
+            "carbide",
+            0
+          ],
+          [
+            "fissile-matter",
+            0
+          ],
+          [
+            "dormant-cyst",
+            0
+          ]
+        ],
+        "units": [
+          [
+            248,
+            35,
+            1,
+            888.0,
+            672.29846,
+            150.0
+          ]
+        ],
+        "ui_state": "Playing"
+      },
+      "demolished": {
+        "tick": 774.4856720370008,
+        "buildings": [
+          [
+            111,
+            84,
+            "core-shard",
+            1,
+            1100.0
+          ]
+        ],
+        "inventory": [
+          [
+            "copper",
+            183
+          ],
+          [
+            "lead",
+            0
+          ],
+          [
+            "metaglass",
+            0
+          ],
+          [
+            "graphite",
+            0
+          ],
+          [
+            "sand",
+            0
+          ],
+          [
+            "coal",
+            0
+          ],
+          [
+            "titanium",
+            0
+          ],
+          [
+            "thorium",
+            0
+          ],
+          [
+            "scrap",
+            0
+          ],
+          [
+            "silicon",
+            0
+          ],
+          [
+            "plastanium",
+            0
+          ],
+          [
+            "phase-fabric",
+            0
+          ],
+          [
+            "surge-alloy",
+            0
+          ],
+          [
+            "spore-pod",
+            0
+          ],
+          [
+            "blast-compound",
+            0
+          ],
+          [
+            "pyratite",
+            0
+          ],
+          [
+            "beryllium",
+            0
+          ],
+          [
+            "tungsten",
+            0
+          ],
+          [
+            "oxide",
+            0
+          ],
+          [
+            "carbide",
+            0
+          ],
+          [
+            "fissile-matter",
+            0
+          ],
+          [
+            "dormant-cyst",
+            0
+          ]
+        ],
+        "units": [
+          [
+            248,
+            35,
+            1,
+            888.0,
+            672.29846,
+            150.0
+          ]
+        ],
+        "ui_state": "Playing"
+      },
+      "reset": {
+        "tick": 0.0,
+        "buildings": [],
+        "inventory": [],
+        "units": [],
+        "ui_state": "Menu"
+      },
+      "loaded": {
+        "tick": 612.4045034945011,
+        "buildings": [
+          [
+            111,
+            84,
+            "core-shard",
+            1,
+            1100.0
+          ],
+          [
+            114,
+            84,
+            "duo",
+            1,
+            250.0
+          ]
+        ],
+        "inventory": [
+          [
+            "copper",
+            165
+          ],
+          [
+            "lead",
+            0
+          ],
+          [
+            "metaglass",
+            0
+          ],
+          [
+            "graphite",
+            0
+          ],
+          [
+            "sand",
+            0
+          ],
+          [
+            "coal",
+            0
+          ],
+          [
+            "titanium",
+            0
+          ],
+          [
+            "thorium",
+            0
+          ],
+          [
+            "scrap",
+            0
+          ],
+          [
+            "silicon",
+            0
+          ],
+          [
+            "plastanium",
+            0
+          ],
+          [
+            "phase-fabric",
+            0
+          ],
+          [
+            "surge-alloy",
+            0
+          ],
+          [
+            "spore-pod",
+            0
+          ],
+          [
+            "blast-compound",
+            0
+          ],
+          [
+            "pyratite",
+            0
+          ],
+          [
+            "beryllium",
+            0
+          ],
+          [
+            "tungsten",
+            0
+          ],
+          [
+            "oxide",
+            0
+          ],
+          [
+            "carbide",
+            0
+          ],
+          [
+            "fissile-matter",
+            0
+          ],
+          [
+            "dormant-cyst",
+            0
+          ]
+        ],
+        "units": [
+          [
+            248,
+            35,
+            1,
+            888.0,
+            672.29846,
+            150.0
+          ]
+        ],
+        "ui_state": "Playing"
+      },
+      "post-load-demolished": {
+        "tick": 912.5512098371983,
+        "buildings": [
+          [
+            111,
+            84,
+            "core-shard",
+            1,
+            1100.0
+          ]
+        ],
+        "inventory": [
+          [
+            "copper",
+            183
+          ],
+          [
+            "lead",
+            0
+          ],
+          [
+            "metaglass",
+            0
+          ],
+          [
+            "graphite",
+            0
+          ],
+          [
+            "sand",
+            0
+          ],
+          [
+            "coal",
+            0
+          ],
+          [
+            "titanium",
+            0
+          ],
+          [
+            "thorium",
+            0
+          ],
+          [
+            "scrap",
+            0
+          ],
+          [
+            "silicon",
+            0
+          ],
+          [
+            "plastanium",
+            0
+          ],
+          [
+            "phase-fabric",
+            0
+          ],
+          [
+            "surge-alloy",
+            0
+          ],
+          [
+            "spore-pod",
+            0
+          ],
+          [
+            "blast-compound",
+            0
+          ],
+          [
+            "pyratite",
+            0
+          ],
+          [
+            "beryllium",
+            0
+          ],
+          [
+            "tungsten",
+            0
+          ],
+          [
+            "oxide",
+            0
+          ],
+          [
+            "carbide",
+            0
+          ],
+          [
+            "fissile-matter",
+            0
+          ],
+          [
+            "dormant-cyst",
+            0
+          ]
+        ],
+        "units": [
+          [
+            248,
+            35,
+            1,
+            888.0,
+            672.29846,
+            150.0
+          ]
+        ],
+        "ui_state": "Playing"
+      }
+    },
+    "liquid": {
+      "source-water": {
+        "frame": 620,
+        "sink_id": 394,
+        "sink_water_has_flow": false,
+        "sink_water_rate": -1.0,
+        "source_water_selected": true,
+        "source_empty": false,
+        "conduit_empty": true,
+        "sink_empty": true
+      },
+      "liquid-flow-early": {
+        "frame": 650,
+        "sink_id": 394,
+        "sink_water_has_flow": true,
+        "sink_water_rate": -60.0,
+        "source_water_selected": true,
+        "source_empty": false,
+        "conduit_empty": true,
+        "sink_empty": true
+      },
+      "liquid-flow-late": {
+        "frame": 800,
+        "sink_id": 394,
+        "sink_water_has_flow": true,
+        "sink_water_rate": 620.00006,
+        "source_water_selected": true,
+        "source_empty": false,
+        "conduit_empty": true,
+        "sink_empty": true
+      },
+      "source-water-cleared": {
+        "frame": 940,
+        "sink_id": 394,
+        "sink_water_has_flow": false,
+        "sink_water_rate": -1.0,
+        "source_water_selected": false,
+        "source_empty": true,
+        "conduit_empty": true,
+        "sink_empty": true
+      },
+      "conduit-drained": {
+        "frame": 1000,
+        "sink_id": 394,
+        "sink_water_has_flow": false,
+        "sink_water_rate": 0.0,
+        "source_water_selected": false,
+        "source_empty": true,
+        "conduit_empty": true,
+        "sink_empty": true
+      }
+    },
+    "metadata_sha256": "ce3cec38136f1e6adb630f9d4b248f42fe90368bf6f3405de5068fe203f4e3e7",
+    "main_save_sha256": "04f6850e59e72e2ebb7c9754f6d4f033d056e1fb52d1cf709aa4e0e0fca49cb0",
+    "status": "passed"
+  }
+}

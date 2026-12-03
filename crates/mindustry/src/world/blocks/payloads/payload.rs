@@ -166,6 +166,20 @@ impl Payload {
                         }
                         return Ok(Self::Build(payload));
                     }
+                    if matches!(payload.logistics.as_deref(), Some(crate::world::blocks::distribution::runtime::LogisticsState::LiquidBlock)) {
+                        // LiquidBuild inherits Building.updatePayload and the empty updateTile.
+                        use crate::world::consumers::{ConsumerContext, ConsumptionState};
+                        payload.build.update_time_scale(delta);
+                        let mut consumption = ConsumptionState::base(&payload.build);
+                        consumption.cheating = rules.teams.get(payload.build.team).cheat;
+                        payload.build.update_consumption(
+                            world.block(payload.build.block),
+                            delta,
+                            consumption,
+                            ConsumerContext { items: &world.items, liquids: &world.liquids },
+                        );
+                        return Ok(Self::Build(payload));
+                    }
                     if crate::world::blocks::distribution::runtime::LogisticsRuntime::update_power_payload(
                         world, &mut payload.build, payload.logistics.as_mut().unwrap(), delta
                     ) {

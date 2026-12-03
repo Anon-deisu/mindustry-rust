@@ -1,0 +1,126 @@
+5 block port89-liquid-transport-prism-liquid-block
+6 block port89-liquid-transport-prism-conduit
+7 block port89-liquid-transport-prism-armored-conduit
+8 block port89-liquid-transport-prism-liquid-junction
+9 block port89-liquid-transport-prism-liquid-router
+20 move 307.5 262.5
+21 left down
+22 left up
+35 move 652.5 472.5
+36 left down
+37 left up
+45 text Maze
+55 move 351 390
+56 left down
+57 left up
+70 move 712.5 222
+71 left down
+72 left up
+85 move 840 927
+86 left down
+87 left up
+190 trace transport-sandbox-player
+220 trace transport-sandbox-ready
+230 move 1312.5 787.5
+231 left down
+233 left up
+240 move 937.5 723
+241 left down
+243 left up
+245 trace transport-first-liquid-block
+250 key left down
+251 key left up
+255 trace selected-mod-liquid-router
+260 key left down
+261 key left up
+265 trace selected-mod-liquid-junction
+270 key left down
+271 key left up
+275 trace selected-mod-armored-conduit
+280 key left down
+281 key left up
+285 trace selected-mod-conduit
+290 key left down
+291 key left up
+295 trace selected-mod-liquid-block
+300 key left down
+301 key left up
+305 trace selected-liquid-void
+310 key left down
+311 key left up
+315 trace selected-liquid-source
+330 move 771 525
+331 left down
+333 left up
+400 trace liquid-source-built
+410 key right down
+411 key right up
+415 trace selected-liquid-void
+420 move 771 365
+421 left down
+423 left up
+490 trace liquid-void-built
+500 key right down
+501 key right up
+505 trace selected-mod-liquid-block
+510 move 803 525
+511 left down
+513 left up
+580 trace mod-liquid-block-built-east
+590 key right down
+591 key right up
+595 trace selected-mod-conduit
+600 move 771 493
+601 left down
+603 left up
+670 trace mod-conduit-built-north
+680 key right down
+681 key right up
+685 trace selected-mod-armored-conduit
+690 move 771 461
+691 left down
+693 left up
+760 trace mod-armored-conduit-built-north
+770 key right down
+771 key right up
+775 trace selected-mod-liquid-junction
+780 move 771 429
+781 left down
+783 left up
+850 trace mod-liquid-junction-built
+860 key right down
+861 key right up
+865 trace selected-mod-liquid-router
+870 move 771 397
+871 left down
+873 left up
+940 trace liquid-chain-built
+950 right down
+951 right up
+960 move 771 525
+961 left down
+963 left up
+990 move 681 575
+991 left down
+993 left up
+1010 trace liquid-source-water
+1015 move 771 365
+1040 trace liquid-flow-pending
+1200 trace liquid-flow-active
+1360 trace liquid-flow-measured
+1360 capture target/verification/next89-transport-liquid-flow.png
+1400 move 771 525
+1401 left down
+1403 left up
+1430 move 681 575
+1431 left down
+1433 left up
+1450 trace liquid-source-cleared
+1460 move 771 365
+1620 trace liquid-chain-drained-passive-base-retained
+1620 capture target/verification/next89-transport-liquid-drained.png
+1630 atlas port89-liquid-transport-prism-liquid-block-top target/verification/next89-transport-liquid-base-atlas.png
+1631 atlas port89-liquid-transport-prism-conduit-top-0 target/verification/next89-transport-liquid-conduit-atlas.png
+1632 atlas port89-liquid-transport-prism-armored-conduit-top-0 target/verification/next89-transport-liquid-armored-atlas.png
+1633 atlas port89-liquid-transport-prism-liquid-junction target/verification/next89-transport-liquid-junction-atlas.png
+1634 atlas port89-liquid-transport-prism-liquid-router target/verification/next89-transport-liquid-router-atlas.png

@@ -103,6 +103,7 @@ impl LogisticsState {
             | Self::Conduit(_)
             | Self::LiquidVoid
             | Self::LiquidRouter
+            | Self::LiquidBlock
             | Self::LiquidJunction
             | Self::Storage { .. }
             | Self::PowerNode
@@ -165,6 +166,7 @@ impl LogisticsState {
             | Self::Conduit(_)
             | Self::LiquidVoid
             | Self::LiquidRouter
+            | Self::LiquidBlock
             | Self::LiquidJunction
             | Self::Storage { .. }
             | Self::PowerNode

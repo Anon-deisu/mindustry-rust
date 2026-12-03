@@ -257,17 +257,20 @@ impl ContentParser {
             units.as_deref_mut(),
             registry,
         )?;
-        let value = unlockable_mut(world, units, pending.key)?;
-        // Newly constructed objects resolve their own name, not the vanilla
-        // readBundle target chosen before a type-redeclaration.
-        let localized_prefix = if block {
-            format!("{content_type}.{}.", value.name)
-        } else { prefix };
-        if let Some(name) = bundle.get(&format!("{localized_prefix}name")) {
-            value.localized_name = name.into();
-        }
-        if let Some(description) = bundle.get(&format!("{localized_prefix}description")) {
-            value.description = Some(description.into());
+        // Existing Block metadata was handled by readBundle above. Merely
+        // changing speed must not reset a prior mod's localizedName.
+        let existing_block = block && existing == Some(pending.key.id);
+        if !existing_block {
+            let value = unlockable_mut(world, units, pending.key)?;
+            let localized_prefix = if block {
+                format!("{content_type}.{}.", value.name)
+            } else { prefix };
+            if let Some(name) = bundle.get(&format!("{localized_prefix}name")) {
+                value.localized_name = name.into();
+            }
+            if let Some(description) = bundle.get(&format!("{localized_prefix}description")) {
+                value.description = Some(description.into());
+            }
         }
         Ok(pending)
     }

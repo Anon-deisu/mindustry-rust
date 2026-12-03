@@ -88,6 +88,12 @@ impl Tile {
     pub fn reference_count(&self) -> usize { self.reference.reference_count() }
     pub fn build_id(&self) -> Option<EntityId> { self.build.as_ref().map(BuildingRef::current_id) }
 
+    /// DataPatcher's original Tile.updateBlockReference: only the Tile's block
+    /// reference changes. This is not placement and does not reinitialize build.
+    pub(crate) fn update_block_reference(&mut self, block: ContentId) {
+        self.block = block;
+    }
+
     pub fn new(x: i32, y: i32) -> Self {
         Self::with_blocks(x, y, 0, 0, 0)
     }

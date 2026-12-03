@@ -1,7 +1,7 @@
 # Mindustry Rust port
 
-**Unfinished full-port project: snapshot81c Windows source checkpoint.**
+**Unfinished full-port project: snapshot89a Windows source checkpoint.**
 
-Desktop build and real Maze save/reset/load and Liquid source/conduit/void flow pass. Base81 workspace check passed; separately dated Item-chain and Router-mod observations are preserved. Full gameplay, general mod compatibility and original-UI visual fidelity remain unfinished.
+Base89 workspace check, desktop build and real Maze save/reset/load pass. Snapshot89a adds read-only Mod-definition inspection, builds successfully and passes real transport through custom Conveyor/ArmoredConveyor and Conduit/ArmoredConduit/Junction/Router definitions. Seven actual typed Mod definitions and forward Item requirements were observed; full gameplay and original-UI fidelity remain unfinished.
 
-See [scope and actual evidence](docs/SNAPSHOT81C.md), [source inventory](docs/PORT_STATUS.md), [asset staging](docs/ASSETS.md), and [licenses](NOTICE). File associations are not completion percentages. Executables are separately maintained local deliverables.
+See [scope and actual evidence](docs/SNAPSHOT89A.md), [source inventory](docs/PORT_STATUS.md), [asset staging](docs/ASSETS.md), and [licenses](NOTICE). File associations are not completion percentages. Executables are separately maintained local deliverables.

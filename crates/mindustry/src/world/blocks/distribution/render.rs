@@ -539,6 +539,9 @@ impl LogisticsRuntime {
             LogisticsBlock::Conduit(_) | LogisticsBlock::ArmoredConduit(_) => {
                 vec!["conduit-bottom".into(), format!("{}-top-0", block.name)]
             }
+            LogisticsBlock::LiquidBlock => {
+                vec![format!("{}-bottom", block.name), format!("{}-top", block.name)]
+            }
             LogisticsBlock::LiquidRouter(_) => {
                 vec![format!("{}-bottom", block.name), block.name.clone()]
             }

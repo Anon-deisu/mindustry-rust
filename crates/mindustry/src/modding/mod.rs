@@ -2,6 +2,8 @@ mod block_class_map;
 mod block_content;
 mod block_content_fields;
 mod block_content_init;
+mod conveyor_content;
+mod liquid_content;
 pub mod content_parser;
 mod content_research;
 pub mod data;

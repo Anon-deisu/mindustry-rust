@@ -83,6 +83,18 @@ pub(crate) fn read(
     value: &Jval,
     registry: &ContentRegistry,
 ) -> Result<(), String> {
+    for warning in read_declared(block, value, registry)? {
+        eprintln!("{warning}");
+    }
+    Ok(())
+}
+
+pub(crate) fn read_declared(
+    block: &mut Block,
+    value: &Jval,
+    registry: &ContentRegistry,
+) -> Result<Vec<String>, String> {
+    let mut warnings = Vec::new();
     let Jval::Object(entries) = value else {
         return Err("consumes must be an object".into());
     };
@@ -93,8 +105,26 @@ pub(crate) fn read(
                 value => vec![string(value)?],
             };
             for kind in kinds {
-                // Validate the class even when there are no current consumers.
-                let family = remove_family(&kind)?;
+                let mut chars = kind.chars();
+                let normalized = match chars.next() {
+                    Some(first) => first.to_lowercase().collect::<String>() + chars.as_str(),
+                    None => String::new(),
+                };
+                let family = match remove_family(if kind == "all" || normalized != "all" { &normalized } else { &kind }) {
+                    Ok(family) => family,
+                    Err(error) => {
+                        let mut chars = kind.chars();
+                        let class = format!("Consume{}", match chars.next() {
+                            Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                            None => String::new(),
+                        });
+                        if super::block_class_map::CLASSES.iter().any(|(simple, _)| *simple == class) && class != "Consume" {
+                            return Err(error);
+                        }
+                        warnings.push(format!("Unknown consumer type '{kind}' (Class: {class}) in consume: remove."));
+                        continue;
+                    }
+                };
                 block.consumers.retain(|consumer| !family(consumer));
             }
             continue;
@@ -205,7 +235,7 @@ pub(crate) fn read(
         }
         block.add_consumer(consumer);
     }
-    Ok(())
+    Ok(warnings)
 }
 
 fn remove_family(name: &str) -> Result<fn(&Consumer) -> bool, String> {

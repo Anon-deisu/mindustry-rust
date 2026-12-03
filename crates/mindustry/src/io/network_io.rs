@@ -409,6 +409,7 @@ fn read_patches(
         headless: context.headless,
         editor: false,
         planet: planet.as_deref(),
+        world_lifecycle: None,
     };
     let report = match context.asset_runtime.as_mut() {
         Some(runtime) => data.borrow_mut().load(

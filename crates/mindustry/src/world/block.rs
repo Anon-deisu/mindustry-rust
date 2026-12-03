@@ -519,7 +519,7 @@ impl Block {
         }
         self.apply_consumers(items, liquids);
     }
-    fn apply_consumers(&mut self, items: &[crate::type_::Item], liquids: &[crate::type_::Liquid]) {
+    pub(crate) fn apply_consumers(&mut self, items: &[crate::type_::Item], liquids: &[crate::type_::Liquid]) {
         let content = super::consumers::ConsumerContext { items, liquids };
         self.has_consumers = !self.consumers.is_empty();
         self.item_filter = vec![false; items.len()];

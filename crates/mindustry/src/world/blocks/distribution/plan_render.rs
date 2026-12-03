@@ -259,6 +259,7 @@ impl LogisticsRuntime {
             | LogisticsBlock::LiquidSource(_)
             | LogisticsBlock::LiquidVoid(_)
             | LogisticsBlock::LiquidRouter(_)
+            | LogisticsBlock::LiquidBlock
             | LogisticsBlock::LiquidJunction
             | LogisticsBlock::Storage(_)
             | LogisticsBlock::Core(_)
@@ -308,6 +309,7 @@ impl LogisticsRuntime {
                 | LogisticsBlock::LiquidRouter(_)
                 | LogisticsBlock::LiquidVoid(_)
                 | LogisticsBlock::ItemVoid(_)
+                | LogisticsBlock::LiquidBlock
                 | LogisticsBlock::LiquidJunction
                 | LogisticsBlock::Storage(_)
                 | LogisticsBlock::Core(_)
@@ -442,6 +444,7 @@ impl LogisticsRuntime {
                 | LogisticsBlock::Conduit(_)
                 | LogisticsBlock::ArmoredConduit(_)
                 | LogisticsBlock::LiquidRouter(_)
+                | LogisticsBlock::LiquidBlock
                 | LogisticsBlock::LiquidJunction
                 | LogisticsBlock::Storage(_)
                 | LogisticsBlock::Core(_)

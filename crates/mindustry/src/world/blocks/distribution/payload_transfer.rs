@@ -104,6 +104,7 @@ impl LogisticsState {
             | Self::LiquidSource(_)
             | Self::LiquidVoid
             | Self::LiquidRouter
+            | Self::LiquidBlock
             | Self::LiquidJunction
             | Self::PowerNode
             | Self::PowerVoid
@@ -226,6 +227,7 @@ impl LogisticsState {
             | Self::LiquidSource(_)
             | Self::LiquidVoid
             | Self::LiquidRouter
+            | Self::LiquidBlock
             | Self::LiquidJunction
             | Self::PowerNode
             | Self::PowerVoid
@@ -291,6 +293,7 @@ impl LogisticsState {
             | Self::OverflowDuct(_)
             | Self::Storage { .. }
             | Self::Core(_)
+            | Self::LiquidBlock
             | Self::LiquidJunction
             | Self::PowerNode
             | Self::PowerVoid
@@ -371,6 +374,7 @@ impl LogisticsState {
             | Self::LiquidSource(_)
             | Self::LiquidVoid
             | Self::LiquidRouter
+            | Self::LiquidBlock
             | Self::LiquidJunction
             | Self::PowerNode
             | Self::PowerVoid

@@ -341,6 +341,7 @@ fn scan_logistics(
         | LogisticsState::Sorter(_)
         | LogisticsState::Conduit(_)
         | LogisticsState::LiquidRouter
+        | LogisticsState::LiquidBlock
         | LogisticsState::LiquidJunction
         | LogisticsState::Storage { linked_core: None }
         | LogisticsState::Core(_)

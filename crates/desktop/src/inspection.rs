@@ -15,6 +15,7 @@ pub enum InspectionEvent {
     Capture(String),
     Trace(String),
     Atlas { name: String, capture: Option<String> },
+    Block(String),
 }
 #[derive(Default)]
 pub struct Inspection {
@@ -82,6 +83,7 @@ impl Inspection {
                     name: words[2].to_owned(),
                     capture: words.get(3).map(|path| (*path).to_owned()),
                 },
+                "block" => InspectionEvent::Block(words[2].to_owned()),
                 _ => return Err(format!("Unknown inspection action on line {}", index + 1).into()),
             };
             events.push((frame, event));
@@ -97,5 +99,82 @@ impl Inspection {
             events.push(self.events.pop_front().unwrap().1);
         }
         events
+    }
+}
+
+/// Read the running content registry and its canonical definitions. A requested
+/// name may be absent: observing that absence is needed for redeclaration checks.
+pub fn trace_block(
+    frame: u64,
+    requested: &str,
+    world: &mindustry::core::World,
+    content: &mindustry::content::ContentRegistry,
+) {
+    use mindustry::{
+        ctype::ContentType,
+        world::blocks::distribution::runtime::LogisticsBlock,
+    };
+
+    let registry_match_ids: Vec<_> = content
+        .names(ContentType::Block)
+        .iter()
+        .enumerate()
+        .filter_map(|(id, name)| (name == requested).then_some(id))
+        .collect();
+    let world_match_ids: Vec<_> = world
+        .blocks
+        .iter()
+        .filter_map(|block| (block.name == requested).then_some(block.id))
+        .collect();
+    eprintln!(
+        "[BlockDefinitionTrace] frame={frame} requested={requested:?} registry_block_count={} world_block_count={} registry_lookup={:?} registry_match_ids={registry_match_ids:?} world_match_ids={world_match_ids:?}",
+        content.count(ContentType::Block),
+        world.blocks.len(),
+        content.id(ContentType::Block, requested),
+    );
+    for block in world.blocks.iter().filter(|block| block.name == requested) {
+        let definition = world.logistics.definitions.get(&block.id);
+        let flow_timer = match definition {
+            Some(LogisticsBlock::Conduit(_) | LogisticsBlock::ArmoredConduit(_)) => {
+                Some(mindustry::world::blocks::liquid::conduit::TIMER_FLOW)
+            }
+            _ => None,
+        };
+        let requirements: Vec<_> = block
+            .requirements
+            .iter()
+            .map(|stack| (
+                stack.item,
+                world.items[stack.item as usize].name.as_str(),
+                content.name(ContentType::Item, stack.item),
+                stack.amount,
+            ))
+            .collect();
+        eprintln!(
+            "[BlockDefinitionTrace] frame={frame} requested={requested:?} id={} object={} name={:?} declared_subclass={:?} logistics={definition:?} requirements={requirements:?} health={} size={} category={:?} build_visibility={:?} always_unlocked={} has_items={} item_capacity={} has_liquids={} outputs_liquid={} liquid_capacity={} liquid_pressure={} timers={} flow_timer={flow_timer:?} display_flow={} building_cache_layer={:?} no_side_blend={} rotate={} update={} ambient_sound={:?} ambient_sound_volume={}",
+            block.id,
+            block.reference().object_id(),
+            block.name,
+            block.subclass,
+            block.health,
+            block.size,
+            block.category,
+            block.build_visibility,
+            block.always_unlocked,
+            block.has_items,
+            block.item_capacity,
+            block.has_liquids,
+            block.outputs_liquid,
+            block.liquid_capacity,
+            block.liquid_pressure,
+            block.timers,
+            block.display_flow,
+            block.building_cache_layer,
+            block.no_side_blend,
+            block.rotate,
+            block.update,
+            block.ambient_sound,
+            block.ambient_sound_volume,
+        );
     }
 }

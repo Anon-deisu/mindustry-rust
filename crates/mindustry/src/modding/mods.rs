@@ -1072,10 +1072,21 @@ impl Mods {
         let mut pending = std::mem::take(&mut self.pending_initialization);
         pending.sort_by_key(|(_, key)| (key.content_type as u8, key.id));
         let mut report = ModLoadReport::default();
+        let pending_blocks: HashSet<_> = pending.iter()
+            .filter(|(_, key)| key.content_type == ContentType::Block)
+            .map(|(_, key)| key.id).collect();
         for (run, key) in pending {
             if let Err(message) = super::content_parser::initialize_init(world, units.as_deref_mut(), key) {
                 self.content_error(&run, Some(key), message.clone());
                 report.failures.push(ModLoadFailure { file: run.file, message });
+            }
+        }
+        // Built-in content currently constructs its consumer views earlier.
+        // Reapply those existing consumers at the final-content init boundary:
+        // merely resizing false entries misses mod flammable/coolant items.
+        for block in &mut world.blocks {
+            if !pending_blocks.contains(&block.id) {
+                block.apply_consumers(&world.items, &world.liquids);
             }
         }
         Ok(report)

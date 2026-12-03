@@ -19,6 +19,13 @@ pub(crate) enum BlockClass {
     Junction,
     Sorter,
     OverflowGate,
+    Conveyor,
+    ArmoredConveyor,
+    LiquidBlock,
+    Conduit,
+    ArmoredConduit,
+    LiquidRouter,
+    LiquidJunction,
 }
 
 pub(crate) fn construct(
@@ -26,6 +33,22 @@ pub(crate) fn construct(
     id: ContentId,
     name: &str,
 ) -> (Block, Option<LogisticsBlock>) {
+    let liquid_class = match class {
+        BlockClass::LiquidBlock => Some("LiquidBlock"),
+        BlockClass::Conduit => Some("Conduit"),
+        BlockClass::ArmoredConduit => Some("ArmoredConduit"),
+        BlockClass::LiquidRouter => Some("LiquidRouter"),
+        BlockClass::LiquidJunction => Some("LiquidJunction"),
+        _ => None,
+    };
+    if let Some(class) = liquid_class {
+        let (base, definition) = super::liquid_content::construct(class, id, name);
+        return (base, Some(definition));
+    }
+    if matches!(class, BlockClass::Conveyor | BlockClass::ArmoredConveyor) {
+        let (base, definition) = super::conveyor_content::construct(id, name, matches!(class, BlockClass::ArmoredConveyor));
+        return (base, Some(definition));
+    }
     let mut base = Block::new(id, name);
     let (class_name, logistics) = match class {
         BlockClass::Block => ("Block", None),
@@ -39,6 +62,9 @@ pub(crate) fn construct(
             "OverflowGate",
             Some(LogisticsBlock::OverflowGate(OverflowGate::default())),
         ),
+        BlockClass::Conveyor | BlockClass::ArmoredConveyor => unreachable!("handled above"),
+        BlockClass::LiquidBlock | BlockClass::Conduit | BlockClass::ArmoredConduit
+        | BlockClass::LiquidRouter | BlockClass::LiquidJunction => unreachable!("handled above"),
     };
     base.subclass = Some(class_name.into());
     if let Some(definition) = &logistics {
@@ -48,6 +74,17 @@ pub(crate) fn construct(
 }
 
 pub(crate) fn initialize(world: &mut World, id: ContentId) -> Result<(), String> {
+    if matches!(world.logistics.definitions.get(&id), Some(
+        LogisticsBlock::LiquidBlock | LogisticsBlock::Conduit(_) | LogisticsBlock::ArmoredConduit(_)
+        | LogisticsBlock::LiquidRouter(_) | LogisticsBlock::LiquidJunction
+    )) {
+        super::liquid_content::initialize(world, id);
+        return Ok(());
+    }
+    if matches!(world.logistics.definitions.get(&id), Some(LogisticsBlock::Conveyor(_) | LogisticsBlock::ArmoredConveyor(_))) {
+        super::conveyor_content::initialize(world, id);
+        return Ok(());
+    }
     let configuration = matches!(
         world.logistics.definitions.get(&id),
         Some(LogisticsBlock::Sorter(_))

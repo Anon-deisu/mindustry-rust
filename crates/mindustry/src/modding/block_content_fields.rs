@@ -17,7 +17,11 @@ pub(crate) fn read_fields(
 ) -> Result<Vec<String>, String> {
     let mut warnings = Vec::new();
     if let Some((_, value @ Jval::Object(_))) = fields.iter().find(|(name, _)| name == "consumes") {
-        super::patch_consumers::read(&mut world.blocks[id as usize], value, registry)?;
+        warnings.extend(super::patch_consumers::read_declared(
+            &mut world.blocks[id as usize],
+            value,
+            registry,
+        )?);
     }
     for (raw_name, value) in fields {
         if raw_name == "type"

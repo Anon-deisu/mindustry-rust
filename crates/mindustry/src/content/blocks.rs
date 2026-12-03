@@ -7994,6 +7994,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "conduit")?;
             let mut b = Block::new(id, "conduit");
             let mut config = Conduit::default();
+            b.timers += 1; // Conduit.timerFlow, after inherited Block.timerDump.
             b.update = true;
             b.solid = true;
             b.has_liquids = true;
@@ -8029,6 +8030,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "pulse-conduit")?;
             let mut b = Block::new(id, "pulse-conduit");
             let mut config = Conduit::default();
+            b.timers += 1; // Conduit.timerFlow, after inherited Block.timerDump.
             b.update = true;
             b.solid = true;
             b.has_liquids = true;
@@ -8068,6 +8070,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "plated-conduit")?;
             let mut b = Block::new(id, "plated-conduit");
             let mut config = Conduit::default();
+            b.timers += 1; // Conduit.timerFlow, after inherited Block.timerDump.
             b.update = true;
             b.solid = true;
             b.has_liquids = true;
@@ -8381,6 +8384,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "reinforced-conduit")?;
             let mut b = Block::new(id, "reinforced-conduit");
             let mut config = Conduit::default();
+            b.timers += 1; // Conduit.timerFlow, after inherited Block.timerDump.
             b.update = true;
             b.solid = true;
             b.has_liquids = true;

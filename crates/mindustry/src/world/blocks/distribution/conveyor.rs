@@ -13,6 +13,8 @@ pub struct Conveyor {
     pub speed: f32,
     pub displayed_speed: f32,
     pub push_units: bool,
+    pub junction_replacement: Option<ContentId>,
+    pub bridge_replacement: Option<ContentId>,
 }
 
 impl Default for Conveyor {
@@ -21,6 +23,8 @@ impl Default for Conveyor {
             speed: 0.0,
             displayed_speed: 0.0,
             push_units: true,
+            junction_replacement: None,
+            bridge_replacement: None,
         }
     }
 }
