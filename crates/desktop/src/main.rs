@@ -1750,6 +1750,12 @@ impl Application {
                 }
                 inspection::InspectionEvent::Capture(path) => captures.push(path),
                 inspection::InspectionEvent::Trace(label) => traces.push(label),
+                inspection::InspectionEvent::Atlas { name, capture } => {
+                    let observation = self.native.as_ref().unwrap().renderer.inspect_atlas(
+                        &name, capture.as_deref().map(Path::new),
+                    )?;
+                    eprintln!("[AtlasTrace] frame={} {observation}", self.frames);
+                }
             }
         }
         let now = Instant::now();
@@ -2064,6 +2070,29 @@ impl Application {
                 paused,
                 self.ui.settings.settings.get_bool("animatedwater"),
             );
+            if self.desktop_input.mode != mindustry::input::PlaceMode::Placing
+                && !self.logic.players.player(self.local_player_id).dead(&self.logic.world, &self.logic.units)
+                && self.logic.players.player(self.local_player_id).is_builder(&self.logic.world, &self.logic.units)
+            {
+                if let Some(id) = self.desktop_input.handler.block {
+                    let world = &self.logic.world;
+                    let block = world.block(id);
+                    let team = self.logic.players.player(self.local_player_id).team;
+                    let (x, y) = (self.desktop_input.cursor_x, self.desktop_input.cursor_y);
+                    let access = mindustry::entities::UnitCombatAccess::new(&mut self.logic.units);
+                    self.draw_list.z = mindustry::graphics::Layer::PLANS;
+                    if let Some(mindustry::world::blocks::distribution::runtime::LogisticsBlock::BeamNode(config)) = world.logistics.definitions.get(&id) {
+                        mindustry::world::blocks::power::beam_placement::draw_place(
+                            world, &access, block, config.range, team, x, y, &mut self.draw_list,
+                        );
+                    } else if block.subclass.is_none() {
+                        mindustry::world::blocks::power::beam_placement::draw_potential_links(
+                            world, &access, block, team, x, y, self.blocks.laser_opacity,
+                            &native.renderer, &self.blocks.lod, &mut self.draw_list,
+                        );
+                    }
+                }
+            }
             self.append_native_launch();
             self.camera
                 .project(&mut self.draw_list, size.width, size.height);

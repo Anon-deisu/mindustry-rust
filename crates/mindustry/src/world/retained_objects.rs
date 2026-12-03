@@ -247,6 +247,9 @@ fn scan_defense(
 ) {
     use crate::world::blocks::defense::runtime::DefenseState;
     match &state.defense {
+        Some(DefenseState::RepairTower(s)) => {
+            for target in &s.targets { g.unit(node, target); }
+        }
         Some(DefenseState::Door(s)) => {
             let chain = Node::Shared(6, Rc::as_ptr(&s.chained) as usize);
             if g.shared(node, chain, Rc::strong_count(&s.chained)) {
@@ -311,7 +314,19 @@ fn scan_logistics(
         LogisticsState::Conveyor(s) => {
             for reference in [&s.next, &s.next_conveyor].into_iter().flatten() { g.building(node, reference); }
         }
-        LogisticsState::StackConveyor(_)
+        LogisticsState::BeamNode(s) => {
+            for reference in s.links.iter().flatten() {
+                g.building(node, reference);
+            }
+            for reference in s.dests.iter().flatten() {
+                g.edge(node, Node::Tile(reference.object_id()));
+            }
+        }
+        LogisticsState::ItemSource(_)
+        | LogisticsState::ItemVoid(_)
+        | LogisticsState::LiquidSource(_)
+        | LogisticsState::LiquidVoid
+        | LogisticsState::StackConveyor(_)
         | LogisticsState::LaunchPad(_)
         | LogisticsState::LandingPad(_)
         | LogisticsState::Accelerator(_)
@@ -337,6 +352,7 @@ fn scan_logistics(
         | LogisticsState::ConsumeGenerator(_)
         | LogisticsState::NuclearReactor(_)
         | LogisticsState::ImpactReactor(_)
+        | LogisticsState::VariableReactor(_)
         | LogisticsState::DuctJunction(_)
         | LogisticsState::DuctRouter(_)
         | LogisticsState::StackRouter(_)

@@ -49,6 +49,13 @@ pub fn calculate_heat(
     )
 }
 
+/// Same heat algorithm for an original receiver in canonical ownership.
+pub fn calculate_heat_ref(world: &mut World, access: &mut UnitCombatAccess<'_>, source: &BuildingRef) -> (f32, [f32; 4], BTreeSet<EntityId>) {
+    let building = crate::world::blocks::defense::block_unit_world::resolve_building(world, access, source, None, None);
+    let geometry = HeatGeometry::from(building);
+    calculate(world, access, &geometry, false, None, None)
+}
+
 /// Geometry is not mutated by recursive HeatConductor.updateHeat. The neighbor
 /// entries remain the original Building objects, including retired/payload ones.
 struct HeatGeometry {

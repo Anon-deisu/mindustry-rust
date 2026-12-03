@@ -13,6 +13,7 @@ pub enum InspectionEvent {
     Text(String),
     Capture(String),
     Trace(String),
+    Atlas { name: String, capture: Option<String> },
 }
 #[derive(Default)]
 pub struct Inspection {
@@ -62,6 +63,10 @@ impl Inspection {
                 }
                 "capture" => InspectionEvent::Capture(words[2].into()),
                 "trace" => InspectionEvent::Trace(words[2..].join(" ")),
+                "atlas" => InspectionEvent::Atlas {
+                    name: words[2].to_owned(),
+                    capture: words.get(3).map(|path| (*path).to_owned()),
+                },
                 _ => return Err(format!("Unknown inspection action on line {}", index + 1).into()),
             };
             events.push((frame, event));

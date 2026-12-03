@@ -1,0 +1,33 @@
+20 move 307.5 472.5
+21 left down
+22 left up
+35 move 75.75 994.5
+36 left down
+37 left up
+45 move 532.5 540
+46 left down
+47 left up
+55 move 675 386.25
+56 left down
+57 left up
+70 trace mapload-open
+70 capture target/verification/native64a-mapload-open.png
+75 move 288 205.5
+76 left down
+77 left up
+85 move 826.5 990
+86 left down
+87 left up
+150 trace mapload-loaded
+155 move 75.75 994.5
+156 left down
+157 left up
+165 move 675 244.5
+166 left down
+167 left up
+170 text  Port64aLoad
+180 move 532.5 345
+181 left down
+182 left up
+220 trace mapload-saved
+220 capture target/verification/native64a-mapload-saved.png

@@ -646,6 +646,9 @@ pub fn path_cost(id: i32) -> PathCost {
 }
 
 pub(crate) fn building_status(world: &World, building: &Building, tick: f64) -> BlockStatus {
+    if let Some(status) = crate::world::blocks::distribution::runtime::LogisticsRuntime::beam_node_status(world, building) {
+        return status;
+    }
     match crate::world::blocks::production::runtime::ProductionRuntime::building_status(
         world, building, tick,
     ) {

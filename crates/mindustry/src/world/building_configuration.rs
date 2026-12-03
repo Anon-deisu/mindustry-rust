@@ -63,6 +63,10 @@ impl World {
 
         let building = &self.buildings[&id];
         let (block, position) = (building.block, building.tile);
+        if matches!(self.logistics.definitions.get(&block),Some(LogisticsBlock::LiquidSource(_))) {
+            let source=match value {Object::Null=>Some(None),Object::Content(ContentType::Liquid,id)=>Some((!self.liquids[*id as usize].removed).then_some(*id)),_=>None};
+            if let Some(source)=source {let LogisticsState::LiquidSource(state)=self.logistics.states.get_mut(&position).unwrap() else {unreachable!()};state.source=source;return Ok(());}
+        }
         if matches!(self.cargo.definitions.get(&block), Some(CargoDefinition::UnloadPoint(_))) {
             let item = match value {
                 Object::Null => Some(None),
@@ -220,7 +224,9 @@ impl World {
         }
 
         if let Some(state) = self.logistics.states.get(&position) {
+            if let LogisticsState::LiquidSource(state)=state {return Ok(state.source.map_or(Object::Null,|id|Object::Content(ContentType::Liquid,id)));}
             let item = match state {
+                LogisticsState::ItemSource(state) => Some(state.output_item),
                 LogisticsState::Sorter(state) => Some(state.sort_item),
                 LogisticsState::DuctRouter(state) => Some(state.sort_item),
                 LogisticsState::StackRouter(state) => Some(state.router.sort_item),
@@ -340,8 +346,10 @@ pub fn configuration_for_reference_detached(
         .get_ref(reference)
         .or_else(|| payload.and_then(|payload| payload.logistics.as_deref()));
     if let Some(state) = logistics {
+        if let LogisticsState::LiquidSource(state)=state {return Ok(state.source.map_or(Object::Null,|id|Object::Content(ContentType::Liquid,id)));}
         let item = match state {
-            LogisticsState::Sorter(state) => Some(state.sort_item),
+            LogisticsState::ItemSource(state) => Some(state.output_item),
+                LogisticsState::Sorter(state) => Some(state.sort_item),
             LogisticsState::DuctRouter(state) => Some(state.sort_item),
             LogisticsState::StackRouter(state) => Some(state.router.sort_item),
             LogisticsState::Unloader(state) => Some(state.sort_item),
@@ -537,6 +545,10 @@ pub fn configured_parts_detached(
     }
 
     if configure_logistics_reference(world, units, frame, reference, value, detached.as_deref_mut()) {
+        if matches!(world.logistics.definitions.get(&block), Some(LogisticsBlock::ItemSource(_))) {
+            let building = world.resolve_building_ref_with_detached(units, reference, &[], detached.as_deref().as_slice(), &[]);
+            frame.recache_building(world, building);
+        }
         return Ok(());
     }
     if configure_payload_reference(world, units, frame, reference, value, detached.as_deref_mut()) {
@@ -633,6 +645,7 @@ fn configure_logistics_reference(
     if !world.logistics.definitions.contains_key(&block) {
         return false;
     }
+    let liquid = match value {Object::Null=>Some(None),Object::Content(ContentType::Liquid,id)=>Some((!world.liquids[*id as usize].removed).then_some(*id)),_=>None};
     let item = match value {
         Object::Null => Some(None),
         Object::Content(ContentType::Item, id) => Some(Some(*id)),
@@ -665,6 +678,7 @@ fn configure_logistics_reference(
         }
         _ => None,
     };
+    let item = if matches!(world.logistics.definitions.get(&block), Some(LogisticsBlock::ItemSource(_))) { item.map(|entry| entry.filter(|id| !world.items[*id as usize].removed)) } else { item };
     let mut access = UnitCombatAccess::new(units);
     let Some(state) = crate::world::blocks::distribution::state_refs::state_mut(
         world,
@@ -675,8 +689,13 @@ fn configure_logistics_reference(
     ) else {
         return false;
     };
+    if let LogisticsState::LiquidSource(source)=state {
+        if let Some(liquid)=liquid {source.source=liquid;return true;}
+        return false;
+    }
     if let Some(item) = item {
         match state {
+            LogisticsState::ItemSource(state) => state.output_item = item,
             LogisticsState::Sorter(state) => state.configure(item),
             LogisticsState::DuctRouter(state) => state.configure(item),
             LogisticsState::StackRouter(state) => state.router.configure(item),

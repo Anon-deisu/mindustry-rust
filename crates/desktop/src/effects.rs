@@ -84,6 +84,7 @@ pub struct VisualEffects {
 impl VisualEffects {
     pub fn new(logic: &mut Logic) -> Self {
         Fx::load(&mut logic.effects);
+        mindustry::world::blocks::power::VariableReactor::register_effect(&mut logic.effects);
         logic.world.processors.globals.logic_fx = logic.effects.logic_fx.clone();
         UnitTypes::load_effects(&mut logic.effects);
         Blocks::load_effects(&mut logic.effects, &logic.world.liquids);

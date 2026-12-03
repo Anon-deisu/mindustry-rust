@@ -202,6 +202,7 @@ pub fn read_payload(
     if let Some(state) = payload.logistics.as_mut() {
         state.read_saved(&mut input, revision as u8)?;
         state.remap_item_ids(|id| reader.map(ContentType::Item, id));
+        state.remap_liquid_ids(|id| reader.map(ContentType::Liquid,id));
         state.after_saved_read(&mut payload.build);
     } else if let Some(state) =
         world
@@ -361,6 +362,9 @@ pub fn read_building_all(
     world.logistics.remap_item_ids(position, |id| {
         header.map_id(registry, ContentType::Item, id)
     });
+    if let Some(state)=world.logistics.states.get_mut(&position) {
+        state.remap_liquid_ids(|id| header.map_id(registry,ContentType::Liquid,id));
+    }
     world.finish_logistics_read(position);
     Ok(())
 }

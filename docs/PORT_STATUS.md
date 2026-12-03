@@ -7,9 +7,9 @@
 - 上游跟踪文件：4265
 - 本地源码状态：{'matching': 4265}
 - Java 源文件：871（包括平台入口、工具和上游测试源码）
-- Rust 源文件：1073
-- Rust 盘点范围：`explicit_snapshot`（`docs/snapshots/diagnostic64-src.json`）
-- 未移植：134；部分移植：737；逐文件验收通过：0
+- Rust 源文件：1085
+- Rust 盘点范围：`explicit_snapshot`（`docs/snapshots/diagnostic71-src.json`）
+- 未移植：128；部分移植：743；逐文件验收通过：0
 
 `partial` 仅表示 Rust 文件通过 `// Source: ...` 声明了对应实现，不代表完整功能或编译通过。
 Rust 文件来源关联不等于被 Cargo 编译：未接入 `mod` 树的文件也只记录为 `partial`。
@@ -41,7 +41,7 @@ Rust 文件来源关联不等于被 Cargo 编译：未接入 `mod` 树的文件�
 | core/service | 3 | 0 | 3 | 0 |
 | core/type | 34 | 2 | 32 | 0 |
 | core/ui | 84 | 16 | 68 | 0 |
-| core/world | 258 | 27 | 231 | 0 |
+| core/world | 258 | 21 | 237 | 0 |
 | desktop | 7 | 6 | 1 | 0 |
 | ios | 1 | 0 | 1 | 0 |
 | server | 2 | 0 | 2 | 0 |

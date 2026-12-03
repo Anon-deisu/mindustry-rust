@@ -140,6 +140,7 @@ impl ServerRuntime {
             &mut loader.registry,
         )?;
         mindustry::content::Fx::load(&mut logic.effects);
+        mindustry::world::blocks::power::VariableReactor::register_effect(&mut logic.effects);
         logic.world.processors.globals.logic_fx = logic.effects.logic_fx.clone();
         mindustry::content::UnitTypes::load_effects(&mut logic.effects);
         mindustry::content::Blocks::load_effects(&mut logic.effects, &logic.world.liquids);

@@ -1,5 +1,7 @@
 // Source: core/src/mindustry/world/blocks/liquid/Conduit.java
 // Source: core/src/mindustry/world/blocks/liquid/LiquidRouter.java
+// Source: core/src/mindustry/world/blocks/sandbox/LiquidSource.java
+// Source: core/src/mindustry/entities/comp/BuildingComp.java (drawItemSelection)
 use super::{
     Conduit, ConduitBuild,
     conduit::{ROTATE_OFFSETS, ROTATE_PAD},
@@ -52,6 +54,37 @@ impl LogisticsRuntime {
     ) -> bool {
         let block = world.block(build.block);
         match (config, state) {
+            (LogisticsBlock::LiquidSource(_), LogisticsState::LiquidSource(state)) => {
+                if !phase.dynamic() {
+                    return true;
+                }
+                // LiquidSourceBuild.draw invokes Building.draw before its
+                // source-bottom, fluid/cross and final foreground region.
+                crate::graphics::BlockRenderer::draw_building_default(build, block, regions, draw);
+                sprite(regions, draw, "source-bottom", build.x, build.y, 0.0);
+                if let Some(source) = state.source {
+                    let liquid = &world.liquids[source as usize];
+                    let region = fluid(world, source, regions);
+                    draw.color = liquid.color;
+                    draw.color.a = 1.0;
+                    for tile in tiled_frames(block.size, build.x, build.y, [0.0; 4], TILE_SIZE) {
+                        let width = region.width - tile.crop_right;
+                        let height = region.height - tile.crop_top;
+                        draw.sprite_slice(
+                            &region.name,
+                            [0.0, tile.crop_top, width, height],
+                            [tile.x, tile.y],
+                            [width * region.scale, height * region.scale],
+                            0.0,
+                        );
+                    }
+                    draw.color = Color::WHITE;
+                } else {
+                    sprite(regions, draw, "cross", build.x, build.y, 0.0);
+                }
+                sprite(regions, draw, &block.name, build.x, build.y, 0.0);
+                true
+            }
             (
                 LogisticsBlock::Conduit(config) | LogisticsBlock::ArmoredConduit(config),
                 LogisticsState::Conduit(state),
@@ -170,6 +203,25 @@ impl LogisticsRuntime {
         }
     }
 }
+impl crate::world::blocks::sandbox::LiquidSourceBuild {
+    /// BuildingComp.drawItemSelection; the common selected-building overlay
+    /// dispatch is responsible for invoking the inherited drawSelect first.
+    pub fn draw_item_selection(&self, world: &World, building: &Building, draw: &mut DrawList) {
+        if let Some(source) = self.source {
+            let icon = world.liquids[source as usize].unlockable.full_icon.as_ref().unwrap();
+            let half = world.block(building.block).size as f32 * TILE_SIZE / 2.0;
+            let x = building.x - half;
+            let y = building.y + half;
+            let height = 24.0 / 4.0;
+            let width = height * icon.width / icon.height;
+            draw.mix = Color::DARK_GRAY;
+            draw.sprite(&icon.name, x, y - 1.0, width, height, 0.0);
+            draw.reset();
+            draw.sprite(&icon.name, x, y, width, height, 0.0);
+        }
+    }
+}
+
 fn fluid(world: &World, id: i16, regions: &impl RegionSource) -> TextureRegion {
     let liquid = &world.liquids[id as usize];
     regions.region(&format!(

@@ -264,7 +264,7 @@ impl DesktopInput {
                     self.rotate_schematic(world, rotation.signum())?;
                 }
                 if self.mode == PlaceMode::Placing && self.handler.is_placing() {
-                    self.update_line(world, input, bindings);
+                    self.update_line(world, units, environment, player.team, input, bindings);
                 }
             }
             if input.tap(bindings, Binding::Deselect) && self.handler.is_placing() {
@@ -319,7 +319,7 @@ impl DesktopInput {
                 self.select_x = self.cursor_x;
                 self.select_y = self.cursor_y;
                 self.mode = PlaceMode::Placing;
-                self.update_line(world, input, bindings);
+                self.update_line(world, units, environment, player.team, input, bindings);
             } else if plan.as_ref().is_some_and(|plan| {
                 let plan = plan.borrow();
                 !plan.breaking && !plan.initialized && plan.progress <= 0.0
@@ -414,7 +414,7 @@ impl DesktopInput {
                 || input.tap(bindings, Binding::DiagonalPlacement)
                 || Self::release(input, bindings, Binding::DiagonalPlacement))
         {
-            self.update_line(world, input, bindings);
+            self.update_line(world, units, environment, player.team, input, bindings);
         }
         if Self::release(input, bindings, Binding::Select)
             || Self::release(input, bindings, Binding::BreakBlock)
@@ -714,9 +714,12 @@ impl DesktopInput {
             player.shooting = true;
         }
     }
-    fn update_line(&mut self, world: &World, input: &InputState, bindings: &KeyBindings) {
+    fn update_line(&mut self, world: &World, units: &UnitWorld, environment: &BuildEnvironment<'_>, team: crate::TeamId, input: &InputState, bindings: &KeyBindings) {
         self.handler.update_line(
             world,
+            units,
+            environment,
+            team,
             self.select_x,
             self.select_y,
             self.cursor_x,

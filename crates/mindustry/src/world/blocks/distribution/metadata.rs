@@ -36,6 +36,7 @@ impl LogisticsRuntime {
                 | LogisticsBlock::ConsumeGenerator(_)
                 | LogisticsBlock::NuclearReactor(_)
                 | LogisticsBlock::ImpactReactor(_)
+                | LogisticsBlock::VariableReactor(_)
         ) {
             return None;
         }
@@ -61,6 +62,9 @@ impl LogisticsRuntime {
             }
             LogisticsState::ImpactReactor(state) => {
                 (building.should_consume(), state.ambient_volume())
+            }
+            LogisticsState::VariableReactor(state) => {
+                (building.should_consume(), state.base.ambient_volume())
             }
             _ => unreachable!("a registered ambient override has its matching building state"),
         };
@@ -201,6 +205,7 @@ impl LogisticsRuntime {
             return;
         };
         match definition {
+            LogisticsBlock::ItemSource(config) => config.set_stats(stats),
             LogisticsBlock::MassDriver(config) => {
                 stats.add_number(
                     Stat::SHOOT_RANGE,
@@ -317,6 +322,9 @@ impl LogisticsRuntime {
                     StatUnit::NONE,
                 );
             }
+            LogisticsBlock::BeamNode(config) => {
+                stats.add_number(Stat::POWER_RANGE, config.range as f32, StatUnit::BLOCKS);
+            }
             LogisticsBlock::NuclearReactor(config) => {
                 stats.add_number(
                     Stat::BASE_POWER_GENERATION,
@@ -344,6 +352,11 @@ impl LogisticsRuntime {
                         StatUnit::SECONDS,
                     );
                 }
+            }
+            LogisticsBlock::VariableReactor(config) => {
+                stats.add_number(Stat::BASE_POWER_GENERATION,
+                    config.generator.power_production * 60.0, StatUnit::POWER_SECOND);
+                stats.add_number(Stat::INPUT, config.max_heat, StatUnit::HEAT_UNITS);
             }
             LogisticsBlock::SolarGenerator(config) => stats.add_number(
                 Stat::BASE_POWER_GENERATION,
@@ -508,12 +521,93 @@ impl LogisticsRuntime {
     }
 }
 
+impl LogisticsRuntime {
+    /// VariableReactor appends both original bars after PowerGenerator's bars.
+    pub fn variable_reactor_bars(
+        &self,
+        building: &crate::world::Building,
+        bundle: &Bundle,
+    ) -> Option<[(&'static str, Bar); 2]> {
+        let LogisticsBlock::VariableReactor(config) = self.definitions.get(&building.block)? else {
+            return None;
+        };
+        let LogisticsState::VariableReactor(state) = self.states.get_ref(&building.object_ref()).unwrap() else {
+            unreachable!();
+        };
+        let heat = state.heat as i32;
+        let percent = (crate::arc::math::Mathf::clamp(state.heat / config.max_heat) * 100.0) as i32;
+        Some([
+            ("instability", Bar::new(bundle.get("bar.instability").unwrap(),
+                crate::graphics::Pal::SAP, state.instability)),
+            ("heat", Bar::new(bundle.format("bar.heatpercent", &[&heat.to_string(), &percent.to_string()]),
+                crate::graphics::Pal::LIGHT_ORANGE, state.heat / config.max_heat)),
+        ])
+    }
+}
+
 impl LogisticsState {
     pub fn reactor_sense(&self, sensor: LAccess) -> Option<f64> {
         match self {
             Self::NuclearReactor(state) => state.sense(sensor),
             Self::ImpactReactor(state) => state.sense(sensor),
+            Self::VariableReactor(state) => (sensor == LAccess::Heat).then_some(state.heat as f64),
             _ => None,
         }
+    }
+}
+
+impl LogisticsRuntime {
+    /// BeamNodeBuild.status reads the original graph, independently of enabled
+    /// or ordinary consumer state.
+    pub fn beam_node_status(
+        world: &World,
+        building: &crate::world::Building,
+    ) -> Option<crate::world::meta::BlockStatus> {
+        if !matches!(world.logistics.definitions.get(&building.block), Some(LogisticsBlock::BeamNode(_))) {
+            return None;
+        }
+        use crate::world::meta::BlockStatus;
+        let graph = world.power_graph(building.power.as_ref().unwrap().graph);
+        let balance = graph.power_balance();
+        Some(if balance > 0.0 {
+            BlockStatus::Active
+        } else if balance < 0.0 && graph.last_power_stored() > 0.0 {
+            BlockStatus::NoOutput
+        } else {
+            BlockStatus::NoInput
+        })
+    }
+
+    /// PowerNode.makePowerBalance/makeBatteryBalance, also used by BeamNode.
+    /// The scene owner samples these providers against the same live graph.
+    pub fn node_power_bars(
+        world: &World,
+        building: &crate::world::Building,
+        bundle: &Bundle,
+    ) -> Option<[(&'static str, Bar); 2]> {
+        if !matches!(world.logistics.definitions.get(&building.block), Some(LogisticsBlock::PowerNode(_) | LogisticsBlock::BeamNode(_))) {
+            return None;
+        }
+        let graph = world.power_graph(building.power.as_ref().unwrap().graph);
+        let balance = graph.power_balance();
+        let balance_text = format!(
+            "{}{}",
+            if balance >= 0.0 { "+" } else { "" },
+            crate::ui::format::format_amount((balance * 60.0) as i64, bundle),
+        );
+        let stored = crate::ui::format::format_amount(graph.last_power_stored() as i64, bundle);
+        let capacity = crate::ui::format::format_amount(graph.last_capacity() as i64, bundle);
+        Some([
+            ("power", Bar::new(
+                bundle.format("bar.powerbalance", &[&balance_text]),
+                crate::graphics::Pal::POWER_BAR,
+                crate::arc::math::Mathf::clamp(graph.last_power_produced() / graph.last_power_needed()),
+            )),
+            ("batteries", Bar::new(
+                bundle.format("bar.powerstored", &[&stored, &capacity]),
+                crate::graphics::Pal::POWER_BAR,
+                crate::arc::math::Mathf::clamp(graph.last_power_stored() / graph.last_capacity()),
+            )),
+        ])
     }
 }

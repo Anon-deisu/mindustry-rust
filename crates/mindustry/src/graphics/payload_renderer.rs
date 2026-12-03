@@ -225,6 +225,7 @@ impl<'w, 'r, B: PayloadGraphics> PayloadRenderer<'w, 'r, B> {
         } else if let Some(state) = payload.logistics.as_mut() {
             let handled = LogisticsRuntime::draw_payload(
                 world,
+                self.units,
                 &mut payload.build,
                 state,
                 &regions,
@@ -234,6 +235,7 @@ impl<'w, 'r, B: PayloadGraphics> PayloadRenderer<'w, 'r, B> {
                 self.laser_opacity,
                 self.bridge_opacity,
                 self.unit_context.delta,
+                self.game.is_paused(),
             );
             if !handled {
                 self.draw_inherited_payload(payload, draw, previous_z);

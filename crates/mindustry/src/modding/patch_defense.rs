@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/world/blocks/defense/{Wall,ShieldWall,MendProjector,OverdriveProjector,ForceProjector}.java
+// Source: core/src/mindustry/world/blocks/units/RepairTower.java
 use super::{
     patch_blocks::BlockPatch,
     patch_fields::{Field, PatchObject},
@@ -14,6 +15,7 @@ use crate::world::{
         shockwave_tower::ShockwaveTower, target_dummy::TargetDummy,
     },
     blocks::defense::{shock_mine::ShockMine, thruster::Thruster},
+    blocks::units::repair_tower::RepairTower,
 };
 
 impl BlockPatch for DefenseBlock {
@@ -33,7 +35,25 @@ impl BlockPatch for DefenseBlock {
             Self::Mend(value) => value.block_field(base, name),
             Self::Overdrive(value) => value.block_field(base, name),
             Self::Force(value) => value.block_field(base, name),
+            Self::RepairTower(value) => value.block_field(base, name),
         }
+    }
+}
+impl BlockPatch for RepairTower {
+    fn block_field<'a>(&'a mut self, base: &'a mut Block, name: &str) -> Result<Field<'a>, String> {
+        Ok(match name {
+            "range" => Field::F32(&mut self.range),
+            "circleColor" => Field::Color(&mut self.circle_color),
+            "glowColor" => Field::Color(&mut self.glow_color),
+            "circleSpeed" => Field::F32(&mut self.circle_speed),
+            "circleStroke" => Field::F32(&mut self.circle_stroke),
+            "squareRad" => Field::F32(&mut self.square_rad),
+            "squareSpinScl" => Field::F32(&mut self.square_spin_scl),
+            "glowMag" => Field::F32(&mut self.glow_mag),
+            "glowScl" => Field::F32(&mut self.glow_scl),
+            "healAmount" => Field::F32(&mut self.heal_amount),
+            _ => return base.field(name),
+        })
     }
 }
 impl BlockPatch for Door {

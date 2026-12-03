@@ -460,6 +460,12 @@ impl LogisticsRuntime {
                 );
                 true
             }
+            (LogisticsBlock::ItemSource(_), LogisticsState::ItemSource(state)) => {
+                draw.z = Layer::BLOCK;
+                state.draw_underlay(building, &world.items, regions, draw);
+                sprite(regions, draw, &block.name, building.x, building.y, 0.0);
+                true
+            }
             (LogisticsBlock::Sorter(_), LogisticsState::Sorter(state)) => {
                 draw.z = Layer::BLOCK;
                 if let Some(item) = state.sort_item {
@@ -536,7 +542,8 @@ impl LogisticsRuntime {
             LogisticsBlock::LiquidRouter(_) => {
                 vec![format!("{}-bottom", block.name), block.name.clone()]
             }
-            LogisticsBlock::Sorter(_) => vec!["source-bottom".into(), block.name.clone()],
+            LogisticsBlock::LiquidSource(_) => vec!["source-bottom".into(), block.name.clone()],
+            LogisticsBlock::Sorter(_) | LogisticsBlock::ItemSource(_) => vec!["source-bottom".into(), block.name.clone()],
             LogisticsBlock::Battery(config) => {
                 return Some(config.drawer.as_ref().unwrap().final_icons(block, regions));
             }
@@ -553,6 +560,9 @@ impl LogisticsRuntime {
                 return Some(config.generator.drawer.final_icons(block, regions));
             }
             LogisticsBlock::ImpactReactor(config) => {
+                return Some(config.generator.drawer.final_icons(block, regions));
+            }
+            LogisticsBlock::VariableReactor(config) => {
                 return Some(config.generator.drawer.final_icons(block, regions));
             }
             _ => return None,

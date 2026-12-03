@@ -30,7 +30,7 @@ use crate::world::blocks::{
     },
     power::{
         Battery, ConsumeGenerator, ConsumeGeneratorBuild, GeneratorBuild, ImpactReactor,
-        ImpactReactorBuild, NuclearReactor, NuclearReactorBuild, PowerDiode, PowerEnvironment,
+        ImpactReactorBuild, VariableReactor, VariableReactorBuild, NuclearReactor, NuclearReactorBuild, PowerDiode, PowerEnvironment,
         PowerEvent, PowerGraph, PowerNode, PowerWorld, SolarGenerator, ThermalGenerator,
         ThermalGeneratorBuild,
     },
@@ -48,6 +48,11 @@ use std::io::{self, Read, Write};
 
 #[derive(Debug, Clone)]
 pub enum LogisticsBlock {
+    ItemSource(crate::world::blocks::sandbox::ItemSource),
+    ItemVoid(crate::world::blocks::sandbox::ItemVoid),
+    LiquidSource(crate::world::blocks::sandbox::LiquidSource),
+    LiquidVoid(crate::world::blocks::sandbox::LiquidVoid),
+    BeamNode(crate::world::blocks::power::BeamNode),
     StackConveyor(StackConveyor),
     MassDriver(MassDriver),
     LaunchPad(LaunchPad),
@@ -78,6 +83,7 @@ pub enum LogisticsBlock {
     ConsumeGenerator(ConsumeGenerator),
     NuclearReactor(NuclearReactor),
     ImpactReactor(ImpactReactor),
+    VariableReactor(VariableReactor),
     Duct(Duct),
     DuctJunction(DuctJunction),
     DuctRouter(DuctRouter),
@@ -89,6 +95,11 @@ pub enum LogisticsBlock {
 
 #[derive(Debug, Clone)]
 pub enum LogisticsState {
+    ItemSource(crate::world::blocks::sandbox::ItemSourceBuild),
+    ItemVoid(crate::world::blocks::sandbox::ItemVoidBuild),
+    LiquidSource(crate::world::blocks::sandbox::LiquidSourceBuild),
+    LiquidVoid,
+    BeamNode(crate::world::blocks::power::BeamNodeBuild),
     StackConveyor(StackConveyorBuild),
     MassDriver(MassDriverBuild),
     LaunchPad(LaunchPadBuild),
@@ -119,6 +130,7 @@ pub enum LogisticsState {
     ConsumeGenerator(ConsumeGeneratorBuild),
     NuclearReactor(NuclearReactorBuild),
     ImpactReactor(ImpactReactorBuild),
+    VariableReactor(VariableReactorBuild),
     Duct(DuctBuild),
     DuctJunction(DuctJunctionBuild),
     DuctRouter(DuctRouterBuild),
@@ -227,6 +239,9 @@ impl LogisticsBlock {
     /// Constructor defaults, applied before content-specific overrides.
     pub fn apply(&self, block: &mut Block) {
         match self {
+            Self::ItemSource(config) => config.apply(block),
+            Self::ItemVoid(config) => config.apply(block),
+            Self::BeamNode(config) => config.apply(block),
             Self::StackConveyor(config) => config.apply(block),
             Self::MassDriver(config) => config.apply(block),
             Self::LaunchPad(config) => config.apply(block),
@@ -340,6 +355,8 @@ impl LogisticsBlock {
                     _ => unreachable!(),
                 }
             }
+            Self::LiquidSource(config) => config.apply(block),
+            Self::LiquidVoid(config) => config.apply(block),
             Self::Storage(config) => {
                 config.apply(block);
             }
@@ -352,6 +369,7 @@ impl LogisticsBlock {
             Self::ConsumeGenerator(config) => config.apply(block),
             Self::NuclearReactor(config) => config.apply(block),
             Self::ImpactReactor(config) => config.apply(block),
+            Self::VariableReactor(config) => config.apply(block),
             Self::Duct(config) => config.apply(block),
             Self::DuctJunction(config) => config.apply(block),
             Self::DuctRouter(config) => config.apply(block),
@@ -362,6 +380,8 @@ impl LogisticsBlock {
 
     pub fn state(&self, item_count: usize, random: &mut crate::arc::math::Rand) -> LogisticsState {
         match self {
+            Self::ItemSource(_) => LogisticsState::ItemSource(crate::world::blocks::sandbox::ItemSourceBuild::default()),
+            Self::ItemVoid(_) => LogisticsState::ItemVoid(crate::world::blocks::sandbox::ItemVoidBuild::new(item_count)),
             Self::StackConveyor(_) => LogisticsState::StackConveyor(StackConveyorBuild::default()),
             Self::MassDriver(_) => LogisticsState::MassDriver(MassDriverBuild::default()),
             Self::LaunchPad(_) => LogisticsState::LaunchPad(LaunchPadBuild::default()),
@@ -396,10 +416,13 @@ impl LogisticsBlock {
                 LogisticsState::Conduit(ConduitBuild::default())
             }
             Self::LiquidRouter(_) => LogisticsState::LiquidRouter,
+            Self::LiquidSource(_) => LogisticsState::LiquidSource(Default::default()),
+            Self::LiquidVoid(_) => LogisticsState::LiquidVoid,
             Self::LiquidJunction => LogisticsState::LiquidJunction,
             Self::Storage(_) => LogisticsState::Storage { linked_core: None },
             Self::Core(_) => LogisticsState::Core(CoreBuild::new(0)),
             Self::PowerNode(_) => LogisticsState::PowerNode,
+            Self::BeamNode(_) => LogisticsState::BeamNode(crate::world::blocks::power::BeamNodeBuild::default()),
             Self::PowerDiode(_) => LogisticsState::PowerDiode,
             Self::Battery(_) => LogisticsState::Battery,
             Self::SolarGenerator(_) => LogisticsState::SolarGenerator(GeneratorBuild::default()),
@@ -413,10 +436,12 @@ impl LogisticsBlock {
                 LogisticsState::NuclearReactor(NuclearReactorBuild::default())
             }
             Self::ImpactReactor(_) => LogisticsState::ImpactReactor(ImpactReactorBuild::default()),
+            Self::VariableReactor(_) => LogisticsState::VariableReactor(VariableReactorBuild::default()),
         }
     }
     pub fn init(&mut self, block: &mut Block) {
         match self {
+            Self::BeamNode(config) => config.init(block),
             Self::LandingPad(config) => config.init(block),
             Self::DuctBridge(config) => config.bridge.init(block),
             Self::DirectionLiquidBridge(config) => config.bridge.init(block),
@@ -429,6 +454,7 @@ impl LogisticsBlock {
             Self::ConsumeGenerator(config) => config.init(block),
             Self::NuclearReactor(config) => config.init(block),
             Self::ImpactReactor(config) => config.init(block),
+            Self::VariableReactor(config) => config.lights_region = format!("{}-lights", block.name),
             Self::DuctJunction(config) => config.init(block),
             _ => {}
         }
@@ -708,6 +734,18 @@ impl World {
         }
         let receiver = b.object_ref();
         match self.logistics.definitions[&id] {
+            LogisticsBlock::ItemSource(_) => return crate::world::blocks::sandbox::item_runtime::update(self, combat, access, frame, &receiver, delta),
+            LogisticsBlock::ItemVoid(_) => return Ok(()),
+            LogisticsBlock::LiquidSource(_) => {
+                let LogisticsState::LiquidSource(state)=self.logistics.states.get_ref(&receiver).unwrap() else {unreachable!()};
+                let source=state.source;
+                return crate::world::blocks::sandbox::LiquidSource::update(self,combat,access,frame,&receiver,source,None,None);
+            }
+            LogisticsBlock::LiquidVoid(_) => return Ok(()),
+            LogisticsBlock::BeamNode(_) => {
+                crate::world::blocks::power::beam_node::update(self, access, &receiver);
+                return Ok(());
+            }
             LogisticsBlock::Duct(ref config) => {
                 let config = config.clone();
                 return transport_update_refs::duct(
@@ -832,6 +870,10 @@ impl World {
                     self, combat, access, frame, position, delta,
                 );
             }
+            LogisticsBlock::VariableReactor(_) => {
+                let receiver = self.build_at(position).unwrap().object_ref();
+                return crate::world::blocks::power::variable_runtime::update(self, combat, access, frame, &receiver, delta);
+            }
             LogisticsBlock::ImpactReactor(_) => {
                 return crate::world::blocks::power::reactor_runtime::update_impact(
                     self, combat, access, frame, position, delta,
@@ -888,7 +930,9 @@ impl World {
             if !ProductionRuntime::handle_incineration(self, destination, true) {
                 let id = self.build_at(destination).unwrap().id;
                 let building = self.buildings.get_mut(&id).unwrap();
-                if !self.defense.turrets.handle_liquid(building, liquid, flow) {
+                if matches!(self.logistics.definitions.get(&building.block),Some(LogisticsBlock::LiquidVoid(_))) {
+                    crate::world::blocks::sandbox::LiquidVoid::handle_liquid(building,liquid,flow);
+                } else if !self.defense.turrets.handle_liquid(building, liquid, flow) {
                     building.handle_liquid(liquid, flow);
                 }
             }
@@ -930,7 +974,9 @@ impl World {
                 if !ProductionRuntime::handle_incineration(self, destination, true) {
                     let id = self.build_at(destination).unwrap().id;
                     let building = self.buildings.get_mut(&id).unwrap();
-                    if !self.defense.turrets.handle_liquid(building, liquid, flow) {
+                    if matches!(self.logistics.definitions.get(&building.block),Some(LogisticsBlock::LiquidVoid(_))) {
+                        crate::world::blocks::sandbox::LiquidVoid::handle_liquid(building,liquid,flow);
+                    } else if !self.defense.turrets.handle_liquid(building, liquid, flow) {
                         building.handle_liquid(liquid, flow);
                     }
                 }
@@ -1099,6 +1145,7 @@ impl LiquidWorldView for World {
                     state.accept_liquid(self, destination, source, liquid)
                 }
             }
+            Some(LogisticsState::LiquidVoid) => self.build_at(destination).unwrap().enabled,
             Some(LogisticsState::LiquidRouter) => {
                 LiquidRouterBuild::accept_liquid(self, destination, liquid)
             }
@@ -1249,6 +1296,15 @@ pub(crate) fn power_production_of(world: &World, building: &Building) -> f32 {
 }
 
 pub(crate) fn requested_power_of(world: &World, building: &Building) -> f32 {
+    if matches!(world.defense.blocks.get(&building.block), Some(crate::world::blocks::defense::runtime::DefenseBlock::RepairTower(_))) {
+        let state = world_power_payload(world, &building.reference)
+            .and_then(|p| p.defense.as_ref()).and_then(|p| p.defense.as_ref())
+            .or_else(|| world.defense.states.get(&building.id)).unwrap();
+        let crate::world::blocks::defense::runtime::DefenseState::RepairTower(state) = state else { unreachable!() };
+        return world.block(building.block).cons_power.as_ref().unwrap()
+            .requested_power(building, state.should_consume());
+    }
+
     if world.cargo.definitions.contains_key(&building.block) {
         let body = world.cargo.state_ref(&building.reference);
         return world.block(building.block).cons_power.as_ref().unwrap()

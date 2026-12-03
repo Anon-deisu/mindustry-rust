@@ -24,3 +24,7 @@ mod assembler_update;
 pub use unit_assembler::{UnitAssembler, UnitAssemblerBuild, AssemblerUnitPlan};
 pub use unit_assembler_module::{UnitAssemblerModule, UnitAssemblerModuleBuild};
 pub use assembler_update::UnitAuxEvent;
+
+pub mod repair_tower;
+
+mod repair_tower_render;

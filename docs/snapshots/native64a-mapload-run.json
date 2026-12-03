@@ -1,0 +1,40 @@
+{
+  "command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\snapshot64a-bin\\Mindustry.exe",
+    "--assets",
+    "D:\\MDT\\mindustryrust\\target\\assets",
+    "--locale",
+    "zh_CN",
+    "-width",
+    "900",
+    "-height",
+    "700",
+    "-maximized",
+    "false",
+    "--data-dir",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native64a-mapload-data",
+    "--hidden",
+    "--frames",
+    "240",
+    "--capture",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native64a-mapload-final.png",
+    "--input-script",
+    "D:\\MDT\\mindustryrust\\target\\verification\\native64a-mapload.events"
+  ],
+  "start_utc": "2026-12-03T10:30:00.664336+00:00",
+  "source_snapshot": "snapshot64a-src",
+  "exe_sha256": "20b2d82b28dec54ccec51fa87fc5be1168aa5aaedd05193a00c22cf002063904",
+  "map_sha256": null,
+  "input_sha256": "f92e24976f1e24034e6ab9d71eb8721fdb7223e81189b39e9d0057444534a67c",
+  "seed": "Runtime system-time seed; chosen seed not logged",
+  "requested_logical_size": "900x700",
+  "audio": true,
+  "pid": 44392,
+  "exit_code": 0,
+  "end_utc": "2026-12-03T10:30:34.297162+00:00",
+  "captures": {
+    "target\\verification\\native64a-mapload-final.png": "f93f5a662120cfd57510d0ef9e15679791704f3df23f856ba6a0ff10b5888204",
+    "target\\verification\\native64a-mapload-open.png": "c5c77cb95aaa13e37d50b3e2c4814028d5321999c8d6bce11621f51f15b85cd0",
+    "target\\verification\\native64a-mapload-saved.png": "8255ee794c2b02a986359f4a72cb01b908bb5d3b5b7bfa3e8e661315a3801dd4"
+  }
+}

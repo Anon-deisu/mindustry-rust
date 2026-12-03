@@ -246,6 +246,8 @@ impl ItemWorldView<RefKey> for TransferView<'_, '_> {
             }
         }
         match self.state(destination) {
+            Some(LogisticsState::ItemSource(_)) => false,
+            Some(LogisticsState::ItemVoid(state)) => state.accept_item(building),
             Some(LogisticsState::MassDriver(state)) => {
                 let LogisticsBlock::MassDriver(config) =
                     &self.world.logistics.definitions[&building.block]
@@ -403,6 +405,11 @@ pub fn handle_item_ref(
         detached_building.as_deref(),
     );
     let (id, block, x, y) = (building.id, building.block, building.x, building.y);
+    if matches!(world.logistics.definitions.get(&block), Some(LogisticsBlock::ItemVoid(_))) {
+        let LogisticsState::ItemVoid(state) = super::state_refs::state_mut(world, access, destination, detached_unit.as_deref_mut(), detached_building.as_deref_mut()).unwrap() else { unreachable!() };
+        state.handle_item(item);
+        return Ok(());
+    }
     if matches!(
         world.defense.turrets.blocks.get(&block),
         Some(TurretDefinition::Item(_))

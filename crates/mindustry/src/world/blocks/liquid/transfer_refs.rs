@@ -81,6 +81,7 @@ impl LiquidWorldView<RefKey> for TransferView<'_, '_> {
                 && state.accept_liquid(config, self, destination, source, liquid);
         }
         match self.state(destination) {
+            Some(LogisticsState::LiquidVoid) => crate::world::blocks::sandbox::LiquidVoid::accept_liquid(building),
             Some(LogisticsState::DirectionLiquidBridge(state)) => {
                 let LogisticsBlock::DirectionLiquidBridge(config) =
                     &self.world.logistics.definitions[&building.block]
@@ -174,6 +175,11 @@ pub fn handle_liquid_ref(
         detached_building.as_deref(),
     );
     let (block, id, x, y) = (building.block, building.id, building.x, building.y);
+    if matches!(world.logistics.definitions.get(&block), Some(LogisticsBlock::LiquidVoid(_))) {
+        crate::world::blocks::sandbox::LiquidVoid::handle_liquid(
+            resolve_building_mut(world,access,destination,detached_unit,detached_building), liquid,amount);
+        return Ok(());
+    }
     let turret_cool = world
         .defense
         .turrets

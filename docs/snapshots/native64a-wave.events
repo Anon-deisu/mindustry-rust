@@ -1,0 +1,42 @@
+20 move 307.5 472.5
+21 left down
+22 left up
+35 move 75.75 994.5
+36 left down
+37 left up
+45 move 675 244.5
+46 left down
+47 left up
+50 text Port64aWaves
+60 move 532.5 442.5
+61 left down
+62 left up
+70 capture target/verification/native64a-wave-open.png
+75 move 669 990
+76 left down
+77 left up
+85 move 672 367.5
+86 left down
+87 left up
+95 move 672 211.5
+96 left down
+97 left up
+105 trace wave-cleared
+110 move 258 868.5
+111 left down
+112 left up
+120 move 322 211.5
+121 left down
+122 left up
+135 capture target/verification/native64a-wave-added.png
+140 move 354 990
+141 left down
+142 left up
+155 move 75.75 994.5
+156 left down
+157 left up
+170 move 532.5 345
+171 left down
+172 left up
+200 trace wave-saved
+200 capture target/verification/native64a-wave-saved.png

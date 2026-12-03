@@ -121,7 +121,7 @@ impl BlockRenderer {
         self.floor
             .draw_floor(world, regions, view, draw, true, false);
         self.floor.draw_walls(view, draw);
-        self.draw_blocks(world, units, regions, view, draw, delta);
+        self.draw_blocks_visible(world, units, regions, view, draw, delta, paused, |_, _| true);
     }
     pub fn draw_world_fog(
         &mut self,
@@ -142,7 +142,7 @@ impl BlockRenderer {
         self.floor
             .draw_floor(world, regions, view, draw, true, false);
         self.floor.draw_walls(view, draw);
-        self.draw_blocks_visible(world, units, regions, view, draw, delta, |world, build| {
+        self.draw_blocks_visible(world, units, regions, view, draw, delta, paused, |world, build| {
             !world
                 .defense
                 .in_fog_to(build, player_team)
@@ -158,8 +158,9 @@ impl BlockRenderer {
         view: Viewport,
         draw: &mut DrawList,
         delta: f32,
+        paused: bool,
     ) {
-        self.draw_blocks_visible(world, units, regions, view, draw, delta, |_, _| true);
+        self.draw_blocks_visible(world, units, regions, view, draw, delta, paused, |_, _| true);
     }
     fn draw_blocks_visible(
         &mut self,
@@ -169,6 +170,7 @@ impl BlockRenderer {
         view: Viewport,
         draw: &mut DrawList,
         delta: f32,
+        paused: bool,
         visible: impl Fn(&World, &Building) -> bool,
     ) {
         use crate::world::blocks::distribution::runtime::LogisticsRuntime;
@@ -243,6 +245,7 @@ impl BlockRenderer {
                     world,
                     id,
                     delta,
+                    paused,
                     regions,
                     draw,
                     &mut self.random,
@@ -272,6 +275,7 @@ impl BlockRenderer {
                     self.bridge_opacity,
                 ) || LogisticsRuntime::draw(
                     world,
+                    units,
                     &world.buildings[&id],
                     regions,
                     draw,

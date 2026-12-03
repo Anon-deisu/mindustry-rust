@@ -184,6 +184,45 @@ impl RegionSource for RuntimeRegionView<'_> {
 }
 
 impl Renderer {
+    /// Observe the published atlas allocation and its retained CPU crop. This
+    /// never resolves a missing name to the error region or reloads a source file.
+    pub fn inspect_atlas(
+        &self,
+        name: &str,
+        capture: Option<&Path>,
+    ) -> Result<String, Box<dyn Error>> {
+        use std::fmt::Write;
+        let region = self.regions.get(name).ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::NotFound, format!("Atlas region not published: {name}"))
+        })?;
+        let texture = self.textures.get(&region.image).ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::NotFound, format!("Atlas page not resident: {:?}", region.image))
+        })?;
+        let pixels = self.source_images.get(name).ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::NotFound, format!("Atlas CPU crop not retained: {name}"))
+        })?;
+        let digest = mindustry::modding::data_asset_cache::DataAssetCache::hash(&pixels.pixels);
+        let mut hash = String::with_capacity(64);
+        for byte in digest { write!(&mut hash, "{byte:02x}")?; }
+        let mut scale = TextureRegion::with_identity(name, region.width, region.height, region.identity).scale;
+        if let Some(multiplier) = self.mod_region_scales.get(name) { scale *= *multiplier; }
+        let observation = format!(
+            "name={name:?} identity={:?} page={:?} texture={:?} page_size={:?} uv={:?} size={:?} original={:?} offset={:?} splits={:?} pads={:?} raw_nine={} scale={scale:?} fixed_linear={:?} cpu_size={:?} rgba_bytes={} rgba_sha256={hash} pixel_source=published_cpu_crop gpu_readback=false",
+            region.identity, region.image, texture.id, [texture.width, texture.height],
+            region.uv, [region.width, region.height], region.original, region.offset,
+            region.splits, region.pads, region.raw_nine, texture.fixed_linear,
+            [pixels.width, pixels.height], pixels.pixels.len(),
+        );
+        if let Some(path) = capture {
+            image::save_buffer_with_format(
+                path, &pixels.pixels, pixels.width, pixels.height,
+                image::ColorType::Rgba8, image::ImageFormat::Png,
+            )?;
+            std::fs::write(path.with_extension("atlas.txt"), &observation)?;
+        }
+        Ok(observation)
+    }
+
     pub fn runtime_region_parts(&mut self) -> (RuntimeRegionView<'_>, &mut mindustry::graphics::minimap_renderer::MinimapRenderer) {
         (RuntimeRegionView { content_icons: self.fonts.content_icons(), scales: &self.mod_region_scales, regions: &self.regions, error_region: &self.error_region }, &mut self.minimap)
     }

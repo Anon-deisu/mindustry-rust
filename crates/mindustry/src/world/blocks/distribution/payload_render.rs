@@ -28,6 +28,7 @@ impl PayloadDrawPhase {
 impl LogisticsRuntime {
     pub fn draw_payload(
         world: &World,
+        units: &crate::entities::UnitWorld,
         building: &mut Building,
         state: &mut LogisticsState,
         regions: &impl RegionSource,
@@ -37,6 +38,7 @@ impl LogisticsRuntime {
         laser_opacity: f32,
         bridge_opacity: f32,
         delta: f32,
+        paused: bool,
     ) -> bool {
         let Some(definition) = world.logistics.definitions.get(&building.block) else {
             return false;
@@ -62,6 +64,7 @@ impl LogisticsRuntime {
             draw.z = block.building_cache_layer.layer();
             draw_phase(
                 world,
+                units,
                 building,
                 definition,
                 state,
@@ -72,6 +75,7 @@ impl LogisticsRuntime {
                 laser_opacity,
                 bridge_opacity,
                 delta,
+                paused,
                 PayloadDrawPhase::Cached,
             );
         }
@@ -79,6 +83,7 @@ impl LogisticsRuntime {
             draw.z = z;
             draw_phase(
                 world,
+                units,
                 building,
                 definition,
                 state,
@@ -89,6 +94,7 @@ impl LogisticsRuntime {
                 laser_opacity,
                 bridge_opacity,
                 delta,
+                paused,
                 PayloadDrawPhase::Dynamic,
             );
         }
@@ -97,6 +103,7 @@ impl LogisticsRuntime {
 }
 fn draw_phase(
     world: &World,
+    units: &crate::entities::UnitWorld,
     building: &Building,
     definition: &LogisticsBlock,
     state: &mut LogisticsState,
@@ -107,6 +114,7 @@ fn draw_phase(
     laser_opacity: f32,
     bridge_opacity: f32,
     delta: f32,
+    paused: bool,
     phase: PayloadDrawPhase,
 ) {
     let handled = match (definition, &mut *state) {
@@ -160,7 +168,7 @@ fn draw_phase(
         return;
     }
     if LogisticsRuntime::draw_reactor_state(
-        world, building, state, delta, regions, draw, random, lod,
+        world, building, state, delta, paused, regions, draw, random, lod,
     ) {
         return;
     }
@@ -179,6 +187,7 @@ fn draw_phase(
     }
     if LogisticsRuntime::draw_power_state(
         world,
+        units,
         building,
         definition,
         state,

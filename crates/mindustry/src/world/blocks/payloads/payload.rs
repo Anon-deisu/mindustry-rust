@@ -91,6 +91,21 @@ impl Payload {
                         Ok(()) => Ok(Self::Build(payload)),
                         Err(error) => Err((super::runtime::PayloadRuntimeError::Event { block: payload.build.block, error: error.to_string() }, Self::Build(payload))),
                     }
+                } else if matches!(world.defense.blocks.get(&payload.build.block), Some(crate::world::blocks::defense::runtime::DefenseBlock::RepairTower(_))) {
+                    use crate::world::consumers::{ConsumerContext, ConsumptionState};
+                    let crate::world::blocks::defense::runtime::DefenseState::RepairTower(state) =
+                        payload.defense.as_mut().unwrap().defense.as_mut().unwrap() else { unreachable!() };
+                    payload.build.update_time_scale(delta);
+                    let mut consumption = ConsumptionState::base(&payload.build);
+                    consumption.cheating = rules.teams.get(payload.build.team).cheat;
+                    consumption.should_consume = state.should_consume();
+                    payload.build.update_consumption(world.block(payload.build.block), delta, consumption,
+                        ConsumerContext { items: &world.items, liquids: &world.liquids });
+                    if payload.build.enabled || !world.block(payload.build.block).no_update_disabled {
+                        state.update_tile(&payload.build, world,
+                            &mut crate::entities::UnitCombatAccess::new(units), frame, delta, detached_unit);
+                    }
+                    Ok(Self::Build(payload))
                 } else if world.cargo.definitions.contains_key(&payload.build.block) {
                     let result = crate::world::blocks::units::CargoRuntime::update_payload(
                         world, units, combat, frame, &mut payload.build,
@@ -102,11 +117,55 @@ impl Payload {
                             block: payload.build.block, error: error.to_string(),
                         }, Self::Build(payload))),
                     }
+                } else if matches!(world.logistics.definitions.get(&payload.build.block), Some(crate::world::blocks::distribution::runtime::LogisticsBlock::BeamNode(_))) {
+                    use crate::world::consumers::{ConsumerContext, ConsumptionState};
+                    payload.build.update_time_scale(delta);
+                    let mut consumption = ConsumptionState::base(&payload.build);
+                    consumption.cheating = rules.teams.get(payload.build.team).cheat;
+                    payload.build.update_consumption(world.block(payload.build.block), delta, consumption,
+                        ConsumerContext { items: &world.items, liquids: &world.liquids });
+                    if payload.build.enabled || !world.block(payload.build.block).no_update_disabled {
+                        let crate::world::blocks::distribution::runtime::LogisticsState::BeamNode(state) = payload.logistics.as_deref_mut().unwrap() else { unreachable!() };
+                        crate::world::blocks::power::beam_node::update_payload(world,
+                            &mut crate::entities::UnitCombatAccess::new(units), &mut payload.build, state, detached_unit);
+                    }
+                    Ok(Self::Build(payload))
                 } else if world
                     .logistics
                     .definitions
                     .contains_key(&payload.build.block)
                 {
+                    if matches!(payload.logistics.as_deref(), Some(crate::world::blocks::distribution::runtime::LogisticsState::ItemSource(_) | crate::world::blocks::distribution::runtime::LogisticsState::ItemVoid(_))) {
+                        use crate::world::blocks::distribution::runtime::LogisticsState;
+                        use crate::world::consumers::{ConsumerContext, ConsumptionState};
+                        payload.build.update_time_scale(delta);
+                        let mut consumption = ConsumptionState::base(&payload.build);
+                        consumption.cheating = rules.teams.get(payload.build.team).cheat;
+                        payload.build.update_consumption(world.block(payload.build.block), delta, consumption, ConsumerContext { items: &world.items, liquids: &world.liquids });
+                        if payload.build.enabled || !world.block(payload.build.block).no_update_disabled {
+                            if let LogisticsState::ItemSource(state) = payload.logistics.as_deref_mut().unwrap() {
+                                let result = crate::world::blocks::sandbox::item_runtime::update_payload(world, combat, &mut crate::entities::UnitCombatAccess::new(units), frame, &mut payload.build, state, delta, detached_unit);
+                                if let Err(error) = result { return Err((super::runtime::PayloadRuntimeError::Event { block: payload.build.block, error: error.to_string() }, Self::Build(payload))); }
+                            }
+                        }
+                        return Ok(Self::Build(payload));
+                    }
+                    if matches!(payload.logistics.as_deref(),Some(crate::world::blocks::distribution::runtime::LogisticsState::LiquidSource(_) | crate::world::blocks::distribution::runtime::LogisticsState::LiquidVoid)) {
+                        use crate::world::blocks::distribution::runtime::LogisticsState;
+                        use crate::world::consumers::{ConsumerContext,ConsumptionState};
+                        payload.build.update_time_scale(delta);
+                        let mut consumption=ConsumptionState::base(&payload.build);
+                        consumption.cheating=rules.teams.get(payload.build.team).cheat;
+                        payload.build.update_consumption(world.block(payload.build.block),delta,consumption,ConsumerContext{items:&world.items,liquids:&world.liquids});
+                        if payload.build.enabled || !world.block(payload.build.block).no_update_disabled {
+                            if let LogisticsState::LiquidSource(state)=payload.logistics.as_deref().unwrap() {
+                                let reference=payload.build.object_ref();
+                                let result=crate::world::blocks::sandbox::LiquidSource::update(world,combat,&mut crate::entities::UnitCombatAccess::new(units),frame,&reference,state.source,detached_unit,Some(&mut payload.build));
+                                if let Err(error)=result {return Err((super::runtime::PayloadRuntimeError::Event {block:payload.build.block,error:error.to_string()},Self::Build(payload)));}
+                            }
+                        }
+                        return Ok(Self::Build(payload));
+                    }
                     if crate::world::blocks::distribution::runtime::LogisticsRuntime::update_power_payload(
                         world, &mut payload.build, payload.logistics.as_mut().unwrap(), delta
                     ) {

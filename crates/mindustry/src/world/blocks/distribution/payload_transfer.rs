@@ -23,6 +23,8 @@ impl LogisticsState {
     ) -> Result<bool, &'static str> {
         let block = world.block(build.block);
         Ok(match self {
+            Self::ItemSource(_) => false,
+            Self::ItemVoid(state) => state.accept_item(build),
             Self::StackConveyor(state) => {
                 state.accepts_stack_item(build, item)
                     && build.items.as_ref().unwrap().total() < block.item_capacity
@@ -99,9 +101,12 @@ impl LogisticsState {
             // These classes do not override Building.acceptItem.
             Self::DirectionLiquidBridge(_)
             | Self::Conduit(_)
+            | Self::LiquidSource(_)
+            | Self::LiquidVoid
             | Self::LiquidRouter
             | Self::LiquidJunction
             | Self::PowerNode
+            | Self::BeamNode(_)
             | Self::PowerDiode
             | Self::Battery
             | Self::SolarGenerator(_)
@@ -109,6 +114,7 @@ impl LogisticsState {
             | Self::ConsumeGenerator(_)
             | Self::NuclearReactor(_)
             | Self::ImpactReactor(_)
+            | Self::VariableReactor(_)
             | Self::Unloader(_)
             | Self::DirectionalUnloader(_) => build.accept_item(block, item),
         })
@@ -122,6 +128,7 @@ impl LogisticsState {
         _item_context: ItemContext<'_>,
     ) -> Result<(), &'static str> {
         match self {
+            Self::ItemVoid(state) => state.handle_item(item),
             Self::StackConveyor(state) => {
                 if state.handle_item(build, item) {
                     let LogisticsBlock::StackConveyor(config) =
@@ -204,6 +211,7 @@ impl LogisticsState {
             // All these subclasses inherit Building.handleItem, including
             // detached StorageBuild's linkedCore == null branch.
             Self::Storage { linked_core: None }
+            | Self::ItemSource(_)
             | Self::LaunchPad(_)
             | Self::LandingPad(_)
             | Self::Accelerator(_)
@@ -214,9 +222,12 @@ impl LogisticsState {
             | Self::BufferedItemBridge(_)
             | Self::LiquidBridge(_)
             | Self::Conduit(_)
+            | Self::LiquidSource(_)
+            | Self::LiquidVoid
             | Self::LiquidRouter
             | Self::LiquidJunction
             | Self::PowerNode
+            | Self::BeamNode(_)
             | Self::PowerDiode
             | Self::Battery
             | Self::SolarGenerator(_)
@@ -224,6 +235,7 @@ impl LogisticsState {
             | Self::ConsumeGenerator(_)
             | Self::NuclearReactor(_)
             | Self::ImpactReactor(_)
+            | Self::VariableReactor(_)
             | Self::Unloader(_)
             | Self::DirectionalUnloader(_) => build.handle_item(item),
         }
@@ -237,6 +249,7 @@ impl LogisticsState {
         liquid: ContentId,
     ) -> Result<bool, &'static str> {
         Ok(match self {
+            Self::LiquidVoid => build.enabled,
             Self::Conduit(_) => {
                 // Conduit explicitly permits source == this; ArmoredConduit
                 // additionally permits source.block instanceof Conduit.
@@ -255,7 +268,10 @@ impl LogisticsState {
                 return Err("bridge payload liquid link acceptance is not ported");
             }
             // No acceptLiquid override exists on these subclasses.
-            Self::DuctBridge(_)
+            Self::ItemSource(_)
+            | Self::ItemVoid(_)
+            | Self::LiquidSource(_)
+            | Self::DuctBridge(_)
             | Self::StackConveyor(_)
             | Self::LaunchPad(_)
             | Self::LandingPad(_)
@@ -275,6 +291,7 @@ impl LogisticsState {
             | Self::Core(_)
             | Self::LiquidJunction
             | Self::PowerNode
+            | Self::BeamNode(_)
             | Self::PowerDiode
             | Self::Battery
             | Self::SolarGenerator(_)
@@ -282,14 +299,14 @@ impl LogisticsState {
             | Self::ConsumeGenerator(_)
             | Self::NuclearReactor(_)
             | Self::ImpactReactor(_)
+            | Self::VariableReactor(_)
             | Self::Unloader(_)
             | Self::DirectionalUnloader(_) => build.accept_liquid(world.block(build.block), liquid),
         })
     }
 
-    /// None of the current logistics subclasses overrides handleLiquid.
     pub fn payload_handle_liquid(&mut self, build: &mut Building, liquid: ContentId, amount: f32) {
-        build.handle_liquid(liquid, amount);
+        if matches!(self,Self::LiquidVoid) {crate::world::blocks::sandbox::LiquidVoid::handle_liquid(build,liquid,amount);}else{build.handle_liquid(liquid, amount);}
     }
     pub fn payload_remove_stack(
         &mut self,
@@ -333,6 +350,8 @@ impl LogisticsState {
             } => return Err("core-linked removeStack campaign accounting is not ported"),
             // No removeStack override exists on these subclasses.
             Self::Storage { linked_core: None }
+            | Self::ItemSource(_)
+            | Self::ItemVoid(_)
             | Self::LaunchPad(_)
             | Self::LandingPad(_)
             | Self::Accelerator(_)
@@ -346,9 +365,12 @@ impl LogisticsState {
             | Self::OverflowGate
             | Self::Sorter(_)
             | Self::Conduit(_)
+            | Self::LiquidSource(_)
+            | Self::LiquidVoid
             | Self::LiquidRouter
             | Self::LiquidJunction
             | Self::PowerNode
+            | Self::BeamNode(_)
             | Self::PowerDiode
             | Self::Battery
             | Self::SolarGenerator(_)
@@ -356,6 +378,7 @@ impl LogisticsState {
             | Self::ConsumeGenerator(_)
             | Self::NuclearReactor(_)
             | Self::ImpactReactor(_)
+            | Self::VariableReactor(_)
             | Self::Unloader(_)
             | Self::DirectionalUnloader(_) => build.remove_stack(item, amount),
         })

@@ -293,6 +293,10 @@ impl Building {
             state,
             content,
             None::<fn(&Building) -> f32>,
+            |building| {
+                building.efficiency *= state.efficiency_scale;
+                building.optional_efficiency *= state.efficiency_scale;
+            },
         );
     }
     pub fn update_consumption_with_extra(
@@ -303,7 +307,24 @@ impl Building {
         content: ConsumerContext<'_>,
         extra: impl FnOnce(&Building) -> f32,
     ) {
-        self.update_consumption_internal(block, delta, state, content, Some(extra));
+        self.update_consumption_internal(block, delta, state, content, Some(extra), |building| {
+            building.efficiency *= state.efficiency_scale;
+            building.optional_efficiency *= state.efficiency_scale;
+        });
+    }
+    /// The original updateEfficiencyMultiplier virtual call, after consumer
+    /// efficiencies are known and before the consumer update pass.
+    pub fn update_consumption_with_multiplier(
+        &mut self,
+        block: &Block,
+        delta: f32,
+        state: ConsumptionState,
+        content: ConsumerContext<'_>,
+        multiplier: impl FnOnce(&mut Building),
+    ) {
+        self.update_consumption_internal(
+            block, delta, state, content, None::<fn(&Building) -> f32>, multiplier,
+        );
     }
     fn update_consumption_internal(
         &mut self,
@@ -312,6 +333,7 @@ impl Building {
         state: ConsumptionState,
         content: ConsumerContext<'_>,
         extra: Option<impl FnOnce(&Building) -> f32>,
+        multiplier: impl FnOnce(&mut Building),
     ) {
         if (!block.has_consumers && extra.is_none()) || state.cheating {
             self.potential_efficiency = if self.enabled && state.production_valid {
@@ -326,8 +348,7 @@ impl Building {
             };
             self.optional_efficiency = self.efficiency;
             self.should_consume_power = true;
-            self.efficiency *= state.efficiency_scale;
-            self.optional_efficiency *= state.efficiency_scale;
+            multiplier(self);
             return;
         }
         if !self.enabled {
@@ -376,8 +397,7 @@ impl Building {
             self.efficiency = 0.0;
             self.optional_efficiency = 0.0;
         }
-        self.efficiency *= state.efficiency_scale;
-        self.optional_efficiency *= state.efficiency_scale;
+        multiplier(self);
         if update && self.efficiency > 0.0 {
             for consumer in block
                 .consumers

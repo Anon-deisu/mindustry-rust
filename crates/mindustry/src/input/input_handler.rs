@@ -789,6 +789,9 @@ impl InputHandler {
     pub fn update_line(
         &mut self,
         world: &World,
+        units: &UnitWorld,
+        environment: &BuildEnvironment<'_>,
+        team: crate::TeamId,
         x: i32,
         y: i32,
         x2: i32,
@@ -801,7 +804,7 @@ impl InputHandler {
         let Some(id) = self.block else { return };
         let block = world.block(id);
         let diagonal = diagonal != block.swap_diagonal_placement;
-        let points = if diagonal && block.allow_diagonal {
+        let mut points = if diagonal && block.allow_diagonal {
             Placement::pathfind_line(
                 world,
                 Some(id),
@@ -817,6 +820,13 @@ impl InputHandler {
         } else {
             Placement::normalize_line(x, y, x2, y2)
         };
+        if let Some(crate::world::blocks::distribution::runtime::LogisticsBlock::BeamNode(config)) = world.logistics.definitions.get(&id) {
+            let context = environment.context(world, units);
+            crate::world::blocks::power::beam_placement::change_placement_path(
+                &mut points, config.range, block.size, diagonal,
+                |point| Build::valid_place(&context, id, team, point.x, point.y, self.rotation, true, true),
+            );
+        }
         let base_rotation = if x == x2 && y == y2 {
             self.rotation
         } else {

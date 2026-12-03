@@ -21,7 +21,7 @@ use crate::world::blocks::payloads::{
 };
 use crate::world::blocks::power::light_block::LightBlock;
 use crate::world::blocks::power::{
-    Battery, ConsumeGenerator, ImpactReactor, NuclearReactor, PowerDiode, PowerNode,
+    Battery, ConsumeGenerator, ImpactReactor, NuclearReactor, PowerDiode, PowerNode, BeamNode,
     SolarGenerator, ThermalGenerator,
 };
 use crate::world::blocks::storage::{CoreBlock, StorageBlock, Unloader};
@@ -9296,6 +9296,9 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "beam-node")?;
             let mut b = Block::new(id, "beam-node");
+            let mut config = BeamNode::default();
+            config.range = 10;
+            config.apply(&mut b);
             b.update = true;
             b.solid = true;
             b.has_power = true;
@@ -9317,14 +9320,19 @@ impl Blocks {
             b.build_visibility = BuildVisibility::Shown;
             b.requirements = vec![ItemStack::new(Items::BERYLLIUM, 8)];
             b.add_consumer(Consumer::Power(ConsumePower::new(0.0, 1000.0, true)));
+            config.init(&mut b);
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logistics.definitions.insert(id, LogisticsBlock::BeamNode(config));
         }
 
         // Blocks.java:2679 — BeamNode
         {
             let id = registry.register(ContentType::Block, "beam-tower")?;
             let mut b = Block::new(id, "beam-tower");
+            let mut config = BeamNode::default();
+            config.range = 23;
+            config.apply(&mut b);
             b.update = true;
             b.solid = true;
             b.has_power = true;
@@ -9349,8 +9357,10 @@ impl Blocks {
                 ItemStack::new(Items::SILICON, 10),
             ];
             b.add_consumer(Consumer::Power(ConsumePower::new(0.0, 40000.0, true)));
+            config.init(&mut b);
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logistics.definitions.insert(id, LogisticsBlock::BeamNode(config));
         }
 
         // Blocks.java:2690 — LongPowerNode
@@ -9584,6 +9594,13 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "flux-reactor")?;
             let mut b = Block::new(id, "flux-reactor");
+            let mut config = crate::world::blocks::power::VariableReactor::default();
+            config.apply(&mut b);
+            config.generator.power_production = 18000.0 / 60.0;
+            config.max_heat = 150.0;
+            config.generator.explosion_min_warmup = 0.5;
+            config.generator.explosion_radius = 17;
+            config.generator.explosion_damage = 2500;
             b.update = true;
             b.solid = true;
             b.has_power = true;
@@ -9612,8 +9629,31 @@ impl Blocks {
                 Liquids::CYANOGEN,
                 9.0 / 60.0,
             )));
+            config.generator.drawer = Drawer::multi(vec![
+                DrawRegion::new("-bottom").into(),
+                DrawLiquidTile::new(Liquids::CYANOGEN).into(),
+                DrawRegion::new("-mid").into(),
+                {
+                    let mut draw = DrawSoftParticles::default();
+                    draw.alpha = 0.35;
+                    draw.particle_rad = 12.0;
+                    draw.particle_size = 9.0;
+                    draw.particle_life = 120.0;
+                    draw.particles = 27;
+                    draw.into()
+                },
+                DrawDefault::default().into(),
+                DrawHeatInput::default().into(),
+                {
+                    let mut draw = DrawGlowRegion::default();
+                    draw.suffix = "-ventglow".into();
+                    draw.color = Color::rgba8888(0x32603aff);
+                    draw.into()
+                },
+            ]);
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logistics.definitions.insert(id, LogisticsBlock::VariableReactor(config));
         }
 
         // Blocks.java:2817 — HeaterGenerator
@@ -12738,11 +12778,13 @@ impl Blocks {
         // Blocks.java:6612 — RepairTower
         {
             let id = registry.register(ContentType::Block, "unit-repair-tower")?;
-            let mut b = Block::new(id, "unit-repair-tower");
-            b.update = true;
-            b.solid = true;
-            b.suppressable = true;
-            b.flags = vec![BlockFlag::Repair];
+            let mut config = crate::world::blocks::units::repair_tower::RepairTower::new(
+                id,
+                "unit-repair-tower",
+            );
+            config.range = 100.0;
+            config.heal_amount = 1.5;
+            let b = &mut config.block;
             b.size = 2;
             b.subclass = Some("RepairTower".into());
             b.category = Category::Units;
@@ -12757,8 +12799,9 @@ impl Blocks {
                 Liquids::OZONE,
                 3.0 / 60.0,
             )));
-            initialize(&mut b, items, liquids);
+            initialize(b, items, liquids);
             all.push(b.clone());
+            defense.register(DefenseBlock::RepairTower(config));
         }
 
         // Blocks.java:6626 — PayloadConveyor
@@ -13330,17 +13373,8 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "item-source")?;
             let mut b = Block::new(id, "item-source");
-            b.has_items = true;
-            b.update = true;
-            b.solid = true;
-            b.group = BlockGroup::Transportation;
-            b.configurable = true;
-            b.save_config = true;
-            b.no_update_disabled = true;
-            b.env_enabled = env::ANY;
-            b.clear_on_double_tap = true;
-            b.draw_cached = true;
-            b.draw_dynamic = false;
+            let config = crate::world::blocks::sandbox::item_source::ItemSource::default();
+            config.apply(&mut b);
             b.always_unlocked = true;
             b.subclass = Some("ItemSource".into());
             b.category = Category::Distribution;
@@ -13348,17 +13382,15 @@ impl Blocks {
             b.requirements = vec![];
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logistics.definitions.insert(id, LogisticsBlock::ItemSource(config));
         }
 
         // Blocks.java:6763 — ItemVoid
         {
             let id = registry.register(ContentType::Block, "item-void")?;
             let mut b = Block::new(id, "item-void");
-            b.group = BlockGroup::Transportation;
-            b.update = true;
-            b.solid = true;
-            b.accepts_items = true;
-            b.env_enabled = env::ANY;
+            let config = crate::world::blocks::sandbox::item_void::ItemVoid;
+            config.apply(&mut b);
             b.always_unlocked = true;
             b.subclass = Some("ItemVoid".into());
             b.category = Category::Distribution;
@@ -13366,6 +13398,7 @@ impl Blocks {
             b.requirements = vec![];
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logistics.definitions.insert(id, LogisticsBlock::ItemVoid(config));
         }
 
         // Blocks.java:6768 — LiquidSource
@@ -13390,7 +13423,10 @@ impl Blocks {
             b.category = Category::Liquid;
             b.build_visibility = BuildVisibility::SandboxOnly;
             b.requirements = vec![];
+            let config=crate::world::blocks::sandbox::LiquidSource;
+            config.apply(&mut b);
             initialize(&mut b, items, liquids);
+            logistics.definitions.insert(id, LogisticsBlock::LiquidSource(config));
             all.push(b.clone());
         }
 
@@ -13410,7 +13446,10 @@ impl Blocks {
             b.category = Category::Liquid;
             b.build_visibility = BuildVisibility::SandboxOnly;
             b.requirements = vec![];
+            let config=crate::world::blocks::sandbox::LiquidVoid;
+            config.apply(&mut b);
             initialize(&mut b, items, liquids);
+            logistics.definitions.insert(id, LogisticsBlock::LiquidVoid(config));
             all.push(b.clone());
         }
 

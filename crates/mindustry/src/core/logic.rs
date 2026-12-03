@@ -1347,7 +1347,20 @@ impl Logic {
                     content,
                     consumption,
                 );
-                building.update_consumption(block, delta, consumption, content);
+                if let Some(
+                    crate::world::blocks::distribution::runtime::LogisticsBlock::VariableReactor(config),
+                ) = self.world.logistics.definitions.get(&block_id)
+                {
+                    let crate::world::blocks::distribution::runtime::LogisticsState::VariableReactor(state) =
+                        self.world.logistics.states.get_ref_mut(&building.object_ref()).unwrap()
+                    else { unreachable!() };
+                    building.update_consumption_with_multiplier(
+                        block, delta, consumption, content,
+                        |building| state.update_efficiency_multiplier(config, building, delta),
+                    );
+                } else {
+                    building.update_consumption(block, delta, consumption, content);
+                }
                 if building.enabled || !block.no_update_disabled {
                     if self.world.construction.states.contains_key(&id) {
                         let mut frame = UnitFrameContext {

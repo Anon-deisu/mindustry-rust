@@ -122,6 +122,17 @@ impl super::PowerWorld for ReferencePowerWorld<'_, '_> {
             return self.world.block(building.block).cons_power.as_ref().unwrap()
                 .requested_power(building, body.borrow().should_consume(building));
         }
+        if matches!(self.world.defense.blocks.get(&building.block), Some(crate::world::blocks::defense::runtime::DefenseBlock::RepairTower(_))) {
+            let parts = crate::world::blocks::defense::block_unit_world::building_ref_parts(self.world, self.access);
+            let payload = self.detached_unit.as_deref()
+                .and_then(|unit| crate::world::building_ref::find_in_unit(unit, reference))
+                .or_else(|| parts.find_payload(reference));
+            let state = payload.and_then(|p| p.defense.as_ref()).and_then(|p| p.defense.as_ref())
+                .or_else(|| self.world.defense.states.get(&building.id)).unwrap();
+            let crate::world::blocks::defense::runtime::DefenseState::RepairTower(state) = state else { unreachable!() };
+            return self.world.block(building.block).cons_power.as_ref().unwrap()
+                .requested_power(building, state.should_consume());
+        }
         let parts = crate::world::blocks::defense::block_unit_world::building_ref_parts(self.world, self.access);
         let payload_state = self.world.payloads.states.get(&building.id)
             .filter(|_| self.world.buildings.get(&building.id).is_some_and(|b| b.reference == *reference))
@@ -190,6 +201,38 @@ impl ReferencePowerWorld<'_, '_> {
 }
 
 impl World {
+    /// BeamNode.updateDirections creates this original graph before testing
+    /// whether the old endpoint belongs to it after the first reflow.
+    pub(crate) fn beam_reflow_power_ref(
+        &mut self, receiver: &BuildingRef, access: &mut UnitCombatAccess<'_>,
+        detached_unit: Option<&mut Unit>, detached_building: Option<&mut Building>,
+    ) -> i32 {
+        let mut context = ReferencePowerWorld { world:self, access, detached_unit, detached_building };
+        let mut graph = PowerGraph::new();
+        let id = graph.id();
+        let replaced = graph.reflow(&mut context, receiver);
+        for old in replaced { context.world.retire_power_graph(old); }
+        context.world.logistics.graphs.insert(id, graph);
+        id
+    }
+    /// BeamNode invokes this.power.graph.addGraph(next.power.graph), preserving
+    /// the source receiver when equally sized graphs are merged.
+    pub(crate) fn beam_merge_power_ref(
+        &mut self, receiver:&BuildingRef, next:&BuildingRef, access:&mut UnitCombatAccess<'_>,
+        detached_unit:Option<&mut Unit>, detached_building:Option<&mut Building>,
+    ) {
+        use super::PowerWorld;
+        let mut context=ReferencePowerWorld { world:self,access,detached_unit,detached_building };
+        let first=context.building(receiver).power.as_ref().unwrap().graph;
+        let second=context.building(next).power.as_ref().unwrap().graph;
+        if first==second { return; }
+        let mut a=context.world.take_power_graph(first);
+        let mut b=context.world.take_power_graph(second);
+        let survivor=a.merge(&mut b,&mut context);
+        let (graph,retired)=if survivor==a.id(){(a,b)}else{(b,a)};
+        context.world.logistics.retired_graphs.insert(retired.id(),retired);
+        context.world.logistics.graphs.insert(survivor,graph);
+    }
     fn take_power_graph(&mut self, id: i32) -> PowerGraph {
         match self.logistics.graphs.remove(&id) {
             Some(graph) => graph,
@@ -598,6 +641,7 @@ pub fn generator_state(state: &LogisticsState) -> Option<&GeneratorBuild> {
         LogisticsState::ConsumeGenerator(state) => Some(&state.generator),
         LogisticsState::NuclearReactor(state) => Some(&state.generator),
         LogisticsState::ImpactReactor(state) => Some(&state.generator),
+        LogisticsState::VariableReactor(state) => Some(&state.base),
         _ => None,
     }
 }
@@ -637,6 +681,7 @@ impl LogisticsState {
                     .generator
                     .power_production(&config.generator, building.enabled),
             ),
+            (LogisticsBlock::VariableReactor(config), Self::VariableReactor(state)) => Some(state.base.power_production(&config.generator, building.enabled)),
             (LogisticsBlock::ImpactReactor(config), Self::ImpactReactor(state)) => Some(
                 state
                     .generator

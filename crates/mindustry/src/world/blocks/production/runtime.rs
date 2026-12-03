@@ -45,6 +45,30 @@ pub struct ProductionTransferContext<'a, 'units, 'frame, 'services> {
     pub detached_unit: Option<&'a mut Unit>,
 }
 
+/// Original BuildingComp.produced, sharing the same receiver across callbacks.
+pub fn produced_ref(
+    world: &mut World, combat: &mut CombatWorld, access: &mut UnitCombatAccess<'_>,
+    frame: &mut UnitFrameContext<'_, '_>, receiver: &BuildingRef, item: ContentId, amount: i32,
+    mut detached_unit: Option<&mut Unit>, mut detached_building: Option<&mut Building>,
+) -> io::Result<()> {
+    if let Some(sector) = frame.state.rules.sector {
+        if crate::world::blocks::defense::block_unit_world::resolve_building(world, access, receiver, detached_unit.as_deref(), detached_building.as_deref()).team == frame.state.rules.default_team {
+            frame.services.planets[sector.planet as usize].sectors[sector.id as usize].info.handle_production(item, amount, world.item_count);
+            if !frame.services.net.client() {
+                let mut event = None;
+                world.items[item as usize].unlock(&mut crate::ctype::RuntimeUnlockContext {
+                    state: frame.state, network_client: false, settings: frame.services.settings,
+                    unlocked_event: |content| event = Some(crate::game::event_type::UnlockEvent::new(content)),
+                });
+                if let Some(mut event) = event {
+                    frame.fire_combat_event(world, access, combat, &mut event, detached_unit.as_deref_mut(), detached_building.as_deref_mut(), None)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 impl ProductionTransferContext<'_, '_, '_, '_> {
     pub fn produced(
         &mut self,
@@ -52,32 +76,7 @@ impl ProductionTransferContext<'_, '_, '_, '_> {
         item: ContentId,
         amount: i32,
     ) -> io::Result<()> {
-        if let Some(sector) = self.frame.state.rules.sector {
-            if source.team == self.frame.state.rules.default_team {
-                self.frame.services.planets[sector.planet as usize].sectors[sector.id as usize]
-                    .info.handle_production(item, amount, self.world.item_count);
-                if !self.frame.services.net.client() {
-                    let mut event = None;
-                    self.world.items[item as usize].unlock(
-                        &mut crate::ctype::RuntimeUnlockContext {
-                            state: self.frame.state,
-                            network_client: false,
-                            settings: self.frame.services.settings,
-                            unlocked_event: |content| {
-                                event = Some(crate::game::event_type::UnlockEvent::new(content));
-                            },
-                        },
-                    );
-                    if let Some(mut event) = event {
-                        self.frame.fire_combat_event(
-                            self.world, self.access, self.combat, &mut event,
-                            self.detached_unit.as_deref_mut(), Some(source), None,
-                        )?;
-                    }
-                }
-            }
-        }
-        Ok(())
+        produced_ref(self.world, self.combat, self.access, self.frame, &source.object_ref(), item, amount, self.detached_unit.as_deref_mut(), Some(source))
     }
 
     pub fn offload(&mut self, source: &mut Building, item: ContentId) -> io::Result<()> {

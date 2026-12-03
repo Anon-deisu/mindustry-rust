@@ -1,4 +1,7 @@
 pub mod battery;
+pub mod beam_node;
+pub mod beam_placement;
+pub use beam_node::{BeamNode, BeamNodeBuild};
 pub mod light_block;
 pub use light_block::{LightBlock, LightBuild};
 pub mod consume_generator;
@@ -36,3 +39,7 @@ pub mod reactor_runtime;
 pub mod consume_runtime;
 
 pub mod team_change;
+
+pub mod variable_reactor;
+pub mod variable_runtime;
+pub use variable_reactor::{VariableReactor, VariableReactorBuild};

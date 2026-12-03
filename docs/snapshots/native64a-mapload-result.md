@@ -1,0 +1,11 @@
+# Actual MapLoad catalog/import/save acceptance
+
+One real native run on fixed snapshot64a-bin/Mindustry.exe, SHA25620b2d82b28dec54ccec51fa87fc5be1168aa5aaedd05193a00c22cf002063904. Exact command/input/executable hashes, PID44392 and exit0 are in native64a-mapload-run.json. Unique native64a-mapload-data profile, official assets, no --map, no synthetic world/data or direct UI actions. Process naturally exited; no panic or termination. No game source, Cargo, tests, Git or root EXE changes.
+
+Before running, MapLoadDialog, MapEditorDialog and ui_actions bytes were compared between snapshot64a and diagnostic66 route source: identical. The only native_ui_scene difference is a later unrelated VariableReactor power-display match. Input script adapted only output/profile/name prefixes from the source-derived native66-mapload route.
+
+Actual physical flow: Editor -> Menu Import -> Existing map -> first canonical catalog card -> Load -> reopen Menu -> append Port64aLoad to original Maze name -> Save. Initial frame70 trace has empty buildings/inventory. Frame150 after Load has the actual original Maze core-shard at111,84 team1 HP1100 and editor-populated inventory. Frame220 retains that original core. These observations establish real import, not a label or exit-code inference.
+
+The real emitted maps/MazePort64aLoad.msav is version13,10979bytes,SHA256cdb68ca7aa04ff47a1a92e5b4ab9460599b8cb53715b6711b44e9c0469cb9f53. Parsed actual metadata is native64a-mapload-metadata.json: name=MazePort64aLoad,width=256,height=256,author=Anuke,nocores=false. This distinguishes the imported official256x256 map from the initial empty200x200 editor canvas and establishes rename/save through the canonical editor route. Full original waves metadata remains in the saved tags.
+
+Scope: existing-map catalog selection/import/rename/save route passed. Preview/framebuffer pixel fidelity, all selection/resize/cancel behavior and reopening the exported file are not accepted by this narrow run. Screenshots were captured but not visually inspected. UiTrace has no MapLoad shown/selection fields; acceptance uses actual loaded Building state and emitted file metadata rather than screenshot hashes or trace labels.

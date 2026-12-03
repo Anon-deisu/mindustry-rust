@@ -935,6 +935,7 @@ fn displayed_power_production(logic: &Logic, id: ContentId) -> f32 {
         Some(LogisticsBlock::ConsumeGenerator(block)) => block.generator.power_production,
         Some(LogisticsBlock::NuclearReactor(block)) => block.generator.power_production,
         Some(LogisticsBlock::ImpactReactor(block)) => block.generator.power_production,
+        Some(LogisticsBlock::VariableReactor(block)) => block.generator.power_production,
         _ => 0.0,
     }
 }

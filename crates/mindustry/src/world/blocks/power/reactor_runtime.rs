@@ -23,7 +23,7 @@ use crate::{
 /// Each phase borrows the original Building and its canonical subclass state.
 /// A listener may move that object into a payload or retire it; the next phase
 /// resolves the same BuildingRef instead of writing into its former tile.
-fn with_reactor<R>(
+pub(crate) fn with_reactor<R>(
     world: &mut World,
     access: &mut UnitCombatAccess<'_>,
     reference: &BuildingRef,

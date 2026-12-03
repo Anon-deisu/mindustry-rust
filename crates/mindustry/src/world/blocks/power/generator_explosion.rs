@@ -109,7 +109,8 @@ pub fn dispatch_on_explosion(
             | LogisticsBlock::ThermalGenerator(_)
             | LogisticsBlock::ConsumeGenerator(_)
             | LogisticsBlock::NuclearReactor(_)
-            | LogisticsBlock::ImpactReactor(_)),
+            | LogisticsBlock::ImpactReactor(_)
+            | LogisticsBlock::VariableReactor(_)),
         ) => definition,
         _ => return Ok(()),
     };
@@ -138,6 +139,7 @@ pub fn dispatch_on_explosion(
         (LogisticsBlock::NuclearReactor(config), LogisticsState::NuclearReactor(state)) => {
             (&config.generator, state.should_explode(config, build))
         }
+        (LogisticsBlock::VariableReactor(config), LogisticsState::VariableReactor(state)) => (&config.generator, state.should_explode()),
         (LogisticsBlock::ImpactReactor(config), LogisticsState::ImpactReactor(state)) => {
             (&config.generator, state.should_explode(config, build))
         }
@@ -311,6 +313,9 @@ impl PowerGenerator {
             detached_building.as_deref(),
         );
         let (x, y) = (build.x, build.y);
+        if self.explode_effect == "variableReactorExplosion" {
+            frame.emit_position_effect(world, &self.explode_effect, x, y, 0.0, Color::WHITE);
+        } else {
         combat.events.push(CombatEvent::Effect {
             name: self.explode_effect.clone(),
             x,
@@ -318,6 +323,7 @@ impl PowerGenerator {
             rotation: 0.0,
             color: Color::WHITE,
         });
+        }
         combat.events.push(CombatEvent::Sound {
             name: self.explode_sound.clone(),
             x,

@@ -11,7 +11,7 @@ use crate::{
     world::blocks::distribution::StackConveyor,
     world::blocks::{
         distribution::MassDriver,
-        power::{ImpactReactor, NuclearReactor},
+        power::{ImpactReactor, NuclearReactor, VariableReactor},
     },
     world::{
         Block,
@@ -24,6 +24,7 @@ use crate::{
                 runtime::LogisticsBlock,
             },
             liquid::{Conduit, LiquidBridge, LiquidRouter},
+            sandbox::{item_source::ItemSource, item_void::ItemVoid, liquid_source::LiquidSource, liquid_void::LiquidVoid},
             power::{
                 Battery, ConsumeGenerator, PowerGenerator, PowerNode, SolarGenerator,
                 ThermalGenerator,
@@ -62,6 +63,10 @@ root_fields!(Conveyor,
     "speed" => F32(speed), "displayedSpeed" => F32(displayed_speed), "pushUnits" => Bool(push_units),
 );
 root_fields!(Router, "speed" => F32(speed));
+root_fields!(ItemSource, "itemsPerSecond" => I32(items_per_second));
+root_fields!(ItemVoid,);
+root_fields!(LiquidSource,);
+root_fields!(LiquidVoid,);
 root_fields!(LandingPad,
     "arrivalDuration" => F32(arrival_duration),
     "cooldownTime" => F32(cooldown_time),
@@ -146,6 +151,19 @@ inherited_fields!(NuclearReactor, generator,
 inherited_fields!(ImpactReactor, generator,
     "warmupSpeed" => F32(warmup_speed),
     "itemDuration" => F32(item_duration),
+);
+inherited_fields!(VariableReactor, generator,
+    "maxHeat" => F32(max_heat),
+    "unstableSpeed" => F32(unstable_speed),
+    "warmupSpeed" => F32(warmup_speed),
+    "effect" => EffectName(effect),
+    "effectChance" => F32(effect_chance),
+    "effectColor" => Color(effect_color),
+    "flashThreshold" => F32(flash_threshold),
+    "flashAlpha" => F32(flash_alpha),
+    "flashSpeed" => F32(flash_speed),
+    "flashColor1" => Color(flash_color1),
+    "flashColor2" => Color(flash_color2),
 );
 root_fields!(StackConveyor,
     "glowAlpha" => F32(glow_alpha),
@@ -242,6 +260,14 @@ root_fields!(PowerNode,
     "laserColor1" => Color(laser_color1),
     "laserColor2" => Color(laser_color2),
 );
+root_fields!(crate::world::blocks::power::BeamNode,
+    "range" => I32(range),
+    "laserColor1" => Color(laser_color1),
+    "laserColor2" => Color(laser_color2),
+    "pulseScl" => F32(pulse_scl),
+    "pulseMag" => F32(pulse_mag),
+    "laserWidth" => F32(laser_width),
+);
 root_fields!(Battery,
     "emptyLightColor" => Color(empty_light_color), "fullLightColor" => Color(full_light_color),
 );
@@ -295,6 +321,10 @@ impl BlockPatch for LogisticsBlock {
         name: &str,
     ) -> Result<Field<'a>, String> {
         match self {
+            Self::ItemSource(v) => v.block_field(canonical, name),
+            Self::ItemVoid(v) => v.block_field(canonical, name),
+            Self::LiquidSource(v) => v.block_field(canonical, name),
+            Self::LiquidVoid(v) => v.block_field(canonical, name),
             Self::DuctBridge(v) => v.block_field(canonical, name),
             Self::DirectionLiquidBridge(v) => v.block_field(canonical, name),
             Self::ItemBridge(v) => v.block_field(canonical, name),
@@ -311,6 +341,7 @@ impl BlockPatch for LogisticsBlock {
             Self::Storage(v) => v.block_field(canonical, name),
             Self::Core(v) => v.block_field(canonical, name),
             Self::PowerNode(v) => v.block_field(canonical, name),
+            Self::BeamNode(v) => v.block_field(canonical, name),
             Self::PowerDiode(_) => canonical.field(name),
             Self::Battery(v) => v.block_field(canonical, name),
             Self::SolarGenerator(v) => v.block_field(canonical, name),
@@ -326,6 +357,7 @@ impl BlockPatch for LogisticsBlock {
             Self::StackConveyor(v) => v.block_field(canonical, name),
             Self::NuclearReactor(v) => v.block_field(canonical, name),
             Self::ImpactReactor(v) => v.block_field(canonical, name),
+            Self::VariableReactor(v) => v.block_field(canonical, name),
             Self::MassDriver(v) => v.block_field(canonical, name),
             Self::OverflowDuct(v) => v.block_field(canonical, name),
             Self::Unloader(v) => v.block_field(canonical, name),

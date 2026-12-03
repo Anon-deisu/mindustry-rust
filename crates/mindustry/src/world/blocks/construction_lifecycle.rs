@@ -199,11 +199,8 @@ pub fn placed(
             .register_core(team, receiver.clone(), &frame.state.rules);
     }
     if world.block(block).subclass.as_deref() == Some("LiquidVoid") {
-        resolve_building_mut(world, access, receiver, detached.as_deref_mut(), None)
-            .liquids
-            .as_mut()
-            .unwrap()
-            .clear();
+        crate::world::blocks::sandbox::LiquidVoid::placed(
+            resolve_building_mut(world,access,receiver,detached.as_deref_mut(),None));
     }
     crate::world::blocks::defense::turrets::runtime::TurretRuntime::placed_ref(
         world,

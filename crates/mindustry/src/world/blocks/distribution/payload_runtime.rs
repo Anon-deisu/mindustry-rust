@@ -52,6 +52,12 @@ impl World {
         if let Some(state) = super::item_bridge::ItemBridge::state_mut(self, position) {
             state.picked_up();
         }
+        if let Some(LogisticsState::BeamNode(state)) = self.logistics.states.get_mut(&position) {
+            // BeamNodeBuild.pickedUp clears the original arrays, but leaves
+            // lastChange unchanged. Normal removal follows this same state.
+            state.links.fill(None);
+            state.dests.fill(None);
+        }
         self.logistics.states.remove(&position)
     }
     /// Run after the old tile has been removed and before storing the payload.

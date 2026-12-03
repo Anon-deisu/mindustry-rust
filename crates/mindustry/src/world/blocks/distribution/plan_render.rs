@@ -10,6 +10,9 @@
 // Source: core/src/mindustry/world/blocks/liquid/Conduit.java
 // Source: core/src/mindustry/world/blocks/storage/Unloader.java
 // Source: core/src/mindustry/world/blocks/power/PowerNode.java
+// Source: core/src/mindustry/world/blocks/power/BeamNode.java
+// Source: core/src/mindustry/world/blocks/sandbox/ItemSource.java
+// Source: core/src/mindustry/world/blocks/sandbox/ItemVoid.java
 // Source: core/src/mindustry/world/blocks/power/PowerDiode.java
 // Source: core/src/mindustry/world/blocks/power/PowerGenerator.java
 // Source: core/src/mindustry/world/blocks/power/NuclearReactor.java
@@ -229,6 +232,15 @@ impl LogisticsRuntime {
                 draw,
                 player_team,
             ),
+            LogisticsBlock::VariableReactor(config) => draw_plan_drawer(
+                world,
+                plan,
+                &config.generator.drawer,
+                &[],
+                regions,
+                draw,
+                player_team,
+            ),
             // These classes inherit Block.drawDefaultPlanRegion (including
             // its generated fullIcon and world-context team region).
             LogisticsBlock::LaunchPad(_)
@@ -242,11 +254,16 @@ impl LogisticsRuntime {
             | LogisticsBlock::Junction(_)
             | LogisticsBlock::OverflowGate(_)
             | LogisticsBlock::Sorter(_)
+            | LogisticsBlock::ItemSource(_)
+            | LogisticsBlock::ItemVoid(_)
+            | LogisticsBlock::LiquidSource(_)
+            | LogisticsBlock::LiquidVoid(_)
             | LogisticsBlock::LiquidRouter(_)
             | LogisticsBlock::LiquidJunction
             | LogisticsBlock::Storage(_)
             | LogisticsBlock::Core(_)
             | LogisticsBlock::PowerNode(_)
+            | LogisticsBlock::BeamNode(_)
             | LogisticsBlock::DuctJunction(_)
             | LogisticsBlock::Unloader(_) => return false,
         }
@@ -262,7 +279,7 @@ impl LogisticsRuntime {
         draw: &mut DrawList,
     ) -> bool {
         let (region, cross) = match world.logistics.definitions.get(&plan.block.unwrap()) {
-            Some(LogisticsBlock::Sorter(_)) => ("center", true),
+            Some(LogisticsBlock::Sorter(_) | LogisticsBlock::ItemSource(_) | LogisticsBlock::LiquidSource(_)) => ("center", true),
             Some(LogisticsBlock::Unloader(_)) => ("unloader-center", false),
             Some(LogisticsBlock::DirectionalUnloader(_)) => ("duct-unloader-center", false),
             Some(
@@ -273,6 +290,7 @@ impl LogisticsRuntime {
                 | LogisticsBlock::Accelerator(_)
                 | LogisticsBlock::NuclearReactor(_)
                 | LogisticsBlock::ImpactReactor(_)
+                | LogisticsBlock::VariableReactor(_)
                 | LogisticsBlock::DuctBridge(_)
                 | LogisticsBlock::DirectionLiquidBridge(_)
                 | LogisticsBlock::ItemBridge(_)
@@ -286,10 +304,13 @@ impl LogisticsRuntime {
                 | LogisticsBlock::Conduit(_)
                 | LogisticsBlock::ArmoredConduit(_)
                 | LogisticsBlock::LiquidRouter(_)
+                | LogisticsBlock::LiquidVoid(_)
+                | LogisticsBlock::ItemVoid(_)
                 | LogisticsBlock::LiquidJunction
                 | LogisticsBlock::Storage(_)
                 | LogisticsBlock::Core(_)
                 | LogisticsBlock::PowerNode(_)
+                | LogisticsBlock::BeamNode(_)
                 | LogisticsBlock::PowerDiode(_)
                 | LogisticsBlock::Battery(_)
                 | LogisticsBlock::SolarGenerator(_)
@@ -402,18 +423,24 @@ impl LogisticsRuntime {
                 | LogisticsBlock::Accelerator(_)
                 | LogisticsBlock::NuclearReactor(_)
                 | LogisticsBlock::ImpactReactor(_)
+                | LogisticsBlock::VariableReactor(_)
                 | LogisticsBlock::Conveyor(_)
                 | LogisticsBlock::ArmoredConveyor(_)
                 | LogisticsBlock::Router(_)
                 | LogisticsBlock::Junction(_)
                 | LogisticsBlock::OverflowGate(_)
                 | LogisticsBlock::Sorter(_)
+                | LogisticsBlock::ItemSource(_)
+                | LogisticsBlock::ItemVoid(_)
+                | LogisticsBlock::LiquidSource(_)
+                | LogisticsBlock::LiquidVoid(_)
                 | LogisticsBlock::Conduit(_)
                 | LogisticsBlock::ArmoredConduit(_)
                 | LogisticsBlock::LiquidRouter(_)
                 | LogisticsBlock::LiquidJunction
                 | LogisticsBlock::Storage(_)
                 | LogisticsBlock::Core(_)
+                | LogisticsBlock::BeamNode(_)
                 | LogisticsBlock::PowerDiode(_)
                 | LogisticsBlock::Battery(_)
                 | LogisticsBlock::SolarGenerator(_)
