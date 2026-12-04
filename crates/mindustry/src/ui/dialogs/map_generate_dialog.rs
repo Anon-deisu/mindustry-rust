@@ -632,16 +632,13 @@ impl MapGenerateDialog {
                         Hit::Down(_) => "down",
                         _ => unreachable!(),
                     };
-                    list.text(
-                        icon_code(icon).unwrap().to_string(),
+                    crate::ui::icon_draw::centered(
+                        list,
+                        icon_code(icon).unwrap(),
                         [
                             bounds.x + bounds.width / 2.0,
                             bounds.y + bounds.height / 2.0,
                         ],
-                        self.scale,
-                        0.0,
-                        align::CENTER,
-                        FontKind::Icon,
                     );
                 }
                 Hit::Block(block) => {
@@ -711,18 +708,13 @@ impl MapGenerateDialog {
                             }
                         }
                         FilterOption::Toggle { value, .. } => {
-                            list.text(
-                                icon_code(if value { "ok" } else { "cancel" })
-                                    .unwrap()
-                                    .to_string(),
+                            crate::ui::icon_draw::centered(
+                                list,
+                                icon_code(if value { "ok" } else { "cancel" }).unwrap(),
                                 [
                                     bounds.x + bounds.width - 24.0 * self.scale,
                                     bounds.y + bounds.height / 2.0,
                                 ],
-                                self.scale,
-                                0.0,
-                                align::CENTER,
-                                FontKind::Icon,
                             );
                         }
                     }

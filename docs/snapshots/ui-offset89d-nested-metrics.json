@@ -1,0 +1,285 @@
+{
+  "created_utc": "2026-12-04T11:26:10.361941+00:00",
+  "method": "Same lossless screenshot PNG decoder; visible-pixel bounding boxes, no image generation",
+  "coordinates": "PNG top-left physical pixels; all ROIs right/bottom exclusive",
+  "thresholds": {
+    "label": "min(RGB)>=170, max(RGB)-min(RGB)<20",
+    "percentage": "R>=180,G>=120,B<=160,R-G>=15,G-B>=20",
+    "water": "B>=110,B-R>=40,B-G>=25",
+    "cryofluid": "B>=140,G>=100,B-R>=30,G-R>=20"
+  },
+  "versions": {
+    "89b": {
+      "image": {
+        "file": "target/verification/ui-offset89b-duo-duo-bottom.png",
+        "sha256": "8b7bea6f084a666b6dfcdc8a9fd8528f000bd52561c4334d56955f43ef3bce36",
+        "width": 1350,
+        "height": 1050,
+        "raw_rgba_sha256": "a858c09b6573af69a1a2ccae9c84fd93323b86cc7cc90784575c896df448904b"
+      },
+      "rows": {
+        "water": {
+          "icon": {
+            "roi_half_open": [
+              309,
+              704,
+              368,
+              792
+            ],
+            "selected_pixels": 1388,
+            "bbox_inclusive": [
+              317,
+              718,
+              353,
+              773
+            ],
+            "bbox_center": [
+              335.0,
+              745.5
+            ]
+          },
+          "name_and_rate": {
+            "roi_half_open": [
+              369,
+              704,
+              437,
+              792
+            ],
+            "selected_pixels": 425,
+            "bbox_inclusive": [
+              372,
+              715,
+              433,
+              766
+            ],
+            "bbox_center": [
+              402.5,
+              740.5
+            ]
+          },
+          "percentage": {
+            "roi_half_open": [
+              437,
+              704,
+              522,
+              792
+            ],
+            "selected_pixels": 556,
+            "bbox_inclusive": [
+              440,
+              718,
+              516,
+              736
+            ],
+            "bbox_center": [
+              478.0,
+              727.0
+            ]
+          },
+          "percentage_minus_name_rate_y": -13.5,
+          "percentage_minus_icon_y": -18.5
+        },
+        "cryofluid": {
+          "icon": {
+            "roi_half_open": [
+              309,
+              810,
+              368,
+              898
+            ],
+            "selected_pixels": 1601,
+            "bbox_inclusive": [
+              312,
+              825,
+              364,
+              879
+            ],
+            "bbox_center": [
+              338.0,
+              852.0
+            ]
+          },
+          "name_and_rate": {
+            "roi_half_open": [
+              369,
+              810,
+              453,
+              898
+            ],
+            "selected_pixels": 780,
+            "bbox_inclusive": [
+              372,
+              822,
+              449,
+              873
+            ],
+            "bbox_center": [
+              410.5,
+              847.5
+            ]
+          },
+          "percentage": {
+            "roi_half_open": [
+              453,
+              810,
+              538,
+              898
+            ],
+            "selected_pixels": 605,
+            "bbox_inclusive": [
+              456,
+              825,
+              531,
+              843
+            ],
+            "bbox_center": [
+              493.5,
+              834.0
+            ]
+          },
+          "percentage_minus_name_rate_y": -13.5,
+          "percentage_minus_icon_y": -18.0
+        }
+      },
+      "run_record": "target/verification/ui-offset89b-duo-run.json",
+      "run_sha256": "fe582f6822a0f7d27a3920a9f3080c3a4744eed1fd6a19e000e139dc863bb1f1",
+      "exit_code": 0
+    },
+    "89d": {
+      "image": {
+        "file": "target/verification/ui-offset89d-duo-duo-bottom.png",
+        "sha256": "6226736412e7be0ff463729e48bd08bf088c9655a1572422734edea1edb1aa6d",
+        "width": 1350,
+        "height": 1050,
+        "raw_rgba_sha256": "d85319e1c443b4bfbf327089a7876dfe9172477b337b5c3f022d6639eba6ec76"
+      },
+      "rows": {
+        "water": {
+          "icon": {
+            "roi_half_open": [
+              309,
+              704,
+              368,
+              792
+            ],
+            "selected_pixels": 1388,
+            "bbox_inclusive": [
+              317,
+              722,
+              353,
+              777
+            ],
+            "bbox_center": [
+              335.0,
+              749.5
+            ]
+          },
+          "name_and_rate": {
+            "roi_half_open": [
+              369,
+              704,
+              437,
+              792
+            ],
+            "selected_pixels": 425,
+            "bbox_inclusive": [
+              372,
+              724,
+              433,
+              775
+            ],
+            "bbox_center": [
+              402.5,
+              749.5
+            ]
+          },
+          "percentage": {
+            "roi_half_open": [
+              437,
+              704,
+              522,
+              792
+            ],
+            "selected_pixels": 556,
+            "bbox_inclusive": [
+              440,
+              741,
+              516,
+              759
+            ],
+            "bbox_center": [
+              478.0,
+              750.0
+            ]
+          },
+          "percentage_minus_name_rate_y": 0.5,
+          "percentage_minus_icon_y": 0.5
+        },
+        "cryofluid": {
+          "icon": {
+            "roi_half_open": [
+              309,
+              810,
+              368,
+              898
+            ],
+            "selected_pixels": 1601,
+            "bbox_inclusive": [
+              312,
+              827,
+              364,
+              881
+            ],
+            "bbox_center": [
+              338.0,
+              854.0
+            ]
+          },
+          "name_and_rate": {
+            "roi_half_open": [
+              369,
+              810,
+              453,
+              898
+            ],
+            "selected_pixels": 780,
+            "bbox_inclusive": [
+              372,
+              829,
+              449,
+              880
+            ],
+            "bbox_center": [
+              410.5,
+              854.5
+            ]
+          },
+          "percentage": {
+            "roi_half_open": [
+              453,
+              810,
+              538,
+              898
+            ],
+            "selected_pixels": 605,
+            "bbox_inclusive": [
+              456,
+              846,
+              531,
+              864
+            ],
+            "bbox_center": [
+              493.5,
+              855.0
+            ]
+          },
+          "percentage_minus_name_rate_y": 0.5,
+          "percentage_minus_icon_y": 1.0
+        }
+      },
+      "run_record": "target/verification/ui-offset89d-duo-run.json",
+      "run_sha256": "1fbb97fe1d535f0aa09e0d0bf81b590a7b9824c8708ccb6308f367148ff0c4a4",
+      "exit_code": 0
+    }
+  }
+}

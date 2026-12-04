@@ -451,13 +451,10 @@ impl HudFragment {
             };
             list.nine_patch(region, skip.rect(), self.scale);
             if enabled {
-                list.text(
-                    icon_code("play").unwrap().to_string(),
+                crate::ui::icon_draw::centered(
+                    list,
+                    icon_code("play").unwrap(),
                     [skip.x + skip.width / 2.0, skip.y + skip.height / 2.0],
-                    self.scale,
-                    0.0,
-                    align::CENTER,
-                    FontKind::Icon,
                 );
             }
         }

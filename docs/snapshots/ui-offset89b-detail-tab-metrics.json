@@ -1,0 +1,291 @@
+{
+  "generated_utc": "2026-12-04T10:47:24.500144+00:00",
+  "coordinate_system": "PNG top-left physical pixels; bounding boxes inclusive, ROI right/bottom exclusive; positive delta means lower",
+  "method": "CRC-verified lossless PNG RGBA8 decoding using only struct/zlib; bounding boxes of existing screenshot pixels. No images generated or modified.",
+  "database": {
+    "89a": {
+      "image": {
+        "file": "target/verification/ui-offset89a-pages2-database.png",
+        "png_sha256": "c34368f0b26e5c58a56542ba1502a4f18482d1efd9f00fb413892c7d1f126428",
+        "width": 1350,
+        "height": 1050
+      },
+      "eye": {
+        "roi_exclusive_right_bottom": [
+          577,
+          178,
+          626,
+          232
+        ],
+        "threshold": "min(R,G,B)>=220 and max-min<15",
+        "selected_pixels": 561,
+        "inclusive_bbox": [
+          579,
+          193,
+          621,
+          219
+        ],
+        "bbox_center": [
+          600.0,
+          206.0
+        ],
+        "mean_selected_pixel": [
+          599.9269162210338,
+          206.2192513368984
+        ]
+      },
+      "serpulo": {
+        "roi_exclusive_right_bottom": [
+          645,
+          164,
+          705,
+          231
+        ],
+        "threshold": "R>=180,80<=G<=205,45<=B<=170,R-G>=35,G-B>=15",
+        "selected_pixels": 895,
+        "inclusive_bbox": [
+          653,
+          168,
+          697,
+          211
+        ],
+        "bbox_center": [
+          675.0,
+          189.5
+        ],
+        "mean_selected_pixel": [
+          674.259217877095,
+          190.06703910614524
+        ]
+      },
+      "erekir": {
+        "roi_exclusive_right_bottom": [
+          720,
+          164,
+          781,
+          231
+        ],
+        "threshold": "B>=180,60<=R<=190,G<=155,B-R>=55,B-G>=75",
+        "selected_pixels": 899,
+        "inclusive_bbox": [
+          728,
+          168,
+          772,
+          211
+        ],
+        "bbox_center": [
+          750.0,
+          189.5
+        ],
+        "mean_selected_pixel": [
+          749.2880978865406,
+          189.99332591768632
+        ]
+      },
+      "planet_minus_eye_y": {
+        "serpulo": -16.5,
+        "erekir": -16.5
+      }
+    },
+    "89b": {
+      "image": {
+        "file": "target/verification/ui-offset89b-pages-database.png",
+        "png_sha256": "40bb95d21d962ac36531adb6fb96c07dea3cfe4d5728763f8c52c6c81b0e92ad",
+        "width": 1350,
+        "height": 1050
+      },
+      "eye": {
+        "roi_exclusive_right_bottom": [
+          577,
+          178,
+          626,
+          232
+        ],
+        "threshold": "min(R,G,B)>=220 and max-min<15",
+        "selected_pixels": 561,
+        "inclusive_bbox": [
+          579,
+          193,
+          621,
+          219
+        ],
+        "bbox_center": [
+          600.0,
+          206.0
+        ],
+        "mean_selected_pixel": [
+          599.9269162210338,
+          206.2192513368984
+        ]
+      },
+      "serpulo": {
+        "roi_exclusive_right_bottom": [
+          645,
+          164,
+          705,
+          231
+        ],
+        "threshold": "R>=180,80<=G<=205,45<=B<=170,R-G>=35,G-B>=15",
+        "selected_pixels": 892,
+        "inclusive_bbox": [
+          653,
+          168,
+          697,
+          211
+        ],
+        "bbox_center": [
+          675.0,
+          189.5
+        ],
+        "mean_selected_pixel": [
+          674.2410313901345,
+          190.07286995515696
+        ]
+      },
+      "erekir": {
+        "roi_exclusive_right_bottom": [
+          720,
+          164,
+          781,
+          231
+        ],
+        "threshold": "B>=180,60<=R<=190,G<=155,B-R>=55,B-G>=75",
+        "selected_pixels": 897,
+        "inclusive_bbox": [
+          728,
+          168,
+          772,
+          211
+        ],
+        "bbox_center": [
+          750.0,
+          189.5
+        ],
+        "mean_selected_pixel": [
+          749.2865105908584,
+          189.97770345596433
+        ]
+      },
+      "planet_minus_eye_y": {
+        "serpulo": -16.5,
+        "erekir": -16.5
+      }
+    }
+  },
+  "details": {
+    "89a": {
+      "image": {
+        "file": "target/verification/ui-offset89a-pages2-details.png",
+        "png_sha256": "66beabde1fc5a777ed9c5c5ee76b30cf47375a76847bb4759110ff9b10b1b7a9",
+        "width": 1350,
+        "height": 1050
+      },
+      "copper_icon": {
+        "roi_exclusive_right_bottom": [
+          620,
+          116,
+          698,
+          201
+        ],
+        "threshold": "R>=120,G>=60,R-G>=15,G-B>=12",
+        "selected_pixels": 2560,
+        "inclusive_bbox": [
+          628,
+          128,
+          689,
+          187
+        ],
+        "bbox_center": [
+          658.5,
+          157.5
+        ],
+        "mean_selected_pixel": [
+          657.955859375,
+          158.098046875
+        ]
+      },
+      "copper_title": {
+        "roi_exclusive_right_bottom": [
+          700,
+          115,
+          742,
+          190
+        ],
+        "threshold": "R>=200,G>=130,B<=180,R-G>=15,G-B>=35",
+        "selected_pixels": 214,
+        "inclusive_bbox": [
+          704,
+          123,
+          726,
+          145
+        ],
+        "bbox_center": [
+          715.0,
+          134.0
+        ],
+        "mean_selected_pixel": [
+          716.5934579439253,
+          133.0
+        ]
+      },
+      "icon_minus_title_y": 23.5
+    },
+    "89b": {
+      "image": {
+        "file": "target/verification/ui-offset89b-pages-details.png",
+        "png_sha256": "a49c915c50cb39214280c6b9072d6e0eb104430271b3e9130bfff73c1a2e220a",
+        "width": 1350,
+        "height": 1050
+      },
+      "copper_icon": {
+        "roi_exclusive_right_bottom": [
+          620,
+          116,
+          698,
+          201
+        ],
+        "threshold": "R>=120,G>=60,R-G>=15,G-B>=12",
+        "selected_pixels": 2560,
+        "inclusive_bbox": [
+          628,
+          128,
+          689,
+          187
+        ],
+        "bbox_center": [
+          658.5,
+          157.5
+        ],
+        "mean_selected_pixel": [
+          657.955859375,
+          158.098046875
+        ]
+      },
+      "copper_title": {
+        "roi_exclusive_right_bottom": [
+          700,
+          115,
+          742,
+          190
+        ],
+        "threshold": "R>=200,G>=130,B<=180,R-G>=15,G-B>=35",
+        "selected_pixels": 214,
+        "inclusive_bbox": [
+          704,
+          148,
+          726,
+          170
+        ],
+        "bbox_center": [
+          715.0,
+          159.0
+        ],
+        "mean_selected_pixel": [
+          716.5934579439253,
+          158.0
+        ]
+      },
+      "icon_minus_title_y": -1.5
+    }
+  }
+}

@@ -1173,13 +1173,11 @@ impl WaveInfoDialog {
             drawable.draw(list, b, self.frame.scale, 1.0);
         }
         list.color = WHITE;
-        list.text(
-            icon_code(name).unwrap().to_string(),
-            [b.x + b.width / 2.0, b.y + b.height / 2.0],
-            self.frame.scale,
-            0.0,
-            align::CENTER,
+        crate::ui::icon_draw::centered_font(
+            list,
+            icon_code(name).unwrap(),
             icon_font(name),
+            [b.x + b.width / 2.0, b.y + b.height / 2.0],
         );
     }
     pub fn draw(

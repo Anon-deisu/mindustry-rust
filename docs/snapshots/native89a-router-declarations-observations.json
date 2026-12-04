@@ -1,0 +1,126 @@
+{
+  "baseline": {
+    "pid": 45364,
+    "exit_code": 0,
+    "summary": {
+      "router": {
+        "frame": 25,
+        "registry_count": 447,
+        "world_count": 447,
+        "lookup": "Some(266)",
+        "registry_match_ids": [
+          266
+        ],
+        "world_match_ids": [
+          266
+        ]
+      },
+      "port82-replace-router": {
+        "frame": 30,
+        "registry_count": 447,
+        "world_count": 447,
+        "lookup": "None",
+        "registry_match_ids": [],
+        "world_match_ids": []
+      },
+      "port82-redeclare-router": {
+        "frame": 35,
+        "registry_count": 447,
+        "world_count": 447,
+        "lookup": "None",
+        "registry_match_ids": [],
+        "world_match_ids": []
+      }
+    },
+    "definition_rows": [
+      "[BlockDefinitionTrace] frame=25 requested=\"router\" id=266 object=363 name=\"router\" declared_subclass=Some(\"Router\") logistics=Some(Router(Router { speed: 8.0 })) requirements=[(0, \"copper\", Some(\"copper\"), 3)] health=40 size=1 category=Distribution build_visibility=Shown always_unlocked=false has_items=true item_capacity=1 has_liquids=false outputs_liquid=false liquid_capacity=10 liquid_pressure=1 timers=1 flow_timer=None display_flow=true building_cache_layer=Normal no_side_blend=false rotate=false update=true ambient_sound=\"none\" ambient_sound_volume=0.05"
+    ],
+    "warning_rows": [],
+    "fixture_readback_unchanged": true
+  },
+  "replace": {
+    "pid": 54348,
+    "exit_code": 0,
+    "summary": {
+      "router": {
+        "frame": 25,
+        "registry_count": 447,
+        "world_count": 447,
+        "lookup": "Some(266)",
+        "registry_match_ids": [
+          266
+        ],
+        "world_match_ids": [
+          266
+        ]
+      },
+      "port82-replace-router": {
+        "frame": 30,
+        "registry_count": 447,
+        "world_count": 447,
+        "lookup": "None",
+        "registry_match_ids": [],
+        "world_match_ids": []
+      },
+      "port82-redeclare-router": {
+        "frame": 35,
+        "registry_count": 447,
+        "world_count": 447,
+        "lookup": "None",
+        "registry_match_ids": [],
+        "world_match_ids": []
+      }
+    },
+    "definition_rows": [
+      "[BlockDefinitionTrace] frame=25 requested=\"router\" id=266 object=363 name=\"router\" declared_subclass=Some(\"Router\") logistics=Some(Router(Router { speed: 11.0 })) requirements=[(0, \"copper\", Some(\"copper\"), 3)] health=40 size=1 category=Distribution build_visibility=Shown always_unlocked=false has_items=true item_capacity=1 has_liquids=false outputs_liquid=false liquid_capacity=10 liquid_pressure=1 timers=1 flow_timer=None display_flow=true building_cache_layer=Normal no_side_blend=false rotate=false update=true ambient_sound=\"none\" ambient_sound_volume=0.05"
+    ],
+    "warning_rows": [],
+    "fixture_readback_unchanged": true
+  },
+  "redeclare": {
+    "pid": 40840,
+    "exit_code": 0,
+    "summary": {
+      "router": {
+        "frame": 25,
+        "registry_count": 448,
+        "world_count": 448,
+        "lookup": "Some(266)",
+        "registry_match_ids": [
+          266
+        ],
+        "world_match_ids": [
+          266
+        ]
+      },
+      "port82-replace-router": {
+        "frame": 30,
+        "registry_count": 448,
+        "world_count": 448,
+        "lookup": "None",
+        "registry_match_ids": [],
+        "world_match_ids": []
+      },
+      "port82-redeclare-router": {
+        "frame": 35,
+        "registry_count": 448,
+        "world_count": 448,
+        "lookup": "Some(447)",
+        "registry_match_ids": [
+          447
+        ],
+        "world_match_ids": [
+          447
+        ]
+      }
+    },
+    "definition_rows": [
+      "[BlockDefinitionTrace] frame=25 requested=\"router\" id=266 object=363 name=\"router\" declared_subclass=Some(\"Router\") logistics=Some(Router(Router { speed: 8.0 })) requirements=[(0, \"copper\", Some(\"copper\"), 3)] health=40 size=1 category=Distribution build_visibility=Shown always_unlocked=false has_items=true item_capacity=1 has_liquids=false outputs_liquid=false liquid_capacity=10 liquid_pressure=1 timers=1 flow_timer=None display_flow=true building_cache_layer=Normal no_side_blend=false rotate=false update=true ambient_sound=\"none\" ambient_sound_volume=0.05",
+      "[BlockDefinitionTrace] frame=35 requested=\"port82-redeclare-router\" id=447 object=775 name=\"port82-redeclare-router\" declared_subclass=Some(\"Router\") logistics=Some(Router(Router { speed: 13.0 })) requirements=[(0, \"copper\", Some(\"copper\"), 1)] health=40 size=1 category=Distribution build_visibility=Shown always_unlocked=true has_items=true item_capacity=1 has_liquids=false outputs_liquid=false liquid_capacity=10 liquid_pressure=1 timers=1 flow_timer=None display_flow=true building_cache_layer=Normal no_side_blend=false rotate=false update=true ambient_sound=\"none\" ambient_sound_volume=0.05"
+    ],
+    "warning_rows": [
+      "[Mods] D:\\MDT\\mindustryrust\\target\\verification\\native89a-router-redeclare-data\\mods\\port82-redeclare\\content\\blocks\\router.json: port82-redeclare-router re-declares a type and is interpreted as a new block; omit type to override an existing block"
+    ],
+    "fixture_readback_unchanged": true
+  }
+}

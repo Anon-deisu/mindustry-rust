@@ -1,0 +1,375 @@
+{
+  "reviewed_utc": "2026-12-04T11:24:16.497860+00:00",
+  "source_manifest_sha256": "77716aeec463376419565710c57e1e61d8363d86046e65803fc08d1e43914495",
+  "build_evidence_sha256": "7a3622d06b7f394eb51c888a53768e8ef33b215a02c5bc86a4416e4a12b5cfdd",
+  "build_exit_code": 0,
+  "build_kind": "desktop build only",
+  "build_stderr_sha256": "b4814f86915124c9b4336e3ea0d329282ae6a132f572f12dbf276453e8ac3567",
+  "executable_sha256": "11d9855f4e5af157a38b0b8eb5cb245fdf012a7336d5cb99ca2c449f187524bd",
+  "runs": {
+    "ui-offset89d": {
+      "record_sha256": "5c49f0cde1af35fa3dc16b808a50e7022da165477b8301cc7d3cfaa45d2058da",
+      "pid": 53680,
+      "frames": 5,
+      "exit_code": 0,
+      "start_utc": "2026-12-04T11:19:33.372768+00:00",
+      "end_utc": "2026-12-04T11:19:37.816386+00:00",
+      "exe_sha256": "11d9855f4e5af157a38b0b8eb5cb245fdf012a7336d5cb99ca2c449f187524bd",
+      "stderr_sha256": "6c0eef1333e2b00e208292e37250a3970c7b75e9ea49da6fe39b7d10e3f68d5f",
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "input": null,
+      "captures": {
+        "ui-offset89d.png": {
+          "sha256": "225159b608d9c448633a2bacf0ce71cf5efff3e6e58d9419e7c968ab367009b9",
+          "width": 1350,
+          "height": 1050
+        }
+      },
+      "ui_traces": [],
+      "source_snapshot": "snapshot89d-src",
+      "source_manifest_sha256": "77716aeec463376419565710c57e1e61d8363d86046e65803fc08d1e43914495"
+    },
+    "ui-offset89d-pages": {
+      "record_sha256": "9f7142c9f0bac3616ad99eb61e4852fde55641df59adc23de049d4e6021483ca",
+      "pid": 51668,
+      "frames": 180,
+      "exit_code": 0,
+      "start_utc": "2026-12-04T11:19:37.916243+00:00",
+      "end_utc": "2026-12-04T11:19:47.687038+00:00",
+      "exe_sha256": "11d9855f4e5af157a38b0b8eb5cb245fdf012a7336d5cb99ca2c449f187524bd",
+      "stderr_sha256": "1cccb4b32289062e9b8bb49b0d4c534fa1dbe25bd7e94a7b54fdfa4f92c916a9",
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "input": {
+        "path": "D:\\MDT\\mindustryrust\\target\\verification\\ui-offset89d-pages.events",
+        "actual_sha256": "2187e6effecab7aa241002aff0d2ea0598715af1aa87be68df3ea5fdffe99eef",
+        "original_record_has_input_sha256": false,
+        "commands": [
+          "capture",
+          "key",
+          "left",
+          "move",
+          "text",
+          "trace"
+        ],
+        "final_record_has_input_sha256": true,
+        "recorded_sha256": "2187e6effecab7aa241002aff0d2ea0598715af1aa87be68df3ea5fdffe99eef",
+        "added_after_run": true
+      },
+      "captures": {
+        "ui-offset89d-pages-database.png": {
+          "sha256": "60cd63518801a565beba1d9de0a85dd9d3bce3898fd1907145d05b93beab0223",
+          "width": 1350,
+          "height": 1050
+        },
+        "ui-offset89d-pages-details.png": {
+          "sha256": "dd4a333208ad01e58625e38e9e9807565bb2bf8bb295ab3716d33836dedfacb6",
+          "width": 1350,
+          "height": 1050
+        },
+        "ui-offset89d-pages-settings.png": {
+          "sha256": "3af13c1058a8ff85e7be6fabc2452c20c7e81eae3ea681bea3da3c08fce15f67",
+          "width": 1350,
+          "height": 1050
+        },
+        "ui-offset89d-pages.png": {
+          "sha256": "c240a4987b25023e3a7d1f7c0f8428f0d7ef753fec60d0e505e1b535a0ecb28d",
+          "width": 1350,
+          "height": 1050
+        }
+      },
+      "ui_traces": [
+        "[UiTrace] label=\"ui-offset-settings\" frame=40 state=Menu menu_visible=true menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=true pause_dialog_shown=false ui_paused=false",
+        "[UiTrace] label=\"ui-offset-database\" frame=110 state=Menu menu_visible=true menu_group=None database_shown=true content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+        "[UiTrace] label=\"ui-offset-details\" frame=150 state=Menu menu_visible=true menu_group=None database_shown=true content_info_shown=true content=Some(\"copper\") save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false"
+      ],
+      "source_snapshot": "snapshot89d-src",
+      "source_manifest_sha256": "77716aeec463376419565710c57e1e61d8363d86046e65803fc08d1e43914495"
+    },
+    "ui-offset89d-duo": {
+      "record_sha256": "1fbb97fe1d535f0aa09e0d0bf81b590a7b9824c8708ccb6308f367148ff0c4a4",
+      "pid": 8168,
+      "frames": 430,
+      "exit_code": 0,
+      "start_utc": "2026-12-04T11:20:52.635181+00:00",
+      "end_utc": "2026-12-04T11:21:10.768723+00:00",
+      "exe_sha256": "11d9855f4e5af157a38b0b8eb5cb245fdf012a7336d5cb99ca2c449f187524bd",
+      "stderr_sha256": "3765eefc405ab19a652f11272d0b46614373d17c39c75fa5f65d1537836bd5d4",
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "input": {
+        "path": "D:\\MDT\\mindustryrust\\target\\verification\\ui-offset89d-duo.events",
+        "actual_sha256": "8c97e1a452fc35eeba47db12d56a39b9ed1590d6e5e7ce721bb395c1748837c2",
+        "original_record_has_input_sha256": true,
+        "recorded_sha256": "8c97e1a452fc35eeba47db12d56a39b9ed1590d6e5e7ce721bb395c1748837c2",
+        "commands": [
+          "capture",
+          "key",
+          "left",
+          "move",
+          "scroll",
+          "text",
+          "trace"
+        ],
+        "final_record_has_input_sha256": true,
+        "added_after_run": false
+      },
+      "captures": {
+        "ui-offset89d-duo-duo-bottom.png": {
+          "sha256": "6226736412e7be0ff463729e48bd08bf088c9655a1572422734edea1edb1aa6d",
+          "width": 1350,
+          "height": 1050
+        },
+        "ui-offset89d-duo-duo-database.png": {
+          "sha256": "e604dd0474b4e3f6dd2d725ab7ae0dc988048253860eaa516bfeabe008e6a500",
+          "width": 1350,
+          "height": 1050
+        },
+        "ui-offset89d-duo-duo-middle.png": {
+          "sha256": "68217efe379aaabcc94ad74bbefb03f1b8ea7cf396988338947248a58cbb27b5",
+          "width": 1350,
+          "height": 1050
+        },
+        "ui-offset89d-duo-duo-top.png": {
+          "sha256": "846c4b575e4c306ac28ee36fe572e23990b68b27a1cfaef837bd318f4185fe6f",
+          "width": 1350,
+          "height": 1050
+        },
+        "ui-offset89d-duo-final.png": {
+          "sha256": "cfc5983bb14bec8ac656cc4f8e4df5979aa8a9b3049e112d051bc728d185db42",
+          "width": 1350,
+          "height": 1050
+        }
+      },
+      "ui_traces": [
+        "[UiTrace] label=\"ui-offset-duo-sandbox-ready\" frame=220 state=Playing menu_visible=false menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+        "[UiTrace] label=\"ui-offset-duo-database-open\" frame=245 state=Paused menu_visible=false menu_group=None database_shown=true content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=true",
+        "[UiTrace] label=\"ui-offset-duo-filtered\" frame=275 state=Paused menu_visible=false menu_group=None database_shown=true content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=true",
+        "[UiTrace] label=\"ui-offset-duo-details-top\" frame=310 state=Paused menu_visible=false menu_group=None database_shown=true content_info_shown=true content=Some(\"duo\") save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=true",
+        "[UiTrace] label=\"ui-offset-duo-details-middle\" frame=345 state=Paused menu_visible=false menu_group=None database_shown=true content_info_shown=true content=Some(\"duo\") save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=true",
+        "[UiTrace] label=\"ui-offset-duo-details-bottom\" frame=380 state=Paused menu_visible=false menu_group=None database_shown=true content_info_shown=true content=Some(\"duo\") save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=true",
+        "[UiTrace] label=\"ui-offset-duo-return-database\" frame=400 state=Paused menu_visible=false menu_group=None database_shown=true content_info_shown=false content=Some(\"duo\") save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=true",
+        "[UiTrace] label=\"ui-offset-duo-return-game\" frame=420 state=Playing menu_visible=false menu_group=None database_shown=false content_info_shown=false content=Some(\"duo\") save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false"
+      ],
+      "source_snapshot": "snapshot89d-src",
+      "source_manifest_sha256": "77716aeec463376419565710c57e1e61d8363d86046e65803fc08d1e43914495"
+    },
+    "native89d-save": {
+      "record_sha256": "bc21bec74c011c49b1b190401747a03c5d471f697602212a645b0a810a0da304",
+      "pid": 35424,
+      "frames": 840,
+      "exit_code": 0,
+      "start_utc": "2026-12-04T11:21:10.870331+00:00",
+      "end_utc": "2026-12-04T11:21:42.824245+00:00",
+      "exe_sha256": "11d9855f4e5af157a38b0b8eb5cb245fdf012a7336d5cb99ca2c449f187524bd",
+      "stderr_sha256": "eba3312b492f7ec631511c1fd1040a0c6c157634d6b2a3c1d9b03aeb9b8346ec",
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "input": {
+        "path": "D:\\MDT\\mindustryrust\\target\\verification\\native89d-save.events",
+        "actual_sha256": "710777bede255c08c9aaea07c631e38b6f4460263353d36c00aa1df45f7139c3",
+        "original_record_has_input_sha256": true,
+        "recorded_sha256": "710777bede255c08c9aaea07c631e38b6f4460263353d36c00aa1df45f7139c3",
+        "commands": [
+          "capture",
+          "key",
+          "left",
+          "move",
+          "right",
+          "trace"
+        ],
+        "final_record_has_input_sha256": true,
+        "added_after_run": false
+      },
+      "captures": {
+        "native89d-save-final.png": {
+          "sha256": "d8a39cebef5375cb0c8db85c876d4b623d9cb8f3e16363764c0cc18d6fcb3ada",
+          "width": 1350,
+          "height": 1050
+        },
+        "native89d-save-loaded.png": {
+          "sha256": "f6ed35b27c6433880038f461800436f655071d0adb99144e75683a8176f22450",
+          "width": 1350,
+          "height": 1050
+        },
+        "native89d-save-reset.png": {
+          "sha256": "945e605eb37533d260d16388de1e540c10211d36c9b02ff8b92157ed5137b1e8",
+          "width": 1350,
+          "height": 1050
+        },
+        "native89d-save-saved.png": {
+          "sha256": "b1dcec6d3952ffbc9c427813fcbcd4b372a1c69652f055abf8ef48b74824e834",
+          "width": 1350,
+          "height": 1050
+        }
+      },
+      "ui_traces": [
+        "[UiTrace] label=\"landing-early\" frame=20 state=Playing menu_visible=false menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+        "[UiTrace] label=\"landing-delay\" frame=60 state=Playing menu_visible=false menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+        "[UiTrace] label=\"landing-finished\" frame=90 state=Playing menu_visible=false menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+        "[UiTrace] label=\"spawned\" frame=130 state=Playing menu_visible=false menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+        "[UiTrace] label=\"build-start\" frame=145 state=Playing menu_visible=false menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+        "[UiTrace] label=\"build-finish\" frame=230 state=Playing menu_visible=false menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+        "[UiTrace] label=\"paused\" frame=245 state=Paused menu_visible=false menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=true ui_paused=true",
+        "[UiTrace] label=\"save-dialog\" frame=255 state=Paused menu_visible=false menu_group=None database_shown=false content_info_shown=false content=None save_shown=true save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=true ui_paused=true",
+        "[UiTrace] label=\"saved\" frame=340 state=Paused menu_visible=false menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=true ui_paused=true",
+        "[UiTrace] label=\"resumed\" frame=350 state=Playing menu_visible=false menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+        "[UiTrace] label=\"demolished\" frame=490 state=Playing menu_visible=false menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+        "[UiTrace] label=\"reset\" frame=550 state=Menu menu_visible=true menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+        "[UiTrace] label=\"load-dialog\" frame=590 state=Menu menu_visible=true menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=true load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+        "[UiTrace] label=\"loaded\" frame=670 state=Playing menu_visible=false menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+        "[UiTrace] label=\"post-load-demolished\" frame=820 state=Playing menu_visible=false menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false"
+      ],
+      "source_snapshot": "snapshot89d-src",
+      "source_manifest_sha256": "77716aeec463376419565710c57e1e61d8363d86046e65803fc08d1e43914495",
+      "map_sha256": "a7b4443a153c1e0100ec0ab23d2536272f9dfa864fea3c340110f329523b51fb"
+    }
+  },
+  "verified_capture_count": 14,
+  "ui_state_checks": {
+    "ui-offset-settings": {
+      "requirements": [
+        "settings_shown=true"
+      ],
+      "trace": "[UiTrace] label=\"ui-offset-settings\" frame=40 state=Menu menu_visible=true menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=true pause_dialog_shown=false ui_paused=false"
+    },
+    "ui-offset-database": {
+      "requirements": [
+        "database_shown=true",
+        "content_info_shown=false"
+      ],
+      "trace": "[UiTrace] label=\"ui-offset-database\" frame=110 state=Menu menu_visible=true menu_group=None database_shown=true content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false"
+    },
+    "ui-offset-details": {
+      "requirements": [
+        "content_info_shown=true",
+        "content=Some(\"copper\")"
+      ],
+      "trace": "[UiTrace] label=\"ui-offset-details\" frame=150 state=Menu menu_visible=true menu_group=None database_shown=true content_info_shown=true content=Some(\"copper\") save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false"
+    },
+    "ui-offset-duo-details-top": {
+      "requirements": [
+        "content_info_shown=true",
+        "content=Some(\"duo\")"
+      ],
+      "trace": "[UiTrace] label=\"ui-offset-duo-details-top\" frame=310 state=Paused menu_visible=false menu_group=None database_shown=true content_info_shown=true content=Some(\"duo\") save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=true"
+    },
+    "ui-offset-duo-details-middle": {
+      "requirements": [
+        "content_info_shown=true",
+        "content=Some(\"duo\")"
+      ],
+      "trace": "[UiTrace] label=\"ui-offset-duo-details-middle\" frame=345 state=Paused menu_visible=false menu_group=None database_shown=true content_info_shown=true content=Some(\"duo\") save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=true"
+    },
+    "ui-offset-duo-details-bottom": {
+      "requirements": [
+        "content_info_shown=true",
+        "content=Some(\"duo\")"
+      ],
+      "trace": "[UiTrace] label=\"ui-offset-duo-details-bottom\" frame=380 state=Paused menu_visible=false menu_group=None database_shown=true content_info_shown=true content=Some(\"duo\") save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=true"
+    },
+    "ui-offset-duo-return-database": {
+      "requirements": [
+        "database_shown=true",
+        "content_info_shown=false"
+      ],
+      "trace": "[UiTrace] label=\"ui-offset-duo-return-database\" frame=400 state=Paused menu_visible=false menu_group=None database_shown=true content_info_shown=false content=Some(\"duo\") save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=true"
+    },
+    "ui-offset-duo-return-game": {
+      "requirements": [
+        "state=Playing",
+        "database_shown=false",
+        "content_info_shown=false",
+        "ui_paused=false"
+      ],
+      "trace": "[UiTrace] label=\"ui-offset-duo-return-game\" frame=420 state=Playing menu_visible=false menu_group=None database_shown=false content_info_shown=false content=Some(\"duo\") save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false"
+    }
+  },
+  "save_state_checks": {
+    "build-finish": {
+      "copper": 165,
+      "duo_250hp": true,
+      "core_1100hp": true,
+      "unit_150hp": true,
+      "trace": "[InputTrace] label=\"build-finish\" frame=230 tick=463.6705687888898 player=Some(250) selected=Some(349) carried=Some((888.0, 672.2983, ItemStack { item: 0, amount: 0 })) turrets=[(370, 0, None)] wave=1 enemies=0 bullets=0 units=[(250, 35, 1, 888.0, 672.2983, 150.0)] inventory=[(\"copper\", 165), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0), (114, 84, \"duo\", 1, 250.0)]"
+    },
+    "saved": {
+      "copper": 165,
+      "duo_250hp": true,
+      "core_1100hp": true,
+      "unit_150hp": true,
+      "trace": "[InputTrace] label=\"saved\" frame=340 tick=481.61195501172915 player=Some(250) selected=None carried=Some((888.0, 672.2983, ItemStack { item: 0, amount: 0 })) turrets=[(370, 0, None)] wave=1 enemies=0 bullets=0 units=[(250, 35, 1, 888.0, 672.2983, 150.0)] inventory=[(\"copper\", 165), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0), (114, 84, \"duo\", 1, 250.0)]"
+    },
+    "demolished": {
+      "copper": 183,
+      "duo_250hp": false,
+      "core_1100hp": true,
+      "unit_150hp": true,
+      "trace": "[InputTrace] label=\"demolished\" frame=490 tick=773.7361423620023 player=Some(250) selected=None carried=Some((888.0, 672.2983, ItemStack { item: 0, amount: 0 })) turrets=[] wave=1 enemies=0 bullets=0 units=[(250, 35, 1, 888.0, 672.2983, 150.0)] inventory=[(\"copper\", 183), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0)]"
+    },
+    "loaded": {
+      "copper": 165,
+      "duo_250hp": true,
+      "core_1100hp": true,
+      "unit_150hp": true,
+      "trace": "[InputTrace] label=\"loaded\" frame=670 tick=613.6764979660511 player=Some(250) selected=None carried=Some((888.0, 672.2983, ItemStack { item: 0, amount: 0 })) turrets=[(376, 0, None)] wave=1 enemies=0 bullets=0 units=[(250, 35, 1, 888.0, 672.2983, 150.0)] inventory=[(\"copper\", 165), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0), (114, 84, \"duo\", 1, 250.0)]"
+    },
+    "post-load-demolished": {
+      "copper": 183,
+      "duo_250hp": false,
+      "core_1100hp": true,
+      "unit_150hp": true,
+      "trace": "[InputTrace] label=\"post-load-demolished\" frame=820 tick=913.8127053081989 player=Some(250) selected=None carried=Some((888.0, 672.2983, ItemStack { item: 0, amount: 0 })) turrets=[] wave=1 enemies=0 bullets=0 units=[(250, 35, 1, 888.0, 672.2983, 150.0)] inventory=[(\"copper\", 183), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0)]"
+    },
+    "reset": {
+      "tick": 0,
+      "empty_world": true,
+      "trace": "[InputTrace] label=\"reset\" frame=550 tick=0 player=None selected=None carried=None turrets=[] wave=1 enemies=0 bullets=0 units=[] inventory=[] construction=[] plans=[] buildings=[]"
+    }
+  },
+  "save_files": {
+    "native89d-save-data/saves/0.msav": {
+      "sha256": "6b8d7e71c2548f34938bd361dd50e447fdcf36857ab9cb9707456b668e7acc34",
+      "bytes": 15096
+    },
+    "native89d-save-data/saves/0.msav-backup.msav": {
+      "sha256": "1ae89257d3b0a90986caab527a2c767d6050cfd73d602545afc22fe59a97826b",
+      "bytes": 14284
+    }
+  },
+  "full_source_audit_repeated": false,
+  "images_visually_reviewed_by_this_reviewer": false,
+  "pixel_alignment_verdict": "separate root and pixel-metrics evidence",
+  "root_artifact_installation_claimed": false,
+  "metadata_refresh": {
+    "reviewed_utc": "2026-12-04T11:27:58.958676+00:00",
+    "record_hash_changes": {
+      "ui-offset89d": {
+        "previous_review_record_sha256": "e73e85ff6e5daf94bfe1ba6f638d16552b40148777105d66e92c95eaad440011",
+        "final_record_sha256": "5c49f0cde1af35fa3dc16b808a50e7022da165477b8301cc7d3cfaa45d2058da",
+        "only_record_metadata_refreshed": true
+      },
+      "ui-offset89d-pages": {
+        "previous_review_record_sha256": "3ccaf650f48429de344b9bbcbef213f8aa3c70ff6c815bef41098b56c4abbb0b",
+        "final_record_sha256": "9f7142c9f0bac3616ad99eb61e4852fde55641df59adc23de049d4e6021483ca",
+        "only_record_metadata_refreshed": true
+      },
+      "ui-offset89d-duo": {
+        "previous_review_record_sha256": "1fbb97fe1d535f0aa09e0d0bf81b590a7b9824c8708ccb6308f367148ff0c4a4",
+        "final_record_sha256": "1fbb97fe1d535f0aa09e0d0bf81b590a7b9824c8708ccb6308f367148ff0c4a4",
+        "only_record_metadata_refreshed": false
+      },
+      "native89d-save": {
+        "previous_review_record_sha256": "833b642b9bcb6d160ff6c916454d411ac55364fa9d80122fce45fbcdfd0e149a",
+        "final_record_sha256": "bc21bec74c011c49b1b190401747a03c5d471f697602212a645b0a810a0da304",
+        "only_record_metadata_refreshed": true
+      }
+    },
+    "all_final_source_input_map_fields_verified": true,
+    "original_logs_images_and_inputs_unchanged": true
+  },
+  "final_native_report": {
+    "path": "native89d-result.md",
+    "sha256": "f2f752ec77c76b26f29570994fc29d7f210a51ce0fd332d76c35d970dba5aa91",
+    "acceptance_path": "native89d-acceptance.json",
+    "acceptance_sha256": "4db0521aa810e39e75a815f01c27e60b95553759254e6184e466e27b4d15ae1a",
+    "all_records_hashes_and_trace_states_match": true
+  }
+}

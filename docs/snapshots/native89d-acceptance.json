@@ -1,0 +1,164 @@
+{
+  "created_utc": "2026-12-04T11:24:58.493134+00:00",
+  "source_manifest": "snapshot89d-src.json",
+  "source_manifest_sha256": "77716aeec463376419565710c57e1e61d8363d86046e65803fc08d1e43914495",
+  "executable_sha256": "11d9855f4e5af157a38b0b8eb5cb245fdf012a7336d5cb99ca2c449f187524bd",
+  "build_evidence_sha256": "7a3622d06b7f394eb51c888a53768e8ef33b215a02c5bc86a4416e4a12b5cfdd",
+  "runs": {
+    "ui-offset89d": {
+      "record": "ui-offset89d-run.json",
+      "record_sha256": "5c49f0cde1af35fa3dc16b808a50e7022da165477b8301cc7d3cfaa45d2058da",
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_sha256": "6c0eef1333e2b00e208292e37250a3970c7b75e9ea49da6fe39b7d10e3f68d5f",
+      "pid": 53680,
+      "exit_code": 0,
+      "images": {
+        "ui-offset89d.png": "225159b608d9c448633a2bacf0ce71cf5efff3e6e58d9419e7c968ab367009b9"
+      }
+    },
+    "ui-offset89d-pages": {
+      "record": "ui-offset89d-pages-run.json",
+      "record_sha256": "9f7142c9f0bac3616ad99eb61e4852fde55641df59adc23de049d4e6021483ca",
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_sha256": "1cccb4b32289062e9b8bb49b0d4c534fa1dbe25bd7e94a7b54fdfa4f92c916a9",
+      "pid": 51668,
+      "exit_code": 0,
+      "images": {
+        "ui-offset89d-pages-database.png": "60cd63518801a565beba1d9de0a85dd9d3bce3898fd1907145d05b93beab0223",
+        "ui-offset89d-pages-details.png": "dd4a333208ad01e58625e38e9e9807565bb2bf8bb295ab3716d33836dedfacb6",
+        "ui-offset89d-pages-settings.png": "3af13c1058a8ff85e7be6fabc2452c20c7e81eae3ea681bea3da3c08fce15f67",
+        "ui-offset89d-pages.png": "c240a4987b25023e3a7d1f7c0f8428f0d7ef753fec60d0e505e1b535a0ecb28d"
+      }
+    },
+    "ui-offset89d-duo": {
+      "record": "ui-offset89d-duo-run.json",
+      "record_sha256": "1fbb97fe1d535f0aa09e0d0bf81b590a7b9824c8708ccb6308f367148ff0c4a4",
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_sha256": "3765eefc405ab19a652f11272d0b46614373d17c39c75fa5f65d1537836bd5d4",
+      "pid": 8168,
+      "exit_code": 0,
+      "images": {
+        "ui-offset89d-duo-duo-bottom.png": "6226736412e7be0ff463729e48bd08bf088c9655a1572422734edea1edb1aa6d",
+        "ui-offset89d-duo-duo-database.png": "e604dd0474b4e3f6dd2d725ab7ae0dc988048253860eaa516bfeabe008e6a500",
+        "ui-offset89d-duo-duo-middle.png": "68217efe379aaabcc94ad74bbefb03f1b8ea7cf396988338947248a58cbb27b5",
+        "ui-offset89d-duo-duo-top.png": "846c4b575e4c306ac28ee36fe572e23990b68b27a1cfaef837bd318f4185fe6f",
+        "ui-offset89d-duo-final.png": "cfc5983bb14bec8ac656cc4f8e4df5979aa8a9b3049e112d051bc728d185db42"
+      }
+    },
+    "native89d-save": {
+      "record": "native89d-save-run.json",
+      "record_sha256": "bc21bec74c011c49b1b190401747a03c5d471f697602212a645b0a810a0da304",
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_sha256": "eba3312b492f7ec631511c1fd1040a0c6c157634d6b2a3c1d9b03aeb9b8346ec",
+      "pid": 35424,
+      "exit_code": 0,
+      "images": {
+        "native89d-save-final.png": "d8a39cebef5375cb0c8db85c876d4b623d9cb8f3e16363764c0cc18d6fcb3ada",
+        "native89d-save-loaded.png": "f6ed35b27c6433880038f461800436f655071d0adb99144e75683a8176f22450",
+        "native89d-save-reset.png": "945e605eb37533d260d16388de1e540c10211d36c9b02ff8b92157ed5137b1e8",
+        "native89d-save-saved.png": "b1dcec6d3952ffbc9c427813fcbcd4b372a1c69652f055abf8ef48b74824e834"
+      }
+    }
+  },
+  "ui_actual_state_checks": {
+    "ui-offset-settings": "[UiTrace] label=\"ui-offset-settings\" frame=40 state=Menu menu_visible=true menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=true pause_dialog_shown=false ui_paused=false",
+    "ui-offset-database": "[UiTrace] label=\"ui-offset-database\" frame=110 state=Menu menu_visible=true menu_group=None database_shown=true content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+    "ui-offset-details": "[UiTrace] label=\"ui-offset-details\" frame=150 state=Menu menu_visible=true menu_group=None database_shown=true content_info_shown=true content=Some(\"copper\") save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+    "ui-offset-duo-sandbox-ready": "[UiTrace] label=\"ui-offset-duo-sandbox-ready\" frame=220 state=Playing menu_visible=false menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+    "ui-offset-duo-database-open": "[UiTrace] label=\"ui-offset-duo-database-open\" frame=245 state=Paused menu_visible=false menu_group=None database_shown=true content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=true",
+    "ui-offset-duo-details-top": "[UiTrace] label=\"ui-offset-duo-details-top\" frame=310 state=Paused menu_visible=false menu_group=None database_shown=true content_info_shown=true content=Some(\"duo\") save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=true",
+    "ui-offset-duo-details-middle": "[UiTrace] label=\"ui-offset-duo-details-middle\" frame=345 state=Paused menu_visible=false menu_group=None database_shown=true content_info_shown=true content=Some(\"duo\") save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=true",
+    "ui-offset-duo-details-bottom": "[UiTrace] label=\"ui-offset-duo-details-bottom\" frame=380 state=Paused menu_visible=false menu_group=None database_shown=true content_info_shown=true content=Some(\"duo\") save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=true",
+    "ui-offset-duo-return-database": "[UiTrace] label=\"ui-offset-duo-return-database\" frame=400 state=Paused menu_visible=false menu_group=None database_shown=true content_info_shown=false content=Some(\"duo\") save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=true",
+    "ui-offset-duo-return-game": "[UiTrace] label=\"ui-offset-duo-return-game\" frame=420 state=Playing menu_visible=false menu_group=None database_shown=false content_info_shown=false content=Some(\"duo\") save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false"
+  },
+  "save_actual_state_checks": {
+    "build-finish": {
+      "copper": 165,
+      "buildings": [
+        [
+          111,
+          84,
+          "core-shard",
+          1,
+          1100.0
+        ],
+        [
+          114,
+          84,
+          "duo",
+          1,
+          250.0
+        ]
+      ],
+      "trace": "[InputTrace] label=\"build-finish\" frame=230 tick=463.6705687888898 player=Some(250) selected=Some(349) carried=Some((888.0, 672.2983, ItemStack { item: 0, amount: 0 })) turrets=[(370, 0, None)] wave=1 enemies=0 bullets=0 units=[(250, 35, 1, 888.0, 672.2983, 150.0)] inventory=[(\"copper\", 165), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0), (114, 84, \"duo\", 1, 250.0)]"
+    },
+    "demolished": {
+      "copper": 183,
+      "buildings": [
+        [
+          111,
+          84,
+          "core-shard",
+          1,
+          1100.0
+        ]
+      ],
+      "trace": "[InputTrace] label=\"demolished\" frame=490 tick=773.7361423620023 player=Some(250) selected=None carried=Some((888.0, 672.2983, ItemStack { item: 0, amount: 0 })) turrets=[] wave=1 enemies=0 bullets=0 units=[(250, 35, 1, 888.0, 672.2983, 150.0)] inventory=[(\"copper\", 183), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0)]"
+    },
+    "loaded": {
+      "copper": 165,
+      "buildings": [
+        [
+          111,
+          84,
+          "core-shard",
+          1,
+          1100.0
+        ],
+        [
+          114,
+          84,
+          "duo",
+          1,
+          250.0
+        ]
+      ],
+      "trace": "[InputTrace] label=\"loaded\" frame=670 tick=613.6764979660511 player=Some(250) selected=None carried=Some((888.0, 672.2983, ItemStack { item: 0, amount: 0 })) turrets=[(376, 0, None)] wave=1 enemies=0 bullets=0 units=[(250, 35, 1, 888.0, 672.2983, 150.0)] inventory=[(\"copper\", 165), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0), (114, 84, \"duo\", 1, 250.0)]"
+    },
+    "post-load-demolished": {
+      "copper": 183,
+      "buildings": [
+        [
+          111,
+          84,
+          "core-shard",
+          1,
+          1100.0
+        ]
+      ],
+      "trace": "[InputTrace] label=\"post-load-demolished\" frame=820 tick=913.8127053081989 player=Some(250) selected=None carried=Some((888.0, 672.2983, ItemStack { item: 0, amount: 0 })) turrets=[] wave=1 enemies=0 bullets=0 units=[(250, 35, 1, 888.0, 672.2983, 150.0)] inventory=[(\"copper\", 183), (\"lead\", 0), (\"metaglass\", 0), (\"graphite\", 0), (\"sand\", 0), (\"coal\", 0), (\"titanium\", 0), (\"thorium\", 0), (\"scrap\", 0), (\"silicon\", 0), (\"plastanium\", 0), (\"phase-fabric\", 0), (\"surge-alloy\", 0), (\"spore-pod\", 0), (\"blast-compound\", 0), (\"pyratite\", 0), (\"beryllium\", 0), (\"tungsten\", 0), (\"oxide\", 0), (\"carbide\", 0), (\"fissile-matter\", 0), (\"dormant-cyst\", 0)] construction=[] plans=[] buildings=[(111, 84, \"core-shard\", 1, 1100.0)]"
+    },
+    "reset": {
+      "empty_world": true,
+      "trace": "[InputTrace] label=\"reset\" frame=550 tick=0 player=None selected=None carried=None turrets=[] wave=1 enemies=0 bullets=0 units=[] inventory=[] construction=[] plans=[] buildings=[]"
+    }
+  },
+  "saves": {
+    "target/verification/native89d-save-data/saves/0.msav": {
+      "bytes": 15096,
+      "sha256": "6b8d7e71c2548f34938bd361dd50e447fdcf36857ab9cb9707456b668e7acc34"
+    },
+    "target/verification/native89d-save-data/saves/0.msav-backup.msav": {
+      "bytes": 14284,
+      "sha256": "1ae89257d3b0a90986caab527a2c767d6050cfd73d602545afc22fe59a97826b"
+    }
+  },
+  "input_preservation_checks": {
+    "pages_template_exact_except_prefix": true,
+    "duo_original_exact_except_prefix": true,
+    "save_original_exact_except_prefix": true
+  },
+  "root_executable_replaced": false,
+  "scope": "Four genuine native routes completed. This acceptance establishes runtime reachability, normal exits, real build/save/reset/load/post-load demolition and captures. Pixel/visual alignment conclusions are owned by independent ui_offset_metrics/root and are not inferred from exit codes."
+}

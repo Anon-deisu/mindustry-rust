@@ -1010,13 +1010,10 @@ impl CustomRulesDialog {
             .unwrap()
             .draw(list, search, self.scale, 1.0);
         list.color = WHITE;
-        list.text(
-            icon_code("zoom").unwrap().to_string(),
+        crate::ui::icon_draw::centered(
+            list,
+            icon_code("zoom").unwrap(),
             [search.x - 25.0 * self.scale, search.y + 20.0 * self.scale],
-            self.scale,
-            0.0,
-            align::CENTER,
-            FontKind::Icon,
         );
         list.color = if self.search_text.is_empty() {
             crate::arc::graphics::Color::GRAY
@@ -1308,15 +1305,10 @@ impl CustomRulesDialog {
                         align::LEFT,
                         FontKind::Default,
                     );
-                    list.text(
-                        icon_code(if open { "upOpen" } else { "downOpen" })
-                            .unwrap()
-                            .to_string(),
+                    crate::ui::icon_draw::centered(
+                        list,
+                        icon_code(if open { "upOpen" } else { "downOpen" }).unwrap(),
                         [button.x + 235.0 * self.scale, button.y + 27.5 * self.scale],
-                        self.scale,
-                        0.0,
-                        align::CENTER,
-                        FontKind::Icon,
                     );
                 }
                 Row::ChooseTeam(wave) => {

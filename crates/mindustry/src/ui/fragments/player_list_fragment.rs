@@ -646,13 +646,10 @@ impl PlayerListFragment {
             list.rect(row.x, row.y - 4.0 * s, row.width, 1.0 * s);
             if player.admin && (player.local || !self.server) {
                 list.color = WHITE;
-                list.text(
-                    icon_code("admin").unwrap().to_string(),
+                crate::ui::icon_draw::centered(
+                    list,
+                    icon_code("admin").unwrap(),
                     [row.x + row.width - 70.0 * s, row.y + 25.0 * s],
-                    s,
-                    0.0,
-                    align::CENTER,
-                    FontKind::Icon,
                 );
             }
             if self.can_manage(player) || self.can_vote(player) {

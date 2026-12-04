@@ -175,16 +175,13 @@ impl DialogFrame {
         } else {
             WHITE
         };
-        list.text(
-            icon_code(icon).unwrap().to_string(),
+        crate::ui::icon_draw::centered(
+            list,
+            icon_code(icon).unwrap(),
             [
                 bounds.x + bounds.width / 2.0,
                 bounds.y + bounds.height / 2.0,
             ],
-            self.scale,
-            0.0,
-            align::CENTER,
-            FontKind::Icon,
         );
     }
     pub fn checkbox(

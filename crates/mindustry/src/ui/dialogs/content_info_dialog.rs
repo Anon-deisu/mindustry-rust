@@ -121,6 +121,7 @@ enum InfoCell {
     },
     Glyph {
         character: char,
+        font: FontKind,
         size: f32,
         color: crate::arc::graphics::Color,
     },
@@ -154,8 +155,17 @@ struct InfoTable {
     gap: f32,
     min_width: f32,
     uniform: bool,
+    // Explicit Table.Cell.top() declarations; other cells retain Arc's center default.
+    top_cells: Vec<(usize, usize)>,
+    bottom_pads: Vec<(usize, usize, f32)>,
 }
 impl InfoTable {
+    fn bottom_pad(&self, row: usize, column: usize) -> f32 {
+        self.bottom_pads
+            .iter()
+            .find(|&&(r, c, _)| r == row && c == column)
+            .map_or(0.0, |&(_, _, pad)| pad)
+    }
     fn panel(compact: bool) -> Self {
         Self {
             panel: true,
@@ -300,7 +310,9 @@ impl ContentInfoDialog {
                 ],
                 None => [
                     metrics.width(text, *font, self.scale),
-                    metrics.line_height(*font, self.scale) * text.lines().count().max(1) as f32,
+                    // Width zero disables automatic wrapping in GlyphLayout;
+                    // preserve only the label's original explicit line breaks.
+                    metrics.wrapped_height(text, *font, self.scale, 0.0),
                 ],
             },
             InfoCell::Image {
@@ -350,7 +362,7 @@ impl ContentInfoDialog {
         } else {
             0.0
         };
-        for row in &table.rows {
+        for (row_index, row) in table.rows.iter().enumerate() {
             let sizes: Vec<_> = row
                 .iter()
                 .map(|cell| self.info_cell_size(cell, metrics))
@@ -358,8 +370,14 @@ impl ContentInfoDialog {
             let row_width = sizes.iter().map(|size| size[0].max(uniform)).sum::<f32>()
                 + row.len().saturating_sub(1) as f32 * table.gap * self.scale;
             width = width.max(row_width);
-            height +=
-                sizes.iter().map(|size| size[1]).fold(0.0_f32, f32::max) + table.gap * self.scale;
+            height += sizes
+                .iter()
+                .enumerate()
+                .map(|(column_index, size)| {
+                    size[1] + table.bottom_pad(row_index, column_index) * self.scale
+                })
+                .fold(0.0_f32, f32::max)
+                + table.gap * self.scale;
         }
         [
             width + table.margin * 2.0 * self.scale,
@@ -404,11 +422,29 @@ impl ContentInfoDialog {
         };
         let margin = table.margin * self.scale;
         let mut cy = y - margin;
-        for row in &table.rows {
+        for (row_index, row) in table.rows.iter().enumerate() {
             let mut cx = x + margin;
-            let mut height = 0.0_f32;
-            for cell in row {
-                let cell_size = self.info_cell_size(cell, metrics);
+            // Arc Table measures the entire row before positioning any child.
+            let sizes: Vec<_> = row
+                .iter()
+                .map(|cell| self.info_cell_size(cell, metrics))
+                .collect();
+            let height = sizes
+                .iter()
+                .enumerate()
+                .map(|(column_index, size)| {
+                    size[1] + table.bottom_pad(row_index, column_index) * self.scale
+                })
+                .fold(0.0_f32, f32::max);
+            for (column_index, (cell, &cell_size)) in row.iter().zip(&sizes).enumerate() {
+                let cy = if table.top_cells.contains(&(row_index, column_index)) {
+                    cy
+                } else {
+                    cy - (height
+                        - cell_size[1]
+                        - table.bottom_pad(row_index, column_index) * self.scale)
+                        / 2.0
+                };
                 let width = cell_size[0]
                     .max(uniform)
                     .max(if row.len() == 1 && !table.uniform {
@@ -421,18 +457,13 @@ impl ContentInfoDialog {
                     }
                     InfoCell::Glyph {
                         character,
+                        font,
                         size,
                         color,
                     } => {
                         list.color = *color;
-                        list.text(
-                            character.to_string(),
-                            [cx + size * self.scale / 2.0, cy - size * self.scale / 2.0],
-                            self.scale * size / 30.0,
-                            0.0,
-                            align::CENTER,
-                            FontKind::Icon,
-                        );
+                        let side = size * self.scale;
+                        list.glyph_region_fit(*character, *font, [cx, cy - side, side, side]);
                     }
                     InfoCell::Text {
                         text,
@@ -443,22 +474,21 @@ impl ContentInfoDialog {
                     } => {
                         list.color = WHITE;
                         let tx = if *center { cx + width / 2.0 } else { cx };
-                        let align = if *center {
-                            align::CENTER | align::TOP
-                        } else {
-                            align::LEFT | align::TOP
-                        };
+                        // Label's default alignment centers its GlyphLayout inside
+                        // the measured label actor, independently of Cell.top().
+                        let align = if *center { align::CENTER } else { align::LEFT };
+                        let center_y = cy - cell_size[1] / 2.0;
                         if let Some(wrap) = wrap {
                             list.text_wrapped(
                                 text,
-                                [tx, cy],
+                                [tx, center_y],
                                 wrap * self.scale,
                                 self.scale,
                                 align,
                                 *font,
                             );
                         } else {
-                            list.text(text, [tx, cy], self.scale, 0.0, align, *font);
+                            list.text(text, [tx, center_y], self.scale, 0.0, align, *font);
                         }
                         if let Some((key, name)) = link {
                             self.links.push((
@@ -514,10 +544,10 @@ impl ContentInfoDialog {
                         list.color = WHITE;
                         list.text(
                             label,
-                            [cx, cy],
+                            [cx, cy - line / 2.0],
                             self.scale,
                             0.0,
-                            align::LEFT | align::TOP,
+                            align::LEFT,
                             FontKind::Default,
                         );
                         let expanded = self.expanded.contains(key);
@@ -531,15 +561,10 @@ impl ContentInfoDialog {
                         } else {
                             WHITE
                         };
-                        list.text(
-                            icon_code(if expanded { "upOpen" } else { "downOpen" })
-                                .unwrap()
-                                .to_string(),
+                        crate::ui::icon_draw::centered(
+                            list,
+                            icon_code(if expanded { "upOpen" } else { "downOpen" }).unwrap(),
                             [bx + 4.0 * self.scale, cy - line / 2.0],
-                            self.scale * 8.0 / 30.0,
-                            0.0,
-                            align::CENTER,
-                            FontKind::Icon,
                         );
                         self.toggles.push((bounds, key.clone()));
                         let progress = self.collapse_progress(key);
@@ -575,7 +600,6 @@ impl ContentInfoDialog {
                     }
                 }
                 cx += width + table.gap * self.scale;
-                height = height.max(cell_size[1]);
             }
             cy -= height + table.gap * self.scale;
         }
@@ -689,6 +713,7 @@ impl ContentInfoDialog {
                 },
                 InfoCell::Glyph {
                     character: icon_code("info").unwrap(),
+                    font: FontKind::Icon,
                     size: 20.0,
                     color: crate::arc::graphics::Color::LIGHT_GRAY,
                 },
@@ -698,10 +723,8 @@ impl ContentInfoDialog {
                 },
                 InfoCell::text(format!("[lightgray]{text}")),
             ]);
-            info.rows.push(vec![InfoCell::Space {
-                width: 0.0,
-                height: 10.0,
-            }]);
+            // The source pads only the label's cell, not the whole info row.
+            info.bottom_pads.push((0, 3, 10.0));
             table.table(info);
         }
     }
@@ -1083,6 +1106,9 @@ impl ContentInfoDialog {
             )
         };
         if !compact && turret.is_none() {
+            // StatValues.ammo explicitly top-aligns only the icon and name;
+            // an optional consumption-rate label uses the default cell center.
+            table.top_cells.extend([(0, 0), (0, 1)]);
             let mut row = vec![
                 InfoCell::content(content, hidden, 24.0),
                 InfoCell::text(&content.localized_name),
@@ -1232,7 +1258,8 @@ impl ContentInfoDialog {
                 };
                 table.rows.push(vec![
                     InfoCell::Glyph {
-                        character: icon_code("arrowNote").unwrap(),
+                        character: icon_code("arrowNoteSmall").unwrap(),
+                        font: FontKind::Default,
                         size: 15.0,
                         color: crate::graphics::Pal::STAT,
                     },
@@ -1513,15 +1540,10 @@ impl ContentInfoDialog {
             } else {
                 crate::graphics::Pal::DARKER_GRAY
             };
-            list.text(
-                icon_code(if banned { "cancel" } else { "lock" })
-                    .unwrap()
-                    .to_string(),
+            crate::ui::icon_draw::centered(
+                list,
+                icon_code(if banned { "cancel" } else { "lock" }).unwrap(),
                 [x + width / 2.0, y - size / 2.0],
-                self.scale * 40.0 / 30.0,
-                0.0,
-                align::CENTER,
-                FontKind::Icon,
             );
             return (width, size + 10.0 * self.scale);
         }
@@ -1819,13 +1841,10 @@ impl ContentInfoDialog {
         let arrow = Bounds::new(x + from_width, y - height, arrow_width, height);
         styles.drawables["grayPanel"].draw(list, arrow, self.scale, 1.0);
         list.color = crate::graphics::Pal::DARKISH_GRAY;
-        list.text(
-            icon_code("right").unwrap().to_string(),
+        crate::ui::icon_draw::centered(
+            list,
+            icon_code("right").unwrap(),
             [arrow.x + arrow.width / 2.0, arrow.y + height / 2.0],
-            self.scale * 40.0 / 30.0,
-            0.0,
-            align::CENTER,
-            FontKind::Icon,
         );
         let line = metrics.line_height(FontKind::Default, self.scale);
         (
@@ -2847,7 +2866,7 @@ impl ContentInfoDialog {
         bundle: &Bundle,
         styles: &Styles,
         metrics: &impl TextMetrics,
-        atlas: &impl RegionSource,
+        atlas: &impl crate::ui::menu_builder::MenuAssetSource,
         icons: &crate::ui::fonts::ContentIcons,
     ) {
         self.links.clear();
@@ -2907,23 +2926,41 @@ impl ContentInfoDialog {
                 x = pane.x + (pane.width - header_width) / 2.0 - self.scroll_x;
             }
             if let Some(label) = row.label {
+                // ContentInfoDialog explicitly puts the statistic label's CELL
+                // at the top. Its Label still centers text inside its own
+                // measured actor, including the font descent space.
+                let label_height = metrics.wrapped_height(&label, FontKind::Default, self.scale, 0.0);
                 list.color = WHITE;
                 list.text(
                     &label,
-                    [x, y],
+                    [x, y - label_height / 2.0],
                     self.scale,
                     0.0,
-                    align::LEFT | align::TOP,
+                    align::LEFT,
                     FontKind::Default,
                 );
                 let width = metrics.width(&label, FontKind::Default, self.scale);
                 if let Some(info) = row.info {
                     self.info_tips
-                        .push((Bounds::new(x, y - line_height, width, line_height), info));
+                        .push((Bounds::new(x, y - label_height, width, label_height), info));
                 }
                 x += width;
             }
-            let mut row_height = line_height;
+            // ContentInfoDialog's title1 is one Table row: its Image and Label
+            // use the default vertical center, not a shared top text anchor.
+            let title_height = (row_index == 0).then(|| {
+                row.cells.iter().map(|cell| match cell {
+                    Cell::Image { size, .. } => size * self.scale,
+                    Cell::Text(text) => metrics.wrapped_height(
+                        text,
+                        FontKind::Default,
+                        self.scale,
+                        0.0,
+                    ),
+                    _ => unreachable!("Content title is icon and text"),
+                }).fold(0.0_f32, f32::max)
+            });
+            let mut row_height = title_height.unwrap_or(line_height);
             list.color = row.color;
             for cell in row.cells {
                 match cell {
@@ -2996,10 +3033,10 @@ impl ContentInfoDialog {
                             row_height = row_height.max(text.lines().count() as f32 * line_height);
                             list.text(
                                 text,
-                                [x, y],
+                                [x, title_height.map_or(y, |height| y - height / 2.0)],
                                 self.scale,
                                 0.0,
-                                align::LEFT | align::TOP,
+                                if title_height.is_some() { align::LEFT } else { align::LEFT | align::TOP },
                                 FontKind::Default,
                             );
                         }
@@ -3016,7 +3053,7 @@ impl ContentInfoDialog {
                         list.sprite(
                             &region.name,
                             x + size / 2.0,
-                            y - size / 2.0,
+                            y - title_height.unwrap_or(size) / 2.0,
                             region.width * fit,
                             region.height * fit,
                             0.0,
@@ -3064,16 +3101,16 @@ impl ContentInfoDialog {
                 .unwrap()
                 .draw(list, button, self.scale, 1.0);
             list.color = WHITE;
+            // The source button has a separate Image and a growing Label.
+            let glyph = icon_code("link").unwrap();
+            let image_size = atlas.glyph_min_size(glyph, FontKind::Icon);
+            let inner_left = button.x + 8.0 * self.scale;
+            let inner_right = button.x + button.width - 8.0 * self.scale;
+            let center_y = button.y + button.height / 2.0;
+            crate::ui::icon_draw::centered(list, glyph, [inner_left + image_size / 2.0, center_y]);
             list.text(
-                format!(
-                    "{} {}",
-                    icon_code("link").unwrap(),
-                    bundle.resolve("@viewfields")
-                ),
-                [
-                    button.x + button.width / 2.0,
-                    button.y + button.height / 2.0,
-                ],
+                bundle.resolve("@viewfields"),
+                [(inner_left + image_size + inner_right) / 2.0, center_y],
                 self.scale,
                 0.0,
                 align::CENTER,
@@ -3166,9 +3203,16 @@ impl ContentInfoDialog {
             .unwrap()
             .draw(list, back, self.scale, 1.0);
         list.color = WHITE;
+        let glyph = icon_code("left").unwrap();
+        let image_size = atlas.glyph_min_size(glyph, FontKind::Icon);
+        let padding = atlas.drawable_padding("button");
+        let inner_left = back.x + padding[0] * self.scale;
+        let inner_right = back.x + back.width - padding[1] * self.scale;
+        let center_y = back.y + back.height / 2.0;
+        crate::ui::icon_draw::centered(list, glyph, [inner_left + image_size / 2.0, center_y]);
         list.text(
-            format!("{} {}", icon_code("left").unwrap(), bundle.resolve("@back")),
-            [self.width / 2.0, back.y + back.height / 2.0],
+            bundle.resolve("@back"),
+            [(inner_left + image_size + inner_right) / 2.0, center_y],
             self.scale,
             0.0,
             align::CENTER,

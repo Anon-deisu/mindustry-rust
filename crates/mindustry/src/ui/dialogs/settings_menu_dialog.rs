@@ -1287,13 +1287,10 @@ impl SettingsMenuDialog {
             .draw(list, bounds, self.scale, 1.0);
         list.color = WHITE;
         if let Some(icon) = icon {
-            list.text(
-                icon_code(icon).unwrap().to_string(),
+            crate::ui::icon_draw::centered(
+                list,
+                icon_code(icon).unwrap(),
                 [bounds.x + 32.0 * self.scale, bounds.y + bounds.height / 2.0],
-                self.scale,
-                0.0,
-                align::CENTER,
-                FontKind::Icon,
             );
         }
         list.text(

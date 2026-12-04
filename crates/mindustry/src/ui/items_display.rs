@@ -108,18 +108,13 @@ impl ItemsDisplay {
             align::LEFT,
             FontKind::Default,
         );
-        list.text(
-            icon_code(if self.collapsed { "upOpen" } else { "downOpen" })
-                .unwrap()
-                .to_string(),
+        crate::ui::icon_draw::centered(
+            list,
+            icon_code(if self.collapsed { "upOpen" } else { "downOpen" }).unwrap(),
             [
                 header.x + header.width - 27.0 * scale,
                 header.y + header.height / 2.0,
             ],
-            scale,
-            0.0,
-            align::CENTER,
-            FontKind::Icon,
         );
         let row_height = metrics
             .line_height(FontKind::Default, scale)

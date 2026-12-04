@@ -204,8 +204,9 @@ impl SchematicUi {
             .draw(list, bounds, self.scale, 1.0);
         list.color = if enabled { WHITE } else { Color::GRAY };
         if let Some(icon) = icon {
-            list.text(
-                icon_code(icon).unwrap().to_string(),
+            crate::ui::icon_draw::centered(
+                list,
+                icon_code(icon).unwrap(),
                 [
                     if label.is_empty() {
                         bounds.x + bounds.width / 2.0
@@ -214,10 +215,6 @@ impl SchematicUi {
                     },
                     bounds.y + bounds.height / 2.0,
                 ],
-                self.scale,
-                0.0,
-                align::CENTER,
-                FontKind::Icon,
             );
         }
         if !label.is_empty() {
@@ -1197,13 +1194,10 @@ impl SchematicsDialog {
         match &self.screen {
             Screen::Library => {
                 list.color = WHITE;
-                list.text(
-                    icon_code("zoom").unwrap().to_string(),
+                crate::ui::icon_draw::centered(
+                    list,
+                    icon_code("zoom").unwrap(),
                     [32.0 * s, self.ui.height - 86.0 * s],
-                    s,
-                    0.0,
-                    align::CENTER,
-                    FontKind::Icon,
                 );
                 self.ui.field(
                     list,
@@ -1390,16 +1384,13 @@ impl SchematicsDialog {
                 } else {
                     WHITE
                 };
-                list.text(
-                    icon_code(control.icon.unwrap()).unwrap().to_string(),
+                crate::ui::icon_draw::centered(
+                    list,
+                    icon_code(control.icon.unwrap()).unwrap(),
                     [
                         control.bounds.x + control.bounds.width / 2.0,
                         control.bounds.y + control.bounds.height / 2.0,
                     ],
-                    s,
-                    0.0,
-                    align::CENTER,
-                    FontKind::Icon,
                 );
             } else if matches!(control.hit, Hit::RemoveLabel(..)) {
                 list.color = WHITE;
@@ -1426,16 +1417,13 @@ impl SchematicsDialog {
                 } else {
                     WHITE
                 };
-                list.text(
-                    icon_code("cancel").unwrap().to_string(),
+                crate::ui::icon_draw::centered(
+                    list,
+                    icon_code("cancel").unwrap(),
                     [
                         cancel.x + cancel.width / 2.0,
                         cancel.y + cancel.height / 2.0,
                     ],
-                    s,
-                    0.0,
-                    align::CENTER,
-                    FontKind::Icon,
                 );
             } else {
                 self.ui.button(
@@ -1570,14 +1558,7 @@ impl SchematicsDialog {
                     continue;
                 }
                 list.color = color;
-                list.text(
-                    icon.to_string(),
-                    [x - 40.0 * s, y],
-                    s,
-                    0.0,
-                    align::CENTER,
-                    FontKind::Icon,
-                );
+                crate::ui::icon_draw::centered(list, icon, [x - 40.0 * s, y]);
                 list.text(
                     format!("{sign}{}", auto_fixed(amount, 2)),
                     [x - 20.0 * s, y],

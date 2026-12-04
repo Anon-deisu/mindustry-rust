@@ -295,13 +295,10 @@ impl IconSelectDialog {
                         Icon::Regular(name) => name,
                         _ => unreachable!(),
                     };
-                    list.text(
-                        icon_code(name).unwrap().to_string(),
+                    crate::ui::icon_draw::centered(
+                        list,
+                        icon_code(name).unwrap(),
                         [b.x + b.width / 2.0, b.y + b.height / 2.0],
-                        self.frame.scale,
-                        0.0,
-                        align::CENTER,
-                        FontKind::Icon,
                     );
                 }
                 Icon::Content(key) => {
@@ -330,16 +327,13 @@ impl IconSelectDialog {
             true,
         );
         list.color = WHITE;
-        list.text(
-            icon_code("left").unwrap().to_string(),
+        crate::ui::icon_draw::centered(
+            list,
+            icon_code("left").unwrap(),
             [
                 self.back().x + 32.0 * self.frame.scale,
                 self.back().y + self.back().height / 2.0,
             ],
-            self.frame.scale,
-            0.0,
-            align::CENTER,
-            FontKind::Icon,
         );
         list.reset();
     }

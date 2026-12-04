@@ -376,13 +376,10 @@ impl BannedContentDialog {
             FontKind::Default,
         );
         let clear = self.clear();
-        list.text(
-            icon_code("cancel").unwrap().to_string(),
+        crate::ui::icon_draw::centered(
+            list,
+            icon_code("cancel").unwrap(),
             [clear.x + 17.5 * self.scale, clear.y + 17.5 * self.scale],
-            self.scale,
-            0.0,
-            align::CENTER,
-            FontKind::Icon,
         );
         if catalog.blocks() {
             for category in Category::ALL {
@@ -397,13 +394,10 @@ impl BannedContentDialog {
                     .unwrap()
                     .draw(list, b, self.scale, 1.0);
                 list.color = WHITE;
-                list.text(
-                    icon_code(category.name()).unwrap().to_string(),
+                crate::ui::icon_draw::centered(
+                    list,
+                    icon_code(category.name()).unwrap(),
                     [b.x + 22.5 * self.scale, b.y + 22.5 * self.scale],
-                    self.scale,
-                    0.0,
-                    align::CENTER,
-                    FontKind::Icon,
                 );
             }
         }

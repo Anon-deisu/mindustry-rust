@@ -719,16 +719,13 @@ impl PlacementFragment {
                 .unwrap()
                 .draw(list, bounds, self.scale, 1.0);
             list.color = WHITE;
-            list.text(
-                icon_code(category.name()).unwrap().to_string(),
+            crate::ui::icon_draw::centered(
+                list,
+                icon_code(category.name()).unwrap(),
                 [
                     bounds.x + bounds.width / 2.0,
                     bounds.y + bounds.height / 2.0,
                 ],
-                self.scale,
-                0.0,
-                align::CENTER,
-                FontKind::Icon,
             );
         }
         for (index, icon) in ["paste", "book", "tree", "map"]
@@ -755,13 +752,10 @@ impl PlacementFragment {
                 .unwrap()
                 .draw(list, bounds, self.scale, 1.0);
             list.color = WHITE;
-            list.text(
-                icon_code(icon).unwrap().to_string(),
+            crate::ui::icon_draw::centered(
+                list,
+                icon_code(icon).unwrap(),
                 [bounds.x + 24.0 * self.scale, bounds.y + 24.0 * self.scale],
-                self.scale,
-                0.0,
-                align::CENTER,
-                FontKind::Icon,
             );
         }
         if let (Some(id), Some(bounds)) = (
@@ -875,13 +869,10 @@ impl PlacementFragment {
             }
             if let Some(reason) = self.unplaceable_reason(block, context) {
                 list.color = crate::arc::graphics::Color::SCARLET;
-                list.text(
-                    icon_code("cancel").unwrap().to_string(),
+                crate::ui::icon_draw::centered(
+                    list,
+                    icon_code("cancel").unwrap(),
                     [bounds.x + 15.0 * self.scale, bounds.y + 22.0 * self.scale],
-                    self.scale,
-                    0.0,
-                    align::CENTER,
-                    FontKind::Icon,
                 );
                 list.color = WHITE;
                 list.text_wrapped(

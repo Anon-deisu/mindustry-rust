@@ -1,0 +1,149 @@
+{
+  "reviewed_utc": "2026-12-04T10:48:59.573281+00:00",
+  "parent_commit": "19c040f78302e7d16ad8f69ce8cd0466967ae929",
+  "parent_tree": "91b6ef1f6e80c0134422ee91b3d0d588b570d749",
+  "published_evidence_sha256": "c945ed43c6db38042b41f89700f884462dcdfbce0205fb3957e45f1825647ac1",
+  "source89b_manifest_sha256": "6550d0c5993fe3cdd33c5cd2776f1cb522ad3ee6a95cfaf3b9dc5e43ab6ca59d",
+  "source_files": 1665,
+  "all_source_hashes_checked": true,
+  "source_changes_relative89a": [
+    "crates/mindustry/src/ui/dialogs/about_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/banned_content_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/campaign_complete_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/canvas_edit_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/content_info_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/controls_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/custom_rules_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/database_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/discord_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/file_chooser_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/full_text_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/game_data_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/icon_select_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/load_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/map_editor_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/map_filters_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/map_generate_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/map_list_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/network_widgets.rs",
+    "crates/mindustry/src/ui/dialogs/paused_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/planet_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/research_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/restart_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/schematic_tags.rs",
+    "crates/mindustry/src/ui/dialogs/schematics_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/sector_select_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/settings_menu_dialog.rs",
+    "crates/mindustry/src/ui/dialogs/weather_dialog.rs",
+    "crates/mindustry/src/ui/fragments/hud_fragment.rs",
+    "crates/mindustry/src/ui/fragments/menu_fragment.rs",
+    "crates/mindustry/src/ui/fragments/placement_fragment.rs",
+    "crates/mindustry/src/ui/fragments/player_list_fragment.rs",
+    "crates/mindustry/src/ui/item_selection.rs",
+    "crates/mindustry/src/ui/items_display.rs",
+    "crates/mindustry/src/ui/mod.rs",
+    "crates/mindustry/src/ui/icon_draw.rs"
+  ],
+  "source_deletions_relative89a": [],
+  "all_changes_in_ui": true,
+  "build_kind": "desktop only",
+  "build_exit_code": 0,
+  "build_evidence_sha256": "471d9586d5f27f200c33f97784dc57e12820191465e8ab5ce2564a2f87a7cda9",
+  "actual_exe_sha256": "d483a3bb065b4f6907f603767e685705cbb1e231a551815d2d04b159eccff7c5",
+  "runs": {
+    "ui-offset89a": {
+      "run_record_sha256": "468a5ae78e75722de881a4311b60bb67e5ad0730888233ba9555ea1c25473c32",
+      "exe_sha256": "e8444789d43b617ea835fa61b172a6d70032f6aaaf037d0933f49807e696e069",
+      "pid": 3544,
+      "exit_code": 0,
+      "stderr_sha256": "6c0eef1333e2b00e208292e37250a3970c7b75e9ea49da6fe39b7d10e3f68d5f",
+      "captures": {
+        "ui-offset89a.png": {
+          "recorded": "e8b955bca32da27f9ed10b840ed237a9c25a226eed348e3a51afd983f7042873",
+          "actual": "e8b955bca32da27f9ed10b840ed237a9c25a226eed348e3a51afd983f7042873"
+        }
+      },
+      "event_script_sha256": null,
+      "ui_traces": []
+    },
+    "ui-offset89a-pages2": {
+      "run_record_sha256": "9483f2d63f580e3e97105caa456c09b23d6ff0142da3a5d907efb8ea70041955",
+      "exe_sha256": "e8444789d43b617ea835fa61b172a6d70032f6aaaf037d0933f49807e696e069",
+      "pid": 25804,
+      "exit_code": 0,
+      "stderr_sha256": "1cccb4b32289062e9b8bb49b0d4c534fa1dbe25bd7e94a7b54fdfa4f92c916a9",
+      "captures": {
+        "ui-offset89a-pages2-database.png": {
+          "recorded": "c34368f0b26e5c58a56542ba1502a4f18482d1efd9f00fb413892c7d1f126428",
+          "actual": "c34368f0b26e5c58a56542ba1502a4f18482d1efd9f00fb413892c7d1f126428"
+        },
+        "ui-offset89a-pages2-details.png": {
+          "recorded": "66beabde1fc5a777ed9c5c5ee76b30cf47375a76847bb4759110ff9b10b1b7a9",
+          "actual": "66beabde1fc5a777ed9c5c5ee76b30cf47375a76847bb4759110ff9b10b1b7a9"
+        },
+        "ui-offset89a-pages2-settings.png": {
+          "recorded": "0cceda25be4f86dab7c5b629e9d2a19ca61498c7e8e14835a506d49405934825",
+          "actual": "0cceda25be4f86dab7c5b629e9d2a19ca61498c7e8e14835a506d49405934825"
+        },
+        "ui-offset89a-pages2.png": {
+          "recorded": "5c6c02cac6ad08b53fae0323040a45de03930263fb3b5e17fdcc39e07f3c1fc9",
+          "actual": "5c6c02cac6ad08b53fae0323040a45de03930263fb3b5e17fdcc39e07f3c1fc9"
+        }
+      },
+      "event_script_sha256": "53118092a3708827dbf7fe1c59199f90d57f9233c7c75b6ea6d0c2d1c45d3f48",
+      "ui_traces": [
+        "[UiTrace] label=\"ui-offset-settings\" frame=40 state=Menu menu_visible=true menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=true pause_dialog_shown=false ui_paused=false",
+        "[UiTrace] label=\"ui-offset-database\" frame=110 state=Menu menu_visible=true menu_group=None database_shown=true content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+        "[UiTrace] label=\"ui-offset-details\" frame=150 state=Menu menu_visible=true menu_group=None database_shown=true content_info_shown=true content=Some(\"copper\") save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false"
+      ]
+    },
+    "ui-offset89b": {
+      "run_record_sha256": "2580ece05927bd2c341b739b51ca6bae72e0a8299b25cc4ea901fc6003ccab36",
+      "exe_sha256": "d483a3bb065b4f6907f603767e685705cbb1e231a551815d2d04b159eccff7c5",
+      "pid": 10488,
+      "exit_code": 0,
+      "stderr_sha256": "6c0eef1333e2b00e208292e37250a3970c7b75e9ea49da6fe39b7d10e3f68d5f",
+      "captures": {
+        "ui-offset89b.png": {
+          "recorded": "c87255a5cb4f7d789958957148672080c52ea5dadc5eb5c752eae04cce450d08",
+          "actual": "c87255a5cb4f7d789958957148672080c52ea5dadc5eb5c752eae04cce450d08"
+        }
+      },
+      "event_script_sha256": null,
+      "ui_traces": []
+    },
+    "ui-offset89b-pages": {
+      "run_record_sha256": "4a94d7701d44db1cf6a828121aceee5c38a5a477c5ac42936e87a79295ae2132",
+      "exe_sha256": "d483a3bb065b4f6907f603767e685705cbb1e231a551815d2d04b159eccff7c5",
+      "pid": 32712,
+      "exit_code": 0,
+      "stderr_sha256": "1cccb4b32289062e9b8bb49b0d4c534fa1dbe25bd7e94a7b54fdfa4f92c916a9",
+      "captures": {
+        "ui-offset89b-pages-database.png": {
+          "recorded": "40bb95d21d962ac36531adb6fb96c07dea3cfe4d5728763f8c52c6c81b0e92ad",
+          "actual": "40bb95d21d962ac36531adb6fb96c07dea3cfe4d5728763f8c52c6c81b0e92ad"
+        },
+        "ui-offset89b-pages-details.png": {
+          "recorded": "a49c915c50cb39214280c6b9072d6e0eb104430271b3e9130bfff73c1a2e220a",
+          "actual": "a49c915c50cb39214280c6b9072d6e0eb104430271b3e9130bfff73c1a2e220a"
+        },
+        "ui-offset89b-pages-settings.png": {
+          "recorded": "4a7600fdc44b12bd786737318cc6cda623fb230343a583c04d51bd2e4369f939",
+          "actual": "4a7600fdc44b12bd786737318cc6cda623fb230343a583c04d51bd2e4369f939"
+        },
+        "ui-offset89b-pages.png": {
+          "recorded": "f7201ba093328e4af2f169935e8b9c426fde5d04612f291558748aed0f84fc10",
+          "actual": "f7201ba093328e4af2f169935e8b9c426fde5d04612f291558748aed0f84fc10"
+        }
+      },
+      "event_script_sha256": "4c577cd7184d02666864fd2c0d38e81968be23748b8292fcd08bb56668bbeee5",
+      "ui_traces": [
+        "[UiTrace] label=\"ui-offset-settings\" frame=40 state=Menu menu_visible=true menu_group=None database_shown=false content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=true pause_dialog_shown=false ui_paused=false",
+        "[UiTrace] label=\"ui-offset-database\" frame=110 state=Menu menu_visible=true menu_group=None database_shown=true content_info_shown=false content=None save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false",
+        "[UiTrace] label=\"ui-offset-details\" frame=150 state=Menu menu_visible=true menu_group=None database_shown=true content_info_shown=true content=Some(\"copper\") save_shown=false save_busy=false load_shown=false load_busy=false settings_shown=false pause_dialog_shown=false ui_paused=false"
+      ]
+    }
+  },
+  "visual_inspection_performed_by_this_reviewer": false,
+  "current_candidate_status": "89b intermediate; 89c source/build/run evidence pending"
+}

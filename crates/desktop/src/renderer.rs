@@ -1654,8 +1654,8 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
                 *markup,
                 *rotation_alignment,
             )?,
-            Primitive::GlyphDrawable { character, font, bounds } => {
-                self.glyph_drawable(*character, *font, *bounds, command.color)?;
+            Primitive::GlyphDrawable { character, font, bounds, fit } => {
+                self.glyph_drawable(*character, *font, *bounds, *fit, command.color)?;
             }
             Primitive::TextWrapped {
                 text,
@@ -1835,27 +1835,40 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
         Ok(glyph)
     }
 
-    /// Fonts.getGlyph's TextureRegionDrawable uses the natural glyph bitmap,
-    /// centered in its layout bounds, with Java's truncating integer positions.
+    /// Fonts.getGlyph's Drawable and Icon.getRegion Image share the same bitmap;
+    /// their natural/fit layout contracts differ before the parent transform.
     fn glyph_drawable(
         &mut self,
         character: char,
         font: FontKind,
         bounds: [f32; 4],
+        fit: bool,
         color: Color,
     ) -> Result<(), Box<dyn Error>> {
         let (texture, uv, width, height) = if let Some(glyph) = self.fonts.content_glyph(font, character) {
             let name = glyph.region.name.clone();
-            let (width, height) = (glyph.width as f32, glyph.height as f32);
+            let bitmap = [glyph.width as f32, glyph.height as f32];
             let (region, texture) = self.region(&name)?;
+            let [width, height] = if fit {
+                [region.width, region.height]
+            } else {
+                bitmap
+            };
             (texture, region.uv, width, height)
         } else {
             let glyph = self.glyph(font, character, self.fonts.native_size(font))?;
             let Some(texture) = glyph.texture else { return Ok(()) };
             (texture, [0.0, 0.0, 1.0, 1.0], glyph.size[0], glyph.size[1])
         };
-        let x = (bounds[0] + bounds[2] / 2.0 - width / 2.0) as i32 as f32;
-        let y = (bounds[1] + bounds[3] / 2.0 - height / 2.0) as i32 as f32;
+        let min_size = if fit {
+            // TextureRegionDrawable.setRegion applies Scl to its minimum size.
+            [width * self.fonts.ui_scale(), height * self.fonts.ui_scale()]
+        } else {
+            [width, height]
+        };
+        let [x, y, width, height] = mindustry::graphics::draw::glyph_drawable_rect(
+            bounds, min_size, fit,
+        );
         self.quad(rect(x, y, width, height), uv, texture, color);
         Ok(())
     }

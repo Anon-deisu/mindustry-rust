@@ -415,13 +415,10 @@ impl DatabaseDialog {
         let s = self.frame.scale;
         let field = self.search_bounds();
         list.color = WHITE;
-        list.text(
-            icon_code("zoom").unwrap().to_string(),
+        crate::ui::icon_draw::centered(
+            list,
+            icon_code("zoom").unwrap(),
             [field.x - 24.0 * s, field.y + field.height / 2.0],
-            s,
-            0.0,
-            align::CENTER,
-            FontKind::Icon,
         );
         self.clamp_scroll();
         let pane = self.pane();
@@ -443,13 +440,11 @@ impl DatabaseDialog {
             let center = [b.x + b.width / 2.0, b.y + b.height / 2.0];
             if key == context.sun() {
                 list.color = WHITE;
-                list.text(
-                    icon_code("eyeSmall").unwrap().to_string(),
-                    center,
-                    s,
-                    0.0,
-                    align::CENTER,
+                crate::ui::icon_draw::centered_font(
+                    list,
+                    icon_code("eyeSmall").unwrap(),
                     icon_font("eyeSmall"),
+                    center,
                 );
             } else if let Some((icon, color)) = context.planet_icon(key) {
                 list.color = color;
@@ -459,14 +454,7 @@ impl DatabaseDialog {
                     Some(glyph) => (glyph, icon_font(icon)),
                     None => (icon_code("commandRally").unwrap(), icon_font("commandRally")),
                 };
-                list.text(
-                    glyph.to_string(),
-                    center,
-                    s,
-                    0.0,
-                    align::CENTER,
-                    font,
-                );
+                crate::ui::icon_draw::centered_font(list, glyph, font, center);
             } else {
                 list.color = WHITE;
                 Self::draw_content_icon(list, context, key, b);
@@ -540,36 +528,28 @@ impl DatabaseDialog {
                             Self::draw_content_icon(list, context, key, b);
                         } else {
                             list.color = Pal::GRAY;
-                            list.text(
-                                icon_code("lock").unwrap().to_string(),
+                            crate::ui::icon_draw::centered(
+                                list,
+                                icon_code("lock").unwrap(),
                                 [b.x + b.width / 2.0, b.y + b.height / 2.0],
-                                s,
-                                0.0,
-                                align::CENTER,
-                                FontKind::Icon,
                             );
                         }
                         if context.is_game() {
                             if context.patched(key) {
                                 list.color = rgba(0xffffff80);
-                                list.text(
-                                    icon_code("fileSmall").unwrap().to_string(),
-                                    [b.x + b.width - 6.0 * s, b.y + 6.0 * s],
-                                    s * 0.5,
-                                    0.0,
-                                    align::CENTER,
+                                crate::ui::icon_draw::centered_font(
+                                    list,
+                                    icon_code("fileSmall").unwrap(),
                                     icon_font("fileSmall"),
+                                    [b.x + b.width - 6.0 * s, b.y + 6.0 * s],
                                 );
                             }
                             if context.banned(key) {
                                 list.color = rgba(0xff341c99);
-                                list.text(
-                                    icon_code("cancel").unwrap().to_string(),
+                                crate::ui::icon_draw::centered(
+                                    list,
+                                    icon_code("cancel").unwrap(),
                                     [b.x + b.width / 2.0, b.y + b.height / 2.0],
-                                    s,
-                                    0.0,
-                                    align::CENTER,
-                                    FontKind::Icon,
                                 );
                             }
                         }

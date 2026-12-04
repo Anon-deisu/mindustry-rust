@@ -470,6 +470,11 @@ impl Fonts {
         size / self.native_size(kind)
     }
 
+    /// The Scl value used when these native UI glyphs were loaded.
+    pub fn ui_scale(&self) -> f32 {
+        self.ui_scale
+    }
+
     pub fn native_size(&self, kind: FontKind) -> f32 {
         font_size(kind)
             * if kind == FontKind::Logic {

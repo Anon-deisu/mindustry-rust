@@ -537,13 +537,10 @@ impl ControlsDialog {
         f.background(list, bundle, styles, "@keybind.title");
         let search = self.search_bounds();
         list.color = WHITE;
-        list.text(
-            icon_code("zoom").unwrap().to_string(),
+        crate::ui::icon_draw::centered(
+            list,
+            icon_code("zoom").unwrap(),
             [search.x - 20.0 * f.scale, search.y + search.height / 2.0],
-            f.scale,
-            0.0,
-            align::CENTER,
-            FontKind::Icon,
         );
         f.field(list, search, &self.search, self.search_focused, true);
         let rows = self.rows(bundle);

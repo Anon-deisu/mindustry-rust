@@ -283,9 +283,15 @@ impl EffectPreviewGeometry for Renderer {
                 character,
                 font,
                 bounds: b,
+                fit,
             } => {
                 let (w, h) = if let Some(g) = self.fonts.content_glyph(*font, *character) {
-                    (g.width as f32, g.height as f32)
+                    if *fit {
+                        let region = self.preview_region(&g.region.name);
+                        (region.width, region.height)
+                    } else {
+                        (g.width as f32, g.height as f32)
+                    }
                 } else {
                     let g = self
                         .fonts
@@ -296,12 +302,15 @@ impl EffectPreviewGeometry for Renderer {
                     }
                     (g.width as f32, g.height as f32)
                 };
-                out.extend(rect(
-                    (b[0] + b[2] / 2.0 - w / 2.0) as i32 as f32,
-                    (b[1] + b[3] / 2.0 - h / 2.0) as i32 as f32,
-                    w,
-                    h,
-                ));
+                let min_size = if *fit {
+                    [w * self.fonts.ui_scale(), h * self.fonts.ui_scale()]
+                } else {
+                    [w, h]
+                };
+                let [x, y, w, h] = mindustry::graphics::draw::glyph_drawable_rect(
+                    *b, min_size, *fit,
+                );
+                out.extend(rect(x, y, w, h));
             }
             Primitive::Quad(p) | Primitive::TexturedQuad { points: p, .. } => out.extend(p),
             Primitive::Polygon(p) => {

@@ -1,0 +1,20 @@
+[
+  "D:\\MDT\\mindustryrust\\target\\verification\\snapshot89a-bin\\Mindustry.exe",
+  "--assets",
+  "D:\\MDT\\mindustryrust\\target\\assets",
+  "--locale",
+  "zh_CN",
+  "-width",
+  "900",
+  "-height",
+  "700",
+  "-maximized",
+  "false",
+  "--data-dir",
+  "D:\\MDT\\mindustryrust\\target\\verification\\native89a-router-replace-data",
+  "--hidden",
+  "--frames",
+  "60",
+  "--input-script",
+  "D:\\MDT\\mindustryrust\\target\\verification\\native89a-router-replace.events"
+]

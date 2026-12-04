@@ -1,22 +1,20 @@
 {
   "executable": "Mindustry.exe",
   "launcher": "Play-Mindustry.cmd",
-  "snapshot": "snapshot89a",
-  "base_source_commit": "a6fb437c2666e75ffa4b1f0d81179d919ea4e7f7",
-  "source_manifest": "docs/snapshots/snapshot89a-src.json",
-  "sha256": "e8444789d43b617ea835fa61b172a6d70032f6aaaf037d0933f49807e696e069",
+  "snapshot": "snapshot89d",
+  "base_source_commit": "19c040f78302e7d16ad8f69ce8cd0466967ae929",
+  "source_manifest": "docs/snapshots/snapshot89d-src.json",
+  "sha256": "11d9855f4e5af157a38b0b8eb5cb245fdf012a7336d5cb99ca2c449f187524bd",
   "assets": "target/assets",
   "verification": [
-    "docs/snapshots/build89a-exit.txt",
-    "docs/snapshots/next89a-transport-item-run.json",
-    "docs/snapshots/next89a-transport-liquid-run.json",
-    "docs/snapshots/native89-save-run.json",
-    "docs/snapshots/native89-liquid-run.json"
+    "docs/snapshots/build89d-exit.txt",
+    "docs/snapshots/native89d-acceptance.json",
+    "docs/snapshots/ui-offset89d-visual-metrics.json"
   ],
-  "verified_scope": "89a: actual 7 typed Mod classes, forward requirements, 2-conveyor movement into Void5.5/s, north liquid conduit/armored/junction/router chain326.37u/s, clear source->rate0 with original trace residuals; 7 published CPU atlas crops exact after normal bleed. 89 save/reset/load and vanilla liquid evidence separately dated. 89a adds only readonly BlockTrace to89 gameplay. Not full gameplay/UI acceptance.",
+  "verified_scope": "89d: actual menu/settings/database/copper/Duo UI and save165/demolish183/reset/load165+Duo250/post183; source-faithful UI image glyph/region-fit and default row alignment. Root visually inspected real screenshots; metrics confirm ~16-25px shared offsets removed in sampled views. Gameplay and Mod transport baseline remains separately dated89a; no whole-game completion claim.",
   "performance_feature": "OS sampler and menu setting were verified in base44a; same source retained",
-  "visual_fidelity": "Pending visual inspection",
-  "previous_sha256": "d8863e4921cd79641b53c69ffeeb53697da38751e88331011bbb6257505cf5fe",
-  "updated_utc": "2026-12-03T12:05:24.387939+00:00",
+  "visual_fidelity": "UI icon alignment: root visually inspected actual89d settings/database/copper and Duo detail top/bottom. Menu/settings/tab/title/nested pixel measurements retained. Full original UI fidelity still pending.",
+  "previous_sha256": "e8444789d43b617ea835fa61b172a6d70032f6aaaf037d0933f49807e696e069",
+  "updated_utc": "2026-12-04T11:27:38.851406+00:00",
   "replacement_policy": "Replace only after successful build, native startup and previously working basic build interaction; otherwise retain verified artifact."
 }

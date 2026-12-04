@@ -448,13 +448,10 @@ impl GameDataDialog {
         } else {
             rgba(0x808080ff)
         };
-        list.text(
-            icon_code(icon).unwrap().to_string(),
+        crate::ui::icon_draw::centered(
+            list,
+            icon_code(icon).unwrap(),
             [b.x + 24.0 * self.frame.scale, b.y + b.height / 2.0],
-            self.frame.scale,
-            0.0,
-            align::CENTER,
-            FontKind::Icon,
         );
         list.text_wrapped(
             bundle.resolve(label),

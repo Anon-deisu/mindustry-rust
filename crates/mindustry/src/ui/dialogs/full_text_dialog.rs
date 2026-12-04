@@ -116,13 +116,10 @@ impl FullTextDialog {
         let center_x = button.x + button.width / 2.0;
         let center_y = button.y + button.height / 2.0;
         list.color = WHITE;
-        list.text(
-            icon_code("left").unwrap().to_string(),
+        crate::ui::icon_draw::centered(
+            list,
+            icon_code("left").unwrap(),
             [center_x - label_width / 2.0 - 2.0 * s, center_y],
-            s,
-            0.0,
-            align::CENTER,
-            FontKind::Icon,
         );
         list.text(
             label,

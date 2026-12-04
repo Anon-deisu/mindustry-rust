@@ -1133,13 +1133,10 @@ impl MapLocalesDialog {
                         0.,
                     );
                 } else {
-                    list.text(
-                        value,
+                    crate::ui::icon_draw::centered(
+                        list,
+                        value.chars().next().unwrap(),
                         [r.x + r.width / 2., r.y + r.height / 2.],
-                        s,
-                        0.,
-                        align::CENTER,
-                        FontKind::Icon,
                     );
                 }
             } else {

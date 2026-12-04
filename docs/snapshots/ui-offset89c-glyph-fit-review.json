@@ -1,0 +1,15 @@
+{
+  "reviewed_utc": "2026-12-04T10:57:01.368337+00:00",
+  "files": {
+    "crates/mindustry/src/graphics/draw.rs": "9dc95fcb4fa19e7e2e1aa759e2c25fbca9e8e8de1527bed4568127f704e03d0c",
+    "crates/desktop/src/renderer.rs": "2495980b70a21ba9866f68331bddce73b60715b61fff05eb36b004970c92eb61",
+    "crates/desktop/src/effect_preview.rs": "94bb163bacf2a13bd2febb016a070eb3664b5a151cca3ed317690a5b3a5b7ec9",
+    "crates/desktop/src/font.rs": "0ad23181b9f283a41e41853000fa7de3b1fcb09be4754c0530e48692fb9b41b2"
+  },
+  "source_sha256": {
+    "ui-offset89c-Scaling.java": "25e224268accbdc53d404401c37e487056f1892cda632160774a0b169e157146",
+    "ui-offset89c-Scl.java": "f3fdc24b9f12a607a226ba09dee496bae0f58aef7d7d1f5fa3d9c7ecc6e4a54e"
+  },
+  "source_review_only": true,
+  "no_additional_blocking_defect_found": true
+}

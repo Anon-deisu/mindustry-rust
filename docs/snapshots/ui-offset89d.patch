@@ -1,0 +1,121 @@
+--- a/crates/desktop/src/native_ui_scene.rs
++++ b/crates/desktop/src/native_ui_scene.rs
+@@ -539,6 +539,7 @@
+             &self.tech_tree,
+             &self.saves,
+             native.renderer.font_metrics(),
++            &native.renderer,
+         );
+         self.ui.draw_launch_loadout(
+             &mut self.draw_list,
+--- a/crates/mindustry/src/ui/dialogs/content_info_dialog.rs
++++ b/crates/mindustry/src/ui/dialogs/content_info_dialog.rs
+@@ -2866,7 +2866,7 @@
+         bundle: &Bundle,
+         styles: &Styles,
+         metrics: &impl TextMetrics,
+-        atlas: &impl RegionSource,
++        atlas: &impl crate::ui::menu_builder::MenuAssetSource,
+         icons: &crate::ui::fonts::ContentIcons,
+     ) {
+         self.links.clear();
+@@ -3101,16 +3101,16 @@
+                 .unwrap()
+                 .draw(list, button, self.scale, 1.0);
+             list.color = WHITE;
++            // The source button has a separate Image and a growing Label.
++            let glyph = icon_code("link").unwrap();
++            let image_size = atlas.glyph_min_size(glyph, FontKind::Icon);
++            let inner_left = button.x + 8.0 * self.scale;
++            let inner_right = button.x + button.width - 8.0 * self.scale;
++            let center_y = button.y + button.height / 2.0;
++            crate::ui::icon_draw::centered(list, glyph, [inner_left + image_size / 2.0, center_y]);
+             list.text(
+-                format!(
+-                    "{} {}",
+-                    icon_code("link").unwrap(),
+-                    bundle.resolve("@viewfields")
+-                ),
+-                [
+-                    button.x + button.width / 2.0,
+-                    button.y + button.height / 2.0,
+-                ],
++                bundle.resolve("@viewfields"),
++                [(inner_left + image_size + inner_right) / 2.0, center_y],
+                 self.scale,
+                 0.0,
+                 align::CENTER,
+@@ -3203,9 +3203,16 @@
+             .unwrap()
+             .draw(list, back, self.scale, 1.0);
+         list.color = WHITE;
++        let glyph = icon_code("left").unwrap();
++        let image_size = atlas.glyph_min_size(glyph, FontKind::Icon);
++        let padding = atlas.drawable_padding("button");
++        let inner_left = back.x + padding[0] * self.scale;
++        let inner_right = back.x + back.width - padding[1] * self.scale;
++        let center_y = back.y + back.height / 2.0;
++        crate::ui::icon_draw::centered(list, glyph, [inner_left + image_size / 2.0, center_y]);
+         list.text(
+-            format!("{} {}", icon_code("left").unwrap(), bundle.resolve("@back")),
+-            [self.width / 2.0, back.y + back.height / 2.0],
++            bundle.resolve("@back"),
++            [(inner_left + image_size + inner_right) / 2.0, center_y],
+             self.scale,
+             0.0,
+             align::CENTER,
+--- a/crates/mindustry/src/ui/dialogs/planet_dialog.rs
++++ b/crates/mindustry/src/ui/dialogs/planet_dialog.rs
+@@ -1715,6 +1715,7 @@
+         view: &CampaignView<'_>,
+         saves: &Saves,
+         styles: &Styles,
++        atlas: &impl crate::ui::menu_builder::MenuAssetSource,
+     ) {
+         if !self.shown {
+             return;
+@@ -1812,9 +1813,14 @@
+                     50.0 * self.scale,
+                 );
+                 list.color = WHITE;
++                let glyph = icon_code("zoom").unwrap();
++                let image_size = atlas.glyph_min_size(glyph, FontKind::Icon);
++                let image_left = p.x + 12.0 * self.scale;
++                let center_y = p.y + p.height - 25.0 * self.scale;
++                crate::ui::icon_draw::centered(list, glyph, [image_left + image_size / 2.0, center_y]);
+                 list.text(
+-                    format!("{} {}", icon_code("zoom").unwrap(), self.search_text),
+-                    [p.x + 12.0 * self.scale, p.y + p.height - 25.0 * self.scale],
++                    &self.search_text,
++                    [image_left + image_size + 4.0 * self.scale, center_y],
+                     self.scale,
+                     0.0,
+                     align::LEFT,
+--- a/crates/mindustry/src/ui/mod.rs
++++ b/crates/mindustry/src/ui/mod.rs
+@@ -692,6 +692,7 @@
+         tree: &crate::content::tech_tree::TechTree,
+         saves: &crate::game::Saves,
+         metrics: &impl element::TextMetrics,
++        atlas: &impl crate::ui::menu_builder::MenuAssetSource,
+     ) {
+         let view = dialogs::research_dialog::CampaignView {
+             logic,
+@@ -702,7 +703,7 @@
+         };
+         list.z = crate::graphics::Layer::MAX + 1.0;
+         if self.planet_dialog.shown {
+-            self.planet_dialog.draw(list, &view, saves, &self.styles);
++            self.planet_dialog.draw(list, &view, saves, &self.styles, atlas);
+         }
+         if self.research_dialog.shown {
+             self.research_dialog
+@@ -1643,7 +1644,7 @@
+         logic: &crate::core::Logic,
+         network_client: bool,
+         metrics: &impl element::TextMetrics,
+-        atlas: &impl crate::graphics::draw::RegionSource,
++        atlas: &impl crate::ui::menu_builder::MenuAssetSource,
+         icons: &fonts::ContentIcons,
+     ) {
+         if self.content_info.shown {

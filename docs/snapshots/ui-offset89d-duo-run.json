@@ -1,0 +1,40 @@
+{
+  "command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\snapshot89d-bin\\Mindustry.exe",
+    "--assets",
+    "D:\\MDT\\mindustryrust\\target\\assets",
+    "--locale",
+    "zh_CN",
+    "-width",
+    "900",
+    "-height",
+    "700",
+    "-maximized",
+    "false",
+    "--data-dir",
+    "D:\\MDT\\mindustryrust\\target\\verification\\ui-offset89d-duo-data",
+    "--hidden",
+    "--frames",
+    "430",
+    "--capture",
+    "D:\\MDT\\mindustryrust\\target\\verification\\ui-offset89d-duo-final.png",
+    "--input-script",
+    "D:\\MDT\\mindustryrust\\target\\verification\\ui-offset89d-duo.events"
+  ],
+  "exe_sha256": "11d9855f4e5af157a38b0b8eb5cb245fdf012a7336d5cb99ca2c449f187524bd",
+  "input_sha256": "8c97e1a452fc35eeba47db12d56a39b9ed1590d6e5e7ce721bb395c1748837c2",
+  "source_snapshot": "snapshot89d-src",
+  "source_manifest_sha256": "77716aeec463376419565710c57e1e61d8363d86046e65803fc08d1e43914495",
+  "start_utc": "2026-12-04T11:20:52.635181+00:00",
+  "pid": 8168,
+  "exit_code": 0,
+  "end_utc": "2026-12-04T11:21:10.768723+00:00",
+  "stderr_sha256": "3765eefc405ab19a652f11272d0b46614373d17c39c75fa5f65d1537836bd5d4",
+  "captures": {
+    "ui-offset89d-duo-duo-bottom.png": "6226736412e7be0ff463729e48bd08bf088c9655a1572422734edea1edb1aa6d",
+    "ui-offset89d-duo-duo-database.png": "e604dd0474b4e3f6dd2d725ab7ae0dc988048253860eaa516bfeabe008e6a500",
+    "ui-offset89d-duo-duo-middle.png": "68217efe379aaabcc94ad74bbefb03f1b8ea7cf396988338947248a58cbb27b5",
+    "ui-offset89d-duo-duo-top.png": "846c4b575e4c306ac28ee36fe572e23990b68b27a1cfaef837bd318f4185fe6f",
+    "ui-offset89d-duo-final.png": "cfc5983bb14bec8ac656cc4f8e4df5979aa8a9b3049e112d051bc728d185db42"
+  }
+}

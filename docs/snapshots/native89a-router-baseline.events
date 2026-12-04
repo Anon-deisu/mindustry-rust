@@ -1,0 +1,5 @@
+20 trace router-declaration-menu
+25 block router
+30 block port82-replace-router
+35 block port82-redeclare-router
+40 trace router-declaration-observed

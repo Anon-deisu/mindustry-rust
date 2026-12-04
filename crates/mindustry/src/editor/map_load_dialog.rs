@@ -227,13 +227,10 @@ impl MapLoadDialog {
                     .unwrap()
                     .draw(list, b, s, 1.);
                 list.color = WHITE;
-                list.text(
-                    icon_code(icon).unwrap().to_string(),
+                crate::ui::icon_draw::centered(
+                    list,
+                    icon_code(icon).unwrap(),
                     [b.x + 30. * s, b.y + b.height / 2.],
-                    s,
-                    0.,
-                    align::CENTER,
-                    FontKind::Icon,
                 );
                 list.text_wrapped(
                     bundle.resolve(name),

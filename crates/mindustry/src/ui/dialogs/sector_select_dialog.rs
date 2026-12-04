@@ -184,13 +184,10 @@ impl SectorSelectDialog {
             48.0 * self.scale,
         );
         list.nine_patch("underline", search.rect(), self.scale);
-        list.text(
-            icon_code("zoom").unwrap().to_string(),
+        crate::ui::icon_draw::centered(
+            list,
+            icon_code("zoom").unwrap(),
             [search.x - 28.0 * self.scale, search.y + search.height / 2.0],
-            self.scale,
-            0.0,
-            align::CENTER,
-            FontKind::Icon,
         );
         list.text(
             &self.search,

@@ -363,24 +363,19 @@ impl LoadoutDialog {
                     .unwrap()
                     .draw(list, bounds, self.scale, 1.0);
                 list.color = WHITE;
-                list.text(
-                    if i == 0 {
-                        "-".into()
-                    } else if i == 1 {
-                        "+".into()
-                    } else {
-                        icon_code("pencil").unwrap().to_string()
-                    },
-                    [bounds.x + 20.0 * self.scale, bounds.y + 20.0 * self.scale],
-                    self.scale,
-                    0.0,
-                    align::CENTER,
-                    if i == 2 {
-                        FontKind::Icon
-                    } else {
-                        FontKind::Default
-                    },
-                );
+                let center = [bounds.x + 20.0 * self.scale, bounds.y + 20.0 * self.scale];
+                if i == 2 {
+                    crate::ui::icon_draw::centered(list, icon_code("pencil").unwrap(), center);
+                } else {
+                    list.text(
+                        if i == 0 { "-" } else { "+" },
+                        center,
+                        self.scale,
+                        0.0,
+                        align::CENTER,
+                        FontKind::Default,
+                    );
+                }
             }
             let item = &items[stack.item as usize];
             let icon = item

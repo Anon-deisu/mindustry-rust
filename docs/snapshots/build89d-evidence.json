@@ -1,0 +1,15 @@
+{
+  "built_utc": "2026-12-04T11:16:50.619522+00:00",
+  "source_manifest_sha256": "77716aeec463376419565710c57e1e61d8363d86046e65803fc08d1e43914495",
+  "executable_sha256": "11d9855f4e5af157a38b0b8eb5cb245fdf012a7336d5cb99ca2c449f187524bd",
+  "command": [
+    "C:/Users/yuyu/.cargo/bin/cargo.exe",
+    "build",
+    "-p",
+    "mindustry-desktop",
+    "--offline",
+    "--locked",
+    "--manifest-path",
+    "D:\\MDT\\mindustryrust\\target\\verification\\snapshot89d-src\\Cargo.toml"
+  ]
+}

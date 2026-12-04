@@ -1,0 +1,36 @@
+{
+  "command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\snapshot89a-bin\\Mindustry.exe",
+    "--assets",
+    "D:\\MDT\\mindustryrust\\target\\assets",
+    "--locale",
+    "zh_CN",
+    "-width",
+    "900",
+    "-height",
+    "700",
+    "-maximized",
+    "false",
+    "--data-dir",
+    "D:\\MDT\\mindustryrust\\target\\verification\\ui-offset89a-pages2-data",
+    "--hidden",
+    "--frames",
+    "180",
+    "--capture",
+    "D:\\MDT\\mindustryrust\\target\\verification\\ui-offset89a-pages2.png",
+    "--input-script",
+    "D:\\MDT\\mindustryrust\\target\\verification\\ui-offset89a-pages2.events"
+  ],
+  "exe_sha256": "e8444789d43b617ea835fa61b172a6d70032f6aaaf037d0933f49807e696e069",
+  "start_utc": "2026-12-03T14:51:36.183213+00:00",
+  "pid": 25804,
+  "exit_code": 0,
+  "end_utc": "2026-12-03T14:51:46.030332+00:00",
+  "stderr_sha256": "1cccb4b32289062e9b8bb49b0d4c534fa1dbe25bd7e94a7b54fdfa4f92c916a9",
+  "captures": {
+    "ui-offset89a-pages2-database.png": "c34368f0b26e5c58a56542ba1502a4f18482d1efd9f00fb413892c7d1f126428",
+    "ui-offset89a-pages2-details.png": "66beabde1fc5a777ed9c5c5ee76b30cf47375a76847bb4759110ff9b10b1b7a9",
+    "ui-offset89a-pages2-settings.png": "0cceda25be4f86dab7c5b629e9d2a19ca61498c7e8e14835a506d49405934825",
+    "ui-offset89a-pages2.png": "5c6c02cac6ad08b53fae0323040a45de03930263fb3b5e17fdcc39e07f3c1fc9"
+  }
+}

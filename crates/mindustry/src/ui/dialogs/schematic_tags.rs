@@ -653,16 +653,13 @@ impl SchematicTags {
                 } else {
                     WHITE
                 };
-                list.text(
-                    icon_code(control.icon.unwrap()).unwrap().to_string(),
+                crate::ui::icon_draw::centered(
+                    list,
+                    icon_code(control.icon.unwrap()).unwrap(),
                     [
                         control.bounds.x + control.bounds.width / 2.0,
                         control.bounds.y + control.bounds.height / 2.0,
                     ],
-                    ui.scale,
-                    0.0,
-                    align::CENTER,
-                    FontKind::Icon,
                 );
             } else if matches!(control.hit, Hit::Filter(_)) {
                 let (tag, count) = control.label.split_once('\n').unwrap();

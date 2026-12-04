@@ -864,17 +864,26 @@ impl ResearchDialog {
                     );
                 }
             } else {
-                list.text(
-                    icon_code("lock").unwrap().to_string(),
-                    [
-                        bounds.x + bounds.width / 2.0,
-                        bounds.y + bounds.height / 2.0,
-                    ],
-                    self.scale * self.zoom,
+                // Research's ImageButton owns a normal TextureRegionDrawable:
+                // Icon.lock.getRegion() is fit to its 32-unit Image, before the
+                // parent View zoom transform is applied.
+                let parent_transform = list.transform;
+                let mut image_transform = crate::arc::math::Mat::new();
+                image_transform.set_affine(
+                    self.zoom,
                     0.0,
-                    align::CENTER,
-                    FontKind::Icon,
+                    bounds.x,
+                    0.0,
+                    self.zoom,
+                    bounds.y,
                 );
+                list.transform.mul(&image_transform);
+                list.glyph_region_fit(
+                    icon_code("lock").unwrap(),
+                    FontKind::Icon,
+                    [14.0 * self.scale, 14.0 * self.scale, 32.0 * self.scale, 32.0 * self.scale],
+                );
+                list.transform = parent_transform;
             }
         }
         let item_margin = if self.viewport[1] > self.viewport[0] && self.roots(view).len() > 1 {
@@ -953,13 +962,10 @@ impl ResearchDialog {
                 FontKind::Default,
             );
             if selectable {
-                list.text(
-                    icon_code("info").unwrap().to_string(),
+                crate::ui::icon_draw::centered(
+                    list,
+                    icon_code("info").unwrap(),
                     [b.x + 24.0 * self.scale, b.y + b.height - 28.0 * self.scale],
-                    self.scale,
-                    0.0,
-                    align::CENTER,
-                    FontKind::Icon,
                 );
             }
             if unlocked {

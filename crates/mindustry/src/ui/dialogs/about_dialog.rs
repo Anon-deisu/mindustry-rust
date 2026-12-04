@@ -244,16 +244,13 @@ impl AboutDialog {
                 list.color.b *= 0.8;
                 list.rect(pane.x, y, 40.0 * self.scale, 5.0 * self.scale);
                 list.color = WHITE;
-                list.text(
-                    icon_code(link.icon).unwrap().to_string(),
+                crate::ui::icon_draw::centered(
+                    list,
+                    icon_code(link.icon).unwrap(),
                     [
                         pane.x + 40.0 * self.scale + (height - 5.0 * self.scale) / 2.0,
                         y + height / 2.0,
                     ],
-                    self.scale,
-                    0.0,
-                    align::CENTER,
-                    FontKind::Icon,
                 );
                 let text_x = pane.x + height + 43.0 * self.scale;
                 list.color = rgba(0xffd37fff);
@@ -294,13 +291,10 @@ impl AboutDialog {
                     .unwrap()
                     .draw(list, button, self.scale, 1.0);
                 list.color = WHITE;
-                list.text(
-                    icon_code("link").unwrap().to_string(),
+                crate::ui::icon_draw::centered(
+                    list,
+                    icon_code("link").unwrap(),
                     [button.x + button.width / 2.0, y + height / 2.0],
-                    self.scale,
-                    0.0,
-                    align::CENTER,
-                    FontKind::Icon,
                 );
             }
             list.pop_clip();
@@ -352,13 +346,10 @@ impl AboutDialog {
             .draw(list, bounds, self.scale, 1.0);
         list.color = WHITE;
         if let Some(icon) = icon {
-            list.text(
-                icon_code(icon).unwrap().to_string(),
+            crate::ui::icon_draw::centered(
+                list,
+                icon_code(icon).unwrap(),
                 [bounds.x + 30.0 * self.scale, bounds.y + bounds.height / 2.0],
-                self.scale,
-                0.0,
-                align::CENTER,
-                FontKind::Icon,
             );
         }
         list.text(

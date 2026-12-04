@@ -824,30 +824,24 @@ impl MapEditorDialog {
                     {
                         list.color = rgba(0x777777ff);
                     }
-                    list.text(
-                        icon_code(icon).unwrap().to_string(),
+                    crate::ui::icon_draw::centered(
+                        list,
+                        icon_code(icon).unwrap(),
                         [
                             bounds.x + bounds.width / 2.0,
                             bounds.y + bounds.height / 2.0,
                         ],
-                        self.scale,
-                        0.0,
-                        align::CENTER,
-                        FontKind::Icon,
                     );
                 }
                 Hit::Tool(tool) => {
                     if let Some(icon) = icon_code(tool.name()) {
-                        list.text(
-                            icon.to_string(),
+                        crate::ui::icon_draw::centered(
+                            list,
+                            icon,
                             [
                                 bounds.x + bounds.width / 2.0,
                                 bounds.y + bounds.height / 2.0,
                             ],
-                            self.scale,
-                            0.0,
-                            align::CENTER,
-                            FontKind::Icon,
                         );
                     }
                 }

@@ -1,0 +1,292 @@
+{
+  "changes": [
+    {
+      "file": "crates\\mindustry\\src\\ui\\items_display.rs",
+      "count": 1,
+      "lines": [
+        111
+      ]
+    },
+    {
+      "file": "crates\\mindustry\\src\\ui\\item_selection.rs",
+      "count": 1,
+      "lines": [
+        329
+      ]
+    },
+    {
+      "file": "crates\\mindustry\\src\\ui\\dialogs\\about_dialog.rs",
+      "count": 3,
+      "lines": [
+        247,
+        297,
+        355
+      ]
+    },
+    {
+      "file": "crates\\mindustry\\src\\ui\\dialogs\\banned_content_dialog.rs",
+      "count": 2,
+      "lines": [
+        379,
+        400
+      ]
+    },
+    {
+      "file": "crates\\mindustry\\src\\ui\\dialogs\\campaign_complete_dialog.rs",
+      "count": 1,
+      "lines": [
+        182
+      ]
+    },
+    {
+      "file": "crates\\mindustry\\src\\ui\\dialogs\\canvas_edit_dialog.rs",
+      "count": 1,
+      "lines": [
+        510
+      ]
+    },
+    {
+      "file": "crates\\mindustry\\src\\ui\\dialogs\\controls_dialog.rs",
+      "count": 1,
+      "lines": [
+        540
+      ]
+    },
+    {
+      "file": "crates\\mindustry\\src\\ui\\dialogs\\custom_rules_dialog.rs",
+      "count": 2,
+      "lines": [
+        1013,
+        1311
+      ]
+    },
+    {
+      "file": "crates\\mindustry\\src\\ui\\dialogs\\database_dialog.rs",
+      "count": 3,
+      "lines": [
+        418,
+        543,
+        566
+      ]
+    },
+    {
+      "file": "crates\\mindustry\\src\\ui\\dialogs\\discord_dialog.rs",
+      "count": 2,
+      "lines": [
+        99,
+        138
+      ]
+    },
+    {
+      "file": "crates\\mindustry\\src\\ui\\dialogs\\file_chooser_dialog.rs",
+      "count": 2,
+      "lines": [
+        423,
+        485
+      ]
+    },
+    {
+      "file": "crates\\mindustry\\src\\ui\\dialogs\\full_text_dialog.rs",
+      "count": 1,
+      "lines": [
+        119
+      ]
+    },
+    {
+      "file": "crates\\mindustry\\src\\ui\\dialogs\\game_data_dialog.rs",
+      "count": 1,
+      "lines": [
+        451
+      ]
+    },
+    {
+      "file": "crates\\mindustry\\src\\ui\\dialogs\\icon_select_dialog.rs",
+      "count": 2,
+      "lines": [
+        298,
+        333
+      ]
+    },
+    {
+      "file": "crates\\mindustry\\src\\ui\\dialogs\\load_dialog.rs",
+      "count": 3,
+      "lines": [
+        636,
+        668,
+        716
+      ]
+    },
+    {
+      "file": "crates\\mindustry\\src\\ui\\dialogs\\map_editor_dialog.rs",
+      "count": 2,
+      "lines": [
+        827,
+        841
+      ]
+    },
+    {
+      "file": "crates\\mindustry\\src\\ui\\dialogs\\map_filters_dialog.rs",
+      "count": 1,
+      "lines": [
+        376
+      ]
+    },
+    {
+      "file": "crates\\mindustry\\src\\ui\\dialogs\\map_generate_dialog.rs",
+      "count": 2,
+      "lines": [
+        635,
+        714
+      ]
+    },
+    {
+      "file": "crates\\mindustry\\src\\ui\\dialogs\\map_list_dialog.rs",
+      "count": 2,
+      "lines": [
+        364,
+        376
+      ]
+    },
+    {
+      "file": "crates\\mindustry\\src\\ui\\dialogs\\network_widgets.rs",
+      "count": 1,
+      "lines": [
+        178
+      ]
+    },
+    {
+      "file": "crates\\mindustry\\src\\ui\\dialogs\\paused_dialog.rs",
+      "count": 2,
+      "lines": [
+        561,
+        578
+      ]
+    },
+    {
+      "file": "crates\\mindustry\\src\\ui\\dialogs\\planet_dialog.rs",
+      "count": 3,
+      "lines": [
+        1850,
+        1876,
+        1985
+      ]
+    },
+    {
+      "file": "crates\\mindustry\\src\\ui\\dialogs\\research_dialog.rs",
+      "count": 1,
+      "lines": [
+        956
+      ]
+    },
+    {
+      "file": "crates\\mindustry\\src\\ui\\dialogs\\restart_dialog.rs",
+      "count": 1,
+      "lines": [
+        612
+      ]
+    },
+    {
+      "file": "crates\\mindustry\\src\\ui\\dialogs\\schematics_dialog.rs",
+      "count": 5,
+      "lines": [
+        207,
+        1200,
+        1393,
+        1429,
+        1573
+      ]
+    },
+    {
+      "file": "crates\\mindustry\\src\\ui\\dialogs\\schematic_tags.rs",
+      "count": 1,
+      "lines": [
+        656
+      ]
+    },
+    {
+      "file": "crates\\mindustry\\src\\ui\\dialogs\\sector_select_dialog.rs",
+      "count": 1,
+      "lines": [
+        187
+      ]
+    },
+    {
+      "file": "crates\\mindustry\\src\\ui\\dialogs\\settings_menu_dialog.rs",
+      "count": 1,
+      "lines": [
+        1290
+      ]
+    },
+    {
+      "file": "crates\\mindustry\\src\\ui\\dialogs\\weather_dialog.rs",
+      "count": 1,
+      "lines": [
+        375
+      ]
+    },
+    {
+      "file": "crates\\mindustry\\src\\ui\\fragments\\hud_fragment.rs",
+      "count": 1,
+      "lines": [
+        454
+      ]
+    },
+    {
+      "file": "crates\\mindustry\\src\\ui\\fragments\\menu_fragment.rs",
+      "count": 3,
+      "lines": [
+        426,
+        448,
+        499
+      ]
+    },
+    {
+      "file": "crates\\mindustry\\src\\ui\\fragments\\placement_fragment.rs",
+      "count": 3,
+      "lines": [
+        722,
+        758,
+        878
+      ]
+    },
+    {
+      "file": "crates\\mindustry\\src\\ui\\fragments\\player_list_fragment.rs",
+      "count": 1,
+      "lines": [
+        649
+      ]
+    }
+  ],
+  "skipped": [
+    {
+      "file": "crates\\mindustry\\src\\ui\\dialogs\\content_info_dialog.rs",
+      "line": 428,
+      "scale": "self.scale * size / 30.0"
+    },
+    {
+      "file": "crates\\mindustry\\src\\ui\\dialogs\\content_info_dialog.rs",
+      "line": 534,
+      "scale": "self.scale * 8.0 / 30.0"
+    },
+    {
+      "file": "crates\\mindustry\\src\\ui\\dialogs\\content_info_dialog.rs",
+      "line": 1516,
+      "scale": "self.scale * 40.0 / 30.0"
+    },
+    {
+      "file": "crates\\mindustry\\src\\ui\\dialogs\\content_info_dialog.rs",
+      "line": 1822,
+      "scale": "self.scale * 40.0 / 30.0"
+    },
+    {
+      "file": "crates\\mindustry\\src\\ui\\dialogs\\research_dialog.rs",
+      "line": 867,
+      "scale": "self.scale * self.zoom"
+    },
+    {
+      "file": "crates\\mindustry\\src\\ui\\logic\\l_canvas.rs",
+      "line": 791,
+      "scale": "self.scale * 0.8"
+    }
+  ]
+}

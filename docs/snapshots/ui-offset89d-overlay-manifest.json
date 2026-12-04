@@ -1,0 +1,22 @@
+[
+  {
+    "file": "crates/desktop/src/native_ui_scene.rs",
+    "base_sha256": "4f811ce912d8b0f75e5a79fac84666767b6f450768faafd7c123c2387186ad95",
+    "overlay_sha256": "71ffa24b8a53f4beee1cd16f0ae7861f92f496fa8251117d79fc11fdcb591055"
+  },
+  {
+    "file": "crates/mindustry/src/ui/dialogs/content_info_dialog.rs",
+    "base_sha256": "118fa4ffe292f8f5e40b236c21c6f24a5563c0946646efff816f5338b1dc5361",
+    "overlay_sha256": "de3de831a8ce9dbd12493916838f9a7c3efebbcd4d9eefe9704d71fc0ccd72ef"
+  },
+  {
+    "file": "crates/mindustry/src/ui/dialogs/planet_dialog.rs",
+    "base_sha256": "fb91b56f0c0dbbc40ceb265469bc2f7795108b94aacb89f67835bad82dbaf022",
+    "overlay_sha256": "8eeafb3d98fcfc28350a6400921c32c2ea3befe04140de0a5b770c77f42f08cd"
+  },
+  {
+    "file": "crates/mindustry/src/ui/mod.rs",
+    "base_sha256": "85571b1ea01d21cf0b67c15e3ea88b6c708fde42e0618df567284788868ff81c",
+    "overlay_sha256": "2e4aaefaac573616615dde39d179694a879c361b7a43de6dda412d7f2090f9d5"
+  }
+]

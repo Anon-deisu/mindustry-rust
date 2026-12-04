@@ -119,14 +119,47 @@ pub enum Primitive {
         integer_positions: bool,
         markup: bool,
     },
-    /// Fonts.getGlyph Drawable: intrinsic glyph bitmap, centered in bounds.
+    /// Glyph bitmap: Fonts.getGlyph's native Drawable, or its TextureRegion
+    /// displayed by an Image with Scaling.fit.
     GlyphDrawable {
         character: char,
         font: FontKind,
         bounds: [f32; 4],
+        fit: bool,
     },
     PushClip([f32; 4]),
     PopClip,
+}
+
+/// Shared bitmap geometry for native drawing and effect bounds. Image.layout
+/// truncates its local centered offsets, whereas Fonts.getGlyph truncates the
+/// absolute lower-left bitmap position. The captured parent transform is applied
+/// only after this local geometry is computed.
+pub fn glyph_drawable_rect(bounds: [f32; 4], min_size: [f32; 2], fit: bool) -> [f32; 4] {
+    let [width, height] = min_size;
+    if fit {
+        // Arc Scaling.fit chooses which dimension limits the aspect-preserving size.
+        let scale = if bounds[3] / bounds[2] > height / width {
+            bounds[2] / width
+        } else {
+            bounds[3] / height
+        };
+        let image_width = width * scale;
+        let image_height = height * scale;
+        [
+            bounds[0] + (bounds[2] / 2.0 - image_width / 2.0) as i32 as f32,
+            bounds[1] + (bounds[3] / 2.0 - image_height / 2.0) as i32 as f32,
+            image_width,
+            image_height,
+        ]
+    } else {
+        [
+            (bounds[0] + bounds[2] / 2.0 - width / 2.0) as i32 as f32,
+            (bounds[1] + bounds[3] / 2.0 - height / 2.0) as i32 as f32,
+            width,
+            height,
+        ]
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -343,6 +376,16 @@ impl DrawList {
             character,
             font,
             bounds,
+            fit: false,
+        });
+    }
+    /// Icon.getRegion displayed as an Image with Scaling.fit and center alignment.
+    pub fn glyph_region_fit(&mut self, character: char, font: FontKind, bounds: [f32; 4]) {
+        self.push(Primitive::GlyphDrawable {
+            character,
+            font,
+            bounds,
+            fit: true,
         });
     }
     pub fn push_clip(&mut self, rect: [f32; 4]) {

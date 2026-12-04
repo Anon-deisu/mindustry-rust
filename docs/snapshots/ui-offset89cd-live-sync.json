@@ -1,0 +1,114 @@
+[
+  {
+    "file": "crates/desktop/src/effect_preview.rs",
+    "before_sha256": "aec8a288c0f09716e7a1911f329833962f837d3e00b8177eb35366e3e6fcae0b",
+    "after_sha256": "7dd54d2548a749bd6c947419e9cf754e32aa26c416f19f3db277ef280b6ca60b",
+    "applied_hunks": 2,
+    "syntax_exit": 0
+  },
+  {
+    "file": "crates/desktop/src/font.rs",
+    "before_sha256": "00a3e7c9905b0ef8c1694b441ea8c8557ca746bc4925ad128ce48e114eaa2ceb",
+    "after_sha256": "32f6e2e9eb58c807370f483bb60b844de801243218e05ab5486b787171e589b2",
+    "applied_hunks": 1,
+    "syntax_exit": 0
+  },
+  {
+    "file": "crates/desktop/src/native_ui_scene.rs",
+    "before_sha256": "ea9519fd300d85e22cc534f79ceeb09cedf1dd3d3a72cd71df60360344b47697",
+    "after_sha256": "853837d9ead914cbf64e6f8977b3ed409b871b6a51bc7d47f5d07e9afdb4f300",
+    "applied_hunks": 1,
+    "syntax_exit": 0
+  },
+  {
+    "file": "crates/desktop/src/renderer.rs",
+    "before_sha256": "8b8d0256bb323fbbc5262b416144fad904f14b89d1cee7b672496b92fa80e3df",
+    "after_sha256": "164c088c086599abcd8ee8fc7beaef86b40a4bd9e8101afabadcf86d24b11902",
+    "applied_hunks": 2,
+    "syntax_exit": 0
+  },
+  {
+    "file": "crates/mindustry/src/editor/map_load_dialog.rs",
+    "before_sha256": "4e51a2c77a42791068697eb996ed7d852fde8504cc3a2ac63f1b20a6006af3b8",
+    "after_sha256": "dd4f2a2f148893c4d16ea04625cfa9a62115b2e48feff141cd13c47fbc630a84",
+    "applied_hunks": 1,
+    "syntax_exit": 0
+  },
+  {
+    "file": "crates/mindustry/src/editor/map_locales_dialog.rs",
+    "before_sha256": "3d7d12de1cc4700ab848dcaad986f8718be1fedf75d76524bc97e03e71331734",
+    "after_sha256": "dafb7de0097ea8ebf314ff7e55da5f4c7b18beca0fc1511ac87b5afad6acb173",
+    "applied_hunks": 1,
+    "syntax_exit": 0
+  },
+  {
+    "file": "crates/mindustry/src/editor/wave_info_dialog.rs",
+    "before_sha256": "854d746ebf0919fdf6a9a4a4f38f4d20784b2c390f52b4b9b6e8b31e317e5c22",
+    "after_sha256": "22528c793f4117cf6ad02aee7e2888533bc3e36be18c1ffc3a0f4be57ac5f0bb",
+    "applied_hunks": 1,
+    "syntax_exit": 0
+  },
+  {
+    "file": "crates/mindustry/src/graphics/draw.rs",
+    "before_sha256": "175263cc8d269da50115bfeeef4ce6d170dd3b28eb023312c0171953c954b1f6",
+    "after_sha256": "db5fab5c8ddd3dadd457b3f301da40e6347affc3bd5d57512902272f7717d6b8",
+    "applied_hunks": 2,
+    "syntax_exit": 0
+  },
+  {
+    "file": "crates/mindustry/src/ui/dialogs/content_info_dialog.rs",
+    "before_sha256": "bedfdca944093300a1fe35975699d36ed415f6365de29eef71fd4bf839889792",
+    "after_sha256": "903b23b013d480e55496b63c7552e43a62a9a431cbf7faa182761417fb2e932e",
+    "applied_hunks": 22,
+    "syntax_exit": 0
+  },
+  {
+    "file": "crates/mindustry/src/ui/dialogs/database_dialog.rs",
+    "before_sha256": "93b509bc49e219e58aaaae294b9025b47af98e60a3af2ac37b57a45cf6d8860c",
+    "after_sha256": "9ed730f143929bf77aea82fad6f9ff2d13ad20ea23eae5035450de419a787e79",
+    "applied_hunks": 3,
+    "syntax_exit": 0
+  },
+  {
+    "file": "crates/mindustry/src/ui/dialogs/loadout_dialog.rs",
+    "before_sha256": "0cd5f9d955b2b66b3a66e87cb38cd2ba4c8e5c3293e96abcc5cbf636131bb5a9",
+    "after_sha256": "1511e929c953e7b9d92f9b5617b4bfe17db26d1ba7e643d8c987c57b5d96e8b0",
+    "applied_hunks": 1,
+    "syntax_exit": 0
+  },
+  {
+    "file": "crates/mindustry/src/ui/dialogs/planet_dialog.rs",
+    "before_sha256": "d7fbb28f3c982fdbdad4e118ce730e2642343c021f204a9e1ade8f082b1946f3",
+    "after_sha256": "85ca12778e6e0bb8aed007bc228bd4b4f41d55feb1911a7e67ebd4fba2528c5b",
+    "applied_hunks": 2,
+    "syntax_exit": 0
+  },
+  {
+    "file": "crates/mindustry/src/ui/dialogs/research_dialog.rs",
+    "before_sha256": "2d4bbfa01a7011b367d7d602cdfea2568df629eb9ccc6ee6efb6baaceb033098",
+    "after_sha256": "0d21859793e06b44cdd65dcdb64585cab5859b9bd42c0106e302ed5199993ddd",
+    "applied_hunks": 1,
+    "syntax_exit": 0
+  },
+  {
+    "file": "crates/mindustry/src/ui/icon_draw.rs",
+    "before_sha256": "9a80e3ccac921ee29fc8daee55e3a50f39179b1185cc33650cfe2d28d85554e5",
+    "after_sha256": "a7877f27e7f5baf23bd46d17fb6e3c4cee1367ac644fb21f633e091d5f3b26be",
+    "applied_hunks": 1,
+    "syntax_exit": 0
+  },
+  {
+    "file": "crates/mindustry/src/ui/logic/l_canvas.rs",
+    "before_sha256": "045075b8f5bd5ca2082fad966627964b904e890d42589a91946fdc56e1be055d",
+    "after_sha256": "a454c5a345143dea9e9fe4b15be0451bd3ea2d04b142b0a361c240806c9ac670",
+    "applied_hunks": 2,
+    "syntax_exit": 0
+  },
+  {
+    "file": "crates/mindustry/src/ui/mod.rs",
+    "before_sha256": "ea5ad7ab5f29c13c275ba72c5569e092fdc6598fe6ad5479b82ce2f812613208",
+    "after_sha256": "709b7a6f0825d81ae123b9d9b02b8d1e4a20728f1c6ba3d6d2a4277d1a27589b",
+    "applied_hunks": 3,
+    "syntax_exit": 0
+  }
+]

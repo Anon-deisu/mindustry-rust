@@ -326,16 +326,13 @@ impl ItemSelection {
         if self.search_shown {
             let field = self.search_field();
             list.color = WHITE;
-            list.text(
-                icon_code("zoom").unwrap().to_string(),
+            crate::ui::icon_draw::centered(
+                list,
+                icon_code("zoom").unwrap(),
                 [
                     self.bounds.x + 18.0 * self.scale,
                     field.y + field.height / 2.0,
                 ],
-                self.scale,
-                0.0,
-                align::CENTER,
-                FontKind::Icon,
             );
             styles
                 .get("defaultField")

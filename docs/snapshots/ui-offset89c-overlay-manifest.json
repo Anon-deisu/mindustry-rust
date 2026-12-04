@@ -1,0 +1,67 @@
+[
+  {
+    "file": "crates/desktop/src/effect_preview.rs",
+    "base_sha256": "c0455cf83fde7ba6e30d647d4a19fae885e859e31327c209bb80e31d55b7211e",
+    "overlay_sha256": "edf739b5864690c4647acc377f39210e9d9aa4535a45909e690f5c694f240277"
+  },
+  {
+    "file": "crates/desktop/src/font.rs",
+    "base_sha256": "00a3e7c9905b0ef8c1694b441ea8c8557ca746bc4925ad128ce48e114eaa2ceb",
+    "overlay_sha256": "32f6e2e9eb58c807370f483bb60b844de801243218e05ab5486b787171e589b2"
+  },
+  {
+    "file": "crates/desktop/src/renderer.rs",
+    "base_sha256": "325abe0661a29723f9485ef640fe631c5beb9b2964ec8abe7a478a543c5a36e7",
+    "overlay_sha256": "2495980b70a21ba9866f68331bddce73b60715b61fff05eb36b004970c92eb61"
+  },
+  {
+    "file": "crates/mindustry/src/editor/map_load_dialog.rs",
+    "base_sha256": "fbf4e5a48699461ad54fc1cdfb289a5e54d83138cc846e71f09b40e20863e837",
+    "overlay_sha256": "69e0fce59923b9e11bd5b75d0f169259e5f322c9c9b1309951f4558bc4a33be4"
+  },
+  {
+    "file": "crates/mindustry/src/editor/map_locales_dialog.rs",
+    "base_sha256": "3d7d12de1cc4700ab848dcaad986f8718be1fedf75d76524bc97e03e71331734",
+    "overlay_sha256": "fd27947148482910a0a62203492dd5327271aa066f1c177a641a67d1bb0962de"
+  },
+  {
+    "file": "crates/mindustry/src/editor/wave_info_dialog.rs",
+    "base_sha256": "854d746ebf0919fdf6a9a4a4f38f4d20784b2c390f52b4b9b6e8b31e317e5c22",
+    "overlay_sha256": "6200c754a99b71177dc98beb1c290423360209744c7f848ff86fd4182f870484"
+  },
+  {
+    "file": "crates/mindustry/src/graphics/draw.rs",
+    "base_sha256": "b9e4832974e0a1ed464bafa01a9386a035f866b0c72337acd0312ccd4538428f",
+    "overlay_sha256": "152301b2295f796c12176246110e25dd7f0ac95575afa9425bba4b3b43a4a37d"
+  },
+  {
+    "file": "crates/mindustry/src/ui/dialogs/content_info_dialog.rs",
+    "base_sha256": "2e83ac640800c1f34d079449d27cdb358cb02941939cf16f723a370b5ff137c4",
+    "overlay_sha256": "118fa4ffe292f8f5e40b236c21c6f24a5563c0946646efff816f5338b1dc5361"
+  },
+  {
+    "file": "crates/mindustry/src/ui/dialogs/database_dialog.rs",
+    "base_sha256": "b8f400e4e6988ff2a5269760e96e8a8f8adbc2bb95294f7b3b2fd986309e11d8",
+    "overlay_sha256": "d520720b0da16c7154ab9d9a2c87e7df317e0351ece8e35fdb05cd80fac6508e"
+  },
+  {
+    "file": "crates/mindustry/src/ui/dialogs/loadout_dialog.rs",
+    "base_sha256": "0cd5f9d955b2b66b3a66e87cb38cd2ba4c8e5c3293e96abcc5cbf636131bb5a9",
+    "overlay_sha256": "06904b3d3557687eee460769e4176ee94e5978d203a03a75ecf28d4238e90b2d"
+  },
+  {
+    "file": "crates/mindustry/src/ui/dialogs/research_dialog.rs",
+    "base_sha256": "d44483012c1c8e51fe9a4a68210774b12fed7974513b6a53f2502fe3fc821f59",
+    "overlay_sha256": "64355be7e3286f98042441af0359d2734f4e477180cd9eb6b9c18f2cd411e183"
+  },
+  {
+    "file": "crates/mindustry/src/ui/icon_draw.rs",
+    "base_sha256": "8592423d437ac5192ed349b9038b50a1f71663c1597961a90d852034fc778a60",
+    "overlay_sha256": "2cffff363c67b7eefd1c176f5b0e3bbcb99e4208a58c8995753b3fe1503936f9"
+  },
+  {
+    "file": "crates/mindustry/src/ui/logic/l_canvas.rs",
+    "base_sha256": "045075b8f5bd5ca2082fad966627964b904e890d42589a91946fdc56e1be055d",
+    "overlay_sha256": "a454c5a345143dea9e9fe4b15be0451bd3ea2d04b142b0a361c240806c9ac670"
+  }
+]

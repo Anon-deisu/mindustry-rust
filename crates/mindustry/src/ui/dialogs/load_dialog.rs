@@ -633,13 +633,10 @@ impl LoadDialog {
             .unwrap()
             .draw(list, search, self.scale, 1.0);
         list.color = WHITE;
-        list.text(
-            icon_code("zoom").unwrap().to_string(),
+        crate::ui::icon_draw::centered(
+            list,
+            icon_code("zoom").unwrap(),
             [search.x - 25.0 * self.scale, search.y + 25.0 * self.scale],
-            self.scale,
-            0.0,
-            align::CENTER,
-            FontKind::Icon,
         );
         list.color = if self.search_string.is_empty() {
             crate::arc::graphics::Color::GRAY
@@ -665,13 +662,10 @@ impl LoadDialog {
             } else {
                 WHITE
             };
-            list.text(
-                icon_code(icon).unwrap().to_string(),
+            crate::ui::icon_draw::centered(
+                list,
+                icon_code(icon).unwrap(),
                 [bounds.x + 30.0 * self.scale, bounds.y + 30.0 * self.scale],
-                self.scale,
-                0.0,
-                align::CENTER,
-                FontKind::Icon,
             );
         }
         list.push_clip(self.pane().rect());
@@ -713,13 +707,10 @@ impl LoadDialog {
                 } else {
                     WHITE
                 };
-                list.text(
-                    icon_code(icon).unwrap().to_string(),
+                crate::ui::icon_draw::centered(
+                    list,
+                    icon_code(icon).unwrap(),
                     [bounds.x + 20.0 * self.scale, bounds.y + 20.0 * self.scale],
-                    self.scale,
-                    0.0,
-                    align::CENTER,
-                    FontKind::Icon,
                 );
             }
             let image = Bounds::new(

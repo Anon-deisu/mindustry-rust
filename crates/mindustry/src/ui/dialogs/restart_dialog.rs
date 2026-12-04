@@ -609,13 +609,10 @@ impl DifficultyGuideDialog {
             let x = button.x + button.width / 2.0;
             let y = button.y + button.height / 2.0;
             list.color = WHITE;
-            list.text(
-                icon_code(icon).unwrap().to_string(),
+            crate::ui::icon_draw::centered(
+                list,
+                icon_code(icon).unwrap(),
                 [x - text_width / 2.0 - 2.0 * s, y],
-                s,
-                0.0,
-                align::CENTER,
-                FontKind::Icon,
             );
             list.text(
                 text,

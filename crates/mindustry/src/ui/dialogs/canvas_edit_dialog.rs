@@ -507,16 +507,13 @@ impl CanvasEditDialog {
             list.color = WHITE;
             list.nine_patch("button", bounds.rect(), self.scale);
             list.color = if checked { Pal::ACCENT } else { WHITE };
-            list.text(
-                icon_code(icon).unwrap().to_string(),
+            crate::ui::icon_draw::centered(
+                list,
+                icon_code(icon).unwrap(),
                 [
                     bounds.x + bounds.width / 2.0,
                     bounds.y + bounds.height / 2.0,
                 ],
-                self.scale,
-                0.0,
-                align::CENTER,
-                FontKind::Icon,
             );
         }
         for (index, label) in ["@back", "@import", "@export"].iter().enumerate() {

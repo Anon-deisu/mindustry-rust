@@ -10,6 +10,7 @@ pub mod fonts;
 pub mod format;
 pub mod fragments;
 pub mod grid_image;
+pub mod icon_draw;
 pub mod int_format;
 pub mod item_selection;
 pub mod items_display;
@@ -691,6 +692,7 @@ impl Ui {
         tree: &crate::content::tech_tree::TechTree,
         saves: &crate::game::Saves,
         metrics: &impl element::TextMetrics,
+        atlas: &impl crate::ui::menu_builder::MenuAssetSource,
     ) {
         let view = dialogs::research_dialog::CampaignView {
             logic,
@@ -701,7 +703,7 @@ impl Ui {
         };
         list.z = crate::graphics::Layer::MAX + 1.0;
         if self.planet_dialog.shown {
-            self.planet_dialog.draw(list, &view, saves, &self.styles);
+            self.planet_dialog.draw(list, &view, saves, &self.styles, atlas);
         }
         if self.research_dialog.shown {
             self.research_dialog
@@ -1642,7 +1644,7 @@ impl Ui {
         logic: &crate::core::Logic,
         network_client: bool,
         metrics: &impl element::TextMetrics,
-        atlas: &impl crate::graphics::draw::RegionSource,
+        atlas: &impl crate::ui::menu_builder::MenuAssetSource,
         icons: &fonts::ContentIcons,
     ) {
         if self.content_info.shown {

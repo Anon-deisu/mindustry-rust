@@ -361,25 +361,19 @@ impl MapListDialog {
                 "imageUpColor"
             })
             .unwrap();
-        list.text(
-            icon_code("filter").unwrap().to_string(),
+        crate::ui::icon_draw::centered(
+            list,
+            icon_code("filter").unwrap(),
             [
                 filter.x + filter.width / 2.0,
                 filter.y + filter.height / 2.0,
             ],
-            self.scale,
-            0.0,
-            align::CENTER,
-            FontKind::Icon,
         );
         list.color = WHITE;
-        list.text(
-            icon_code("zoom").unwrap().to_string(),
+        crate::ui::icon_draw::centered(
+            list,
+            icon_code("zoom").unwrap(),
             [search.x - 25.0 * self.scale, search.y + search.height / 2.0],
-            self.scale,
-            0.0,
-            align::CENTER,
-            FontKind::Icon,
         );
         styles
             .get("defaultField")

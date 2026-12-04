@@ -1,0 +1,31 @@
+{
+  "command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\snapshot89a-bin\\Mindustry.exe",
+    "--assets",
+    "D:\\MDT\\mindustryrust\\target\\assets",
+    "--locale",
+    "zh_CN",
+    "-width",
+    "900",
+    "-height",
+    "700",
+    "-maximized",
+    "false",
+    "--data-dir",
+    "D:\\MDT\\mindustryrust\\target\\verification\\ui-offset89a-data",
+    "--hidden",
+    "--frames",
+    "5",
+    "--capture",
+    "D:\\MDT\\mindustryrust\\target\\verification\\ui-offset89a.png"
+  ],
+  "exe_sha256": "e8444789d43b617ea835fa61b172a6d70032f6aaaf037d0933f49807e696e069",
+  "start_utc": "2026-12-03T14:46:17.579223+00:00",
+  "pid": 3544,
+  "exit_code": 0,
+  "end_utc": "2026-12-03T14:46:21.594622+00:00",
+  "stderr_sha256": "6c0eef1333e2b00e208292e37250a3970c7b75e9ea49da6fe39b7d10e3f68d5f",
+  "captures": {
+    "ui-offset89a.png": "e8b955bca32da27f9ed10b840ed237a9c25a226eed348e3a51afd983f7042873"
+  }
+}

@@ -420,13 +420,10 @@ impl FileChooserDialog {
             } else {
                 crate::arc::graphics::Color::GRAY
             };
-            list.text(
-                icon_code(icon).unwrap().to_string(),
+            crate::ui::icon_draw::centered(
+                list,
+                icon_code(icon).unwrap(),
                 [bounds.x + bounds.width / 2.0, bounds.y + 30.0 * self.scale],
-                self.scale,
-                0.0,
-                align::CENTER,
-                FontKind::Icon,
             );
         }
         list.color = WHITE;
@@ -482,13 +479,10 @@ impl FileChooserDialog {
                 .unwrap()
                 .draw(list, bounds, self.scale, 1.0);
             list.color = WHITE;
-            list.text(
-                icon_code(icon).unwrap().to_string(),
+            crate::ui::icon_draw::centered(
+                list,
+                icon_code(icon).unwrap(),
                 [bounds.x + 20.0 * self.scale, bounds.y + 25.0 * self.scale],
-                self.scale,
-                0.0,
-                align::CENTER,
-                FontKind::Icon,
             );
             list.text(
                 name,

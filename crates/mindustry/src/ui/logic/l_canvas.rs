@@ -788,16 +788,13 @@ impl LCanvas {
                 } else {
                     WHITE
                 };
-                list.text(
-                    icon_code(icon).unwrap().to_string(),
+                crate::ui::icon_draw::centered(
+                    list,
+                    icon_code(icon).unwrap(),
                     [
                         bounds.x + bounds.width / 2.0,
                         bounds.y + bounds.height / 2.0,
                     ],
-                    self.scale * 0.8,
-                    0.0,
-                    align::CENTER,
-                    FontKind::Icon,
                 );
             }
             for (position, field) in self.fields(&element.statement)
@@ -959,9 +956,12 @@ impl LCanvas {
                 let button = self.effect_color_button(bounds);
                 styles.get("logict").drawable("up").unwrap().draw(list, button, self.scale, 1.0);
                 list.color = WHITE;
-                list.text(icon_code("pencilSmall").unwrap().to_string(),
-                    [button.x + button.width/2.0, button.y + button.height/2.0],
-                    self.scale, 0.0, align::CENTER, crate::ui::fonts::icon_font("pencilSmall"));
+                crate::ui::icon_draw::centered_font(
+                    list,
+                    icon_code("pencilSmall").unwrap(),
+                    crate::ui::fonts::icon_font("pencilSmall"),
+                    [button.x + button.width / 2.0, button.y + button.height / 2.0],
+                );
             }
         } else {
             styles

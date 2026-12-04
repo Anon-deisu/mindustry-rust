@@ -1,0 +1,182 @@
+[
+  {
+    "file": "crates/mindustry/src/ui/dialogs/about_dialog.rs",
+    "base_sha256": "04f3c76f800d00e656825a3ffc5ac8febba6cae512a9556cebf870870af74575",
+    "overlay_sha256": "ec9b89423047f76fcd55f4c130deeca8ff373ae223db00e78003a7c15fc88656"
+  },
+  {
+    "file": "crates/mindustry/src/ui/dialogs/banned_content_dialog.rs",
+    "base_sha256": "b6e46f48c6bb189264fee63e51628631d6d6d505afb9fe88bfc7fc203a34ffad",
+    "overlay_sha256": "847dc67173d6dcd04f5b2dd93c1c8770600c26e824641e962ab8884c2324f1ee"
+  },
+  {
+    "file": "crates/mindustry/src/ui/dialogs/campaign_complete_dialog.rs",
+    "base_sha256": "2521219adab339dd69a21b2dbdc2ad32d1d0f0066c3bfd9dee0b640b42d52350",
+    "overlay_sha256": "5c220429439891f8d35b9f082735c910ebfeb238054cf6daa05d5f218b933c57"
+  },
+  {
+    "file": "crates/mindustry/src/ui/dialogs/canvas_edit_dialog.rs",
+    "base_sha256": "36865af8cb41541df4f0aaea31ca2541c3cc077983a3b97f90cf5ebf5b576f7d",
+    "overlay_sha256": "516c98fe588a76298000b5aca26611334cae9af93ac0a5670f0529e6ca1719c7"
+  },
+  {
+    "file": "crates/mindustry/src/ui/dialogs/content_info_dialog.rs",
+    "base_sha256": "9458ff3db75aff9b1e6022e9d6adfeeb69936edda11e1b225a0bef279fea06ce",
+    "overlay_sha256": "2e83ac640800c1f34d079449d27cdb358cb02941939cf16f723a370b5ff137c4"
+  },
+  {
+    "file": "crates/mindustry/src/ui/dialogs/controls_dialog.rs",
+    "base_sha256": "5533c5029a51cb520df40c37bca8725af7012bb06782989322393f26c3c269cf",
+    "overlay_sha256": "cefb6e20bdeb568695d838321cfd81b28b3fa1765d523c66c4efd9689c7bfc28"
+  },
+  {
+    "file": "crates/mindustry/src/ui/dialogs/custom_rules_dialog.rs",
+    "base_sha256": "c893aabde1759bb40d627767bf2fac9aa88bee772663251da8034995b49f0751",
+    "overlay_sha256": "6f28dbdd8c0e12542f4362e907f780b7637e8125f83c31a17013a3b7371d493d"
+  },
+  {
+    "file": "crates/mindustry/src/ui/dialogs/database_dialog.rs",
+    "base_sha256": "3a5f9f4b405383bb61543b42e6cb14a461fcc851ad2c8d1f3445acb7c5dfb417",
+    "overlay_sha256": "b8f400e4e6988ff2a5269760e96e8a8f8adbc2bb95294f7b3b2fd986309e11d8"
+  },
+  {
+    "file": "crates/mindustry/src/ui/dialogs/discord_dialog.rs",
+    "base_sha256": "7162a72fbce94d161d4f7b3af68853a0b164a5d2bdd359370148de6f24186695",
+    "overlay_sha256": "b3af1095e00b704fbaa35226c8f511ed8fa424144f3d55af2d19f528e36e2c3e"
+  },
+  {
+    "file": "crates/mindustry/src/ui/dialogs/file_chooser_dialog.rs",
+    "base_sha256": "666a5fdea243b4675c2620d7b3f5aeaf3396af07a789e870daae82f829e9db5d",
+    "overlay_sha256": "79938a27ad66c89941c5472d1785af5cfd2624d49727efe319b40c8cf3f1541e"
+  },
+  {
+    "file": "crates/mindustry/src/ui/dialogs/full_text_dialog.rs",
+    "base_sha256": "fd5ea55b4287aa6a2810936bc9a391a10a6d800575f16d3c1ce933280cef3621",
+    "overlay_sha256": "268b338d843b7b358516ee0ba77bd2798a73aadb2ec970efde24865d33ae88ca"
+  },
+  {
+    "file": "crates/mindustry/src/ui/dialogs/game_data_dialog.rs",
+    "base_sha256": "fbf45a1baa4c5899ffcbecaa66588adbea42e95ec21421c892cc814714a09625",
+    "overlay_sha256": "122fcbc76becb76b4021f530ecceb4b16a92e73da07994857e24838e2e68aae5"
+  },
+  {
+    "file": "crates/mindustry/src/ui/dialogs/icon_select_dialog.rs",
+    "base_sha256": "cc2bfc45884ad3164ca4051a00500abc4349ef441fad2e56514dc785be62c61e",
+    "overlay_sha256": "ca24df52ac1de4261d60482c10b3b7c7583aad13e62c242c530ad1710fc8e280"
+  },
+  {
+    "file": "crates/mindustry/src/ui/dialogs/load_dialog.rs",
+    "base_sha256": "41b48ebd5006a3192a26301cca613c00076e5134d463c5995a7ddeed9b4e3495",
+    "overlay_sha256": "1e85ef800fe6eee947c025610f316937afd93fd637b9b9d3b6dbd830133dd0a2"
+  },
+  {
+    "file": "crates/mindustry/src/ui/dialogs/map_editor_dialog.rs",
+    "base_sha256": "c31486bc458a04693f53aa2a9bee396eb504adebcf24330bcbcb594c3616df6e",
+    "overlay_sha256": "04e495950df657ebfcba02de7cb9dffa2fe86477c0a14fa01a1453772deee0fb"
+  },
+  {
+    "file": "crates/mindustry/src/ui/dialogs/map_filters_dialog.rs",
+    "base_sha256": "052a629647b5c6dcd80a182d3b3fec16a060ff6f10ba2d4b816d423891e2b976",
+    "overlay_sha256": "7498d9c50d030b2062c84ea0b80108c88ae75a95696250e67863fb2c324ef821"
+  },
+  {
+    "file": "crates/mindustry/src/ui/dialogs/map_generate_dialog.rs",
+    "base_sha256": "18d92734bf6f66a7aa16bb8d0c0d1c9824f6a1702ee17854d7acf97bc23d1a7b",
+    "overlay_sha256": "00782ce4ca640143426b9990e56eedc97fa5c34777cb4524e3d86f8e5a156a23"
+  },
+  {
+    "file": "crates/mindustry/src/ui/dialogs/map_list_dialog.rs",
+    "base_sha256": "110e2f3a498b666e08aae6518939437e2b4710f15594be93beea29b8a21809ac",
+    "overlay_sha256": "0c4933ddc3b9b01dc2d6514232c008e01fea1c439bd34d1a321c445c991f806b"
+  },
+  {
+    "file": "crates/mindustry/src/ui/dialogs/network_widgets.rs",
+    "base_sha256": "cb720dc7a72f2aa61218a3a9c90631bf15cc93f467c02e63eef14902de937152",
+    "overlay_sha256": "75f8ac9082eb889428c8e1cb91b294c450da2c540db2ad500ca3eb2c784b4302"
+  },
+  {
+    "file": "crates/mindustry/src/ui/dialogs/paused_dialog.rs",
+    "base_sha256": "c84824b66c561db4b54caf67e94e315eae3f32755724bf4c15d886af4b45170f",
+    "overlay_sha256": "d9fc7344e4c516e2e7007d151b8af9a22d1d2fbc2a8e675a6c55836f4d18f38c"
+  },
+  {
+    "file": "crates/mindustry/src/ui/dialogs/planet_dialog.rs",
+    "base_sha256": "727e1ac85473a7a5a841cdc22e62843212d017eac5fbddbbc4d98a840ceb5c53",
+    "overlay_sha256": "fb91b56f0c0dbbc40ceb265469bc2f7795108b94aacb89f67835bad82dbaf022"
+  },
+  {
+    "file": "crates/mindustry/src/ui/dialogs/research_dialog.rs",
+    "base_sha256": "698d0755b4a319c1e107e7b25ac46eca773c7c70e3d158b2ee28be264416b6a6",
+    "overlay_sha256": "d44483012c1c8e51fe9a4a68210774b12fed7974513b6a53f2502fe3fc821f59"
+  },
+  {
+    "file": "crates/mindustry/src/ui/dialogs/restart_dialog.rs",
+    "base_sha256": "e8b3b99e3730c819239d65cf69391b1b3e05af9caa7e3cf3840a0248156d2a88",
+    "overlay_sha256": "d9e1b683689a81c836fd2fda96adb23798b9fea00f1ddfd7912b6c6415413c43"
+  },
+  {
+    "file": "crates/mindustry/src/ui/dialogs/schematic_tags.rs",
+    "base_sha256": "22e588fb4dc273c61e384089154076a4d5039265229c2050ae6221e0aa9743da",
+    "overlay_sha256": "ddc202631df15540d52c46e83a360562498bd5a2d7a6771f3e8020d4b235a140"
+  },
+  {
+    "file": "crates/mindustry/src/ui/dialogs/schematics_dialog.rs",
+    "base_sha256": "97adf02c0a2ff1978ea73c538f3c3866da59c21b4fea8be0f648f7e0d44de77b",
+    "overlay_sha256": "460fe0d9a4e8f4172a1736b19dce912979691bf20d314518bf5e1238c157b628"
+  },
+  {
+    "file": "crates/mindustry/src/ui/dialogs/sector_select_dialog.rs",
+    "base_sha256": "c3b00e96959f846676d30d84362155c9a0a8f42ceda2ba956ebe23769d3ff14b",
+    "overlay_sha256": "d6f31548f4a9836ec456b454f3f987df05ca56957e77145b66334e99acc1a168"
+  },
+  {
+    "file": "crates/mindustry/src/ui/dialogs/settings_menu_dialog.rs",
+    "base_sha256": "d3fe45a2380a2ff3908f3a7e66d205aaede0945ba2f42271f36f375f377aea82",
+    "overlay_sha256": "d7a64c79c4cf13405b23c94ebe4aac7f4557f6f7ad0b57dc74b33a7376ef87bb"
+  },
+  {
+    "file": "crates/mindustry/src/ui/dialogs/weather_dialog.rs",
+    "base_sha256": "78c6b3d746aa07844cc8a6f16bea14515a062e9a71fbb146933d0db2c97d03d2",
+    "overlay_sha256": "d821b85e5bdcaead4ef7e1ad4090944e8121c16ee5cc0be433121421dc695c21"
+  },
+  {
+    "file": "crates/mindustry/src/ui/fragments/hud_fragment.rs",
+    "base_sha256": "1c5fcd2dd884316f75d6ff4735d7a64931c2b3788b2a065ea87a0fe29305e951",
+    "overlay_sha256": "50ac516f11918ab9c3db6f79aab1e6dce69c059f6efd9c75bead909544aca484"
+  },
+  {
+    "file": "crates/mindustry/src/ui/fragments/menu_fragment.rs",
+    "base_sha256": "75ef782f30cc819d91d9e588fb339e1a0537d54678a5930a3721f1e982155dbd",
+    "overlay_sha256": "67b4fd0e4eae6b193fb7a4c56ec5db9cbf6c8875f509e647828e279b0db9f68f"
+  },
+  {
+    "file": "crates/mindustry/src/ui/fragments/placement_fragment.rs",
+    "base_sha256": "830c3cbc79b17da9fbc91ff4f1047d98d5b1f350e7e5eaf0a30112a29748d1e3",
+    "overlay_sha256": "0d01bb6f392f9ababdd3264ca39c7c4fcf3d37837a970ec0b0a40fdd44a7cd22"
+  },
+  {
+    "file": "crates/mindustry/src/ui/fragments/player_list_fragment.rs",
+    "base_sha256": "a0a6183dd160b431ec42fdd28216b56c805a92b2bebfa8a82f9f83ae8a00dbd6",
+    "overlay_sha256": "f4246ce1e43fb2972aadd99386d2e0a951891091108434509b82fd53d6c2a4ce"
+  },
+  {
+    "file": "crates/mindustry/src/ui/icon_draw.rs",
+    "base_sha256": null,
+    "overlay_sha256": "8592423d437ac5192ed349b9038b50a1f71663c1597961a90d852034fc778a60"
+  },
+  {
+    "file": "crates/mindustry/src/ui/item_selection.rs",
+    "base_sha256": "da19ccf6d5a4a49087de70927f945061f741acf8709cb0fa0502702636613f6b",
+    "overlay_sha256": "6290c6f81dcf47eddc8df1fb8ee38e38a38828546664cae473c8cc2b19c6849c"
+  },
+  {
+    "file": "crates/mindustry/src/ui/items_display.rs",
+    "base_sha256": "993556faa7098fd8662a5b070eaa36f59e76dd360d01c79979d448299dfa5111",
+    "overlay_sha256": "aaa409216b30f176735694dc6b9a13ff980e1937799202fc4cd25c891e6c5945"
+  },
+  {
+    "file": "crates/mindustry/src/ui/mod.rs",
+    "base_sha256": "af6624663c18fdcfd04aabbf5fe1f3fd8211adff0f835e2df719e159212e1324",
+    "overlay_sha256": "85571b1ea01d21cf0b67c15e3ea88b6c708fde42e0618df567284788868ff81c"
+  }
+]

@@ -1,0 +1,28 @@
+20 move 307.5 682.5
+21 left down
+22 left up
+40 capture target/verification/ui-offset89a-pages2-settings.png
+40 trace ui-offset-settings
+45 key escape down
+46 key escape up
+55 move 307.5 367.5
+56 left down
+57 left up
+70 move 652.5 472.5
+71 left down
+72 left up
+85 move 675 126
+86 left down
+87 left up
+90 text 铜
+110 capture target/verification/ui-offset89a-pages2-database.png
+110 trace ui-offset-database
+125 move 154.5 336
+126 left down
+127 left up
+150 capture target/verification/ui-offset89a-pages2-details.png
+150 trace ui-offset-details
+160 key escape down
+161 key escape up
+170 key escape down
+171 key escape up

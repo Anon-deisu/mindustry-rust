@@ -1715,6 +1715,7 @@ impl PlanetDialog {
         view: &CampaignView<'_>,
         saves: &Saves,
         styles: &Styles,
+        atlas: &impl crate::ui::menu_builder::MenuAssetSource,
     ) {
         if !self.shown {
             return;
@@ -1812,9 +1813,14 @@ impl PlanetDialog {
                     50.0 * self.scale,
                 );
                 list.color = WHITE;
+                let glyph = icon_code("zoom").unwrap();
+                let image_size = atlas.glyph_min_size(glyph, FontKind::Icon);
+                let image_left = p.x + 12.0 * self.scale;
+                let center_y = p.y + p.height - 25.0 * self.scale;
+                crate::ui::icon_draw::centered(list, glyph, [image_left + image_size / 2.0, center_y]);
                 list.text(
-                    format!("{} {}", icon_code("zoom").unwrap(), self.search_text),
-                    [p.x + 12.0 * self.scale, p.y + p.height - 25.0 * self.scale],
+                    &self.search_text,
+                    [image_left + image_size + 4.0 * self.scale, center_y],
                     self.scale,
                     0.0,
                     align::LEFT,
@@ -1847,16 +1853,13 @@ impl PlanetDialog {
                 .preset
                 .is_none_or(|id| !view.presets.all[id as usize].require_unlock)
             {
-                list.text(
-                    icon_code("pencil").unwrap().to_string(),
+                crate::ui::icon_draw::centered(
+                    list,
+                    icon_code("pencil").unwrap(),
                     [
                         p.x + p.width - 60.0 * self.scale,
                         p.y + p.height - 20.0 * self.scale,
                     ],
-                    self.scale,
-                    0.0,
-                    align::CENTER,
-                    FontKind::Icon,
                 );
             }
             if let Some(icon) = sector
@@ -1873,18 +1876,13 @@ impl PlanetDialog {
                     0.0,
                 );
             } else {
-                list.text(
-                    icon_code(sector.info.icon.as_deref().unwrap_or("none"))
-                        .unwrap()
-                        .to_string(),
+                crate::ui::icon_draw::centered(
+                    list,
+                    icon_code(sector.info.icon.as_deref().unwrap_or("none")).unwrap(),
                     [
                         p.x + p.width - 20.0 * self.scale,
                         p.y + p.height - 20.0 * self.scale,
                     ],
-                    self.scale,
-                    0.0,
-                    align::CENTER,
-                    FontKind::Icon,
                 );
             }
             let lines = self.selection_lines(sector, view);
@@ -1982,13 +1980,10 @@ impl PlanetDialog {
                             SectorIcon::Symbol(name) => *name,
                             _ => "none",
                         };
-                        list.text(
-                            icon_code(name).unwrap().to_string(),
+                        crate::ui::icon_draw::centered(
+                            list,
+                            icon_code(name).unwrap(),
                             [b.x + b.width / 2.0, b.y + b.height / 2.0],
-                            self.scale,
-                            0.0,
-                            align::CENTER,
-                            FontKind::Icon,
                         );
                     }
                     SectorIcon::Content(key) => {

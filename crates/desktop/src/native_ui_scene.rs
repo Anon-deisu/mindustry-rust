@@ -539,6 +539,7 @@ impl Application {
             &self.tech_tree,
             &self.saves,
             native.renderer.font_metrics(),
+            &native.renderer,
         );
         self.ui.draw_launch_loadout(
             &mut self.draw_list,
