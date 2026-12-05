@@ -1,39 +1,109 @@
 {
-  "snapshot": "diagnostic115t",
+  "snapshot": "diagnostic115u",
   "executable": "Mindustry.exe",
-  "sha256": "787c2db4d2f3cf38b1b3a57b2a55317587f8587ed7915b5716822e7da22573c5",
-  "source_snapshot": "diagnostic115t-src",
-  "source_manifest": "target/verification/diagnostic115t-src.json",
-  "source_manifest_sha256": "37347e1ecaf4e322f1382895944e159795a11dbace68a9024cad8f31bfaa8b38",
-  "previous_snapshot": "diagnostic115s",
-  "previous_sha256": "0197ccdfb5681fdcc59c007d2eec6ac6bd22f4a7e0a43bac92e7ccdebb729724",
-  "previous_artifact_record": "target/verification/root-artifact-115s.json",
+  "sha256": "03cc44f155b0d557073f53d98ac5b66e24eeebf432a91c6349373b9f892c0455",
+  "source_snapshot": "diagnostic115u-src",
+  "source_manifest": "target/verification/diagnostic115u-src.json",
+  "source_manifest_sha256": "90c6a3c9fee98518678b6eb3e29f6d3b525b1f25e5806bdb2a59b6a1d058a859",
+  "previous_snapshot": "diagnostic115t",
+  "previous_sha256": "787c2db4d2f3cf38b1b3a57b2a55317587f8587ed7915b5716822e7da22573c5",
+  "previous_artifact_record": "target/verification/root-artifact-115t.json",
   "launcher": "Play-Mindustry.cmd",
   "assets": "target/assets",
-  "updated_utc": "2026-12-05T13:13:44.883460+00:00",
+  "updated_utc": "2026-12-05T15:37:34.973791+00:00",
   "verification": [
-    "target/verification/check115t-evidence.json",
-    "target/verification/build115t-evidence.json",
-    "target/verification/user-join-crash/native115t-join-fixed/run.json",
-    "target/verification/user-core-anchor/native115t-core-pan/run.json"
+    "target/verification/check115u-evidence.json",
+    "target/verification/build115u-evidence.json",
+    "target/verification/user-wheel-direction/native115u-scroll/run.json",
+    "target/verification/user-build-preview-scale/native115u-hover/run.json"
   ],
-  "verified_scope": "Actual same user-settings copy with community servers default enabled: Play/Join click115s failed exit101 at bundle.rs205;115t ran500 frames and exited0. Official Maze fresh-profile320-frame native startup, player/core, core click and camera pan completed exit0. Core panel relative visual drift not yet verified; turret fidelity not fixed in this build.",
-  "join_fix": "Remove nonexistent servers.global.refreshing localization lookup in community refresh, matching original clear behavior; network features unchanged.",
-  "core_fix": "Reproject inventory layout using final current-frame world_view; source and compilation complete, relative visual acceptance pending.",
-  "native_runs": {
-    "join": {
-      "pid": 53640,
-      "exit_code": 0,
-      "record_sha256": "2ed15d3fe99dc2a0dcc1ae0172b02ed5e40fb8b21c942a3a91794551b83f23c2"
+  "verified_scope": "Actual Graphics settings framebuffer captures and OCR: wheel down moves from UI padding/scale to later entries including VSync/fullscreen; wheel up returns original top. PID19336 exited0. Separate official Maze220-frame run PID51480 exited0 and hover OCR shows conveyor header. Conveyor item size corrected from4 to original5world units by source; actual carried-item pixels remain unverified. Hover preview dimensions, core relative anchor drift, and turret fidelity remain unverified/unresolved.",
+  "wheel_ocr_evidence": {
+    "before": {
+      "path": "target/verification/user-wheel-direction/native115u-scroll/before.ocr.json",
+      "sha256": "ffbc4efbb771e197d38211850e0efe814441eb57a5922d7e500d50ade0bcd73d",
+      "text": [
+        "LJI 内 边 距",
+        "界 面 缩 放 比 例",
+        "屏 幕 抖 动",
+        "光 效 强 度",
+        "' 效 模 糊",
+        "最 大 帧 数",
+        "聊 天 界 面 不 透 明 度",
+        "电 力 连 接 线 不 透 明 度",
+        "单 位 采 矿 光 束 不 透 明 度",
+        "桥 梁 不 透 明 度",
+        "设 置",
+        "需 要 重 新 启 动",
+        "15@垢",
+        "2H@ FPS",
+        "返 回"
+      ]
     },
-    "core": {
-      "pid": 12192,
-      "exit_code": 0,
-      "record_sha256": "77c373b2ede2213b15945cdf43ade035424c6aef12ed0cd91922363924ef63df"
+    "down": {
+      "path": "target/verification/user-wheel-direction/native115u-scroll/down.ocr.json",
+      "sha256": "609fa55b7640da12a48ba2b836934a9cc6deb74dc1c6f28a789a9134e0c8e875",
+      "text": [
+        "设 置",
+        "' 效 模 糊",
+        "最 大 帧 数",
+        "聊 天 界 面 不 透 明 度",
+        "电 力 连 接 线 不 透 明 度",
+        "单 位 采 矿 光 束 不 透 明 度",
+        "桥 梁 不 透 明 度",
+        "最 小 视 距",
+        "最 大 视 距",
+        "O",
+        "垂 直 同 步",
+        "O",
+        "全 屏",
+        "FPS",
+        "讠 周 节 运 输 桥 的 透 明 度 ，",
+        "返 回"
+      ]
+    },
+    "up": {
+      "path": "target/verification/user-wheel-direction/native115u-scroll/up.ocr.json",
+      "sha256": "343d78199c61d76320f33d5f9d370de25e81b0e0826428fb075ac0de420d7260",
+      "text": [
+        "设 置",
+        "LJI 内 边 距",
+        "界 面 缩 放 比 例",
+        "屏 幕 抖 动",
+        "光 效 强 度",
+        "' 效 模 糊",
+        "最 大 帧 数",
+        "聊 天 界 面 不 透 明 度",
+        "电 力 连 接 线 不 透 明 度",
+        "单 位 采 矿 光 束 不 透 明 度",
+        "桥 梁 不 透 明 度",
+        "@pX",
+        "15@垢",
+        "讠 周 节 聊 天 框 的 透 明 度 ，",
+        "返 回"
+      ]
     }
   },
-  "user_settings_unchanged": true,
-  "launcher_sha256_unchanged": "5263d7b89c25d665009d3f78349a654c463546e3dcb597d01ca0100c780ad41c",
+  "native_runs": {
+    "wheel": {
+      "pid": 19336,
+      "exit_code": 0,
+      "record_sha256": "4089e7e74b6b3aaddce5740dcdbdc9fbfdc11096b1fd7596ec514e95d982f33c"
+    },
+    "hover": {
+      "pid": 51480,
+      "exit_code": 0,
+      "record_sha256": "eacf1ac64ae810e7f1d0ae125070569cbe15d923696ff49a3c21055574514ff9"
+    }
+  },
+  "conveyor_item_visual_acceptance": "PENDING",
+  "hover_preview_dimensions_acceptance": "PENDING",
+  "core_relative_visual_acceptance": "PENDING",
+  "turret_fidelity_fixed": false,
   "root_visual_approval": false,
-  "installed_root_sha256": "787c2db4d2f3cf38b1b3a57b2a55317587f8587ed7915b5716822e7da22573c5"
+  "user_settings_unchanged": true,
+  "historical_join_fix": "115t actual same-settings Join failure115s101 to115t0 retained; not rerun115u",
+  "earlier_partial_record": "target/verification/native115u-visible-acceptance.json",
+  "launcher_sha256_unchanged": "5263d7b89c25d665009d3f78349a654c463546e3dcb597d01ca0100c780ad41c",
+  "installed_root_sha256": "03cc44f155b0d557073f53d98ac5b66e24eeebf432a91c6349373b9f892c0455"
 }

@@ -847,11 +847,13 @@ impl Application {
             MouseScrollDelta::LineDelta(x, y) => (x, y),
             MouseScrollDelta::PixelDelta(p) => (p.x as f32 / 40.0, p.y as f32 / 40.0),
         };
-        let event = UiInput::Scroll { amount };
+        // Arc scene scrolling is positive down/right; winit wheel deltas are opposite.
+        let event = UiInput::Scroll { amount: -amount };
         if self.input_performance_overlay(&event) {
             return;
         }
-        self.input.scroll_event_x = horizontal;
+        self.input.scroll_event_x = -horizontal;
+        // The polled scroll axis retains wheel-up positive for world zoom and rotation.
         self.input.scroll += amount;
         self.ui_input_unhandled(event, event_loop);
     }

@@ -1,0 +1,5 @@
+120 trace preview-ready
+130 move 945 723
+160 capture D:/MDT/mindustryrust/target/verification/user-build-preview-scale/native115u-hover/hover.png
+180 move 100 500
+200 capture D:/MDT/mindustryrust/target/verification/user-build-preview-scale/native115u-hover/no-hover.png

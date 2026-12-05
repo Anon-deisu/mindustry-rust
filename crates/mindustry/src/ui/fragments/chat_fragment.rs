@@ -261,7 +261,8 @@ impl ChatFragment {
             UiInput::KeyDown if self.shown => self.history_next(),
             UiInput::KeyTab if self.shown => self.next_mode(),
             UiInput::Scroll { amount } if self.shown => {
-                self.scroll_pos = (self.scroll_pos as f32 + amount).clamp(
+                // Chat uses the polled wheel axis, opposite the Arc scene scroll event.
+                self.scroll_pos = (self.scroll_pos as f32 - amount).clamp(
                     0.0,
                     self.messages.len().saturating_sub(MESSAGES_SHOWN) as f32,
                 ) as usize;

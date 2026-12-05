@@ -1,0 +1,33 @@
+{
+  "status": "SOURCE_IMPLEMENTED_PENDING_SOURCE_AUDIT",
+  "base": "diagnostic115t-src",
+  "base_manifest_sha256": "37347e1ecaf4e322f1382895944e159795a11dbace68a9024cad8f31bfaa8b38",
+  "files": [
+    {
+      "path": "crates/desktop/src/main.rs",
+      "base_sha256": "8e006bbceec65354b586bf8e6856dd139798eac5a12568645b99a1458a7d978a",
+      "output_sha256": "bc8f6073c420e1c4a4bb0cb6a0298920ce74b5a93aa4c82777044ff8a57e8a1b"
+    },
+    {
+      "path": "crates/desktop/src/performance_overlay.rs",
+      "base_sha256": "3bed70d0a17afb7c6852e3abaed65b66b9446ee6ccaf75263899414754b043fb",
+      "output_sha256": "7d18469c3da4c566856f51e9bd9306fd10c0910261f66b258f51a179fea43fcb"
+    },
+    {
+      "path": "crates/mindustry/src/ui/fragments/chat_fragment.rs",
+      "base_sha256": "3d53dc4bddeeabb2fb9649290ee6787bf6972d91ee77fa97aa20e1637ea127da",
+      "output_sha256": "30755d8b8691f9049ca7045e1edde8521f6435090fb0ef43871ccaf6d8c42236"
+    },
+    {
+      "path": "crates/mindustry/src/ui/mod.rs",
+      "base_sha256": "9ad8458ac8b14a3c28d2c33757e8108a3b24209609fe6584ea9522511c7758d8",
+      "output_sha256": "925ca5136eb6f4a1307eb2500cae92afa1672164a40561834a8ca3f98310958d"
+    },
+    {
+      "path": "crates/mindustry/src/input/binding.rs",
+      "base_sha256": "63b13649d0212bef84566383526fadb663b4357ea49cda53837ede604689e584",
+      "output_sha256": "412c702a510fa2f42ee8799d851949b9bd6b1abe22e30561eca6956901f2d7e5"
+    }
+  ],
+  "patch_sha256": "227f87d761eeee0592271ca8d76cec90f2aa6d02ef8483ea20e7fdce5768d49a"
+}

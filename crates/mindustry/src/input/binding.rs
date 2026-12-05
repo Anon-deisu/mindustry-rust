@@ -1299,7 +1299,7 @@ impl Default for KeyBindings {
 pub struct InputState {
     pub pointer: [f32; 2],
     pub scroll: f32,
-    /// Horizontal component of the current native scroll event, before scene dispatch.
+    /// Arc scene horizontal amount for this event: positive scrolls right.
     pub scroll_event_x: f32,
     held: HashSet<Key>,
     tapped: HashSet<Key>,

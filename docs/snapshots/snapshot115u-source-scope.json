@@ -1,0 +1,110 @@
+{
+  "parent": "d889e23e1be5da04e03b14d7ad6ec8e4f4ed83aa",
+  "parent_tree": "859119efcb352eb8e04f2b77463653abc1df4538",
+  "source_manifest_sha256": "90c6a3c9fee98518678b6eb3e29f6d3b525b1f25e5806bdb2a59b6a1d058a859",
+  "source_files": 1791,
+  "rust_files": 1225,
+  "added": [],
+  "modified": [
+    "crates/desktop/src/main.rs",
+    "crates/desktop/src/performance_overlay.rs",
+    "crates/mindustry/src/input/binding.rs",
+    "crates/mindustry/src/ui/fragments/chat_fragment.rs",
+    "crates/mindustry/src/ui/mod.rs",
+    "crates/mindustry/src/world/blocks/distribution/render.rs"
+  ],
+  "removed": [],
+  "unchanged_count": 1785,
+  "source_layers": [
+    {
+      "name": "capture_lifetime",
+      "manifest": "D:\\MDT\\mindustryrust\\target\\verification\\check115-fixes\\capture_lifetime\\manifest.json",
+      "manifest_sha256": "a2745a901ad479259c438bdee8bffb672ea61aa1b446cb5e7883dd284aaf29e6",
+      "patch": "D:\\MDT\\mindustryrust\\target\\verification\\check115-fixes\\capture_lifetime\\changes.patch",
+      "patch_sha256": "1f1fb565987f9fc07b45d7402e8a1832f223f07f3d82716167cfc7ed42bcda17",
+      "files": 1
+    },
+    {
+      "name": "desktop_render_types",
+      "manifest": "D:\\MDT\\mindustryrust\\target\\verification\\check115a-fixes\\desktop_render_types\\manifest.json",
+      "manifest_sha256": "6dc1fe0d05ee3d87c8c7da9bbe01bb4080c1a0ba1b7770f707f4ed6d6a1669b8",
+      "patch": "D:\\MDT\\mindustryrust\\target\\verification\\check115a-fixes\\desktop_render_types\\changes.patch",
+      "patch_sha256": "b7baf7b1151554b68b0c20fffa660c77ed5d0d1a55a4bc8c09cd5b657653fb2b",
+      "files": 2
+    },
+    {
+      "name": "native_network_lifetime",
+      "manifest": "D:\\MDT\\mindustryrust\\target\\verification\\check115a-fixes\\native_network_lifetime\\manifest.json",
+      "manifest_sha256": "8bd6ccb6c62242c7b49a01e9ac5192c66b50ee9964fa6d13b4ccdd8389df1a2a",
+      "patch": "D:\\MDT\\mindustryrust\\target\\verification\\check115a-fixes\\native_network_lifetime\\changes.patch",
+      "patch_sha256": "0b3c24f8b24d69a4cb5f6d14c7b094d59c5b93c0271844fdd86bae3c9df09ced",
+      "files": 1
+    },
+    {
+      "name": "render_scope",
+      "manifest": "D:\\MDT\\mindustryrust\\target\\verification\\check115b-fixes\\render_scope\\manifest.json",
+      "manifest_sha256": "4add60d713c874c7299ec95751ed94874973d0eab52b84bc4b4ada0f07c6d9ec",
+      "patch": "D:\\MDT\\mindustryrust\\target\\verification\\check115b-fixes\\render_scope\\changes.patch",
+      "patch_sha256": "c6a62aebe8f3fdea5d475b0c344f5e1ecda8f771c225e449114d85e49aff5fb2",
+      "files": 1
+    },
+    {
+      "name": "user-performance-fps",
+      "manifest": "D:\\MDT\\mindustryrust\\target\\verification\\user-performance-fps\\manifest\\performance-fps-115p.json",
+      "manifest_sha256": "cc1e35ee75b0d87d978cfaa96af5a63f2ba045dc03df0912a0c7b7aa9421941a",
+      "patch": "D:\\MDT\\mindustryrust\\target\\verification\\user-performance-fps\\patch\\performance-fps-115p.patch",
+      "patch_sha256": "a59103b487b745f09a51e9b900c57527bec8b706c44f31a7a4ff8cd168bbb1f7",
+      "files": 5
+    },
+    {
+      "name": "user-frame-pacing",
+      "manifest": "D:\\MDT\\mindustryrust\\target\\verification\\user-frame-pacing\\manifest\\frame-pacing-115r.json",
+      "manifest_sha256": "4b709f0623ef02f74178a8f357f39ef9215954ad60d7ec37f19184539764ffc5",
+      "patch": "D:\\MDT\\mindustryrust\\target\\verification\\user-frame-pacing\\patch\\frame-pacing-115r.patch",
+      "patch_sha256": "559b6ad6aba4b42a12fdb442bab3de09fb0b26432e990e067770360cbc92f63e",
+      "files": 2
+    },
+    {
+      "name": "user-builder-ai-complete-runtime",
+      "manifest": "D:\\MDT\\mindustryrust\\target\\verification\\user-builder-ai\\manifest\\complete-builder-runtime.json",
+      "manifest_sha256": "e54bce8b6ac00d46bc91e181d516c03de37fdc307d74abb77abedf8e85c3e77e",
+      "patch": "D:\\MDT\\mindustryrust\\target\\verification\\user-builder-ai\\patch\\complete-builder-runtime.patch",
+      "patch_sha256": "89c267be617f739aed47e340fe911234a0edcf53f015e1797445d3189074cb6e",
+      "files": 52
+    },
+    {
+      "name": "user-core-anchor",
+      "manifest": "D:\\MDT\\mindustryrust\\target\\verification\\user-core-anchor\\manifest\\core-inventory-anchor.json",
+      "manifest_sha256": "9b13ad92c5a5354ecad046e092623bbf407357b9c4b176ab75a9b61b5ce324cb",
+      "patch": "D:\\MDT\\mindustryrust\\target\\verification\\user-core-anchor\\patch\\core-inventory-anchor.patch",
+      "patch_sha256": "20dfc70745d0244056dab569cb91721f565c74e342541d7f1c23310cbe4fe244",
+      "files": 2
+    },
+    {
+      "name": "user-join-crash",
+      "manifest": "D:\\MDT\\mindustryrust\\target\\verification\\user-join-crash\\manifest\\join-first-click.json",
+      "manifest_sha256": "e65b7c396c83791ea1158584c59226cd688718cc22d94733480b0a42ac8c43f0",
+      "patch": "D:\\MDT\\mindustryrust\\target\\verification\\user-join-crash\\patch\\join-first-click.patch",
+      "patch_sha256": "4e57b1f03ff1dac076051f9b211b9ee2e04bb84caca61b7251fb7eebdaeb5054",
+      "files": 1
+    },
+    {
+      "name": "user-wheel-direction",
+      "manifest": "D:\\MDT\\mindustryrust\\target\\verification\\user-wheel-direction\\manifest\\wheel-direction.json",
+      "manifest_sha256": "2178b6f91d4b926f3b122a8331ad8422e32b3721c78f08f22b564816deb16119",
+      "patch": "D:\\MDT\\mindustryrust\\target\\verification\\user-wheel-direction\\patch\\wheel-direction-115t.patch",
+      "patch_sha256": "227f87d761eeee0592271ca8d76cec90f2aa6d02ef8483ea20e7fdce5768d49a",
+      "files": 5
+    },
+    {
+      "name": "user-conveyor-item-scale",
+      "manifest": "D:\\MDT\\mindustryrust\\target\\verification\\user-conveyor-item-scale\\manifest\\conveyor-item-size.json",
+      "manifest_sha256": "cde45af8c010f3fd192f66638e349263962d8cd39f7b717f7b18f6f9b033aa7f",
+      "patch": "D:\\MDT\\mindustryrust\\target\\verification\\user-conveyor-item-scale\\patch\\conveyor-item-size.patch",
+      "patch_sha256": "f9af96331ab12d4084d37e85b9c718b090e8dbb2b7393482333aeb0a3af22bfa",
+      "files": 1
+    }
+  ],
+  "source_set_and_hashes_match": true,
+  "created_utc": "2026-12-05T16:36:27.719821+00:00"
+}

@@ -1,0 +1,13 @@
+20 move 307.5 682.5
+21 left down
+22 left up
+35 move 675 243
+36 left down
+37 left up
+50 capture D:/MDT/mindustryrust/target/verification/user-wheel-direction/native115u-scroll/before.png
+60 move 675 600
+61 scroll -5
+75 capture D:/MDT/mindustryrust/target/verification/user-wheel-direction/native115u-scroll/down.png
+85 scroll 5
+100 capture D:/MDT/mindustryrust/target/verification/user-wheel-direction/native115u-scroll/up.png
+110 trace scroll-finished

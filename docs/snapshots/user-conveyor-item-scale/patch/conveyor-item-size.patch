@@ -1,0 +1,43 @@
+--- a/crates/mindustry/src/world/blocks/distribution/render.rs
++++ b/crates/mindustry/src/world/blocks/distribution/render.rs
+@@ -15,6 +15,9 @@
+     },
+     world::{Building, TILE_SIZE},
+ };
++
++// Source: core/src/mindustry/Vars.java itemSize, in world units.
++const ITEM_DRAW_SIZE: f32 = 5.0;
+ 
+ pub(crate) fn sprite(
+     regions: &impl RegionSource,
+@@ -281,7 +284,7 @@
+                     draw.z = Layer::BLOCK - 0.1
+                         + (ix / world.unit_width() + iy / world.unit_height()) * 0.01;
+                     let icon = item_icon(world, state.ids[i], regions);
+-                    draw.sprite(icon.name, ix, iy, 4.0, 4.0, 0.0);
++                    draw.sprite(icon.name, ix, iy, ITEM_DRAW_SIZE, ITEM_DRAW_SIZE, 0.0);
+                 }
+                 true
+             }
+@@ -320,8 +323,8 @@
+                                 icon.name,
+                                 building.x + offset[0],
+                                 building.y + offset[1],
+-                                4.0,
+-                                4.0,
++                                ITEM_DRAW_SIZE,
++                                ITEM_DRAW_SIZE,
+                                 0.0,
+                             );
+                         }
+@@ -385,8 +388,8 @@
+                             icon.name,
+                             building.x + offset[0],
+                             building.y + offset[1],
+-                            4.0,
+-                            4.0,
++                            ITEM_DRAW_SIZE,
++                            ITEM_DRAW_SIZE,
+                             0.0,
+                         );
+                     }

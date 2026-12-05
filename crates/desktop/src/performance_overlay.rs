@@ -328,7 +328,7 @@ impl PerformanceOverlay {
                 hovered || owned
             }
             UiInput::Scroll { amount } if hovered || captured => {
-                self.change_zoom(*amount * 0.1, layout.maximum_zoom);
+                self.change_zoom(-*amount * 0.1, layout.maximum_zoom);
                 self.persist(settings);
                 true
             }

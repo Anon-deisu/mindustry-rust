@@ -1,3 +1,7 @@
+# Latest checkpoint:115u (wheel direction; conveyor item geometry)
+
+Exact6-file increment over115t. Graphics-list wheel down/up verified by actual framebuffer/OCR. Conveyor item size restored to original5 world units; carried-item visual acceptance remains pending. Hover-preview dimensions, core anchor drift and turret fidelity remain unresolved. Root/bundle115u. See [scope and evidence](docs/SNAPSHOT115U.md).
+
 # Latest checkpoint:115t (Join crash fix; core projection correction)
 
 Exact3-file increment over115s. Join first-click with actual settings reaches the server browser and exits normally. Core projection source fix is included, but visual acceptance is pending; turret-detail work is not included. Root/bundle115t. See [scope and evidence](docs/SNAPSHOT115T.md).

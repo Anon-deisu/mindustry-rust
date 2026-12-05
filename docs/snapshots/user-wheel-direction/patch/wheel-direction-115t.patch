@@ -1,0 +1,62 @@
+--- a/crates/desktop/src/main.rs
++++ b/crates/desktop/src/main.rs
+@@ -847,11 +847,13 @@
+             MouseScrollDelta::LineDelta(x, y) => (x, y),
+             MouseScrollDelta::PixelDelta(p) => (p.x as f32 / 40.0, p.y as f32 / 40.0),
+         };
+-        let event = UiInput::Scroll { amount };
++        // Arc scene scrolling is positive down/right; winit wheel deltas are opposite.
++        let event = UiInput::Scroll { amount: -amount };
+         if self.input_performance_overlay(&event) {
+             return;
+         }
+-        self.input.scroll_event_x = horizontal;
++        self.input.scroll_event_x = -horizontal;
++        // The polled scroll axis retains wheel-up positive for world zoom and rotation.
+         self.input.scroll += amount;
+         self.ui_input_unhandled(event, event_loop);
+     }
+--- a/crates/desktop/src/performance_overlay.rs
++++ b/crates/desktop/src/performance_overlay.rs
+@@ -328,7 +328,7 @@
+                 hovered || owned
+             }
+             UiInput::Scroll { amount } if hovered || captured => {
+-                self.change_zoom(*amount * 0.1, layout.maximum_zoom);
++                self.change_zoom(-*amount * 0.1, layout.maximum_zoom);
+                 self.persist(settings);
+                 true
+             }
+--- a/crates/mindustry/src/ui/fragments/chat_fragment.rs
++++ b/crates/mindustry/src/ui/fragments/chat_fragment.rs
+@@ -261,7 +261,8 @@
+             UiInput::KeyDown if self.shown => self.history_next(),
+             UiInput::KeyTab if self.shown => self.next_mode(),
+             UiInput::Scroll { amount } if self.shown => {
+-                self.scroll_pos = (self.scroll_pos as f32 + amount).clamp(
++                // Chat uses the polled wheel axis, opposite the Arc scene scroll event.
++                self.scroll_pos = (self.scroll_pos as f32 - amount).clamp(
+                     0.0,
+                     self.messages.len().saturating_sub(MESSAGES_SHOWN) as f32,
+                 ) as usize;
+--- a/crates/mindustry/src/ui/mod.rs
++++ b/crates/mindustry/src/ui/mod.rs
+@@ -120,6 +120,7 @@
+     PointerRightUp,
+     PointerMiddleDown,
+     PointerMiddleUp,
++    /// Arc scene wheel amount: negative scrolls up, positive scrolls down.
+     Scroll { amount: f32 },
+     Text(String),
+     KeyBackspace,
+--- a/crates/mindustry/src/input/binding.rs
++++ b/crates/mindustry/src/input/binding.rs
+@@ -1299,7 +1299,7 @@
+ pub struct InputState {
+     pub pointer: [f32; 2],
+     pub scroll: f32,
+-    /// Horizontal component of the current native scroll event, before scene dispatch.
++    /// Arc scene horizontal amount for this event: positive scrolls right.
+     pub scroll_event_x: f32,
+     held: HashSet<Key>,
+     tapped: HashSet<Key>,

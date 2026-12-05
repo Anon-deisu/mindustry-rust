@@ -120,6 +120,7 @@ pub enum UiInput {
     PointerRightUp,
     PointerMiddleDown,
     PointerMiddleUp,
+    /// Arc scene wheel amount: negative scrolls up, positive scrolls down.
     Scroll { amount: f32 },
     Text(String),
     KeyBackspace,

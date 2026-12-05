@@ -1,0 +1,31 @@
+{
+  "command": [
+    "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic115u-bin\\Mindustry.exe",
+    "--assets",
+    "D:\\MDT\\mindustryrust\\target\\assets",
+    "--data-dir",
+    "D:\\MDT\\mindustryrust\\target\\verification\\user-build-preview-scale\\native115u-hover\\profile",
+    "--locale",
+    "zh_CN",
+    "-width",
+    "900",
+    "-height",
+    "700",
+    "-maximized",
+    "false",
+    "--map",
+    "D:\\MDT\\mindustryrust\\target\\assets\\maps\\default\\maze.msav",
+    "--frames",
+    "220",
+    "--input-script",
+    "D:\\MDT\\mindustryrust\\target\\verification\\user-build-preview-scale\\native115u-hover\\input.events"
+  ],
+  "source_settings": "C:\\Users\\yuyu\\AppData\\Roaming\\MindustryRust\\settings.bin",
+  "source_settings_sha256": "4453806110850486eb081340ca01bdc48440b4881b338daf457e278c1fd36cf9",
+  "exe_sha256": "03cc44f155b0d557073f53d98ac5b66e24eeebf432a91c6349373b9f892c0455",
+  "started_utc": "2026-12-05T15:16:54.166474+00:00",
+  "pid": 51480,
+  "exit_code": 0,
+  "ended_utc": "2026-12-05T15:17:06.366088+00:00",
+  "source_settings_sha256_after": "4453806110850486eb081340ca01bdc48440b4881b338daf457e278c1fd36cf9"
+}
