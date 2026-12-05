@@ -58,6 +58,14 @@ pub struct RuntimeServices<'a> {
     pub effect_viewport: Option<crate::graphics::Viewport>,
 }
 
+/// The executing TurretBuild stays owned by its update stack. Synchronous
+/// callbacks borrow that exact subtype alongside its Building reference.
+#[derive(Clone)]
+pub struct BorrowedTurretState<'a> {
+    pub building: crate::world::BuildingRef,
+    pub state: &'a crate::world::blocks::defense::turrets::TurretBuild,
+}
+
 /// World, UnitWorld and CombatWorld remain separate canonical field borrows at
 /// the caller. Rules/BuildEnvironment are short reborrows of this mutable state;
 /// no Rules reference is retained while synchronous listeners mutate GameState.
@@ -70,6 +78,34 @@ pub struct UnitFrameContext<'frame, 'services> {
     pub spawner: &'frame mut WaveSpawner,
     pub unit_physics: &'frame mut crate::asyncs::PhysicsProcess,
     pub services: &'frame mut RuntimeServices<'services>,
+    pub detached_turrets: Vec<BorrowedTurretState<'frame>>,
+}
+
+impl<'frame, 'services> UnitFrameContext<'frame, 'services> {
+    /// Reborrow the active simulation for the synchronous BulletType.create
+    /// call. Parent executing turrets remain available to recursive callbacks.
+    pub fn with_turret_state<'borrow, T>(
+        &'borrow mut self,
+        building: crate::world::BuildingRef,
+        state: &'borrow crate::world::blocks::defense::turrets::TurretBuild,
+        run: impl FnOnce(&mut UnitFrameContext<'borrow, 'services>) -> T,
+    ) -> T {
+        let mut detached_turrets: Vec<BorrowedTurretState<'borrow>> =
+            self.detached_turrets.clone();
+        detached_turrets.push(BorrowedTurretState { building, state });
+        let mut frame = UnitFrameContext {
+            state: &mut *self.state,
+            paths: &mut *self.paths,
+            fog: &mut *self.fog,
+            players: &mut *self.players,
+            effects: &mut *self.effects,
+            spawner: &mut *self.spawner,
+            unit_physics: &mut *self.unit_physics,
+            services: &mut *self.services,
+            detached_turrets,
+        };
+        run(&mut frame)
+    }
 }
 
 impl UnitFrameContext<'_, '_> {

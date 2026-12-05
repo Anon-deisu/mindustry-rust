@@ -1,0 +1,1496 @@
+{
+  "created_utc": "2026-12-05T09:58:56.059853+00:00",
+  "accepted": true,
+  "acceptance_scope": "One115s server and one115s desktop: real Join UI, actual127.0.0.1 peer, original Maze sandbox world/player, actual completed Duo builds, PayloadSource416 configured to Evoke58, factory initialization and released-unit continuous running, real client Save UI, matching server/client map and unit evidence, then natural process exits. Known active-Quit error notice is recorded, not accepted as clean UX.",
+  "not_full_game_or_complete_ai_behavior_acceptance": true,
+  "source_snapshot": "diagnostic115s-src",
+  "source_manifest_sha256": "a29029c04be9d0370cff281d712cbc2caed751d15caca21bc76bf523a4a11c99",
+  "source_files": 1791,
+  "source_provenance": "Use existing frozen build-owner evidence. No repeat full-tree hashing for this final acceptance.",
+  "handoff": {
+    "file": "diagnostic115s-handoff.json",
+    "sha256": "713d1afba8eb61f9ad5d257c55f4c3b39f293d952fb30f9f6a46e49b2ac86542"
+  },
+  "workspace_check_exit_code": 0,
+  "desktop_build_exit_code": 0,
+  "server_build_exit_code": 0,
+  "run": {
+    "file": "network115s-run.json",
+    "sha256": "9edbf9bf0f5e26c04bff87914c6222378c4b5e7d8ea664be28a1b8ef90266b64",
+    "session": 35800,
+    "completed": true,
+    "command_log_file": "network115s-commands.jsonl",
+    "command_log_sha256": "72d59357fe99a77f004171a07456a0621d8178e2c337598ac7a496a749464226",
+    "completed_ui_and_server_commands": 87,
+    "client_pid": 2016,
+    "client_hwnd": 20123004,
+    "server_pid": 30520,
+    "client_exit_code": 0,
+    "server_exit_code": 0,
+    "client_termination": "natural_exit",
+    "server_termination": "natural_exit",
+    "client_end_utc": "2026-12-05T09:56:05.216942+00:00",
+    "server_end_utc": "2026-12-05T09:56:05.267797+00:00",
+    "client_executable_sha256": "0197ccdfb5681fdcc59c007d2eec6ac6bd22f4a7e0a43bac92e7ccdebb729724",
+    "server_executable_sha256": "c2dfee0a86c02081f2ab055d5144c6713b96cff5aa6b04848cefe88ac75a30dc",
+    "client_command": [
+      "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic115s-bin\\Mindustry.exe",
+      "--assets",
+      "D:\\MDT\\mindustryrust\\target\\assets",
+      "--locale",
+      "zh_CN",
+      "-width",
+      "900",
+      "-height",
+      "700",
+      "-maximized",
+      "false",
+      "--data-dir",
+      "D:\\MDT\\mindustryrust\\target\\verification\\network115s-client-profile"
+    ],
+    "server_command": [
+      "D:\\MDT\\mindustryrust\\target\\verification\\diagnostic115s-bin\\mindustry-server.exe",
+      "config port 6567,host Maze sandbox,status,players,save before"
+    ],
+    "initial_client_preferences": {
+      "ip": "127.0.0.1",
+      "communityservers": false
+    },
+    "owned_window_title": "Mindustry - network115s verification - PID 2016"
+  },
+  "network": {
+    "actual_loopback_gate": {
+      "utc": "2026-12-05T09:47:45.234899+00:00",
+      "rows": [
+        {
+          "LocalAddress": "127.0.0.1",
+          "LocalPort": 64765,
+          "RemoteAddress": "127.0.0.1",
+          "RemotePort": 6567,
+          "State": "Established",
+          "OwningProcess": 2016
+        },
+        {
+          "LocalAddress": "127.0.0.1",
+          "LocalPort": 6567,
+          "RemoteAddress": "127.0.0.1",
+          "RemotePort": 64765,
+          "State": "Established",
+          "OwningProcess": 30520
+        }
+      ],
+      "passed": true
+    },
+    "server_player_line": "[P] net115s / ID: VtsqYw17FP4AAAAA+W8OeA== / IP: 127.0.0.1",
+    "server_player_counts": [
+      0,
+      1,
+      0
+    ],
+    "server_unit_counts_observed": [
+      1,
+      4,
+      9,
+      8
+    ],
+    "actual_client_name": "net115s",
+    "actual_client_ip_preference": "127.0.0.1",
+    "source_client_no_map_argument": true,
+    "no_world_or_packet_injection": true,
+    "initial_map": "Maze",
+    "mode": "sandbox",
+    "input_map_sha256": "a7b4443a153c1e0100ec0ab23d2536272f9dfa864fea3c340110f329523b51fb",
+    "tcp_udp_before_start_unoccupied": {
+      "label": "immediately-before-server",
+      "data": {
+        "utc": "2026-12-05T09:42:11.8682533Z",
+        "tcp": [],
+        "udp": []
+      }
+    },
+    "screenshots_alone_not_transfer_proof": true
+  },
+  "world_readback": {
+    "file": "network115s-world-readback.json",
+    "sha256": "0a9c62a6ca370876914e43eee4896968cac7455daa14cd2cc218b3a5b7c2a7f9",
+    "checks": {
+      "dimensions_equal": true,
+      "before_after_floor_overlay_equal": true,
+      "before_client_floor_overlay_equal": true,
+      "after_client_floor_overlay_equal": true,
+      "after_client_full_block_grid_equal": true,
+      "target_before_air": true,
+      "target_after_completed_duo": true,
+      "target_client_completed_duo": true
+    },
+    "failed_checks": [],
+    "dimensions": [
+      256,
+      256
+    ],
+    "actual_duo_target": [
+      112,
+      79
+    ],
+    "actual_completed_duo_tiles": [
+      [
+        112,
+        73
+      ],
+      [
+        112,
+        74
+      ],
+      [
+        112,
+        75
+      ],
+      [
+        112,
+        76
+      ],
+      [
+        112,
+        77
+      ],
+      [
+        112,
+        78
+      ],
+      [
+        112,
+        79
+      ]
+    ],
+    "old_planned_target_114_84_not_claimed": true,
+    "build_before_air_after_client_completed": true,
+    "all_floor_overlay_sha256": "6f24e09d7b9e35799f028c85a97a155c138681c5fe7e56ec2461186866788ce3",
+    "after_client_floor_overlay_block_sha256": "9522eef552a3df391b430a492dd68bc6949903093bb02126987902f2137bb301",
+    "after_client_block_grid_differences": 0
+  },
+  "builder_readback": {
+    "file": "network115s-builder-readback.json",
+    "sha256": "e22987f60c3dc8450f8aacebc77b5922854d94ba8dfca17685dcf021b6163868",
+    "checks": {
+      "emitted_has_configured_evoke_source": true,
+      "server_emitted_has_released_evoke_world_entity": true,
+      "server_emitted_evoke_controllers_are_generic_factory_tag2": true,
+      "server_after_has_released_evoke_world_entity": true,
+      "server_after_evoke_controllers_are_generic_factory_tag2": true,
+      "server_after_same_sources_configuration_cleared": true,
+      "client_has_released_evoke_world_entity": true,
+      "client_evoke_controllers_are_generic_factory_tag2": true,
+      "client_same_sources_configuration_cleared": true
+    },
+    "failed_checks": [],
+    "source_coordinate": [
+      117,
+      90
+    ],
+    "source_block": 416,
+    "emitted_source_unit_configuration": 58,
+    "after_client_source_configuration_cleared": true,
+    "released_evoke": {
+      "server_emitted": {
+        "count": 3,
+        "units": [
+          {
+            "entity_class": 5,
+            "saved_entity_class": 5,
+            "entity_id": 28,
+            "revision": 7,
+            "abilities_data": [],
+            "controller": {
+              "serialized_tag": 2,
+              "wire_kind": "generic_factory",
+              "serialized_bytes": 1,
+              "concrete_builder_state_serialized": false
+            },
+            "elevation": 1.0,
+            "flag": 0.0,
+            "health": 300.0,
+            "is_shooting": false,
+            "mine_tile": -1,
+            "mounts": [
+              {
+                "flags": 0,
+                "aim_x": 0.0,
+                "aim_y": 0.0
+              }
+            ],
+            "carried_payload_count": 0,
+            "team": 1,
+            "saved_unit_type_id": 58,
+            "unit_type": "evoke",
+            "update_building": true,
+            "velocity": [
+              0.003087002318352461,
+              -0.001674532424658537
+            ],
+            "position": [
+              925.9301147460938,
+              717.47119140625
+            ],
+            "chunk_bytes": 87,
+            "decoded_prefix_bytes": 44,
+            "decoded_suffix_bytes": 20,
+            "unparsed_payload_plan_rotation_shield_spawn_stack_status_bytes": 23,
+            "world_entity_not_contained_payload": true,
+            "offset_in_entities_region": 130
+          },
+          {
+            "entity_class": 5,
+            "saved_entity_class": 5,
+            "entity_id": 29,
+            "revision": 7,
+            "abilities_data": [],
+            "controller": {
+              "serialized_tag": 2,
+              "wire_kind": "generic_factory",
+              "serialized_bytes": 1,
+              "concrete_builder_state_serialized": false
+            },
+            "elevation": 1.0,
+            "flag": 0.0,
+            "health": 300.0,
+            "is_shooting": false,
+            "mine_tile": -1,
+            "mounts": [
+              {
+                "flags": 0,
+                "aim_x": 0.0,
+                "aim_y": 0.0
+              }
+            ],
+            "carried_payload_count": 0,
+            "team": 1,
+            "saved_unit_type_id": 58,
+            "unit_type": "evoke",
+            "update_building": true,
+            "velocity": [
+              0.013552332296967506,
+              0.03415175527334213
+            ],
+            "position": [
+              916.52099609375,
+              724.1849365234375
+            ],
+            "chunk_bytes": 87,
+            "decoded_prefix_bytes": 44,
+            "decoded_suffix_bytes": 20,
+            "unparsed_payload_plan_rotation_shield_spawn_stack_status_bytes": 23,
+            "world_entity_not_contained_payload": true,
+            "offset_in_entities_region": 221
+          },
+          {
+            "entity_class": 5,
+            "saved_entity_class": 5,
+            "entity_id": 30,
+            "revision": 7,
+            "abilities_data": [],
+            "controller": {
+              "serialized_tag": 2,
+              "wire_kind": "generic_factory",
+              "serialized_bytes": 1,
+              "concrete_builder_state_serialized": false
+            },
+            "elevation": 1.0,
+            "flag": 0.0,
+            "health": 300.0,
+            "is_shooting": false,
+            "mine_tile": -1,
+            "mounts": [
+              {
+                "flags": 0,
+                "aim_x": 0.0,
+                "aim_y": 0.0
+              }
+            ],
+            "carried_payload_count": 0,
+            "team": 1,
+            "saved_unit_type_id": 58,
+            "unit_type": "evoke",
+            "update_building": true,
+            "velocity": [
+              0.10336297750473022,
+              0.2569504380226135
+            ],
+            "position": [
+              916.2359619140625,
+              720.0
+            ],
+            "chunk_bytes": 87,
+            "decoded_prefix_bytes": 44,
+            "decoded_suffix_bytes": 20,
+            "unparsed_payload_plan_rotation_shield_spawn_stack_status_bytes": 23,
+            "world_entity_not_contained_payload": true,
+            "offset_in_entities_region": 312
+          }
+        ]
+      },
+      "server_after": {
+        "count": 8,
+        "units": [
+          {
+            "entity_class": 5,
+            "saved_entity_class": 5,
+            "entity_id": 28,
+            "revision": 7,
+            "abilities_data": [],
+            "controller": {
+              "serialized_tag": 2,
+              "wire_kind": "generic_factory",
+              "serialized_bytes": 1,
+              "concrete_builder_state_serialized": false
+            },
+            "elevation": 1.0,
+            "flag": 0.0,
+            "health": 300.0,
+            "is_shooting": false,
+            "mine_tile": -1,
+            "mounts": [
+              {
+                "flags": 0,
+                "aim_x": 0.0,
+                "aim_y": 0.0
+              }
+            ],
+            "carried_payload_count": 0,
+            "team": 1,
+            "saved_unit_type_id": 58,
+            "unit_type": "evoke",
+            "update_building": true,
+            "velocity": [
+              0.0,
+              0.0
+            ],
+            "position": [
+              937.0451049804688,
+              704.9696044921875
+            ],
+            "chunk_bytes": 87,
+            "decoded_prefix_bytes": 44,
+            "decoded_suffix_bytes": 20,
+            "unparsed_payload_plan_rotation_shield_spawn_stack_status_bytes": 23,
+            "world_entity_not_contained_payload": true,
+            "offset_in_entities_region": 130
+          },
+          {
+            "entity_class": 5,
+            "saved_entity_class": 5,
+            "entity_id": 29,
+            "revision": 7,
+            "abilities_data": [],
+            "controller": {
+              "serialized_tag": 2,
+              "wire_kind": "generic_factory",
+              "serialized_bytes": 1,
+              "concrete_builder_state_serialized": false
+            },
+            "elevation": 1.0,
+            "flag": 0.0,
+            "health": 300.0,
+            "is_shooting": false,
+            "mine_tile": -1,
+            "mounts": [
+              {
+                "flags": 0,
+                "aim_x": 0.0,
+                "aim_y": 0.0
+              }
+            ],
+            "carried_payload_count": 0,
+            "team": 1,
+            "saved_unit_type_id": 58,
+            "unit_type": "evoke",
+            "update_building": true,
+            "velocity": [
+              0.0,
+              0.0
+            ],
+            "position": [
+              915.2797241210938,
+              734.7623291015625
+            ],
+            "chunk_bytes": 87,
+            "decoded_prefix_bytes": 44,
+            "decoded_suffix_bytes": 20,
+            "unparsed_payload_plan_rotation_shield_spawn_stack_status_bytes": 23,
+            "world_entity_not_contained_payload": true,
+            "offset_in_entities_region": 221
+          },
+          {
+            "entity_class": 5,
+            "saved_entity_class": 5,
+            "entity_id": 30,
+            "revision": 7,
+            "abilities_data": [],
+            "controller": {
+              "serialized_tag": 2,
+              "wire_kind": "generic_factory",
+              "serialized_bytes": 1,
+              "concrete_builder_state_serialized": false
+            },
+            "elevation": 1.0,
+            "flag": 0.0,
+            "health": 300.0,
+            "is_shooting": false,
+            "mine_tile": -1,
+            "mounts": [
+              {
+                "flags": 0,
+                "aim_x": 0.0,
+                "aim_y": 0.0
+              }
+            ],
+            "carried_payload_count": 0,
+            "team": 1,
+            "saved_unit_type_id": 58,
+            "unit_type": "evoke",
+            "update_building": true,
+            "velocity": [
+              0.0,
+              0.0
+            ],
+            "position": [
+              907.5822143554688,
+              712.2333374023438
+            ],
+            "chunk_bytes": 87,
+            "decoded_prefix_bytes": 44,
+            "decoded_suffix_bytes": 20,
+            "unparsed_payload_plan_rotation_shield_spawn_stack_status_bytes": 23,
+            "world_entity_not_contained_payload": true,
+            "offset_in_entities_region": 312
+          },
+          {
+            "entity_class": 5,
+            "saved_entity_class": 5,
+            "entity_id": 31,
+            "revision": 7,
+            "abilities_data": [],
+            "controller": {
+              "serialized_tag": 2,
+              "wire_kind": "generic_factory",
+              "serialized_bytes": 1,
+              "concrete_builder_state_serialized": false
+            },
+            "elevation": 1.0,
+            "flag": 0.0,
+            "health": 300.0,
+            "is_shooting": false,
+            "mine_tile": -1,
+            "mounts": [
+              {
+                "flags": 0,
+                "aim_x": 0.0,
+                "aim_y": 0.0
+              }
+            ],
+            "carried_payload_count": 0,
+            "team": 1,
+            "saved_unit_type_id": 58,
+            "unit_type": "evoke",
+            "update_building": true,
+            "velocity": [
+              0.0,
+              0.0
+            ],
+            "position": [
+              931.4806518554688,
+              726.6775512695312
+            ],
+            "chunk_bytes": 87,
+            "decoded_prefix_bytes": 44,
+            "decoded_suffix_bytes": 20,
+            "unparsed_payload_plan_rotation_shield_spawn_stack_status_bytes": 23,
+            "world_entity_not_contained_payload": true,
+            "offset_in_entities_region": 403
+          },
+          {
+            "entity_class": 5,
+            "saved_entity_class": 5,
+            "entity_id": 32,
+            "revision": 7,
+            "abilities_data": [],
+            "controller": {
+              "serialized_tag": 2,
+              "wire_kind": "generic_factory",
+              "serialized_bytes": 1,
+              "concrete_builder_state_serialized": false
+            },
+            "elevation": 1.0,
+            "flag": 0.0,
+            "health": 300.0,
+            "is_shooting": false,
+            "mine_tile": -1,
+            "mounts": [
+              {
+                "flags": 0,
+                "aim_x": 0.0,
+                "aim_y": 0.0
+              }
+            ],
+            "carried_payload_count": 0,
+            "team": 1,
+            "saved_unit_type_id": 58,
+            "unit_type": "evoke",
+            "update_building": true,
+            "velocity": [
+              0.0,
+              0.0
+            ],
+            "position": [
+              928.7816162109375,
+              714.7102661132812
+            ],
+            "chunk_bytes": 87,
+            "decoded_prefix_bytes": 44,
+            "decoded_suffix_bytes": 20,
+            "unparsed_payload_plan_rotation_shield_spawn_stack_status_bytes": 23,
+            "world_entity_not_contained_payload": true,
+            "offset_in_entities_region": 494
+          },
+          {
+            "entity_class": 5,
+            "saved_entity_class": 5,
+            "entity_id": 33,
+            "revision": 7,
+            "abilities_data": [],
+            "controller": {
+              "serialized_tag": 2,
+              "wire_kind": "generic_factory",
+              "serialized_bytes": 1,
+              "concrete_builder_state_serialized": false
+            },
+            "elevation": 1.0,
+            "flag": 0.0,
+            "health": 300.0,
+            "is_shooting": false,
+            "mine_tile": -1,
+            "mounts": [
+              {
+                "flags": 0,
+                "aim_x": 0.0,
+                "aim_y": 0.0
+              }
+            ],
+            "carried_payload_count": 0,
+            "team": 1,
+            "saved_unit_type_id": 58,
+            "unit_type": "evoke",
+            "update_building": true,
+            "velocity": [
+              0.0,
+              0.0
+            ],
+            "position": [
+              900.56298828125,
+              732.2344970703125
+            ],
+            "chunk_bytes": 87,
+            "decoded_prefix_bytes": 44,
+            "decoded_suffix_bytes": 20,
+            "unparsed_payload_plan_rotation_shield_spawn_stack_status_bytes": 23,
+            "world_entity_not_contained_payload": true,
+            "offset_in_entities_region": 585
+          },
+          {
+            "entity_class": 5,
+            "saved_entity_class": 5,
+            "entity_id": 34,
+            "revision": 7,
+            "abilities_data": [],
+            "controller": {
+              "serialized_tag": 2,
+              "wire_kind": "generic_factory",
+              "serialized_bytes": 1,
+              "concrete_builder_state_serialized": false
+            },
+            "elevation": 1.0,
+            "flag": 0.0,
+            "health": 300.0,
+            "is_shooting": false,
+            "mine_tile": -1,
+            "mounts": [
+              {
+                "flags": 0,
+                "aim_x": 0.0,
+                "aim_y": 0.0
+              }
+            ],
+            "carried_payload_count": 0,
+            "team": 1,
+            "saved_unit_type_id": 58,
+            "unit_type": "evoke",
+            "update_building": true,
+            "velocity": [
+              0.0,
+              0.0
+            ],
+            "position": [
+              908.0897216796875,
+              723.2417602539062
+            ],
+            "chunk_bytes": 87,
+            "decoded_prefix_bytes": 44,
+            "decoded_suffix_bytes": 20,
+            "unparsed_payload_plan_rotation_shield_spawn_stack_status_bytes": 23,
+            "world_entity_not_contained_payload": true,
+            "offset_in_entities_region": 676
+          },
+          {
+            "entity_class": 5,
+            "saved_entity_class": 5,
+            "entity_id": 35,
+            "revision": 7,
+            "abilities_data": [],
+            "controller": {
+              "serialized_tag": 2,
+              "wire_kind": "generic_factory",
+              "serialized_bytes": 1,
+              "concrete_builder_state_serialized": false
+            },
+            "elevation": 1.0,
+            "flag": 0.0,
+            "health": 300.0,
+            "is_shooting": false,
+            "mine_tile": -1,
+            "mounts": [
+              {
+                "flags": 0,
+                "aim_x": 0.0,
+                "aim_y": 0.0
+              }
+            ],
+            "carried_payload_count": 0,
+            "team": 1,
+            "saved_unit_type_id": 58,
+            "unit_type": "evoke",
+            "update_building": true,
+            "velocity": [
+              0.0,
+              0.0
+            ],
+            "position": [
+              918.9856567382812,
+              721.3052978515625
+            ],
+            "chunk_bytes": 87,
+            "decoded_prefix_bytes": 44,
+            "decoded_suffix_bytes": 20,
+            "unparsed_payload_plan_rotation_shield_spawn_stack_status_bytes": 23,
+            "world_entity_not_contained_payload": true,
+            "offset_in_entities_region": 767
+          }
+        ]
+      },
+      "client": {
+        "count": 8,
+        "units": [
+          {
+            "entity_class": 5,
+            "saved_entity_class": 5,
+            "entity_id": 28,
+            "revision": 7,
+            "abilities_data": [],
+            "controller": {
+              "serialized_tag": 2,
+              "wire_kind": "generic_factory",
+              "serialized_bytes": 1,
+              "concrete_builder_state_serialized": false
+            },
+            "elevation": 1.0,
+            "flag": 0.0,
+            "health": 300.0,
+            "is_shooting": false,
+            "mine_tile": -1,
+            "mounts": [
+              {
+                "flags": 0,
+                "aim_x": 0.0,
+                "aim_y": 0.0
+              }
+            ],
+            "carried_payload_count": 0,
+            "team": 1,
+            "saved_unit_type_id": 58,
+            "unit_type": "evoke",
+            "update_building": true,
+            "velocity": [
+              0.0,
+              0.0
+            ],
+            "position": [
+              938.6469116210938,
+              704.7222900390625
+            ],
+            "chunk_bytes": 87,
+            "decoded_prefix_bytes": 44,
+            "decoded_suffix_bytes": 20,
+            "unparsed_payload_plan_rotation_shield_spawn_stack_status_bytes": 23,
+            "world_entity_not_contained_payload": true,
+            "offset_in_entities_region": 130
+          },
+          {
+            "entity_class": 5,
+            "saved_entity_class": 5,
+            "entity_id": 29,
+            "revision": 7,
+            "abilities_data": [],
+            "controller": {
+              "serialized_tag": 2,
+              "wire_kind": "generic_factory",
+              "serialized_bytes": 1,
+              "concrete_builder_state_serialized": false
+            },
+            "elevation": 1.0,
+            "flag": 0.0,
+            "health": 300.0,
+            "is_shooting": false,
+            "mine_tile": -1,
+            "mounts": [
+              {
+                "flags": 0,
+                "aim_x": 0.0,
+                "aim_y": 0.0
+              }
+            ],
+            "carried_payload_count": 0,
+            "team": 1,
+            "saved_unit_type_id": 58,
+            "unit_type": "evoke",
+            "update_building": true,
+            "velocity": [
+              0.0,
+              0.0
+            ],
+            "position": [
+              916.5867919921875,
+              733.8065795898438
+            ],
+            "chunk_bytes": 87,
+            "decoded_prefix_bytes": 44,
+            "decoded_suffix_bytes": 20,
+            "unparsed_payload_plan_rotation_shield_spawn_stack_status_bytes": 23,
+            "world_entity_not_contained_payload": true,
+            "offset_in_entities_region": 221
+          },
+          {
+            "entity_class": 5,
+            "saved_entity_class": 5,
+            "entity_id": 30,
+            "revision": 7,
+            "abilities_data": [],
+            "controller": {
+              "serialized_tag": 2,
+              "wire_kind": "generic_factory",
+              "serialized_bytes": 1,
+              "concrete_builder_state_serialized": false
+            },
+            "elevation": 1.0,
+            "flag": 0.0,
+            "health": 300.0,
+            "is_shooting": false,
+            "mine_tile": -1,
+            "mounts": [
+              {
+                "flags": 0,
+                "aim_x": 0.0,
+                "aim_y": 0.0
+              }
+            ],
+            "carried_payload_count": 0,
+            "team": 1,
+            "saved_unit_type_id": 58,
+            "unit_type": "evoke",
+            "update_building": true,
+            "velocity": [
+              0.0,
+              0.0
+            ],
+            "position": [
+              906.198974609375,
+              711.3908081054688
+            ],
+            "chunk_bytes": 87,
+            "decoded_prefix_bytes": 44,
+            "decoded_suffix_bytes": 20,
+            "unparsed_payload_plan_rotation_shield_spawn_stack_status_bytes": 23,
+            "world_entity_not_contained_payload": true,
+            "offset_in_entities_region": 312
+          },
+          {
+            "entity_class": 5,
+            "saved_entity_class": 5,
+            "entity_id": 31,
+            "revision": 7,
+            "abilities_data": [],
+            "controller": {
+              "serialized_tag": 2,
+              "wire_kind": "generic_factory",
+              "serialized_bytes": 1,
+              "concrete_builder_state_serialized": false
+            },
+            "elevation": 1.0,
+            "flag": 0.0,
+            "health": 300.0,
+            "is_shooting": false,
+            "mine_tile": -1,
+            "mounts": [
+              {
+                "flags": 0,
+                "aim_x": 0.0,
+                "aim_y": 0.0
+              }
+            ],
+            "carried_payload_count": 0,
+            "team": 1,
+            "saved_unit_type_id": 58,
+            "unit_type": "evoke",
+            "update_building": true,
+            "velocity": [
+              0.0,
+              0.0
+            ],
+            "position": [
+              929.8652954101562,
+              726.5690307617188
+            ],
+            "chunk_bytes": 87,
+            "decoded_prefix_bytes": 44,
+            "decoded_suffix_bytes": 20,
+            "unparsed_payload_plan_rotation_shield_spawn_stack_status_bytes": 23,
+            "world_entity_not_contained_payload": true,
+            "offset_in_entities_region": 403
+          },
+          {
+            "entity_class": 5,
+            "saved_entity_class": 5,
+            "entity_id": 32,
+            "revision": 7,
+            "abilities_data": [],
+            "controller": {
+              "serialized_tag": 2,
+              "wire_kind": "generic_factory",
+              "serialized_bytes": 1,
+              "concrete_builder_state_serialized": false
+            },
+            "elevation": 1.0,
+            "flag": 0.0,
+            "health": 300.0,
+            "is_shooting": false,
+            "mine_tile": -1,
+            "mounts": [
+              {
+                "flags": 0,
+                "aim_x": 0.0,
+                "aim_y": 0.0
+              }
+            ],
+            "carried_payload_count": 0,
+            "team": 1,
+            "saved_unit_type_id": 58,
+            "unit_type": "evoke",
+            "update_building": true,
+            "velocity": [
+              0.0,
+              0.0
+            ],
+            "position": [
+              927.2984619140625,
+              715.361572265625
+            ],
+            "chunk_bytes": 87,
+            "decoded_prefix_bytes": 44,
+            "decoded_suffix_bytes": 20,
+            "unparsed_payload_plan_rotation_shield_spawn_stack_status_bytes": 23,
+            "world_entity_not_contained_payload": true,
+            "offset_in_entities_region": 494
+          },
+          {
+            "entity_class": 5,
+            "saved_entity_class": 5,
+            "entity_id": 33,
+            "revision": 7,
+            "abilities_data": [],
+            "controller": {
+              "serialized_tag": 2,
+              "wire_kind": "generic_factory",
+              "serialized_bytes": 1,
+              "concrete_builder_state_serialized": false
+            },
+            "elevation": 1.0,
+            "flag": 0.0,
+            "health": 300.0,
+            "is_shooting": false,
+            "mine_tile": -1,
+            "mounts": [
+              {
+                "flags": 0,
+                "aim_x": 0.0,
+                "aim_y": 0.0
+              }
+            ],
+            "carried_payload_count": 0,
+            "team": 1,
+            "saved_unit_type_id": 58,
+            "unit_type": "evoke",
+            "update_building": true,
+            "velocity": [
+              0.0,
+              0.0
+            ],
+            "position": [
+              899.5494384765625,
+              733.4988403320312
+            ],
+            "chunk_bytes": 87,
+            "decoded_prefix_bytes": 44,
+            "decoded_suffix_bytes": 20,
+            "unparsed_payload_plan_rotation_shield_spawn_stack_status_bytes": 23,
+            "world_entity_not_contained_payload": true,
+            "offset_in_entities_region": 585
+          },
+          {
+            "entity_class": 5,
+            "saved_entity_class": 5,
+            "entity_id": 34,
+            "revision": 7,
+            "abilities_data": [],
+            "controller": {
+              "serialized_tag": 2,
+              "wire_kind": "generic_factory",
+              "serialized_bytes": 1,
+              "concrete_builder_state_serialized": false
+            },
+            "elevation": 1.0,
+            "flag": 0.0,
+            "health": 300.0,
+            "is_shooting": false,
+            "mine_tile": -1,
+            "mounts": [
+              {
+                "flags": 0,
+                "aim_x": 0.0,
+                "aim_y": 0.0
+              }
+            ],
+            "carried_payload_count": 0,
+            "team": 1,
+            "saved_unit_type_id": 58,
+            "unit_type": "evoke",
+            "update_building": true,
+            "velocity": [
+              0.0,
+              0.0
+            ],
+            "position": [
+              907.7719116210938,
+              724.8292846679688
+            ],
+            "chunk_bytes": 87,
+            "decoded_prefix_bytes": 44,
+            "decoded_suffix_bytes": 20,
+            "unparsed_payload_plan_rotation_shield_spawn_stack_status_bytes": 23,
+            "world_entity_not_contained_payload": true,
+            "offset_in_entities_region": 676
+          },
+          {
+            "entity_class": 5,
+            "saved_entity_class": 5,
+            "entity_id": 35,
+            "revision": 7,
+            "abilities_data": [],
+            "controller": {
+              "serialized_tag": 2,
+              "wire_kind": "generic_factory",
+              "serialized_bytes": 1,
+              "concrete_builder_state_serialized": false
+            },
+            "elevation": 1.0,
+            "flag": 0.0,
+            "health": 300.0,
+            "is_shooting": false,
+            "mine_tile": -1,
+            "mounts": [
+              {
+                "flags": 0,
+                "aim_x": 0.0,
+                "aim_y": 0.0
+              }
+            ],
+            "carried_payload_count": 0,
+            "team": 1,
+            "saved_unit_type_id": 58,
+            "unit_type": "evoke",
+            "update_building": true,
+            "velocity": [
+              0.0,
+              0.0
+            ],
+            "position": [
+              919.437744140625,
+              722.861328125
+            ],
+            "chunk_bytes": 87,
+            "decoded_prefix_bytes": 44,
+            "decoded_suffix_bytes": 20,
+            "unparsed_payload_plan_rotation_shield_spawn_stack_status_bytes": 23,
+            "world_entity_not_contained_payload": true,
+            "offset_in_entities_region": 767
+          }
+        ]
+      }
+    },
+    "fixed_source_factory": {
+      "kind": "Builder",
+      "always_flee": true,
+      "flee_range": 500.0,
+      "only_assist": false
+    },
+    "factory_source_references": [
+      "target/verification/diagnostic115s-src/crates/mindustry/src/content/unit_types.rs:104,2216-2224,2245-2246",
+      "target/verification/diagnostic115s-src/crates/mindustry/src/io/entity_save.rs:147,228-310,323-415",
+      "target/verification/diagnostic115s-src/crates/mindustry/src/io/entity_schema.rs:665-687",
+      "target/verification/diagnostic115s-src/crates/mindustry/src/io/save_legacy.rs:72-106",
+      "target/verification/diagnostic115s-src/crates/mindustry/src/io/save_version.rs:424-439,477-492",
+      "target/verification/diagnostic115s-src/crates/mindustry/src/world/blocks/payloads/payload_source.rs:138,163-181,214-253",
+      "target/verification/diagnostic115s-src/crates/mindustry/src/world/blocks/payloads/state_io.rs:69-71,178-188",
+      "target/verification/diagnostic115s-src/crates/mindustry/src/io/building_save.rs:107-167"
+    ],
+    "controller_wire_boundary": "Serialized tag2 is generic factory, not the live Builder object or its internal state. Fixed115s Evoke source maps to Builder(always_flee=true,flee_range500,only_assist=false). Real source configuration, release, positions across saves and uninterrupted runtime establish the original crashing load/create/update chain, not every flee/assist/turret/plan behavior.",
+    "complete_builder_ai_behavior_tested": false
+  },
+  "actual_save_files": {
+    "before_server": {
+      "file": "D:\\MDT\\mindustryrust\\target\\verification\\network115s-server-profile\\config\\saves\\before.msav",
+      "sha256": "a32a904908764eab39b6108e8b15975fc991d531cb6a94d32a4fbfbd056d07cc"
+    },
+    "after_server": {
+      "file": "D:\\MDT\\mindustryrust\\target\\verification\\network115s-server-profile\\config\\saves\\after.msav",
+      "sha256": "aebf7bd971d8cd5e4c942dc5be8af2b92e6d2789c9560ee7b95bc65ffe018244"
+    },
+    "client": {
+      "file": "D:\\MDT\\mindustryrust\\target\\verification\\network115s-client-profile\\saves\\0.msav",
+      "sha256": "83db78e39b534161365cc0a98f60b4640e40e402f322f111e967cd94468fd75f"
+    },
+    "server_emitted": {
+      "file": "D:\\MDT\\mindustryrust\\target\\verification\\network115s-server-profile\\config\\saves\\emitted.msav",
+      "sha256": "a09e3eeca2ebf2375df88dd72831aa6dd4eddc34658a89ee508a29a1d11ba103"
+    }
+  },
+  "actual_client_save_ui": {
+    "name": "network115s",
+    "file": "network115s-client-profile/saves/0.msav",
+    "screenshots": [
+      "network115s-client-save-name.png",
+      "network115s-client-saved.png"
+    ]
+  },
+  "captures": [
+    {
+      "label": "initial-menu",
+      "hwnd": 20123004,
+      "width": 1350,
+      "height": 1050,
+      "screen_rect": {
+        "left": 973,
+        "top": 266,
+        "right": 2323,
+        "bottom": 1316
+      },
+      "file": "D:\\MDT\\mindustryrust\\target\\verification\\network115s-initial-menu.png",
+      "sha256": "6aaa2995eba1b89a2e5bc6d440d0a80666d037f3b349a0f8ca08e59eeab48142",
+      "bytes": 94353,
+      "utc_start": "2026-12-05T09:43:00.404788+00:00",
+      "utc_end": "2026-12-05T09:43:00.456304+00:00"
+    },
+    {
+      "label": "play-submenu",
+      "hwnd": 20123004,
+      "width": 1350,
+      "height": 1050,
+      "screen_rect": {
+        "left": 973,
+        "top": 266,
+        "right": 2323,
+        "bottom": 1316
+      },
+      "file": "D:\\MDT\\mindustryrust\\target\\verification\\network115s-play-submenu.png",
+      "sha256": "5eb56c7689790efee8dc7a0a4f170173e454337a1b5d5bcfbac369297b0b0ce9",
+      "bytes": 592264,
+      "utc_start": "2026-12-05T09:43:00.797169+00:00",
+      "utc_end": "2026-12-05T09:43:00.887544+00:00"
+    },
+    {
+      "label": "join-first-open",
+      "hwnd": 20123004,
+      "width": 1350,
+      "height": 1050,
+      "screen_rect": {
+        "left": 973,
+        "top": 266,
+        "right": 2323,
+        "bottom": 1316
+      },
+      "file": "D:\\MDT\\mindustryrust\\target\\verification\\network115s-join-first-open.png",
+      "sha256": "f82b0b0b7020e58d5ded02937ada0c0f508d27d93c3cc42a0de0517f724156df",
+      "bytes": 314502,
+      "utc_start": "2026-12-05T09:43:14.830516+00:00",
+      "utc_end": "2026-12-05T09:43:14.919704+00:00"
+    },
+    {
+      "label": "join-name",
+      "hwnd": 20123004,
+      "width": 1350,
+      "height": 1050,
+      "screen_rect": {
+        "left": 973,
+        "top": 266,
+        "right": 2323,
+        "bottom": 1316
+      },
+      "file": "D:\\MDT\\mindustryrust\\target\\verification\\network115s-join-name.png",
+      "sha256": "cc15526d256c13257011f8d00e346f26ceb614e1b54af9db05381d0d43cf665c",
+      "bytes": 304320,
+      "utc_start": "2026-12-05T09:43:33.889400+00:00",
+      "utc_end": "2026-12-05T09:43:33.962277+00:00"
+    },
+    {
+      "label": "direct-address",
+      "hwnd": 20123004,
+      "width": 1350,
+      "height": 1050,
+      "screen_rect": {
+        "left": 973,
+        "top": 266,
+        "right": 2323,
+        "bottom": 1316
+      },
+      "file": "D:\\MDT\\mindustryrust\\target\\verification\\network115s-direct-address.png",
+      "sha256": "e563a50dae45bdf077efe396d86f09378a48191b0acead64dac558796a69299e",
+      "bytes": 265275,
+      "utc_start": "2026-12-05T09:44:59.916707+00:00",
+      "utc_end": "2026-12-05T09:45:00.003314+00:00"
+    },
+    {
+      "label": "remote-loopback-card",
+      "hwnd": 20123004,
+      "width": 1350,
+      "height": 1050,
+      "screen_rect": {
+        "left": 90,
+        "top": 378,
+        "right": 1440,
+        "bottom": 1428
+      },
+      "file": "D:\\MDT\\mindustryrust\\target\\verification\\network115s-remote-loopback-card.png",
+      "sha256": "36a6b7bb90260e8eda6d9598a7bd6c21ad3919f7340b470dc4b2b042792a2385",
+      "bytes": 374538,
+      "utc_start": "2026-12-05T09:46:28.993540+00:00",
+      "utc_end": "2026-12-05T09:46:29.071934+00:00"
+    },
+    {
+      "label": "actual-world-before-input",
+      "hwnd": 20123004,
+      "width": 1350,
+      "height": 1050,
+      "screen_rect": {
+        "left": 58,
+        "top": 394,
+        "right": 1408,
+        "bottom": 1444
+      },
+      "file": "D:\\MDT\\mindustryrust\\target\\verification\\network115s-actual-world-before-input.png",
+      "sha256": "0e9183a3cca4a75aa9986403be0d8e711b658a0572e68d46f219daf4a5b4189c",
+      "bytes": 374405,
+      "utc_start": "2026-12-05T09:47:13.865021+00:00",
+      "utc_end": "2026-12-05T09:47:13.936688+00:00"
+    },
+    {
+      "label": "duo-built",
+      "hwnd": 20123004,
+      "width": 1350,
+      "height": 1050,
+      "screen_rect": {
+        "left": 58,
+        "top": 394,
+        "right": 1408,
+        "bottom": 1444
+      },
+      "file": "D:\\MDT\\mindustryrust\\target\\verification\\network115s-duo-built.png",
+      "sha256": "416c2b1e957cca5d17e09b8d7513ae6eae9473aa7d2f4534cda9ee92bf92bfe6",
+      "bytes": 249066,
+      "utc_start": "2026-12-05T09:47:58.936900+00:00",
+      "utc_end": "2026-12-05T09:47:59.014372+00:00"
+    },
+    {
+      "label": "source-selected-placement",
+      "hwnd": 20123004,
+      "width": 1350,
+      "height": 1050,
+      "screen_rect": {
+        "left": -1,
+        "top": 364,
+        "right": 1349,
+        "bottom": 1414
+      },
+      "file": "D:\\MDT\\mindustryrust\\target\\verification\\network115s-source-selected-placement.png",
+      "sha256": "8abffe54b61f6a757b0572c2382a498bad9940517df7749956be42cc5b6cc4db",
+      "bytes": 309488,
+      "utc_start": "2026-12-05T09:49:43.682700+00:00",
+      "utc_end": "2026-12-05T09:49:43.751767+00:00"
+    },
+    {
+      "label": "source-configuration",
+      "hwnd": 20123004,
+      "width": 1350,
+      "height": 1050,
+      "screen_rect": {
+        "left": -1,
+        "top": 364,
+        "right": 1349,
+        "bottom": 1414
+      },
+      "file": "D:\\MDT\\mindustryrust\\target\\verification\\network115s-source-configuration.png",
+      "sha256": "9442f9738b08ec6e09ff711d6521ce4459f29dfdd2f60a847d781fcb19f37104",
+      "bytes": 588307,
+      "utc_start": "2026-12-05T09:50:02.549719+00:00",
+      "utc_end": "2026-12-05T09:50:02.651794+00:00"
+    },
+    {
+      "label": "source-unit-list-bottom",
+      "hwnd": 20123004,
+      "width": 1350,
+      "height": 1050,
+      "screen_rect": {
+        "left": -1,
+        "top": 364,
+        "right": 1349,
+        "bottom": 1414
+      },
+      "file": "D:\\MDT\\mindustryrust\\target\\verification\\network115s-source-unit-list-bottom.png",
+      "sha256": "50e916b4cbde3eb55003f71c948777d81ec70e180e7eacbac08ca8024b9f0382",
+      "bytes": 578831,
+      "utc_start": "2026-12-05T09:50:26.947950+00:00",
+      "utc_end": "2026-12-05T09:50:27.040864+00:00"
+    },
+    {
+      "label": "evoke-option-hover",
+      "hwnd": 20123004,
+      "width": 1350,
+      "height": 1050,
+      "screen_rect": {
+        "left": -47,
+        "top": 321,
+        "right": 1303,
+        "bottom": 1371
+      },
+      "file": "D:\\MDT\\mindustryrust\\target\\verification\\network115s-evoke-option-hover.png",
+      "sha256": "83f83bd4419b6782881fdbcdd929d29a7c18b2bdcf9cdcf22b68906a7052f488",
+      "bytes": 438620,
+      "utc_start": "2026-12-05T09:50:47.391613+00:00",
+      "utc_end": "2026-12-05T09:50:47.486748+00:00"
+    },
+    {
+      "label": "source-evoke-emitted",
+      "hwnd": 20123004,
+      "width": 1350,
+      "height": 1050,
+      "screen_rect": {
+        "left": -47,
+        "top": 321,
+        "right": 1303,
+        "bottom": 1371
+      },
+      "file": "D:\\MDT\\mindustryrust\\target\\verification\\network115s-source-evoke-emitted.png",
+      "sha256": "5f6ac881efc5ea1c53645966a894a43062f34ea51c22b8e5fcdf4299cc3b7f92",
+      "bytes": 357863,
+      "utc_start": "2026-12-05T09:52:24.444670+00:00",
+      "utc_end": "2026-12-05T09:52:24.506307+00:00"
+    },
+    {
+      "label": "source-clear-options",
+      "hwnd": 20123004,
+      "width": 1350,
+      "height": 1050,
+      "screen_rect": {
+        "left": -47,
+        "top": 321,
+        "right": 1303,
+        "bottom": 1371
+      },
+      "file": "D:\\MDT\\mindustryrust\\target\\verification\\network115s-source-clear-options.png",
+      "sha256": "be62a8c9e8bd26c818e5ebb3bacba2dbc6c8fc73ed7985443b4338a7e03daaf8",
+      "bytes": 522294,
+      "utc_start": "2026-12-05T09:52:59.275274+00:00",
+      "utc_end": "2026-12-05T09:52:59.365196+00:00"
+    },
+    {
+      "label": "source-cleared-units-running",
+      "hwnd": 20123004,
+      "width": 1350,
+      "height": 1050,
+      "screen_rect": {
+        "left": -47,
+        "top": 321,
+        "right": 1303,
+        "bottom": 1371
+      },
+      "file": "D:\\MDT\\mindustryrust\\target\\verification\\network115s-source-cleared-units-running.png",
+      "sha256": "0d8ee5406971c708dede808908c90fede9ceba359f55c7447a16b688593d44d6",
+      "bytes": 403667,
+      "utc_start": "2026-12-05T09:53:28.641817+00:00",
+      "utc_end": "2026-12-05T09:53:28.694402+00:00"
+    },
+    {
+      "label": "network-pause",
+      "hwnd": 20123004,
+      "width": 1350,
+      "height": 1050,
+      "screen_rect": {
+        "left": -47,
+        "top": 321,
+        "right": 1303,
+        "bottom": 1371
+      },
+      "file": "D:\\MDT\\mindustryrust\\target\\verification\\network115s-network-pause.png",
+      "sha256": "ec6ec53e1bc37b12024567082d718317071c982d65f7eccc267504b4ab6edfb9",
+      "bytes": 220490,
+      "utc_start": "2026-12-05T09:53:29.043321+00:00",
+      "utc_end": "2026-12-05T09:53:29.102135+00:00"
+    },
+    {
+      "label": "client-save-dialog",
+      "hwnd": 20123004,
+      "width": 1350,
+      "height": 1050,
+      "screen_rect": {
+        "left": -47,
+        "top": 321,
+        "right": 1303,
+        "bottom": 1371
+      },
+      "file": "D:\\MDT\\mindustryrust\\target\\verification\\network115s-client-save-dialog.png",
+      "sha256": "4b0d337897228a534c0918a0e8c6d99acf54dfd738db9a4d27d4876545cd8451",
+      "bytes": 105317,
+      "utc_start": "2026-12-05T09:54:05.432914+00:00",
+      "utc_end": "2026-12-05T09:54:05.512301+00:00"
+    },
+    {
+      "label": "client-save-name",
+      "hwnd": 20123004,
+      "width": 1350,
+      "height": 1050,
+      "screen_rect": {
+        "left": -47,
+        "top": 321,
+        "right": 1303,
+        "bottom": 1371
+      },
+      "file": "D:\\MDT\\mindustryrust\\target\\verification\\network115s-client-save-name.png",
+      "sha256": "b4cb7dfbbddff50046e5f257f15040182e4e0edc72c95477de6413b5785e90aa",
+      "bytes": 45645,
+      "utc_start": "2026-12-05T09:54:30.378894+00:00",
+      "utc_end": "2026-12-05T09:54:30.447949+00:00"
+    },
+    {
+      "label": "client-saved",
+      "hwnd": 20123004,
+      "width": 1350,
+      "height": 1050,
+      "screen_rect": {
+        "left": -47,
+        "top": 321,
+        "right": 1303,
+        "bottom": 1371
+      },
+      "file": "D:\\MDT\\mindustryrust\\target\\verification\\network115s-client-saved.png",
+      "sha256": "894726214447ef62aadb4d0ebbbc2524a4086052ec1758afec0094dbf3178fc4",
+      "bytes": 121204,
+      "utc_start": "2026-12-05T09:54:55.003076+00:00",
+      "utc_end": "2026-12-05T09:54:55.067585+00:00"
+    },
+    {
+      "label": "disconnect-confirm",
+      "hwnd": 20123004,
+      "width": 1350,
+      "height": 1050,
+      "screen_rect": {
+        "left": -47,
+        "top": 321,
+        "right": 1303,
+        "bottom": 1371
+      },
+      "file": "D:\\MDT\\mindustryrust\\target\\verification\\network115s-disconnect-confirm.png",
+      "sha256": "aba88471685eb51f9824166212782ee1aa2124a27bdb300512c2d7f239345b61",
+      "bytes": 212968,
+      "utc_start": "2026-12-05T09:54:55.761433+00:00",
+      "utc_end": "2026-12-05T09:54:55.842648+00:00"
+    },
+    {
+      "label": "disconnected-menu",
+      "hwnd": 20123004,
+      "width": 1350,
+      "height": 1050,
+      "screen_rect": {
+        "left": -47,
+        "top": 321,
+        "right": 1303,
+        "bottom": 1371
+      },
+      "file": "D:\\MDT\\mindustryrust\\target\\verification\\network115s-disconnected-menu.png",
+      "sha256": "809a32869b4a8012d5c0c4b30e794a093396673679377575e195eb5344aab434",
+      "bytes": 268800,
+      "utc_start": "2026-12-05T09:55:32.227876+00:00",
+      "utc_end": "2026-12-05T09:55:32.313121+00:00"
+    }
+  ],
+  "known_observation_corrections": {
+    "initial-menu": "Desktop capture was briefly occluded by unrelated desktop windows; not game-state evidence.",
+    "remote-loopback-card": "Actual next screen was already the Maze world, not a remote-server card; acceptance uses independently observed loopback sockets, actual name and server players, not this label.",
+    "duo-built": "Desktop terminal occluded part of the image; actual observed save proves seven Duo tiles112,73..79, not a single expected114,84 build.",
+    "evoke-option-hover": "No tooltip text is claimed; emitted save proves the actual selected content was evoke58.",
+    "disconnected-menu": "Main menu with actual red Connection closed error notice after active Quit; not clean-disconnect UX."
+  },
+  "desktop_input_interference": "Game focus and window/camera position changed while the scene was active. Input paused whenever the owned window lost global foreground; actual post-change screens and server save data determined subsequent steps. No ownership is inferred for extra Duo/zoom changes.",
+  "known_remaining_issues": [
+    {
+      "name": "active_quit_connection_closed_notice",
+      "actual_sequence": "Client Save UI completed, Escape to Pause, Quit and confirmation, serverplayers0, then main-menu Connection closed error notice. Server was still running. Confirming the notice and pressing menu Quit exited client0; only then server received exit and exited0.",
+      "screenshot": "network115s-disconnected-menu.png",
+      "owner": "/root/network_quit_notice120",
+      "requires_new_native_run_for_this_acceptance": false
+    },
+    {
+      "name": "minimap_shutdown_diagnostic",
+      "actual_stderr_line": "Minimap pixmap is not initialized",
+      "scope": "Observed client stderr line retained; process exit was0. No suppression or clean-log claim."
+    }
+  ],
+  "final_settings_sha256": "8999b86daf09cc47db596dffcf4a5647eae677bf2e7af5e5bb8b94aacf47b4b8",
+  "actual_logs": {
+    "client_stdout": {
+      "file": "network115s-client.stdout.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "client_stderr": {
+      "file": "network115s-client.stderr.log",
+      "sha256": "1d5a32efaeb8a5fc33c765554425e94ba26049253004aee7d105b3f1df022660"
+    },
+    "server_stdout": {
+      "file": "network115s-server.stdout.log",
+      "sha256": "cd4b24c9cb0674070d6c061b176bde5c70d481211698c509134392dde701007e"
+    },
+    "server_stderr": {
+      "file": "network115s-server.stderr.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  },
+  "prior115r_failure_preserved": true,
+  "root_executable_unchanged_during_run": true,
+  "user_original_profile_and_processes_not_modified_by_native_owner": true,
+  "delivery_not_modified_by_native_owner": true,
+  "independent_readonly_review": "network_save_reader checked actual emitted/after/client source config and entities, full grid comparisons and final four-save SHA stability; root reviewed actual Source/released-unit/client-save images and accepted this limited scope."
+}

@@ -1320,7 +1320,7 @@ pub fn change_team(
 }
 pub fn change_team_base(
     world: &mut World,
-    _combat: &mut CombatWorld,
+    combat: &mut CombatWorld,
     units: &mut UnitWorld,
     frame: &mut UnitFrameContext<'_, '_>,
     reference: &BuildingRef,
@@ -1373,8 +1373,12 @@ pub fn change_team_base(
         let mut indexer = std::mem::take(&mut world.block_indexer);
         indexer.remove_index_with(
             world,
+            access.world,
             world.resolve_tile(&source_tile),
             detached_building.as_deref(),
+            detached_unit.as_deref(),
+            &combat.bullet_types,
+            &frame.detached_turrets,
         );
         world.block_indexer = indexer;
     }
@@ -1391,7 +1395,15 @@ pub fn change_team_base(
     }
     if valid {
         let mut indexer = std::mem::take(&mut world.block_indexer);
-        indexer.add_index(world, world.resolve_tile(&source_tile));
+        indexer.add_index_with(
+            world,
+            access.world,
+            world.resolve_tile(&source_tile),
+            detached_building.as_deref(),
+            detached_unit.as_deref(),
+            &combat.bullet_types,
+            &frame.detached_turrets,
+        );
         world.block_indexer = indexer;
         let mut event = BuildTeamChangeEvent::default();
         event.set(previous, reference.clone());

@@ -153,6 +153,7 @@ impl super::Application {
         let player = self.logic.players.player(self.local_player_id).reference.clone();
         self.with_input_simulation(|desktop, _, bindings, _, _, _, logic, services| {
             let mut frame = UnitFrameContext {
+                detached_turrets: Vec::new(),
                 state: &mut logic.state,
                 paths: &mut logic.pathfinder,
                 fog: &mut logic.fog,

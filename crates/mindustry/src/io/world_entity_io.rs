@@ -303,6 +303,7 @@ fn install_entity(
                 state.set_unit(unit.id);
             }
             let mut frame = UnitFrameContext {
+                detached_turrets: Vec::new(),
                 state: &mut logic.state,
                 paths: &mut logic.pathfinder,
                 fog: &mut logic.fog,

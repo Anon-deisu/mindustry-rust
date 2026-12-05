@@ -11,7 +11,8 @@ fn implemented(kind: &UnitControllerKind) -> bool {
             | UnitControllerKind::Logic(_)
             | UnitControllerKind::Command
             | UnitControllerKind::Factory(
-                ControllerFactory::Flying
+                ControllerFactory::Builder { .. }
+                    | ControllerFactory::Flying
                     | ControllerFactory::Boost
                     | ControllerFactory::Hug
                     | ControllerFactory::Suicide
@@ -117,10 +118,19 @@ impl AiRuntime {
             let controller = units.retired_controllers.get(&unit.object_id).map(Box::as_ref)
                 .or_else(|| self.controllers.get(&unit.id)
                     .filter(|controller| controller.bound_unit_object() == Some(unit.object_id)));
-            (matches!(unit.controller, UnitControllerKind::Ground|UnitControllerKind::Factory(ControllerFactory::Hug|ControllerFactory::Suicide)) ||
-                matches!(controller,Some(ControllerState::Logic(logic)) if logic.control==crate::logic::LUnitControl::AutoPathfind&&!unit.is_flying())).then_some((
+            let definition = units.unit_type(unit.type_id);
+            let builder = matches!(unit.controller, UnitControllerKind::Factory(ControllerFactory::Builder { .. }))
+                || matches!(controller, Some(ControllerState::Command(command)) if
+                    matches!(command.command.and_then(|id| world.unit_commands[id as usize].controller),
+                        Some(ControllerFactory::Builder { .. })));
+            let builder_ground = builder
+                && BuilderAI::use_fallback(unit, state)
+                && BuilderAI::fallback_kind(unit, definition, state) == builder_ai::BuilderFallbackKind::Ground;
+            (builder_ground
+                || matches!(unit.controller, UnitControllerKind::Ground|UnitControllerKind::Factory(ControllerFactory::Hug|ControllerFactory::Suicide))
+                || matches!(controller,Some(ControllerState::Logic(logic)) if logic.control==crate::logic::LUnitControl::AutoPathfind&&!unit.is_flying())).then_some((
                 unit.team,
-                path_cost(units.unit_type(unit.type_id).flowfield_path_type),
+                path_cost(definition.flowfield_path_type),
             ))
         })
         .collect();
@@ -169,12 +179,18 @@ impl AiRuntime {
     fn create_state(
         unit: &Unit,
         definition: &UnitType,
+        rules: &crate::game::Rules,
         time: f32,
         random: &mut crate::arc::math::Rand,
     ) -> ControllerState {
         let id = unit.id;
         let kind = &unit.controller;
         let mut controller = match kind {
+            UnitControllerKind::Factory(ControllerFactory::Builder { always_flee, flee_range, only_assist }) => {
+                ControllerState::Builder(BuilderAI::new(
+                    AIController::new(id, time, random), *always_flee, *flee_range, *only_assist,
+                ))
+            }
             UnitControllerKind::Command => ControllerState::Command(command_ai::CommandAI::new(
                 AIController::new(id, time, random),
                 definition,
@@ -228,7 +244,7 @@ impl AiRuntime {
             UnitControllerKind::Ai => ControllerState::Base(AIController::new(id, time, random)),
             _ => unreachable!("controller list contains only implemented kinds"),
         };
-        controller.bind_unit_object(unit, definition);
+        controller.bind_sync_unit(unit, definition, rules);
         controller
     }
     pub fn loaded_controller(
@@ -246,13 +262,14 @@ impl AiRuntime {
             };
             return Err(command_ai::CommandError::ControllerUnavailable(*factory));
         }
-        Ok(Self::create_state(unit, definition, time, random))
+        Ok(Self::create_state(unit, definition, rules, time, random))
     }
     fn take_update_controller(
         unit: &Unit,
         units: &mut UnitWorld,
         definition: &UnitType,
         world: &mut World,
+        rules: &crate::game::Rules,
     ) -> (ControllerState, bool) {
         let (previous, retired) = if let Some(controller) = units.retired_controllers.remove(&unit.object_id) {
             (Some(*controller), true)
@@ -267,7 +284,7 @@ impl AiRuntime {
         };
         let controller = match previous {
             Some(controller) if controller.matches_kind(&unit.controller) => controller,
-            _ => Self::create_state(unit, definition, world.time, &mut world.rng),
+            _ => Self::create_state(unit, definition, rules, world.time, &mut world.rng),
         };
         (controller, retired)
     }
@@ -319,7 +336,7 @@ impl AiRuntime {
         let definition_ref = units.unit_type_ref(unit.type_id);
         let definition = &*definition_ref;
         let (mut owned_controller, retired_controller) =
-            Self::take_update_controller(unit, units, definition, world);
+            Self::take_update_controller(unit, units, definition, world, &frame.state.rules);
         if let ControllerState::Command(command) = &mut owned_controller {
             let time = world.time;
             let mut host = command_runtime::CommandWorld {
@@ -344,6 +361,18 @@ impl AiRuntime {
                 }
             }
             Self::restore_update_controller(unit, units, owned_controller, retired_controller);
+            return Ok(AiUpdate::Active);
+        }
+        if let ControllerState::Builder(builder) = &mut owned_controller {
+            let time = world.time;
+            let mut host = command_runtime::CommandWorld {
+                world, units, frame, combat, time, delta,
+            };
+            // A direct BuilderAI has no CommandAI stances: hasStance is false,
+            // and BuilderAI.shouldFire is true. The controller identity stays Builder.
+            let result = host.update_builder_controller(builder, unit, definition, false, true);
+            Self::restore_update_controller(unit, units, owned_controller, retired_controller);
+            result.map_err(std::io::Error::other)?;
             return Ok(AiUpdate::Active);
         }
         let controller = &mut owned_controller;
@@ -479,8 +508,8 @@ impl AiRuntime {
                 controller.update_unit();
                 None
             }
-            ControllerState::Command(_) => {
-                unreachable!("Command controllers are dispatched through CommandWorld")
+            ControllerState::Command(_) | ControllerState::Builder(_) => {
+                unreachable!("Command and Builder controllers are dispatched through CommandWorld")
             }
             ControllerState::Repair(repair) => {
                 repair.base.update_visuals(unit, definition, &view!());

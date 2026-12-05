@@ -190,6 +190,7 @@ impl super::Application {
                 };
                 let mut effect_owner = effects.borrow_mut();
                 let mut frame = UnitFrameContext {
+                    detached_turrets: Vec::new(),
                     state: &mut *state,
                     paths: &mut *paths,
                     fog: &mut *fog,

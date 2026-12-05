@@ -160,7 +160,7 @@ impl PrebuildAI {
             if transfer.is_some() {
                 return transfer;
             }
-        } else if let Some(plan_ref) = unit.plans.front().cloned() {
+        } else if let Some(plan_ref) = unit.build_plan_ref().cloned() {
             let plan = plan_ref.borrow();
             let build_context = environment.context(world, context.units);
             let valid = !self
@@ -174,17 +174,20 @@ impl PrebuildAI {
                     || if plan.breaking {
                         Build::valid_break(&build_context, unit.team, plan.x, plan.y)
                     } else {
-                        Build::valid_place_with_detached(
-                            &build_context,
-                            plan.block.as_ref().unwrap(),
-                            unit.team,
-                            plan.x,
-                            plan.y,
-                            plan.rotation,
-                            true,
-                            true,
-                            Some(unit),
-                        )
+                        // Build.validPlaceIgnoreUnits rejects a null block before visibility checks.
+                        plan.block.as_ref().is_some_and(|block| {
+                            Build::valid_place_with_detached(
+                                &build_context,
+                                block,
+                                unit.team,
+                                plan.x,
+                                plan.y,
+                                plan.rotation,
+                                true,
+                                true,
+                                Some(unit),
+                            )
+                        })
                     });
             if valid {
                 let range = (definition.build_range - 20.0).min(100.0);

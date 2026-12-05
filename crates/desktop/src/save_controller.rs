@@ -376,6 +376,7 @@ impl super::Application {
             return self.with_editor_simulation(|editor, logic, services| {
                 let mut access = mindustry::entities::UnitCombatAccess::new(&mut logic.units);
                 let mut frame = mindustry::core::runtime_context::UnitFrameContext {
+                    detached_turrets: Vec::new(),
                     state: &mut logic.state,
                     paths: &mut logic.pathfinder,
                     fog: &mut logic.fog,
@@ -472,6 +473,7 @@ impl super::Application {
                     let default_team = logic.state.rules.default_team;
                     let wave_team = logic.state.rules.wave_team;
                     let mut frame = mindustry::core::runtime_context::UnitFrameContext {
+                        detached_turrets: Vec::new(),
                         state: &mut logic.state,
                         paths: &mut logic.pathfinder,
                         fog: &mut logic.fog,

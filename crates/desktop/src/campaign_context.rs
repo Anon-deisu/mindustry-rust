@@ -359,6 +359,7 @@ impl SaveRuntimeHooks for DesktopCampaignHooks<'_, '_> {
             );
             let mut services = borrow_services!(self, registry, resources, &mut sound);
             let mut frame = UnitFrameContext {
+                detached_turrets: Vec::new(),
                 state: &mut logic.state,
                 paths: &mut logic.pathfinder,
                 fog: &mut logic.fog,

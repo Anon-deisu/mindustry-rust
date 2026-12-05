@@ -13,6 +13,7 @@ impl super::Application {
         }
         self.with_editor_simulation(|editor, logic, services| {
             let mut frame = mindustry::core::runtime_context::UnitFrameContext {
+                detached_turrets: Vec::new(),
                 state: &mut logic.state,
                 paths: &mut logic.pathfinder,
                 fog: &mut logic.fog,

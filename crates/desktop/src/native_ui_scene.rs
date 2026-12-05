@@ -526,6 +526,7 @@ impl Application {
             }
             let actions = self.with_editor_simulation(|editor, logic, services| {
                 let mut frame = mindustry::core::runtime_context::UnitFrameContext {
+                    detached_turrets: Vec::new(),
                     state: &mut logic.state,
                     paths: &mut logic.pathfinder,
                     fog: &mut logic.fog,
@@ -1014,6 +1015,7 @@ impl Application {
                         params: &mut planet_dialog.state,
                     };
                     let mut context = SimulationEventContext {
+                        detached_turrets: Vec::new(),
                         universe_draw: Some(&mut draw),
                         render: Some(TileRenderContext {
                             blocks: &mut *blocks,

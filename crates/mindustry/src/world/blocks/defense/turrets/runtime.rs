@@ -2101,13 +2101,15 @@ impl TurretBuild {
         spawn.mover = shot.mover.clone();
         spawn.aim = self.target_pos;
         drop(config_guard);
-        let created = combat.create_with_building(
-            world,
-            spawn,
-            &mut crate::entities::UnitCombatAccess::new(units),
-            building,
-            frame,
-        )?;
+        let created = frame.with_turret_state(building.object_ref(), self, |frame| {
+            combat.create_with_building(
+                world,
+                spawn,
+                &mut crate::entities::UnitCombatAccess::new(units),
+                building,
+                frame,
+            )
+        })?;
         let config_guard = config_handle.borrow();
         let config = &*config_guard;
         let rotation = self.rotation;

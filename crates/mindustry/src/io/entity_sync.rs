@@ -64,7 +64,7 @@ use crate::{
         Unit, UnitCombatAccess, UnitWorld,
         abilities::{Ability, EmptyDataAbility},
         unit_ref::UnitRef,
-        units::{ai_controller::AIController, unit_controller::UnitControllerKind},
+        units::{BuildPlanRef, ai_controller::AIController, unit_controller::UnitControllerKind},
     },
     type_::ControllerFactory,
 };
@@ -428,6 +428,7 @@ fn read_unit_sync_owned(
             effects: &mut logic.effects,
             spawner: &mut logic.spawner,
             unit_physics: &mut logic.physics,
+            detached_turrets: Vec::new(),
             services,
         };
         logic.units.add_retained(
@@ -721,16 +722,13 @@ pub fn read_unit_sync_fields(
                             "Unit.plans does not yet represent a null network queue",
                         )
                     })?;
-                    let plans: VecDeque<_> =
-                        plans
-                            .into_iter()
-                            .map(|plan| {
-                                plan.ok_or_else(|| {
-                        io::Error::new(io::ErrorKind::Unsupported,
-                            "Unit.plans does not yet represent null network queue entries")
-                    })
-                            })
-                            .collect::<io::Result<_>>()?;
+                    let plans: VecDeque<_> = plans
+                        .into_iter()
+                        .map(|plan| match plan {
+                            Some(plan) => plan,
+                            None => BuildPlanRef::null(),
+                        })
+                        .collect();
                     logic
                         .units
                         .resolve_ref_mut(&mut logic.world, reference, None)

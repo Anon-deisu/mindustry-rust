@@ -807,6 +807,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                 self.units,
                 &self.frame.state.rules,
                 crate::ai::WaveFrame {
+                    detached_turrets: self.frame.detached_turrets.clone(),
                     combat: self.combat,
                     paths: self.frame.paths,
                     fog: self.frame.fog,

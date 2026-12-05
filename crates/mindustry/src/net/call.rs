@@ -162,6 +162,7 @@ pub fn unit_despawn(
     unit: Option<&crate::entities::unit_ref::UnitRef>,
 ) -> io::Result<()> {
     let mut frame = crate::core::runtime_context::UnitFrameContext {
+        detached_turrets: Vec::new(),
         state: &mut logic.state,
         paths: &mut logic.pathfinder,
         fog: &mut logic.fog,
@@ -186,6 +187,7 @@ pub fn unit_safe_death(
     unit: Option<&crate::entities::unit_ref::UnitRef>,
 ) -> io::Result<()> {
     let mut frame = crate::core::runtime_context::UnitFrameContext {
+        detached_turrets: Vec::new(),
         state: &mut logic.state,
         paths: &mut logic.pathfinder,
         fog: &mut logic.fog,

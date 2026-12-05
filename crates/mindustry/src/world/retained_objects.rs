@@ -424,16 +424,7 @@ fn scan_unit(g: &mut Graph, unit: &Unit) {
         scan_payload(g, node, payload);
     }
     for plan in &unit.plans {
-        let shared = Node::Shared(BUILD_PLAN, plan.allocation_id());
-        if g.shared(node, shared, plan.reference_count()) {
-            let plan = plan.borrow();
-            if let Some(block) = &plan.block {
-                g.block(shared, block);
-            }
-            if let Some(config) = &plan.config {
-                scan_config(g, shared, config);
-            }
-        }
+        scan_build_plan(g, node, plan);
     }
 }
 fn scan_payload(g: &mut Graph, owner: Node, payload: &Payload) {
@@ -756,9 +747,37 @@ fn scan_ai_targets(g: &mut Graph, owner: Node, ai: &crate::entities::units::ai_c
     }
 }
 
+fn scan_build_plan(g: &mut Graph, owner: Node, plan: &crate::entities::units::BuildPlanRef) {
+    // A null queue entry has no allocation or reference edge; it stays in the queue.
+    if !plan.is_null() {
+        let shared = Node::Shared(BUILD_PLAN, plan.allocation_id());
+        if g.shared(owner, shared, plan.reference_count()) {
+            let plan = plan.borrow();
+            if let Some(block) = &plan.block {
+                g.block(shared, block);
+            }
+            if let Some(config) = &plan.config {
+                scan_config(g, shared, config);
+            }
+        }
+    }
+}
+
+fn scan_block_plan(g: &mut Graph, owner: Node, plan: &crate::game::teams::BlockPlanRef) {
+    let shared = Node::Shared(BLOCK_PLAN, plan.allocation_id());
+    if g.shared(owner, shared, plan.reference_count()) {
+        let plan = plan.borrow();
+        g.block(shared, &plan.block);
+        if let Some(config) = &plan.config {
+            scan_config(g, shared, config);
+        }
+    }
+}
+
 fn scan_controller(g: &mut Graph, node: Node, controller: &crate::ai::types::ControllerState) {
     use crate::ai::types::{
         ControllerState,
+        builder_ai::BuilderFallback,
         command_ai::CommandPosition,
         command_target::CommandTarget,
         logic_ai::ExecutionCache,
@@ -768,6 +787,31 @@ fn scan_controller(g: &mut Graph, node: Node, controller: &crate::ai::types::Con
     // internal references rather than keeping an unreachable target cycle alive.
     match controller {
         ControllerState::Base(ai) => scan_ai_targets(g, node, ai),
+        ControllerState::Builder(ai) => {
+            scan_ai_targets(g, node, &ai.base);
+            if let Some(enemy) = &ai.enemy {
+                scan_weapon_target(g, node, enemy);
+            }
+            for unit in ai.assist_following.iter().chain(ai.following.iter()) {
+                g.unit(node, unit);
+            }
+            if let Some(plan) = &ai.last_plan {
+                scan_block_plan(g, node, plan);
+            }
+            if let Some(fallback) = &ai.fallback {
+                match fallback {
+                    BuilderFallback::Prebuild(ai) => {
+                        scan_ai_targets(g, node, &ai.base);
+                        ai.visit_block_refs(&mut |block| g.block(node, block));
+                        if let Some(plan) = ai.last_plan_ref() {
+                            scan_block_plan(g, node, plan);
+                        }
+                    }
+                    BuilderFallback::Flying(ai) => scan_ai_targets(g, node, &ai.base),
+                    BuilderFallback::Ground(ai) => scan_ai_targets(g, node, &ai.base),
+                }
+            }
+        }
         ControllerState::Ground(ai) => scan_ai_targets(g, node, &ai.base),
         ControllerState::Flying(ai) => scan_ai_targets(g, node, &ai.base),
         ControllerState::Missile(ai) => scan_ai_targets(g, node, &ai.base),
@@ -787,16 +831,7 @@ fn scan_controller(g: &mut Graph, node: Node, controller: &crate::ai::types::Con
                 nested.visit_building_refs(&mut |building| g.building(node, building));
                 nested.visit_unit_refs(&mut |unit| g.unit(node, unit));
                 nested.visit_block_refs(&mut |block| g.block(node, block));
-                nested.visit_block_plan_refs(&mut |plan| {
-                    let shared = Node::Shared(BLOCK_PLAN, plan.allocation_id());
-                    if g.shared(node, shared, plan.reference_count()) {
-                        let plan = plan.borrow();
-                        g.block(shared, &plan.block);
-                        if let Some(config) = &plan.config {
-                            scan_config(g, shared, config);
-                        }
-                    }
-                });
+                nested.visit_block_plan_refs(&mut |plan| scan_block_plan(g, node, plan));
             }
             for target in ai.attack_target.iter().chain(ai.command_queue.iter().filter_map(|entry| {
                 match entry {
@@ -824,16 +859,7 @@ fn scan_controller(g: &mut Graph, node: Node, controller: &crate::ai::types::Con
             if let Some(processor) = &ai.controller {
                 g.building(node, processor);
             }
-            let shared = Node::Shared(BUILD_PLAN, ai.plan.allocation_id());
-            if g.shared(node, shared, ai.plan.reference_count()) {
-                let plan = ai.plan.borrow();
-                if let Some(block) = &plan.block {
-                    g.block(shared, block);
-                }
-                if let Some(config) = &plan.config {
-                    scan_config(g, shared, config);
-                }
-            }
+            scan_build_plan(g, node, &ai.plan);
             for cache in ai.execution_cache.values() {
                 match cache {
                     ExecutionCache::Locate(cache) => {
@@ -1087,6 +1113,11 @@ pub(crate) fn collect(world: &mut World, units: &mut UnitWorld) {
             graph.root(Node::Unit(unit.object_id()));
         }
     }
+    // QuadTree.remove follows the current dynamic range. A failed removal
+    // leaves its original Building reference alive even after payload pickup.
+    world.block_indexer.visit_turret_refs(&mut |building| {
+        graph.root(Node::Building(building.object_id()));
+    });
     crate::world::blocks::power::placement_callbacks::visit_retained_graphs(|id| {
         graph.root(Node::PowerGraph(id));
     });

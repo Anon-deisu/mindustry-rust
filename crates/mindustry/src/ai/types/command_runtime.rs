@@ -47,6 +47,102 @@ pub struct CommandWorld<'a, 'frame, 'services> {
     pub time: f32,
     pub delta: f32,
 }
+impl CommandWorld<'_, '_, '_> {
+    pub(super) fn update_builder_controller(
+        &mut self,
+        controller: &mut BuilderAI,
+        unit: &mut Unit,
+        definition: &UnitType,
+        hold: bool,
+        should_fire: bool,
+    ) -> Result<(), CommandError> {
+        controller.prepare_fallback(
+            unit, definition, self.frame.state, self.time, &mut self.world.rng,
+        );
+        if BuilderAI::use_fallback(unit, self.frame.state) {
+            match controller.fallback.as_mut().unwrap() {
+                BuilderFallback::Prebuild(ai) => {
+                    let transfer = {
+                        let visibility = crate::core::logic::frame_build_visibility(self.world, self.frame);
+                        let environment = crate::core::logic::frame_build_environment(self.world, self.frame, &visibility);
+                        let view = self.ai();
+                        ai.base.update_visuals(unit, definition, &view);
+                        ai.base.update_targeting(unit, definition, &view);
+                        ai.update_movement(unit, definition, &view, &environment)
+                    };
+                    if let Some(transfer) = transfer {
+                        let core = transfer.building.clone();
+                        self.transfer_mined_items(unit, transfer)?;
+                        ai.finish_transfer(unit, &self.ai(), &core);
+                    }
+                }
+                BuilderFallback::Flying(ai) => {
+                    {
+                        let view = self.ai();
+                        ai.base.update_visuals(unit, definition, &view);
+                        ai.update_targeting(unit, definition, &view);
+                    }
+                    if ai.base.should_unload_payload(unit, definition, &self.ai()) {
+                        self.drop_payload(unit, definition)?;
+                    }
+                    ai.update_movement(unit, definition, &self.ai());
+                }
+                BuilderFallback::Ground(ai) => {
+                    // The retained fallback can stay Ground after rules/type changes.
+                    // Request its actual field, not a fresh fallback-kind prediction.
+                    {
+                        let world = &*self.world;
+                        let units = &*self.units;
+                        let state = &*self.frame.state;
+                        let spawn_positions: Vec<_> = units.ai.frame_spawns.iter()
+                            .map(|position| World::to_tile(position.x) + World::to_tile(position.y) * world.width())
+                            .collect();
+                        let status_damage = |id: crate::ContentId| units.status_effects[id as usize].damage;
+                        let building_solid = |building: &crate::world::Building| world.resolve_block(&building.block).solid;
+                        let adapter = crate::ai::WorldPathAdapter {
+                            world, rules: &state.rules, status_damage: &status_damage, building_solid: &building_solid,
+                        };
+                        let now_ms = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64;
+                        self.frame.paths.ensure_core_field(
+                            &adapter, state, &spawn_positions, unit.team,
+                            super::path_cost(definition.flowfield_path_type), now_ms,
+                            |building| super::building_status(world, units, building, state) == crate::world::meta::BlockStatus::NoInput,
+                        );
+                    }
+                    if ai.stuck_time >= (super::ground_ai::STUCK_RANGE * 2.0 / definition.speed).max(1.0) {
+                        self.units.ai.avoidance.get_avoidance();
+                    }
+                    let stuck = {
+                        let view = self.ai();
+                        ai.base.update_visuals(unit, definition, &view);
+                        ai.base.update_targeting(unit, definition, &view);
+                        ai.update_movement(unit, definition, &view)
+                    };
+                    if let Some(radius) = stuck {
+                        self.ground_stuck(unit, radius);
+                    }
+                }
+            }
+        } else {
+            let visibility = crate::core::logic::frame_build_visibility(self.world, self.frame);
+            let build = crate::core::logic::frame_build_environment(self.world, self.frame, &visibility);
+            let environment = BuilderEnvironment {
+                build: &build,
+                players: &*self.frame.players,
+                detached_turrets: &self.frame.detached_turrets,
+            };
+            let view = self.ai();
+            controller.base.update_visuals(unit, definition, &view);
+            controller.update_targeting(
+                unit, definition, &view, should_fire,
+            );
+            controller.update_movement(
+                unit, definition, &view, &environment, hold,
+            );
+        }
+        Ok(())
+    }
+}
 impl CommandContext for CommandWorld<'_, '_, '_> {
     fn kill_unit(&mut self, unit: &mut Unit, definition: &UnitType) {
         unit.kill_frame(definition, &mut self.world.rng, self.frame.services);
@@ -80,9 +176,10 @@ impl CommandContext for CommandWorld<'_, '_, '_> {
         unit: &Unit,
     ) -> Result<Box<dyn CommandBehavior>, CommandError> {
         let mut controller = match factory {
-            ControllerFactory::Builder { always_flee: false, flee_range, only_assist } => {
+            ControllerFactory::Builder { always_flee, flee_range, only_assist } => {
                 let base = AIController::new(unit.id, self.time, &mut self.world.rng);
-                let mut builder = BuilderAI::new(base, false, flee_range, only_assist);
+                let mut builder = BuilderAI::new(base, always_flee, flee_range, only_assist);
+                builder.base.bind_unit_object(unit);
                 builder.init(unit, &self.frame.state.rules);
                 NestedController::Builder(builder)
             }
@@ -123,67 +220,13 @@ impl CommandContext for CommandWorld<'_, '_, '_> {
         definition: &UnitType,
         stances: &StanceBits,
     ) -> Result<(), CommandError> {
-        controller.prepare_fallback(
-            unit, definition, self.frame.state, self.time, &mut self.world.rng,
-        );
-        if BuilderAI::use_fallback(unit, self.frame.state) {
-            match controller.fallback.as_mut().unwrap() {
-                BuilderFallback::Prebuild(ai) => {
-                    let transfer = {
-                        let visibility = crate::core::logic::frame_build_visibility(self.world, self.frame);
-                        let environment = crate::core::logic::frame_build_environment(self.world, self.frame, &visibility);
-                        let view = self.ai();
-                        ai.base.update_visuals(unit, definition, &view);
-                        ai.base.update_targeting(unit, definition, &view);
-                        ai.update_movement(unit, definition, &view, &environment)
-                    };
-                    if let Some(transfer) = transfer {
-                        let core = transfer.building.clone();
-                        self.transfer_mined_items(unit, transfer)?;
-                        ai.finish_transfer(unit, &self.ai(), &core);
-                    }
-                }
-                BuilderFallback::Flying(ai) => {
-                    {
-                        let view = self.ai();
-                        ai.base.update_visuals(unit, definition, &view);
-                        ai.update_targeting(unit, definition, &view);
-                    }
-                    if ai.base.should_unload_payload(unit, definition, &self.ai()) {
-                        self.drop_payload(unit, definition)?;
-                    }
-                    ai.update_movement(unit, definition, &self.ai());
-                }
-                BuilderFallback::Ground(ai) => {
-                    let stuck = {
-                        let view = self.ai();
-                        ai.base.update_visuals(unit, definition, &view);
-                        ai.base.update_targeting(unit, definition, &view);
-                        ai.update_movement(unit, definition, &view)
-                    };
-                    if let Some(radius) = stuck {
-                        self.ground_stuck(unit, radius);
-                    }
-                }
-            }
-        } else {
-            let visibility = crate::core::logic::frame_build_visibility(self.world, self.frame);
-            let build = crate::core::logic::frame_build_environment(self.world, self.frame, &visibility);
-            let environment = BuilderEnvironment {
-                build: &build,
-                players: &*self.frame.players,
-                near_enemy: None,
-            };
-            let view = self.ai();
-            controller.base.update_visuals(unit, definition, &view);
-            controller.update_targeting(
-                unit, definition, &view, !stances.get(UnitStance::HOLD_FIRE),
-            );
-            controller.update_movement(
-                unit, definition, &view, &environment, stances.get(UnitStance::HOLD_POSITION),
-            );
-        }
-        Ok(())
+        self.update_builder_controller(
+            controller,
+            unit,
+            definition,
+            stances.get(UnitStance::HOLD_POSITION),
+            !stances.get(UnitStance::HOLD_FIRE),
+        )
     }
     fn path_position(
         &mut self,

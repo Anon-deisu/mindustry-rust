@@ -67,6 +67,7 @@ pub struct ControlEventScope<'a> {
     pub settings: &'a mut Settings,
     pub service: Option<&'a mut ActiveGameService>,
     pub achievement: AchievementContext<'a>,
+    pub detached_turrets: Vec<super::runtime_context::BorrowedTurretState<'a>>,
 }
 pub fn register_native_control(events: &SimulationEventBus) {
     events.run(Trigger::NewGame, |events, context| dispatch_control(events, context, false));
@@ -81,6 +82,7 @@ fn dispatch_control(events:&SimulationEventBus,context:&mut SimulationEventConte
         fog:context.fog,players:context.players,local_player_id:context.local_player_id.unwrap(),
         planets:context.planets,net:context.net,settings:context.settings,service:context.service.as_deref_mut(),
         achievement:AchievementContext {console_shown:context.achievement.console_shown,username:context.achievement.username},
+        detached_turrets: context.detached_turrets.clone(),
     },hosting)
 }
 
@@ -108,6 +110,7 @@ pub struct SimulationEventContext<'a> {
     pub achievement: AchievementContext<'a>,
     pub detached_units: Vec<&'a mut Unit>,
     pub detached_buildings: Vec<&'a mut Building>,
+    pub detached_turrets: Vec<super::runtime_context::BorrowedTurretState<'a>>,
 }
 
 impl SimulationEventContext<'_> {
@@ -345,6 +348,7 @@ impl UnitFrameContext<'_, '_> {
             },
             detached_units,
             detached_buildings,
+            detached_turrets: self.detached_turrets.clone(),
         };
         fire(&events, &mut context)
     }

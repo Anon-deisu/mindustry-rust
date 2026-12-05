@@ -446,6 +446,7 @@ impl ServerRuntime {
             ),
             RpcId::ClientSnapshot => self.with_runtime_services(|logic, services| {
                 let mut frame = mindustry::core::runtime_context::UnitFrameContext {
+                    detached_turrets: Vec::new(),
                     state: &mut logic.state,
                     paths: &mut logic.pathfinder,
                     fog: &mut logic.fog,
@@ -466,6 +467,7 @@ impl ServerRuntime {
             }),
             RpcId::BuildingControlSelect => self.with_runtime_services(|logic, services| {
                 let mut frame = mindustry::core::runtime_context::UnitFrameContext {
+                    detached_turrets: Vec::new(),
                     state: &mut logic.state,
                     paths: &mut logic.pathfinder,
                     fog: &mut logic.fog,
@@ -484,6 +486,7 @@ impl ServerRuntime {
                 self.with_runtime_services(|logic, services| {
                     let weathers = &logic.weather.definitions;
                     let mut frame = mindustry::core::runtime_context::UnitFrameContext {
+                        detached_turrets: Vec::new(),
                         state: &mut logic.state,
                         paths: &mut logic.pathfinder,
                         fog: &mut logic.fog,
@@ -1009,6 +1012,7 @@ fn apply_map_filters(
         let default_team = logic.state.rules.default_team;
         let wave_team = logic.state.rules.wave_team;
         let mut frame = mindustry::core::runtime_context::UnitFrameContext {
+            detached_turrets: Vec::new(),
             state: &mut logic.state,
             paths: &mut logic.pathfinder,
             fog: &mut logic.fog,

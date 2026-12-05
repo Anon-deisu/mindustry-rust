@@ -532,6 +532,7 @@ impl super::Application {
     fn fire_campaign_event<E: 'static>(&mut self, event: &mut E) -> io::Result<()> {
         self.with_simulation(|logic, services| {
             let mut frame = UnitFrameContext {
+                detached_turrets: Vec::new(),
                 state: &mut logic.state,
                 paths: &mut logic.pathfinder,
                 fog: &mut logic.fog,
@@ -549,6 +550,7 @@ impl super::Application {
         if trigger == Trigger::NewGame { return self.fire_native_control(false); }
         self.with_simulation(|logic, services| {
             let mut frame = UnitFrameContext {
+                detached_turrets: Vec::new(),
                 state: &mut logic.state,
                 paths: &mut logic.pathfinder,
                 fog: &mut logic.fog,
@@ -765,6 +767,7 @@ impl super::Application {
                 CampaignTask::Accelerator(task) => {
                     let destination = self.with_simulation(|logic, services| {
                         let mut frame = UnitFrameContext {
+                            detached_turrets: Vec::new(),
                             state: &mut logic.state,
                             paths: &mut logic.pathfinder,
                             fog: &mut logic.fog,
@@ -789,6 +792,7 @@ impl super::Application {
                     self.with_simulation(|logic, services| {
                         let cores = logic.state.teams.cores(logic.player_team).to_vec();
                         let mut frame = UnitFrameContext {
+                            detached_turrets: Vec::new(),
                             state: &mut logic.state,
                             paths: &mut logic.pathfinder,
                             fog: &mut logic.fog,
@@ -978,6 +982,7 @@ impl super::Application {
                         let default_team = logic.state.rules.default_team;
                         let wave_team = logic.state.rules.wave_team;
                         let mut frame = UnitFrameContext {
+                            detached_turrets: Vec::new(),
                             state: &mut logic.state, paths: &mut logic.pathfinder, fog: &mut logic.fog,
                             players: &mut logic.players, effects: &mut logic.effects, spawner: &mut logic.spawner,
                 unit_physics: &mut logic.physics,
@@ -1029,6 +1034,7 @@ impl super::Application {
         let core = self.planets.all[key.planet as usize].default_core.clone();
         self.with_simulation(|logic, services| {
             let mut frame = UnitFrameContext {
+                detached_turrets: Vec::new(),
                 state: &mut logic.state,
                 paths: &mut logic.pathfinder,
                 fog: &mut logic.fog,
@@ -1094,6 +1100,7 @@ impl super::Application {
                 world::{blocks::power::PowerGraph, build::Build},
             };
             let mut frame = UnitFrameContext {
+                detached_turrets: Vec::new(),
                 state: &mut logic.state,
                 paths: &mut logic.pathfinder,
                 fog: &mut logic.fog,

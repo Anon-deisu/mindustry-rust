@@ -60,6 +60,7 @@ impl super::Application {
                         let default_team = logic.state.rules.default_team;
                         let wave_team = logic.state.rules.wave_team;
                         let mut frame = UnitFrameContext {
+                            detached_turrets: Vec::new(),
                             state: &mut logic.state,
                             paths: &mut logic.pathfinder,
                             fog: &mut logic.fog,
@@ -88,6 +89,7 @@ impl super::Application {
         self.planets.all[key.planet as usize].sectors[key.id as usize].preset = preset;
         self.with_editor_simulation(|editor, logic, services| {
             let mut frame = UnitFrameContext {
+                detached_turrets: Vec::new(),
                 state: &mut logic.state,
                 paths: &mut logic.pathfinder,
                 fog: &mut logic.fog,

@@ -296,6 +296,7 @@ impl DesktopServerChatContext<'_> {
         };
         self.events.fire(
             &mut mindustry::core::simulation_events::SimulationEventContext {
+                detached_turrets: Vec::new(),
                 universe_draw: None,
                 render: Some(self.render.reborrow()),
                 control: None,
@@ -669,6 +670,7 @@ impl DesktopClientContext<'_> {
     ) -> io::Result<T> {
         self.with_services(client, logic, net, |logic, services| {
             let mut frame = UnitFrameContext {
+                detached_turrets: Vec::new(),
                 state: &mut logic.state,
                 paths: &mut logic.pathfinder,
                 fog: &mut logic.fog,
@@ -934,6 +936,7 @@ impl super::Application {
     fn fire_network_event<E: 'static>(&mut self, event: &mut E) -> io::Result<()> {
         self.with_simulation(|logic, services| {
             let mut frame = UnitFrameContext {
+                detached_turrets: Vec::new(),
                 state: &mut logic.state,
                 paths: &mut logic.pathfinder,
                 fog: &mut logic.fog,
@@ -2033,6 +2036,7 @@ fn receive_building_control_rpc(
     controlled_type: Option<&mut Option<mindustry::ContentId>>,
 ) -> io::Result<()> {
     let mut frame = UnitFrameContext {
+        detached_turrets: Vec::new(),
         state: &mut logic.state,
         paths: &mut logic.pathfinder,
         fog: &mut logic.fog,
@@ -2056,6 +2060,7 @@ fn receive_input_rpc(
 ) -> io::Result<()> {
     let weathers = &logic.weather.definitions;
     let mut frame = UnitFrameContext {
+        detached_turrets: Vec::new(),
         state: &mut logic.state,
         paths: &mut logic.pathfinder,
         fog: &mut logic.fog,
@@ -2177,6 +2182,7 @@ fn receive_client_rpc(
         RpcId::SetTile => {
             context.with_editor_services(client, logic, net, |logic, services, editor| {
                 let mut frame = UnitFrameContext {
+                    detached_turrets: Vec::new(),
                     state: &mut logic.state,
                     paths: &mut logic.pathfinder,
                     fog: &mut logic.fog,
@@ -2538,6 +2544,7 @@ fn receive_client_rpc(
             context.with_services(client, logic, net, |logic, services| {
                 let weathers = &logic.weather.definitions;
                 let mut frame = UnitFrameContext {
+                    detached_turrets: Vec::new(),
                     state: &mut logic.state,
                     paths: &mut logic.pathfinder,
                     fog: &mut logic.fog,

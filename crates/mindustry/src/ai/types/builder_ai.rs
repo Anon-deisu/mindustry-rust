@@ -1,13 +1,13 @@
 // Source: core/src/mindustry/ai/types/BuilderAI.java
 use super::{AiContext, FlyingAI, GroundAI, prebuild_ai::PrebuildAI};
 use crate::{
-    EntityId, TeamId,
+    EntityId,
     arc::math::{Angles, Mathf, Rand, Rect, Vec2},
     entities::{
         PlayerWorld, UnitRef,
         comp::unit_comp::Unit,
         units::{
-            BuildPlan,
+            BuildPlan, BuildPlanRef,
             ai_controller::{AIController, AITargeting},
             weapon_mount::WeaponTargetRef,
         },
@@ -22,11 +22,11 @@ pub const RETREAT_DISTANCE: f32 = 110.0;
 pub const RETREAT_DELAY: f32 = 120.0;
 pub const DEFAULT_REBUILD_PERIOD: f32 = 120.0;
 
-/// References into Groups.player and the canonical unit/turret spatial indices.
+/// References into Groups.player and the current placement environment.
 pub struct BuilderEnvironment<'a> {
     pub build: &'a BuildEnvironment<'a>,
     pub players: &'a PlayerWorld,
-    pub near_enemy: Option<&'a dyn Fn(TeamId, Rect) -> bool>,
+    pub detached_turrets: &'a [crate::core::runtime_context::BorrowedTurretState<'a>],
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BuilderFallbackKind {
@@ -94,14 +94,23 @@ impl BuilderAI {
         time: f32,
         random: &mut Rand,
     ) {
-        if Self::use_fallback(unit, state) && self.fallback.is_none() {
-            let mut base = AIController::new(unit.id, time, random);
+        if Self::use_fallback(unit, state) {
+            if self.fallback.is_none() {
+                let base = AIController::new(unit.id, time, random);
+                self.fallback = Some(match Self::fallback_kind(unit, definition, state) {
+                    BuilderFallbackKind::Prebuild => {
+                        BuilderFallback::Prebuild(PrebuildAI::new(base))
+                    }
+                    BuilderFallbackKind::Flying => BuilderFallback::Flying(FlyingAI::new(base)),
+                    BuilderFallbackKind::Ground => BuilderFallback::Ground(GroundAI::new(base)),
+                });
+            }
+            let base = match self.fallback.as_mut().unwrap() {
+                BuilderFallback::Prebuild(ai) => &mut ai.base,
+                BuilderFallback::Flying(ai) => &mut ai.base,
+                BuilderFallback::Ground(ai) => &mut ai.base,
+            };
             base.bind_unit_object(unit);
-            self.fallback = Some(match Self::fallback_kind(unit, definition, state) {
-                BuilderFallbackKind::Prebuild => BuilderFallback::Prebuild(PrebuildAI::new(base)),
-                BuilderFallbackKind::Flying => BuilderFallback::Flying(FlyingAI::new(base)),
-                BuilderFallbackKind::Ground => BuilderFallback::Ground(GroundAI::new(base)),
-            });
         }
     }
     pub fn fallback_kind(
@@ -128,6 +137,55 @@ impl BuilderAI {
     }
     pub fn should_shoot(unit: &Unit, definition: &UnitType) -> bool {
         !unit.is_building() && definition.can_attack
+    }
+    /// Units.nearEnemy examines each present team's unit and ranged-building trees.
+    fn near_enemy(
+        &self,
+        context: &AiContext<'_>,
+        unit: &Unit,
+        x: i32,
+        y: i32,
+        detached_turrets: &[crate::core::runtime_context::BorrowedTurretState<'_>],
+    ) -> bool {
+        let rectangle = Rect::new(
+            x as f32 * 8.0 - self.flee_range / 2.0,
+            y as f32 * 8.0 - self.flee_range / 2.0,
+            self.flee_range,
+            self.flee_range,
+        );
+        for &team in &context.state.teams.present {
+            if team != unit.team && team != crate::game::team::DERELICT {
+                if context
+                    .units
+                    .unit_index
+                    .teams
+                    .get(&team)
+                    .is_some_and(|tree| {
+                        tree.any(rectangle, &mut |reference| {
+                            let other =
+                                context
+                                    .units
+                                    .resolve_ref(context.world, &reference, Some(unit));
+                            other.hitbox.hitbox(other.x, other.y)
+                        })
+                    })
+                {
+                    return true;
+                }
+                if context.world.block_indexer.any_turret(
+                    context.world,
+                    context.units,
+                    team,
+                    rectangle,
+                    Some(unit),
+                    &context.combat.bullet_types,
+                    detached_turrets,
+                ) {
+                    return true;
+                }
+            }
+        }
+        false
     }
     pub fn update_targeting(
         &mut self,
@@ -208,13 +266,17 @@ impl BuilderAI {
                 unit.plans.clear();
                 return;
             }
-            let plan = following.plans.front().unwrap().clone();
             unit.plans.clear();
+            let following = units.resolve_ref(world, reference, Some(unit));
+            let plan = following
+                .build_plan_ref()
+                .cloned()
+                .unwrap_or_else(BuildPlanRef::null);
             unit.plans.push_front(plan);
             self.last_plan = None;
-        } else if (unit.plans.is_empty() || self.always_flee) && !hold {
+        } else if (unit.build_plan_ref().is_none() || self.always_flee) && !hold {
             if self.base.timer_get(3, context.time, 40.0) {
-                self.enemy = context.find_target(
+                self.enemy = context.find_target_with_detached(
                     unit.team,
                     unit.x,
                     unit.y,
@@ -222,6 +284,7 @@ impl BuilderAI {
                     true,
                     true,
                     definition.target_under_blocks,
+                    Some(unit),
                 );
             }
             self.retreat_timer += context.delta;
@@ -251,7 +314,7 @@ impl BuilderAI {
             }
         }
         let build_context = environment.build.context(world, units);
-        if let Some(plan_ref) = unit.plans.front().cloned() {
+        if let Some(plan_ref) = unit.build_plan_ref().cloned() {
             if !self.always_flee {
                 self.retreat_timer = 0.0;
             }
@@ -262,21 +325,20 @@ impl BuilderAI {
                         let other = units.resolve_ref(world, reference, Some(unit));
                         if other.can_build(units.unit_type(other.type_id))
                             && actively_building(other)
-                            && other
-                                .build_plan()
-                                .is_some_and(|other| other.same_pos(&plan) && other.breaking)
+                            && {
+                                let other = other.build_plan().unwrap();
+                                other.same_pos(&plan) && other.breaking
+                            }
                         {
                             unit.plans.pop_front();
-                            state
-                                .teams
-                                .get(unit.team)
-                                .unwrap()
-                                .plans
-                                .borrow_mut()
-                                .retain(|other| {
-                                    let other = other.borrow();
-                                    other.x as i32 != plan.x || other.y as i32 != plan.y
-                                });
+                            let mut plans = state.teams.get(unit.team).unwrap().plans.borrow_mut();
+                            let index = plans.iter().position(|other| {
+                                let other = other.borrow();
+                                other.x as i32 == plan.x && other.y as i32 == plan.y
+                            });
+                            if let Some(index) = index {
+                                plans.remove(index);
+                            }
                             return;
                         }
                     }
@@ -293,17 +355,20 @@ impl BuilderAI {
                     || if plan.breaking {
                         Build::valid_break(&build_context, unit.team, plan.x, plan.y)
                     } else {
-                        Build::valid_place_with_detached(
-                            &build_context,
-                            plan.block.as_ref().unwrap(),
-                            unit.team,
-                            plan.x,
-                            plan.y,
-                            plan.rotation,
-                            true,
-                            true,
-                            Some(unit),
-                        )
+                        // Build.validPlaceIgnoreUnits rejects a null block before visibility checks.
+                        plan.block.as_ref().is_some_and(|block| {
+                            Build::valid_place_with_detached(
+                                &build_context,
+                                block,
+                                unit.team,
+                                plan.x,
+                                plan.y,
+                                plan.rotation,
+                                true,
+                                true,
+                                Some(unit),
+                            )
+                        })
                     });
             if valid {
                 if !hold {
@@ -399,22 +464,24 @@ impl BuilderAI {
                     }
                 }
                 if self.only_assist {
-                    self.assist_following = environment
-                        .players
-                        .iter_group()
-                        .filter(|player| {
-                            player.team == unit.team
-                                && player.unit.as_ref().is_some_and(|reference| {
-                                    let other = units.resolve_ref(world, reference, Some(unit));
-                                    other.is_valid()
-                                        && other.can_build(units.unit_type(other.type_id))
-                                })
-                        })
-                        .min_by(|a, b| {
-                            Mathf::dst2(a.x, a.y, unit.x, unit.y)
-                                .total_cmp(&Mathf::dst2(b.x, b.y, unit.x, unit.y))
-                        })
-                        .and_then(|player| player.unit.clone());
+                    let mut minimum_distance = f32::MAX;
+                    let mut closest = None;
+                    for player in environment.players.iter_group() {
+                        if let Some(reference) = &player.unit {
+                            let other = units.resolve_ref(world, reference, Some(unit));
+                            if other.is_valid()
+                                && other.can_build(units.unit_type(other.type_id))
+                                && player.team == unit.team
+                            {
+                                let distance = Mathf::dst2(player.x, player.y, unit.x, unit.y);
+                                if distance < minimum_distance {
+                                    closest = Some(reference.clone());
+                                    minimum_distance = distance;
+                                }
+                            }
+                        }
+                    }
+                    self.assist_following = closest;
                 }
             }
             let mut plans = state.teams.get(unit.team).unwrap().plans.borrow_mut();
@@ -484,14 +551,12 @@ impl BuilderAI {
                             true,
                             Some(unit),
                         ) && (!self.always_flee
-                            || !(environment.near_enemy.unwrap())(
-                                unit.team,
-                                Rect::new(
-                                    block.x as f32 * 8.0 - self.flee_range / 2.0,
-                                    block.y as f32 * 8.0 - self.flee_range / 2.0,
-                                    self.flee_range,
-                                    self.flee_range,
-                                ),
+                            || !self.near_enemy(
+                                context,
+                                unit,
+                                block.x as i32,
+                                block.y as i32,
+                                environment.detached_turrets,
                             ))
                         {
                             self.last_plan = Some(handle.clone());

@@ -699,6 +699,7 @@ impl NetServer {
             logic.players.resolve_handle_mut(&player).death_timer =
                 crate::entities::comp::player_comp::Player::DEATH_DELAY;
             let mut frame = crate::core::runtime_context::UnitFrameContext {
+                detached_turrets: Vec::new(),
                 state: &mut logic.state,
                 paths: &mut logic.pathfinder,
                 fog: &mut logic.fog,
@@ -1563,6 +1564,7 @@ fn fire_network_event<E: 'static>(
     event: &mut E,
 ) -> io::Result<()> {
     let mut frame = crate::core::runtime_context::UnitFrameContext {
+        detached_turrets: Vec::new(),
         state: &mut logic.state,
         paths: &mut logic.pathfinder,
         fog: &mut logic.fog,

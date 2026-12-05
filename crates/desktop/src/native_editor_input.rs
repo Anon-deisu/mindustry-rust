@@ -15,6 +15,7 @@ impl Application {
             let commands = self.with_ui_input_maps_simulation(
                 |editor, _, _, input, _, logic, services| {
                     let mut frame = mindustry::core::runtime_context::UnitFrameContext {
+                        detached_turrets: Vec::new(),
                         state: &mut logic.state,
                         paths: &mut logic.pathfinder,
                         fog: &mut logic.fog,

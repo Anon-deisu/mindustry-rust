@@ -186,6 +186,7 @@ impl super::Application {
         if is_core {
                 self.with_simulation(|logic, services| {
                     let mut frame = UnitFrameContext {
+                        detached_turrets: Vec::new(),
                         state: &mut logic.state,
                         paths: &mut logic.pathfinder,
                         fog: &mut logic.fog,
@@ -236,6 +237,7 @@ impl super::Application {
         } else {
                 let overlay = self.with_simulation(|logic, services| {
                     let mut frame = UnitFrameContext {
+                        detached_turrets: Vec::new(),
                         state: &mut logic.state,
                         paths: &mut logic.pathfinder,
                         fog: &mut logic.fog,
@@ -263,6 +265,7 @@ impl super::Application {
                     ));
                     self.with_simulation(|logic, services| {
                         let mut frame = UnitFrameContext {
+                            detached_turrets: Vec::new(),
                             state: &mut logic.state, paths: &mut logic.pathfinder,
                             fog: &mut logic.fog, players: &mut logic.players,
                             effects: &mut logic.effects, spawner: &mut logic.spawner,
@@ -301,6 +304,7 @@ impl super::Application {
                 if is_core {
                     self.with_simulation(|logic, services| {
                         let mut frame = UnitFrameContext {
+                            detached_turrets: Vec::new(),
                             state: &mut logic.state,
                             paths: &mut logic.pathfinder,
                             fog: &mut logic.fog,
@@ -324,6 +328,7 @@ impl super::Application {
                     let mut audio = self.audio.take();
                     let result = self.with_simulation(|logic, services| {
                         let mut frame = UnitFrameContext {
+                            detached_turrets: Vec::new(),
                             state: &mut logic.state,
                             paths: &mut logic.pathfinder,
                             fog: &mut logic.fog,

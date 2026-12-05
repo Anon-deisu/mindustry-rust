@@ -1,0 +1,299 @@
+{
+  "ok": true,
+  "checks": {
+    "dimensions_equal": true,
+    "before_after_floor_overlay_equal": true,
+    "before_client_floor_overlay_equal": true,
+    "after_client_floor_overlay_equal": true,
+    "after_client_full_block_grid_equal": true,
+    "target_before_air": true,
+    "target_after_completed_duo": true,
+    "target_client_completed_duo": true
+  },
+  "failed_checks": [],
+  "target_coordinate": [
+    112,
+    79
+  ],
+  "saves": {
+    "before_server": {
+      "file": "D:\\MDT\\mindustryrust\\target\\verification\\network115s-server-profile\\config\\saves\\before.msav",
+      "sha256": "a32a904908764eab39b6108e8b15975fc991d531cb6a94d32a4fbfbd056d07cc",
+      "compressed_bytes": 14804,
+      "decompressed_bytes": 45076,
+      "decompressed_consumed_bytes": 45076,
+      "version": 13,
+      "width": 256,
+      "height": 256,
+      "tile_count": 65536,
+      "regions": {
+        "meta": {
+          "offset": 12,
+          "bytes": 5618,
+          "consumed_bytes": 5618,
+          "sha256": "5e022a713745a6f3b1a9c6df52250e5b939a8b4a2dce3ebc85fdc5ccc73134c6"
+        },
+        "patches": {
+          "offset": 5634,
+          "bytes": 8,
+          "consumed_bytes": 8,
+          "sha256": "9ee50aea7e52f17dc807488bbd631e368da3a3ad3d5a31ad4b0f049581366c4d"
+        },
+        "content": {
+          "offset": 5646,
+          "bytes": 9888,
+          "consumed_bytes": 9888,
+          "sha256": "d7e4243a3e10256666e61bd9ce128f8a2a20bf556004bb4040b9cb36ad204fd9",
+          "parsed_bytes": 9888
+        },
+        "map": {
+          "offset": 15538,
+          "bytes": 29494,
+          "consumed_bytes": 29494,
+          "sha256": "cae51fb6f4ca96e6db61dc0f760eccd13998fb2f33d8b4775e5d33ee18c02f02",
+          "parsed_bytes": 29494
+        },
+        "entities": {
+          "offset": 45036,
+          "bytes": 26,
+          "consumed_bytes": 26,
+          "sha256": "1fab7ef968580592e3e4a8ca085abde98efbcf772fe611bb28060c9d10cad864"
+        },
+        "markers": {
+          "offset": 45066,
+          "bytes": 2,
+          "consumed_bytes": 2,
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        },
+        "custom": {
+          "offset": 45072,
+          "bytes": 4,
+          "consumed_bytes": 4,
+          "sha256": "df3f619804a92fdb4057192dc43dd748ea778adc52bc498ce80524c014b81119"
+        }
+      },
+      "content_kind_counts": {
+        "0": 22,
+        "1": 447,
+        "4": 11,
+        "5": 23,
+        "6": 70,
+        "7": 6,
+        "9": 95,
+        "13": 7,
+        "16": 10,
+        "17": 30
+      },
+      "block_content_ordinal": 1,
+      "floor_overlay_sha256": "6f24e09d7b9e35799f028c85a97a155c138681c5fe7e56ec2461186866788ce3",
+      "floor_overlay_block_sha256": "3bf8ae5e5d33dfcd63672bc04533548eeb58cca88761201a6cc286ada3404e5e",
+      "main_buildings": 1,
+      "linked_building_tiles": 8,
+      "tiles": [
+        {
+          "x": 112,
+          "y": 79,
+          "index": 20336,
+          "floor": "stone",
+          "overlay": "air",
+          "block": "air",
+          "saved_block_id": 0,
+          "flags": 0,
+          "building_status": "none",
+          "has_building": false,
+          "has_main_building_chunk": false
+        }
+      ]
+    },
+    "after_server": {
+      "file": "D:\\MDT\\mindustryrust\\target\\verification\\network115s-server-profile\\config\\saves\\after.msav",
+      "sha256": "aebf7bd971d8cd5e4c942dc5be8af2b92e6d2789c9560ee7b95bc65ffe018244",
+      "compressed_bytes": 15867,
+      "decompressed_bytes": 48596,
+      "decompressed_consumed_bytes": 48596,
+      "version": 13,
+      "width": 256,
+      "height": 256,
+      "tile_count": 65536,
+      "regions": {
+        "meta": {
+          "offset": 12,
+          "bytes": 7890,
+          "consumed_bytes": 7890,
+          "sha256": "71ac73afdbff7f8d6e8bf8aed39dd17a4385402758499b932bc86108863b504f"
+        },
+        "patches": {
+          "offset": 7906,
+          "bytes": 8,
+          "consumed_bytes": 8,
+          "sha256": "9ee50aea7e52f17dc807488bbd631e368da3a3ad3d5a31ad4b0f049581366c4d"
+        },
+        "content": {
+          "offset": 7918,
+          "bytes": 9888,
+          "consumed_bytes": 9888,
+          "sha256": "d7e4243a3e10256666e61bd9ce128f8a2a20bf556004bb4040b9cb36ad204fd9",
+          "parsed_bytes": 9888
+        },
+        "map": {
+          "offset": 17810,
+          "bytes": 29914,
+          "consumed_bytes": 29914,
+          "sha256": "458979888749b87600a76a7450528360abeb7b46145d503b8216d8771cf4a710",
+          "parsed_bytes": 29914
+        },
+        "entities": {
+          "offset": 47728,
+          "bytes": 854,
+          "consumed_bytes": 854,
+          "sha256": "14d7156d5da990836e40b96172b9ac211eee93bd57b3d1371722eb25ce852821"
+        },
+        "markers": {
+          "offset": 48586,
+          "bytes": 2,
+          "consumed_bytes": 2,
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        },
+        "custom": {
+          "offset": 48592,
+          "bytes": 4,
+          "consumed_bytes": 4,
+          "sha256": "df3f619804a92fdb4057192dc43dd748ea778adc52bc498ce80524c014b81119"
+        }
+      },
+      "content_kind_counts": {
+        "0": 22,
+        "1": 447,
+        "4": 11,
+        "5": 23,
+        "6": 70,
+        "7": 6,
+        "9": 95,
+        "13": 7,
+        "16": 10,
+        "17": 30
+      },
+      "block_content_ordinal": 1,
+      "floor_overlay_sha256": "6f24e09d7b9e35799f028c85a97a155c138681c5fe7e56ec2461186866788ce3",
+      "floor_overlay_block_sha256": "9522eef552a3df391b430a492dd68bc6949903093bb02126987902f2137bb301",
+      "main_buildings": 9,
+      "linked_building_tiles": 32,
+      "tiles": [
+        {
+          "x": 112,
+          "y": 79,
+          "index": 20336,
+          "floor": "stone",
+          "overlay": "air",
+          "block": "duo",
+          "saved_block_id": 349,
+          "flags": 1,
+          "building_status": "main",
+          "has_building": true,
+          "has_main_building_chunk": true,
+          "building_revision": 2,
+          "building_chunk_offset": 40798,
+          "building_chunk_bytes": 25,
+          "building_chunk_sha256": "11938311a43df051b1ce089d2a96757ede76c2bf677662b203b220f1b58299fb",
+          "building_body_sha256": "40bcdad2e2ea66bcb48e60c084f262d010a3c4c1090149554fd0109e5f549782"
+        }
+      ]
+    },
+    "client": {
+      "file": "D:\\MDT\\mindustryrust\\target\\verification\\network115s-client-profile\\saves\\0.msav",
+      "sha256": "83db78e39b534161365cc0a98f60b4640e40e402f322f111e967cd94468fd75f",
+      "compressed_bytes": 15895,
+      "decompressed_bytes": 48654,
+      "decompressed_consumed_bytes": 48654,
+      "version": 13,
+      "width": 256,
+      "height": 256,
+      "tile_count": 65536,
+      "regions": {
+        "meta": {
+          "offset": 12,
+          "bytes": 7948,
+          "consumed_bytes": 7948,
+          "sha256": "3a0289c761ddc082abf2cfc1ca7dfa18e45c10bc66f55bf7a5f83925a5789725"
+        },
+        "patches": {
+          "offset": 7964,
+          "bytes": 8,
+          "consumed_bytes": 8,
+          "sha256": "9ee50aea7e52f17dc807488bbd631e368da3a3ad3d5a31ad4b0f049581366c4d"
+        },
+        "content": {
+          "offset": 7976,
+          "bytes": 9888,
+          "consumed_bytes": 9888,
+          "sha256": "d7e4243a3e10256666e61bd9ce128f8a2a20bf556004bb4040b9cb36ad204fd9",
+          "parsed_bytes": 9888
+        },
+        "map": {
+          "offset": 17868,
+          "bytes": 29914,
+          "consumed_bytes": 29914,
+          "sha256": "458979888749b87600a76a7450528360abeb7b46145d503b8216d8771cf4a710",
+          "parsed_bytes": 29914
+        },
+        "entities": {
+          "offset": 47786,
+          "bytes": 854,
+          "consumed_bytes": 854,
+          "sha256": "a2ee1d11eaf07e4fc4aed1b40cc1829221faf3de665b1e9b0726a70357f436df"
+        },
+        "markers": {
+          "offset": 48644,
+          "bytes": 2,
+          "consumed_bytes": 2,
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        },
+        "custom": {
+          "offset": 48650,
+          "bytes": 4,
+          "consumed_bytes": 4,
+          "sha256": "df3f619804a92fdb4057192dc43dd748ea778adc52bc498ce80524c014b81119"
+        }
+      },
+      "content_kind_counts": {
+        "0": 22,
+        "1": 447,
+        "4": 11,
+        "5": 23,
+        "6": 70,
+        "7": 6,
+        "9": 95,
+        "13": 7,
+        "16": 10,
+        "17": 30
+      },
+      "block_content_ordinal": 1,
+      "floor_overlay_sha256": "6f24e09d7b9e35799f028c85a97a155c138681c5fe7e56ec2461186866788ce3",
+      "floor_overlay_block_sha256": "9522eef552a3df391b430a492dd68bc6949903093bb02126987902f2137bb301",
+      "main_buildings": 9,
+      "linked_building_tiles": 32,
+      "tiles": [
+        {
+          "x": 112,
+          "y": 79,
+          "index": 20336,
+          "floor": "stone",
+          "overlay": "air",
+          "block": "duo",
+          "saved_block_id": 349,
+          "flags": 1,
+          "building_status": "main",
+          "has_building": true,
+          "has_main_building_chunk": true,
+          "building_revision": 2,
+          "building_chunk_offset": 40856,
+          "building_chunk_bytes": 25,
+          "building_chunk_sha256": "11938311a43df051b1ce089d2a96757ede76c2bf677662b203b220f1b58299fb",
+          "building_body_sha256": "40bcdad2e2ea66bcb48e60c084f262d010a3c4c1090149554fd0109e5f549782"
+        }
+      ]
+    }
+  },
+  "hash_encoding": "SHA256 of UTF-8 compact JSON [width,height,row-major original content-name tuples]",
+  "scope": "Read-only v13 save grid/building evidence; not an in-game or transport test."
+}

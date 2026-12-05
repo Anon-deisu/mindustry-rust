@@ -144,6 +144,7 @@ pub struct WaveFrame<'a, 'services> {
     pub unit_physics: &'a mut PhysicsProcess,
     pub effects: &'a mut EffectSystem,
     pub services: &'a mut RuntimeServices<'services>,
+    pub detached_turrets: Vec<crate::core::runtime_context::BorrowedTurretState<'a>>,
 }
 
 pub struct UnitWaveSpawnHost<'a, 'services> {
@@ -195,6 +196,7 @@ impl WaveSpawnHost for UnitWaveSpawnHost<'_, '_> {
         amount: f32,
     ) -> std::io::Result<()> {
         let mut frame = UnitFrameContext {
+            detached_turrets: self.frame.detached_turrets.clone(),
             state,
             paths: self.frame.paths,
             fog: self.frame.fog,
@@ -233,6 +235,7 @@ impl WaveSpawnHost for UnitWaveSpawnHost<'_, '_> {
         wave: i32,
     ) -> std::io::Result<EntityId> {
         let mut frame = UnitFrameContext {
+            detached_turrets: self.frame.detached_turrets.clone(),
             state,
             paths: self.frame.paths,
             fog: self.frame.fog,

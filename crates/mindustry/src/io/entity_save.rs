@@ -582,9 +582,11 @@ impl EntityReader<'_> {
                 Field::Plans => {
                     let len = input.read_i32()?;
                     for _ in 0..len {
-                        let plan = self.read_plan(&mut input)?.ok_or_else(|| io::Error::new(
-                            io::ErrorKind::Unsupported, "canonical builder queue cannot contain a null out-of-world BuildPlan"))?;
-                        value.plans.push_back(plan.into());
+                        let plan = match self.read_plan(&mut input)? {
+                            Some(plan) => plan.into(),
+                            None => BuildPlanRef::null(),
+                        };
+                        value.plans.push_back(plan);
                     }
                 }
                 Field::Rotation => value.rotation = input.read_f32()?,

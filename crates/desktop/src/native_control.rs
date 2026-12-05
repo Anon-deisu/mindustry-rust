@@ -69,6 +69,7 @@ impl ControlEventHandler for NativeControlHost<'_> {
             effect_viewport: Some(self.viewport),
         };
         let mut frame = UnitFrameContext {
+            detached_turrets: scope.detached_turrets.clone(),
             state: scope.state,
             paths: scope.paths,
             fog: scope.fog,
@@ -187,6 +188,7 @@ impl crate::Application {
         };
         let events = self.simulation_events.clone();
         let mut context = SimulationEventContext {
+            detached_turrets: Vec::new(),
             universe_draw: None,
             render: Some(TileRenderContext {
                 blocks: &mut self.blocks, minimap, regions: &regions, viewport,

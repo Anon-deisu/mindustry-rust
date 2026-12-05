@@ -20,6 +20,7 @@ mod runtime;
 pub mod suicide_ai;
 pub use assembler_ai::AssemblerAI;
 pub use boost_ai::BoostAI;
+pub use builder_ai::BuilderAI;
 pub use cargo_ai::CargoAI;
 pub use defender_ai::DefenderAI;
 pub use flying_ai::FlyingAI;
@@ -64,6 +65,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub enum ControllerState {
     Base(AIController),
+    Builder(BuilderAI),
     Ground(GroundAI),
     Flying(FlyingAI),
     Boost(BoostAI),
@@ -92,6 +94,7 @@ impl ControllerState {
     pub(crate) fn bound_unit_object(&self) -> Option<u64> {
         match self {
             Self::Base(ai) => ai.bound_object,
+            Self::Builder(ai) => ai.base.bound_object,
             Self::Ground(ai) => ai.base.bound_object,
             Self::Flying(ai) => ai.base.bound_object,
             Self::Boost(ai) => ai.base.bound_object,
@@ -113,6 +116,10 @@ impl ControllerState {
         matches!(
             (self, kind),
             (Self::Base(_), UnitControllerKind::Ai)
+                | (
+                    Self::Builder(_),
+                    UnitControllerKind::Factory(ControllerFactory::Builder { .. })
+                )
                 | (Self::Ground(_), UnitControllerKind::Ground)
                 | (
                     Self::Flying(_),
@@ -172,13 +179,20 @@ impl ControllerState {
         &mut self,
         unit: &Unit,
         definition: &UnitType,
-        _rules: &crate::game::Rules,
+        rules: &crate::game::Rules,
     ) {
+        if let Self::Builder(ai) = self {
+            if ai.base.bind_unit_object(unit) {
+                ai.init(unit, rules);
+            }
+            return;
+        }
         self.bind_unit_object(unit, definition);
     }
     pub fn bind_unit_object(&mut self, unit: &Unit, definition: &UnitType) {
         let base = match self {
             Self::Base(ai) => ai,
+            Self::Builder(ai) => &mut ai.base,
             Self::Ground(ai) => &mut ai.base,
             Self::Flying(ai) => &mut ai.base,
             Self::Boost(ai) => &mut ai.base,
@@ -209,6 +223,7 @@ impl ControllerState {
     pub fn set_unit(&mut self, id: EntityId) {
         match self {
             Self::Base(c) => c.unit_id = Some(id),
+            Self::Builder(c) => c.set_unit(id),
             Self::Ground(c) => c.base.unit_id = Some(id),
             Self::Flying(c) => c.base.unit_id = Some(id),
             Self::Boost(c) => c.base.unit_id = Some(id),

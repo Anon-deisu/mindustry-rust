@@ -230,13 +230,15 @@ impl BuildTurretBuild {
                     self.following = None;
                     context.unit_mut(&self.unit).plans.clear();
                 } else {
-                    let plan = context.unit(&following).plans.front().unwrap().clone();
-                    let unit = context.unit_mut(&self.unit);
-                    unit.plans.clear();
-                    unit.plans.push_front(plan);
+                    context.unit_mut(&self.unit).plans.clear();
+                    let plan = match context.unit(&following).build_plan_ref() {
+                        Some(plan) => plan.clone(),
+                        None => BuildPlanRef::null(),
+                    };
+                    context.unit_mut(&self.unit).plans.push_front(plan);
                     self.last_plan = None;
                 }
-            } else if context.unit(&self.unit).plans.is_empty()
+            } else if context.unit(&self.unit).build_plan_ref().is_none()
                 && context.building_mut(building).timer(
                     timer_target as usize,
                     target_interval as f32,
@@ -265,7 +267,7 @@ impl BuildTurretBuild {
                         break;
                     }
                 }
-                if context.unit(&self.unit).plans.is_empty() {
+                if context.unit(&self.unit).build_plan_ref().is_none() {
                     self.following = None;
                     for other in context.nearby_units(team, x, y, range) {
                         if context.can_build(&other) && context.actively_building(&other) {
@@ -278,7 +280,7 @@ impl BuildTurretBuild {
                         }
                     }
                 }
-            } else if let Some(plan) = context.unit(&self.unit).plans.front().cloned() {
+            } else if let Some(plan) = context.unit(&self.unit).build_plan_ref().cloned() {
                 let request = plan.borrow();
                 if !request.breaking
                     && context.building_mut(building).timer(
@@ -300,13 +302,15 @@ impl BuildTurretBuild {
                         || if request.breaking {
                             context.valid_break(team, request.x, request.y)
                         } else {
-                            context.valid_place(
-                                team,
-                                request.x,
-                                request.y,
-                                request.block.as_ref().unwrap(),
-                                request.rotation,
-                            )
+                            request.block.as_ref().is_some_and(|block| {
+                                context.valid_place(
+                                    team,
+                                    request.x,
+                                    request.y,
+                                    block,
+                                    request.rotation,
+                                )
+                            })
                         });
                 if !valid {
                     context.unit_mut(&self.unit).plans.pop_front();
@@ -399,12 +403,10 @@ impl BuildTurretBuild {
         unit.plans.clear();
         if let Some(plans) = read_plans(read)? {
             for plan in plans {
-                unit.plans.push_back(plan.ok_or_else(|| {
-                    std::io::Error::new(
-                        std::io::ErrorKind::InvalidData,
-                        "BuildTurret queue contains a null BuildPlan",
-                    )
-                })?);
+                unit.plans.push_back(match plan {
+                    Some(plan) => plan,
+                    None => BuildPlanRef::null(),
+                });
             }
         }
         Ok(())

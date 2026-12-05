@@ -77,6 +77,7 @@ pub(super) fn check_auto_unlocks(
             });
             if let Some(content) = unlocked {
                 UnitFrameContext {
+                    detached_turrets: Vec::new(),
                     state: &mut logic.state,
                     paths: &mut logic.pathfinder,
                     fog: &mut logic.fog,

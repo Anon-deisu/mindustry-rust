@@ -475,7 +475,7 @@ impl World {
         self.tile_changes = -1;
         self.floor_changes = -1;
         let mut indexer = std::mem::take(&mut self.block_indexer);
-        indexer.world_loaded(self);
+        indexer.world_loaded(self, access.world, &combat.bullet_types, &frame.detached_turrets);
         self.block_indexer = indexer;
         self.events.push(WorldEvent::Loaded);
         frame.fire_event(
@@ -910,7 +910,10 @@ impl World {
                 }
             }
             let mut indexer = std::mem::take(&mut self.block_indexer);
-            indexer.add_index(self, self.resolve_tile(&original_tile));
+            indexer.add_index_with(
+                self, access.world, self.resolve_tile(&original_tile), None,
+                detached_unit.as_deref(), &combat.bullet_types, &frame.detached_turrets,
+            );
             self.block_indexer = indexer;
             self.tile_changes = self.tile_changes.wrapping_add(1);
             self.events.push(WorldEvent::TileChanged(original_tile.pos()));
@@ -965,6 +968,8 @@ impl World {
         changing: Option<crate::world::TileRef>,
         units: &mut crate::entities::UnitCombatAccess<'_>,
         mut detached_unit: Option<&mut crate::entities::Unit>,
+        bullets: &[crate::entities::bullet::BulletDefinition],
+        detached_turrets: &[crate::core::runtime_context::BorrowedTurretState<'_>],
         mut observe: impl FnMut(&mut World, &mut crate::entities::UnitCombatAccess<'_>, Option<&mut crate::entities::Unit>, crate::world::blocks::defense::block_unit_world::BuildingRemovalStep) -> Result<(), E>,
     ) -> Result<Option<crate::world::blocks::payloads::BuildPayload>, E> {
         use crate::world::blocks::defense::block_unit_world::{BuildingRemovalStep as Step, proximity_buildings};
@@ -1011,7 +1016,10 @@ impl World {
         self.buildings.get_mut(&id).unwrap().proximity.clear();
         if !self.generating {
             let mut indexer = std::mem::take(&mut self.block_indexer);
-            indexer.remove_index_with(self, self.resolve_tile(&original_center), Some(&self.buildings[&id]));
+            indexer.remove_index_with(
+                self, units.world, self.resolve_tile(&original_center), Some(&self.buildings[&id]),
+                detached_unit.as_deref(), bullets, detached_turrets,
+            );
             self.block_indexer = indexer;
         }
         // Tile.preChanged clears every linked non-target tile with its own
@@ -1076,7 +1084,7 @@ impl World {
         &mut self,
         id: EntityId,
         changing: Option<crate::world::TileRef>,
-        _combat: &mut crate::entities::CombatWorld,
+        combat: &mut crate::entities::CombatWorld,
         units: &mut crate::entities::UnitCombatAccess<'_>,
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
         mut detached_unit: Option<&mut crate::entities::Unit>,
@@ -1100,7 +1108,10 @@ impl World {
             self.logistics.states.insert_for(&reference, position, runtime);
             self.buildings.insert(id, building);
         }
-        let payload = self.detach_building_bundle(id, Some(changing.clone().unwrap_or_else(|| center_tile.clone())), units, detached_unit.as_deref_mut(), |world, units, mut detached_unit, step| {
+        let bullets = &combat.bullet_types;
+        // Copy only the reference directory so callbacks can reborrow the frame.
+        let detached_turrets = frame.detached_turrets.clone();
+        let payload = self.detach_building_bundle(id, Some(changing.clone().unwrap_or_else(|| center_tile.clone())), units, detached_unit.as_deref_mut(), bullets, &detached_turrets, |world, units, mut detached_unit, step| {
             match step {
                 Step::ProximityUpdate(reference) => world.building_proximity_updated_ref(&reference, units, frame),
                 Step::ProximityRebuild(reference) => {
@@ -1111,7 +1122,10 @@ impl World {
                 }
                 Step::AfterTile(position) if !world.generating => {
                     let mut indexer = std::mem::take(&mut world.block_indexer);
-                    indexer.add_index(world, world.resolve_tile(&position));
+                    indexer.add_index_with(
+                        world, units.world, world.resolve_tile(&position), None,
+                        detached_unit.as_deref(), bullets, &detached_turrets,
+                    );
                     world.block_indexer = indexer;
                     world.tile_changes = world.tile_changes.wrapping_add(1);
                     world.events.push(WorldEvent::TileChanged(position.pos()));
@@ -1168,7 +1182,7 @@ impl World {
         self.remove_detached_building_with_context(building, combat, access, frame, detached_unit)
     }
     pub fn remove_detached_building_with_context(
-        &mut self, building: &mut Building, _combat: &mut crate::entities::CombatWorld,
+        &mut self, building: &mut Building, combat: &mut crate::entities::CombatWorld,
         units: &mut crate::entities::UnitCombatAccess<'_>,
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
         mut detached_unit: Option<&mut crate::entities::Unit>,
@@ -1188,7 +1202,10 @@ impl World {
             crate::world::blocks::storage::core_lifecycle::on_removed(self, units, frame.state, building, core);
             self.logistics.states.insert_for(&reference, position, runtime);
         }
-        self.remove_detached_building_inner(building, units, detached_unit.as_deref_mut(), |world, building, units, mut detached_unit, step| {
+        let bullets = &combat.bullet_types;
+        // The directory entries still borrow the original live turret states.
+        let detached_turrets = frame.detached_turrets.clone();
+        self.remove_detached_building_inner(building, units, detached_unit.as_deref_mut(), bullets, &detached_turrets, |world, building, units, mut detached_unit, step| {
             match step {
                 Step::ProximityUpdate(reference) => world.building_proximity_updated_ref(&reference, units, frame),
                 Step::ProximityRebuild(reference) => {
@@ -1198,7 +1215,10 @@ impl World {
                     &mut crate::game::event_type::TilePreChangeEvent { tile: Some(position.clone()) }, detached_unit.as_deref_mut(), Some(building))?,
                 Step::AfterTile(position) if !world.generating => {
                     let mut indexer = std::mem::take(&mut world.block_indexer);
-                    indexer.add_index(world, world.resolve_tile(&position));
+                    indexer.add_index_with(
+                        world, units.world, world.resolve_tile(&position), Some(building),
+                        detached_unit.as_deref(), bullets, &detached_turrets,
+                    );
                     world.block_indexer = indexer;
                     world.tile_changes = world.tile_changes.wrapping_add(1);
                     world.events.push(WorldEvent::TileChanged(position.pos()));
@@ -1219,6 +1239,8 @@ impl World {
         &mut self, building: &mut Building,
         units: &mut crate::entities::UnitCombatAccess<'_>,
         mut detached_unit: Option<&mut crate::entities::Unit>,
+        bullets: &[crate::entities::bullet::BulletDefinition],
+        detached_turrets: &[crate::core::runtime_context::BorrowedTurretState<'_>],
         mut observe: impl FnMut(&mut World, &mut Building, &mut crate::entities::UnitCombatAccess<'_>, Option<&mut crate::entities::Unit>, crate::world::blocks::defense::block_unit_world::BuildingRemovalStep) -> Result<(), E>,
     ) -> Result<(), E> {
         use crate::world::blocks::defense::block_unit_world::BuildingRemovalStep as Step;
@@ -1262,7 +1284,10 @@ impl World {
         building.proximity.clear();
         if !self.generating {
             let mut indexer = std::mem::take(&mut self.block_indexer);
-            indexer.remove_index_with(self, self.resolve_tile(building.tile_ref()), Some(building));
+            indexer.remove_index_with(
+                self, units.world, self.resolve_tile(building.tile_ref()), Some(building),
+                detached_unit.as_deref(), bullets, detached_turrets,
+            );
             self.block_indexer = indexer;
         }
         for dx in 0..size { for dy in 0..size {

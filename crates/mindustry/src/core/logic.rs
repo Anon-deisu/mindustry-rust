@@ -195,6 +195,7 @@ impl Logic {
             return Ok(());
         }
         let mut frame = UnitFrameContext {
+            detached_turrets: Vec::new(),
             state: &mut self.state,
             paths: &mut self.pathfinder,
             fog: &mut self.fog,
@@ -268,6 +269,7 @@ impl Logic {
         self.events.push(LogicEvent::Play);
         {
             let mut frame = UnitFrameContext {
+                detached_turrets: Vec::new(),
                 state: &mut self.state,
                 paths: &mut self.pathfinder,
                 fog: &mut self.fog,
@@ -342,6 +344,7 @@ impl Logic {
                 AllEntity::Puddle(handle) => Puddles::remove_ref(&mut self.world, &handle),
                 AllEntity::Fire(handle) => {
                     let mut frame = UnitFrameContext {
+                        detached_turrets: Vec::new(),
                         state: &mut self.state,
                         paths: &mut self.pathfinder,
                         fog: &mut self.fog,
@@ -358,6 +361,7 @@ impl Logic {
                 }
                 AllEntity::LaunchPayload(handle) => {
                     let mut frame = UnitFrameContext {
+                        detached_turrets: Vec::new(),
                         state: &mut self.state,
                         paths: &mut self.pathfinder,
                         fog: &mut self.fog,
@@ -413,6 +417,7 @@ impl Logic {
                     .map_err(io::Error::other)?,
                 SyncEntity::Fire(handle) => {
                     let mut frame = UnitFrameContext {
+                        detached_turrets: Vec::new(),
                         state: &mut self.state,
                         paths: &mut self.pathfinder,
                         fog: &mut self.fog,
@@ -457,6 +462,7 @@ impl Logic {
                 ).map_err(io::Error::other)?,
                 DrawEntity::Fire(reference) => {
                     let mut frame = UnitFrameContext {
+                        detached_turrets: Vec::new(),
                         state: &mut self.state,
                         paths: &mut self.pathfinder,
                         fog: &mut self.fog,
@@ -474,6 +480,7 @@ impl Logic {
                 }
                 DrawEntity::LaunchPayload(reference) => {
                     let mut frame = UnitFrameContext {
+                        detached_turrets: Vec::new(),
                         state: &mut self.state,
                         paths: &mut self.pathfinder,
                         fog: &mut self.fog,
@@ -557,6 +564,7 @@ impl Logic {
             &mut self.units,
             &mut self.combat,
             &mut UnitFrameContext {
+                detached_turrets: Vec::new(),
                 state: &mut self.state,
                 paths: &mut self.pathfinder,
                 fog: &mut self.fog,
@@ -606,6 +614,7 @@ impl Logic {
             &mut self.units,
             &self.state.rules,
             WaveFrame {
+                detached_turrets: Vec::new(),
                 combat: &mut self.combat,
                 paths: &mut self.pathfinder,
                 fog: &mut self.fog,
@@ -623,6 +632,7 @@ impl Logic {
 
     pub fn fire_wave_event(&mut self, services: &mut RuntimeServices<'_>) -> io::Result<()> {
         UnitFrameContext {
+            detached_turrets: Vec::new(),
             state: &mut self.state,
             paths: &mut self.pathfinder,
             fog: &mut self.fog,
@@ -676,6 +686,7 @@ impl Logic {
         }
         // Original Trigger.update listeners execute before the game-state gate.
         UnitFrameContext {
+            detached_turrets: Vec::new(),
             state: &mut self.state, paths: &mut self.pathfinder, fog: &mut self.fog,
             players: &mut self.players, effects: &mut self.effects, spawner: &mut self.spawner,
             unit_physics: &mut self.physics, services,
@@ -765,6 +776,7 @@ impl Logic {
                     weather: &self.weather.definitions,
                 };
                 let mut frame = UnitFrameContext {
+                    detached_turrets: Vec::new(),
                     state: &mut self.state, paths: &mut self.pathfinder, fog: &mut self.fog,
                     players: &mut self.players, effects: &mut self.effects, spawner: &mut self.spawner,
                     unit_physics: &mut self.physics, services,
@@ -804,6 +816,7 @@ impl Logic {
             self.units.update_physics(self.world.get_quad_bounds());
             {
                 let mut frame = UnitFrameContext {
+                    detached_turrets: Vec::new(),
                     state: &mut self.state,
                     paths: &mut self.pathfinder,
                     fog: &mut self.fog,
@@ -838,6 +851,7 @@ impl Logic {
             if !self.state.is_editor() {
                 self.update_buildings(delta, services)?;
                 let mut frame = UnitFrameContext {
+                    detached_turrets: Vec::new(),
                     state: &mut self.state,
                     paths: &mut self.pathfinder,
                     fog: &mut self.fog,
@@ -886,6 +900,7 @@ impl Logic {
         queue.begin_update(delta);
         while let Some(task) = queue.next_due() {
             let mut frame = UnitFrameContext {
+                detached_turrets: Vec::new(),
                 state: &mut self.state,
                 paths: &mut self.pathfinder,
                 fog: &mut self.fog,
@@ -1040,6 +1055,7 @@ impl Logic {
         match task {
                 crate::entities::application_tasks::ApplicationTask::TeamCleanup(task) => {
                     let mut frame = UnitFrameContext {
+                        detached_turrets: Vec::new(),
                         state: &mut self.state, paths: &mut self.pathfinder, fog: &mut self.fog,
                         players: &mut self.players, effects: &mut self.effects, spawner: &mut self.spawner,
                         unit_physics: &mut self.physics, services,
@@ -1079,6 +1095,7 @@ impl Logic {
                 }
                 crate::entities::application_tasks::ApplicationTask::UnitDestroy(reference) => {
                     let mut frame = UnitFrameContext {
+                        detached_turrets: Vec::new(),
                         state: &mut self.state,
                         paths: &mut self.pathfinder,
                         fog: &mut self.fog,
@@ -1151,6 +1168,7 @@ impl Logic {
             self.units.ai = runtime;
         }
         let mut frame = UnitFrameContext {
+            detached_turrets: Vec::new(),
             state: &mut self.state,
             paths: &mut self.pathfinder,
             fog: &mut self.fog,
@@ -1273,6 +1291,7 @@ impl Logic {
         group.begin_update();
         while let Some(entity) = group.next_update() {
             let mut frame = UnitFrameContext {
+                detached_turrets: Vec::new(),
                 state: &mut self.state,
                 paths: &mut self.pathfinder,
                 fog: &mut self.fog,
@@ -1477,6 +1496,7 @@ impl Logic {
             let position = building.tile;
             if self.world.production.blocks.contains_key(&block_object) {
                 let mut frame = UnitFrameContext {
+                    detached_turrets: Vec::new(),
                     state: &mut self.state, paths: &mut self.pathfinder, fog: &mut self.fog,
                     players: &mut self.players, effects: &mut self.effects, spawner: &mut self.spawner,
                     unit_physics: &mut self.physics, services,
@@ -1485,6 +1505,7 @@ impl Logic {
                 ProductionRuntime::update_one(&mut self.world, &mut self.combat, &mut access, &mut frame, id, delta)?;
             } else if self.world.defense.handles(&block_ref) {
                 let mut frame = UnitFrameContext {
+                    detached_turrets: Vec::new(),
                     state: &mut self.state,
                     paths: &mut self.pathfinder,
                     fog: &mut self.fog,
@@ -1509,6 +1530,7 @@ impl Logic {
             }) {
                 let reference = building.object_ref();
                 let mut frame = UnitFrameContext {
+                    detached_turrets: Vec::new(),
                     state: &mut self.state, paths: &mut self.pathfinder, fog: &mut self.fog,
                     players: &mut self.players, effects: &mut self.effects, spawner: &mut self.spawner,
                     unit_physics: &mut self.physics, services,
@@ -1531,6 +1553,7 @@ impl Logic {
                 );
                 if building.enabled || !block.no_update_disabled {
                     let mut frame = UnitFrameContext {
+                        detached_turrets: Vec::new(),
                         state: &mut self.state, paths: &mut self.pathfinder, fog: &mut self.fog,
                         players: &mut self.players, effects: &mut self.effects, spawner: &mut self.spawner,
                         unit_physics: &mut self.physics, services,
@@ -1550,6 +1573,7 @@ impl Logic {
                 let building = &self.world.buildings[&id];
                 if building.enabled || !self.world.resolve_block(&block_ref).no_update_disabled {
                     let mut frame = UnitFrameContext {
+                        detached_turrets: Vec::new(),
                         state: &mut self.state,
                         paths: &mut self.pathfinder,
                         fog: &mut self.fog,
@@ -1607,6 +1631,7 @@ impl Logic {
                 if building.enabled || !block.no_update_disabled {
                     if self.world.construction.states.contains_key(&id) {
                         let mut frame = UnitFrameContext {
+                            detached_turrets: Vec::new(),
                             state: &mut self.state,
                             paths: &mut self.pathfinder,
                             fog: &mut self.fog,
@@ -1627,6 +1652,7 @@ impl Logic {
                         )?;
                     } else if self.world.processors.definitions.contains_key(&block_object) {
                         let mut frame = UnitFrameContext {
+                            detached_turrets: Vec::new(),
                             state: &mut self.state,
                             paths: &mut self.pathfinder,
                             fog: &mut self.fog,
@@ -1650,6 +1676,7 @@ impl Logic {
                         result.map_err(io::Error::other)?;
                     } else {
                         let mut frame = UnitFrameContext {
+                            detached_turrets: Vec::new(),
                             state: &mut self.state,
                             paths: &mut self.pathfinder,
                             fog: &mut self.fog,
@@ -1674,6 +1701,7 @@ impl Logic {
             // reactions can destroy them or append new Groups.all entities.
             {
                 let mut frame = UnitFrameContext {
+                    detached_turrets: Vec::new(),
                     state: &mut self.state,
                     paths: &mut self.pathfinder,
                     fog: &mut self.fog,

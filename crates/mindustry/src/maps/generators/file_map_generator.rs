@@ -123,6 +123,7 @@ impl FileMapGenerator {
                     let combat = &mut logic.combat;
                     let mut access = UnitCombatAccess::new(&mut logic.units);
                     let mut frame = UnitFrameContext {
+                        detached_turrets: Vec::new(),
                         state: &mut logic.state,
                         paths: &mut logic.pathfinder,
                         fog: &mut logic.fog,

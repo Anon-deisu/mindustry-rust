@@ -461,6 +461,7 @@ impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
                 &mut |logic, services| {
                     let mut access = UnitCombatAccess::new(&mut logic.units);
                     let mut frame = UnitFrameContext {
+                        detached_turrets: Vec::new(),
                         state: &mut logic.state,
                         paths: &mut logic.pathfinder,
                         fog: &mut logic.fog,
@@ -670,6 +671,7 @@ impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
                     let time = logic.time.time;
                     let mut access = UnitCombatAccess::new(&mut logic.units);
                     let mut frame = UnitFrameContext {
+                        detached_turrets: Vec::new(),
                         state: &mut logic.state,
                         paths: &mut logic.pathfinder,
                         fog: &mut logic.fog,
@@ -883,6 +885,7 @@ pub fn reset_game_with_hooks<H: SaveRuntimeHooks>(
         |logic, registry, runtime| {
             let mut reset = |logic: &mut Logic, services: &mut RuntimeServices<'_>| {
                 let mut frame = UnitFrameContext {
+                    detached_turrets: Vec::new(),
                     state: &mut logic.state,
                     paths: &mut logic.pathfinder,
                     fog: &mut logic.fog,

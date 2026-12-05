@@ -13,8 +13,14 @@ impl Unit {
     pub fn is_building(&self) -> bool {
         !self.plans.is_empty()
     }
+    pub fn build_plan_ref(&self) -> Option<&BuildPlanRef> {
+        match self.plans.front() {
+            Some(plan) if !plan.is_null() => Some(plan),
+            _ => None,
+        }
+    }
     pub fn build_plan(&self) -> Option<std::cell::Ref<'_, BuildPlan>> {
-        self.plans.front().map(BuildPlanRef::borrow)
+        self.build_plan_ref().map(BuildPlanRef::borrow)
     }
     pub fn clear_building(&mut self) {
         self.plans.clear();

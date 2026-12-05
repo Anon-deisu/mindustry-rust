@@ -605,6 +605,7 @@ impl super::Application {
             let map = &maps[index];
             let registry = services.registry;
             let mut frame = mindustry::core::runtime_context::UnitFrameContext {
+                detached_turrets: Vec::new(),
                 state: &mut logic.state, paths: &mut logic.pathfinder, fog: &mut logic.fog,
                 players: &mut logic.players, effects: &mut logic.effects,
                 spawner: &mut logic.spawner, unit_physics: &mut logic.physics, services,
@@ -627,6 +628,7 @@ impl super::Application {
         self.with_editor_simulation(|editor, logic, services| {
             let registry = services.registry;
             let mut frame = mindustry::core::runtime_context::UnitFrameContext {
+                detached_turrets: Vec::new(),
                 state: &mut logic.state, paths: &mut logic.pathfinder, fog: &mut logic.fog,
                 players: &mut logic.players, effects: &mut logic.effects,
                 spawner: &mut logic.spawner, unit_physics: &mut logic.physics, services,
@@ -649,6 +651,7 @@ impl super::Application {
         self.with_editor_simulation(|editor, logic, services| {
             let registry = services.registry;
             let mut frame = mindustry::core::runtime_context::UnitFrameContext {
+                detached_turrets: Vec::new(),
                 state: &mut logic.state,
                 paths: &mut logic.pathfinder,
                 fog: &mut logic.fog,
@@ -1613,6 +1616,7 @@ impl super::Application {
     pub(super) fn fire_native_ui_event<E: 'static>(&mut self, event: &mut E) -> io::Result<()> {
         self.with_simulation(|logic, services| {
             let mut frame = mindustry::core::runtime_context::UnitFrameContext {
+                detached_turrets: Vec::new(),
                 state: &mut logic.state,
                 paths: &mut logic.pathfinder,
                 fog: &mut logic.fog,

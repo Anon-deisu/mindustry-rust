@@ -67,6 +67,7 @@ pub fn update(
         |event, scope| {
             let UniverseEventScope { state, world, units, planets, settings, .. } = scope;
             let mut context = SimulationEventContext {
+                detached_turrets: Vec::new(),
                 universe_draw: None,
                 render: if *headless {
                     None

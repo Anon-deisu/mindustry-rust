@@ -826,6 +826,7 @@ pub fn state_snapshot(
     if wave > logic.state.wave {
         logic.state.wave = wave;
         crate::core::runtime_context::UnitFrameContext {
+            detached_turrets: Vec::new(),
             state: &mut logic.state,
             paths: &mut logic.pathfinder,
             fog: &mut logic.fog,

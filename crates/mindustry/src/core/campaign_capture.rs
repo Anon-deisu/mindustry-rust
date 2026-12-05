@@ -62,6 +62,7 @@ pub struct CaptureEventScope<'a> {
     pub service: Option<&'a mut ActiveGameService>,
     pub achievement: crate::service::AchievementContext<'a>,
     pub local_player_id: Option<crate::EntityId>,
+    pub detached_turrets: Vec<super::runtime_context::BorrowedTurretState<'a>>,
 }
 
 pub fn register(events: &SimulationEventBus) {
@@ -88,6 +89,7 @@ pub fn register(events: &SimulationEventBus) {
                     username: context.achievement.username,
                 },
                 local_player_id: context.local_player_id,
+                detached_turrets: context.detached_turrets.clone(),
             }, event)
         },
     ));
@@ -147,6 +149,7 @@ pub fn fire(
             sound: sound.as_mut().map(|host| &mut **host as &mut dyn crate::audio::playback::SoundPlayback),
         };
         let mut frame = UnitFrameContext {
+            detached_turrets: scope.detached_turrets.clone(),
             state: scope.state,
             paths: scope.paths,
             fog: scope.fog,
@@ -163,6 +166,7 @@ pub fn fire(
         }
     };
     let mut context = SimulationEventContext {
+        detached_turrets: Vec::new(),
         universe_draw: None,
         render: if *headless { None } else {
             Some(crate::core::simulation_events::TileRenderContext {

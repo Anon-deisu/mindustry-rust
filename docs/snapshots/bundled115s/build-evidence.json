@@ -1,0 +1,38 @@
+{
+  "started_utc": "2026-12-05T10:28:41.354842+00:00",
+  "completed_utc": "2026-12-05T10:28:44.189332+00:00",
+  "elapsed_seconds": 2.827999999994063,
+  "build_exit": 0,
+  "command": [
+    "C:/Users/yuyu/.cargo/bin/cargo.exe",
+    "build",
+    "--release",
+    "--offline",
+    "--locked",
+    "--manifest-path",
+    "D:\\MDT\\mindustryrust\\target\\verification\\bundled115s\\package\\Cargo.toml"
+  ],
+  "CARGO_TARGET_DIR": "D:\\MDT\\mindustryrust\\target\\bundled112-launcher",
+  "bootstrap_sources": {
+    "Cargo.toml": "8e99bfd95f63db9ca3c8e6e1fb0dca06c706ab785a55555a4c6e68000148c9fc",
+    "Cargo.lock": "97759d0660eef476e8122f9559ceb64b722724250eab1c7d885958d8d38c01fc",
+    "src/main.rs": "a88a0e6fb9da2f9dc631e3e150dd2591cc4e7461d4759f797e890a0871c32da6",
+    "src/bundle_info.rs": "77ec16faa350ee738b3cd6146f29b1ee972792c5a5247492d548ec1c92efce4e"
+  },
+  "archive_sha256": "923435dd38d5e8bba0117d8cd362f500df636c2e8cc91cc7c94e509e13d651a9",
+  "bundle_meta_sha256": "04985e898095c232c2e1ca377b0c40b357240984427729b3e67c45b3b352d9da",
+  "asset_index": "D:\\MDT\\mindustryrust\\target\\verification\\bundled115s\\package\\bundle-index.json",
+  "asset_index_sha256": "359ae6bdf348b025a8fd76f717df1c435e592132105532f9bc27a6453b4931dc",
+  "build_stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "build_stderr_sha256": "cd5dc6e7dbef750cfe90379843fe276ab1957515bf11c6c863b5ff8d0d727c8b",
+  "game_snapshot": "diagnostic115s",
+  "game_sha256": "0197ccdfb5681fdcc59c007d2eec6ac6bd22f4a7e0a43bac92e7ccdebb729724",
+  "source_commit": null,
+  "source_manifest_sha256": "a29029c04be9d0370cff281d712cbc2caed751d15caca21bc76bf523a4a11c99",
+  "root_executable_changed": false,
+  "dist_executable_changed": false,
+  "native_validation": "No new wrapper run; root-authorized byte-identical-bootstrap composition with separately accepted 115s loopback Maze/Builder game.",
+  "executable": "D:\\MDT\\mindustryrust\\target\\verification\\bundled115s\\candidate\\Mindustry-Bundled.exe",
+  "executable_bytes": 73596928,
+  "executable_sha256": "4219f4f60ced14fee7709c6c8bd7b71b2dc54c55b5427075af1944f7cc3cb84b"
+}

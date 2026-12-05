@@ -1,3 +1,7 @@
+# Latest checkpoint:115s (Builder runtime and real network build/save)
+
+Exact52-file increment over115r. Fixed workspace check and desktop/server builds passed. Actual loopback Maze build, Evoke factory/release/continued runtime, both saved worlds and natural exits0/0 accepted. This is not complete AI behavior approval. Active-Quit Connection closed notice remains a known UI issue. Root/bundle are115s; no new wrapper native. See [115s scope and evidence](docs/SNAPSHOT115S.md). Earlier FPS/resize/native records retain their original dates and scopes.
+
 # Latest checkpoint:115r (sprite batching and frame pacing)
 
 Exact two-file increment over115p: consecutive equal-state sprite batching and real cap deadlines. Fixed check/build and actual focused cap/VSync UI plus visible Wasteland world passed with natural exit0. Cap120 displayed78.5FPS, not120FPS; no unfocused-baseline speedup multiplier. Root and bundle are115r, with no new wrapper native. See [115r scope and evidence](docs/SNAPSHOT115R.md). Earlier records retain original dates/scopes.

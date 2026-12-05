@@ -42,6 +42,7 @@ impl ChatContext<'_> {
     ) -> io::Result<()> {
         self.events.fire(
             &mut SimulationEventContext {
+                detached_turrets: Vec::new(),
                 universe_draw: None,
                 render: None,
                 control: None,

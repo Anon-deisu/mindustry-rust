@@ -1083,6 +1083,7 @@ impl Application {
             let inventory_consumed = self.with_input_simulation(
                 |desktop, _, _, _, inventory, _, logic, services| {
                 let mut frame = mindustry::core::runtime_context::UnitFrameContext {
+                    detached_turrets: Vec::new(),
                     state: &mut logic.state, paths: &mut logic.pathfinder, fog: &mut logic.fog,
                     players: &mut logic.players, effects: &mut logic.effects,
                     spawner: &mut logic.spawner, unit_physics: &mut logic.physics, services,
@@ -1663,6 +1664,7 @@ impl Application {
         let margins = [self.ui.menu.platform.margin_left, self.ui.menu.platform.margin_bottom];
         self.with_input_simulation(|desktop, _, _, _, inventory, _, logic, services| {
                 let mut frame = mindustry::core::runtime_context::UnitFrameContext {
+                    detached_turrets: Vec::new(),
                     state: &mut logic.state, paths: &mut logic.pathfinder, fog: &mut logic.fog,
                     players: &mut logic.players, effects: &mut logic.effects,
                     spawner: &mut logic.spawner, unit_physics: &mut logic.physics, services,
@@ -1801,6 +1803,7 @@ impl Application {
         let events = self.with_input_simulation(
             |desktop, input, bindings, config, _, unlock_events, logic, services| {
                 let mut frame = mindustry::core::runtime_context::UnitFrameContext {
+                    detached_turrets: Vec::new(),
                     state: &mut logic.state, paths: &mut logic.pathfinder, fog: &mut logic.fog,
                     players: &mut logic.players, effects: &mut logic.effects,
                     spawner: &mut logic.spawner, unit_physics: &mut logic.physics, services,
@@ -1834,6 +1837,7 @@ impl Application {
                     ) {
                         self.with_simulation(|logic, services| {
                             let mut frame = mindustry::core::runtime_context::UnitFrameContext {
+                                detached_turrets: Vec::new(),
                                 state: &mut logic.state,
                                 paths: &mut logic.pathfinder,
                                 fog: &mut logic.fog,

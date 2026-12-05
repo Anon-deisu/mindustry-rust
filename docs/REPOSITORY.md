@@ -1,3 +1,5 @@
+> Latest115s: fixed Builder runtime dependency closure; actual loopback Maze construction, Evoke factory/release/continued runtime, both saved worlds and natural exits0/0. Complete AI behavior is not asserted; active-Quit Connection closed UI issue remains. Root/bundle115s, no new wrapper native. See [SNAPSHOT115S](SNAPSHOT115S.md); prior FPS and native scopes retain their original dates.
+
 > Latest115r: two-file sprite-batching/cap-deadline correction; focused cap/VSync UI and real Wasteland scene accepted with natural exit0. Root/bundle115r; no new wrapper native. Cap120 observed78.5FPS. See [SNAPSHOT115R](SNAPSHOT115R.md); older scopes retain original dates.
 
 > Latest115p: accepted presentation FPS during pause, title drag, +/- and wheel scaling, persistent geometry. Root and bundle115p; no repeated wrapper native. See [SNAPSHOT115P](SNAPSHOT115P.md). Older records retain original dates and scopes.

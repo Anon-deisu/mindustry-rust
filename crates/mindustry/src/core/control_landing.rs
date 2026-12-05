@@ -38,6 +38,7 @@ impl LandingBuildings {
         core_delay: f32,
     ) -> io::Result<()> {
         let mut frame = UnitFrameContext {
+            detached_turrets: Vec::new(),
             state: &mut logic.state,
             paths: &mut logic.pathfinder,
             fog: &mut logic.fog,
@@ -287,6 +288,7 @@ impl LandingBuildings {
         services: &mut RuntimeServices<'_>,
     ) -> io::Result<()> {
         let mut frame = UnitFrameContext {
+            detached_turrets: Vec::new(),
             state: &mut logic.state,
             paths: &mut logic.pathfinder,
             fog: &mut logic.fog,

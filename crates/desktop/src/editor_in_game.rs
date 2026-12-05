@@ -52,6 +52,7 @@ impl super::Application {
         let position = self.with_editor_simulation(|editor, logic, services| {
             {
                 let mut frame = UnitFrameContext {
+                    detached_turrets: Vec::new(),
                     state: &mut logic.state,
                     paths: &mut logic.pathfinder,
                     fog: &mut logic.fog,
@@ -106,6 +107,7 @@ impl super::Application {
             let current = logic.players.resolve_handle(&player);
             let (x, y) = (current.x, current.y);
             let mut frame = UnitFrameContext {
+                detached_turrets: Vec::new(),
                 state: &mut logic.state,
                 paths: &mut logic.pathfinder,
                 fog: &mut logic.fog,

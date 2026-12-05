@@ -1,0 +1,452 @@
+{
+  "status": "READY",
+  "base_snapshot": "target/verification/diagnostic115r-src",
+  "base_manifest_sha256": "bbcc1744e4c06256a8a9d50c3ae032a92ac0a801fe90cb57d38cc67f3f2b9ca0",
+  "files": [
+    {
+      "path": "crates/desktop/src/campaign_context.rs",
+      "status": "modified",
+      "base_sha256": "5694a77e0e6900a568273adb3aa364af519992e213ae5f19204e0ff32395bb2c",
+      "overlay_sha256": "fb46e421402f5c977c24863ccc7c6c3093844c1bb3032f63dff3e9aec12bb66c",
+      "base_bytes": 14953,
+      "overlay_bytes": 14999
+    },
+    {
+      "path": "crates/desktop/src/data_patch_editor.rs",
+      "status": "modified",
+      "base_sha256": "6eb604d1a6aa4b19ae70e607314094b28da372c71991f8a759290fb438c544ff",
+      "overlay_sha256": "bd78d70508eebf20bd6d8ee45463ec95854efc08c5364c09a0eb4811cfcf9b7d",
+      "base_bytes": 10488,
+      "overlay_bytes": 10538
+    },
+    {
+      "path": "crates/desktop/src/editor_image_import.rs",
+      "status": "modified",
+      "base_sha256": "e20c05f5ffe36657b3da2f88e8a539e3c94d23f3c9bf879f3c3647fe47acd129",
+      "overlay_sha256": "0d05b00969db64b970d96919ce3aadd344be04aea4c4d2753e396a6c0da1f0bc",
+      "base_bytes": 1599,
+      "overlay_bytes": 1645
+    },
+    {
+      "path": "crates/desktop/src/editor_in_game.rs",
+      "status": "modified",
+      "base_sha256": "3c8864048f57ddb2ae0d68e1379d0811e461824ae503a6a2318879db7ee48f43",
+      "overlay_sha256": "f8a95e4043b02a7325b005993c18a207a6665be1664256546f96a6ee71b32f86",
+      "base_bytes": 6617,
+      "overlay_bytes": 6715
+    },
+    {
+      "path": "crates/desktop/src/editor_maps.rs",
+      "status": "modified",
+      "base_sha256": "79a21feeb2d42f84f165fdbb436ea35fccecb53d65c7ea004e7e71a64c6da007",
+      "overlay_sha256": "1456b0b4bf7f67066cbb1faa329d24daf89c7e87b997e905c6929876a989b8c2",
+      "base_bytes": 11654,
+      "overlay_bytes": 11701
+    },
+    {
+      "path": "crates/desktop/src/launch_render.rs",
+      "status": "modified",
+      "base_sha256": "a05c5868bf2edc8c103fb63d13ae00601d6e32464ca73f796a4f1488f5099fd5",
+      "overlay_sha256": "a517897ba0add33e3152192039a9286757719f28625627aba78f0a84ed19bd67",
+      "base_bytes": 23920,
+      "overlay_bytes": 24207
+    },
+    {
+      "path": "crates/desktop/src/main.rs",
+      "status": "modified",
+      "base_sha256": "5c64cc9d1cda37aaf66e090aa5a4f86bb2e2e4d81b52c784620cf79648551509",
+      "overlay_sha256": "b56121e3d714c0fa128d7daf7748a34c1c9862a451bc3cc390d026c58c45773f",
+      "base_bytes": 140060,
+      "overlay_bytes": 140276
+    },
+    {
+      "path": "crates/desktop/src/map_processors_editor.rs",
+      "status": "modified",
+      "base_sha256": "1ffc440f0ee325449f66243ec08259159b1839cdb4e23cf92468b96da01967dc",
+      "overlay_sha256": "d5f8b3c836ec8bd32c501d2762fb166823a77acaad31d0b37c89a093debd2eda",
+      "base_bytes": 10791,
+      "overlay_bytes": 10901
+    },
+    {
+      "path": "crates/desktop/src/map_resize_editor.rs",
+      "status": "modified",
+      "base_sha256": "e4daa68f75b7e6be3abb5a3e36f0310950aca3be3a64d9ff4bfeb45d4cadcfa2",
+      "overlay_sha256": "92aee45c2c9f20ce37b7eada4f5fee5a27265d127f5fb8f66de2ef7fb77e1dd9",
+      "base_bytes": 1632,
+      "overlay_bytes": 1678
+    },
+    {
+      "path": "crates/desktop/src/native_campaign.rs",
+      "status": "modified",
+      "base_sha256": "71776afb0fbcc1f1873087941eae0ac5af19be21e84c80ea08518eccef5056d0",
+      "overlay_sha256": "165fe1f220c58cd2d28a8464260cb5c6dfb7180f3a3df2bc49ea7ebd0ca5af5f",
+      "base_bytes": 54351,
+      "overlay_bytes": 54716
+    },
+    {
+      "path": "crates/desktop/src/native_campaign_capture.rs",
+      "status": "modified",
+      "base_sha256": "ff9da714f5fb1256ba2b8aa4ee35c741259871d448a47838d7017df59fe0576c",
+      "overlay_sha256": "19ed2977833cff75d5d03df8476a8a773b1a210ed96eca9b0a01cbba9de37cc7",
+      "base_bytes": 6746,
+      "overlay_bytes": 6796
+    },
+    {
+      "path": "crates/desktop/src/native_command_selection.rs",
+      "status": "modified",
+      "base_sha256": "a176a2afca7d57bc5b405799eaec964db76a5bf4763eaa847666fa4b4fae8599",
+      "overlay_sha256": "8de87a927145722db2be24ba3423afbc337425e836677f900380d11bbd284e63",
+      "base_bytes": 7650,
+      "overlay_bytes": 7697
+    },
+    {
+      "path": "crates/desktop/src/native_control.rs",
+      "status": "modified",
+      "base_sha256": "c2bbcaf45b59bdf6cdbfe8c796892ed16e5bef5cff753030ed61269b1486d899",
+      "overlay_sha256": "9f5e69d82a752c41c34fb26d34b0662e3995687b5211dc78df002b63820599d7",
+      "base_bytes": 9394,
+      "overlay_bytes": 9500
+    },
+    {
+      "path": "crates/desktop/src/native_editor_input.rs",
+      "status": "modified",
+      "base_sha256": "c624bdc436c07cc5c529985af1fdca70666cb038ed097755a86010b64a7be759",
+      "overlay_sha256": "68a11d7b02a9b04ca46eb507fccfae0d0f4d4b68b7c403c00ae3b27003cca27f",
+      "base_bytes": 4701,
+      "overlay_bytes": 4755
+    },
+    {
+      "path": "crates/desktop/src/native_network.rs",
+      "status": "modified",
+      "base_sha256": "5fd266470e205f4152867507c0c642c93f4e83e9db1fdbd600a5e4840ba4d270",
+      "overlay_sha256": "a0f785ea9da60992f5b12f80eae2aba5df42e98cebdc28808e883a1af23239fa",
+      "base_bytes": 114824,
+      "overlay_bytes": 115145
+    },
+    {
+      "path": "crates/desktop/src/native_ui_scene.rs",
+      "status": "modified",
+      "base_sha256": "ac3576694f771c46472411462ff4a222d73935909ae98985a58558d32228a0e3",
+      "overlay_sha256": "52c846ceb5005ce6334932fef395163605cdfbe6cb9418c9561d0bbef6e57c53",
+      "base_bytes": 65394,
+      "overlay_bytes": 65500
+    },
+    {
+      "path": "crates/desktop/src/save_controller.rs",
+      "status": "modified",
+      "base_sha256": "90d0ced40d8a223f23d2df0b2438d588af7872d8a344ee00293b81dec2916348",
+      "overlay_sha256": "aa52f56799a083aa388aa9305fc82436fc3e31308498a9c0721d72d028ace8b6",
+      "base_bytes": 38545,
+      "overlay_bytes": 38651
+    },
+    {
+      "path": "crates/desktop/src/sector_generate.rs",
+      "status": "modified",
+      "base_sha256": "fbd566cf217a4b421ea5767f888e41a017862d953810c9dcadf2ef17061e0b59",
+      "overlay_sha256": "86c65010ae0d607e482784372c50adbfe08701e12d35d3f02fb8c31ffc654462",
+      "base_bytes": 4832,
+      "overlay_bytes": 4936
+    },
+    {
+      "path": "crates/desktop/src/ui_actions.rs",
+      "status": "modified",
+      "base_sha256": "250fcb8f6258cc0c1e5ea34201e490bc12440ad0d4fe22d673cd283aeb422731",
+      "overlay_sha256": "8d689b54efe15cc26813d1f3616a9d71e9b3e5c80ae828036c172cc34a7fbe20",
+      "base_bytes": 84387,
+      "overlay_bytes": 84575
+    },
+    {
+      "path": "crates/mindustry/src/ai/block_indexer.rs",
+      "status": "modified",
+      "base_sha256": "adf26871273e7c43b48c581909d143f745c50e9fa64593a5d14e67c5446d7532",
+      "overlay_sha256": "f069d98e5235a096a07db325567612a47754585ca037e5d0234c9d4f7c1d0b94",
+      "base_bytes": 26000,
+      "overlay_bytes": 32794
+    },
+    {
+      "path": "crates/mindustry/src/ai/types/builder_ai.rs",
+      "status": "modified",
+      "base_sha256": "4cae557215b7e0016be0ddf1d34cbbee15239036a4b992ec2fec3902ac90cacd",
+      "overlay_sha256": "4c9ef31adfbdd44164ed57ba829c34e91d8ee4b061778d4e5d824fce69ab9d1b",
+      "base_bytes": 21985,
+      "overlay_bytes": 24483
+    },
+    {
+      "path": "crates/mindustry/src/ai/types/command_runtime.rs",
+      "status": "modified",
+      "base_sha256": "3ccf801de12ca2ae0d7dc9ba217c969125e12258743c734129aad4b031c8d7be",
+      "overlay_sha256": "fadb2fd49b49b721498d0d1f0304f957f03ad426b5c752abd985e6b1cac84d4c",
+      "base_bytes": 25273,
+      "overlay_bytes": 27590
+    },
+    {
+      "path": "crates/mindustry/src/ai/types/mod.rs",
+      "status": "modified",
+      "base_sha256": "512f7b518e1a44f197a392f684353d08e734194a716a5f21481f2297e1872d2b",
+      "overlay_sha256": "13f07f8144e6d8be0d87363e19f3a8916d14578c11a15ec2b6a350da9c007a70",
+      "base_bytes": 24968,
+      "overlay_bytes": 25518
+    },
+    {
+      "path": "crates/mindustry/src/ai/types/prebuild_ai.rs",
+      "status": "modified",
+      "base_sha256": "dc9a56d3ee0143d3d414e1abd69ca214ac47bb6e9043db257c1c6f2d3f45fc10",
+      "overlay_sha256": "c432585d942b3c9600d6186f8f1c3663df3e89bb35b2b731345abe317656c565",
+      "base_bytes": 18092,
+      "overlay_bytes": 18314
+    },
+    {
+      "path": "crates/mindustry/src/ai/types/runtime.rs",
+      "status": "modified",
+      "base_sha256": "0fdd21b933603878209a79f209dc0fe3228f93f718046d9609007a57070627f7",
+      "overlay_sha256": "11da448f0d49264a4dce71f73880155536013ec9c268bf2515ccf5e49bdc8f79",
+      "base_bytes": 28622,
+      "overlay_bytes": 30524
+    },
+    {
+      "path": "crates/mindustry/src/ai/unit_wave_spawn_host.rs",
+      "status": "modified",
+      "base_sha256": "bb0e4c15b94325f6b0ce5a4a95256a09b5013df88aefd22ab8b5c15b9c8bf5e4",
+      "overlay_sha256": "2b76f5a174d11cbbb93d69ad5e92b9731c734365aee9fd59a711f592bfc69fb8",
+      "base_bytes": 8693,
+      "overlay_bytes": 8916
+    },
+    {
+      "path": "crates/mindustry/src/core/campaign_capture.rs",
+      "status": "modified",
+      "base_sha256": "4c23c293cb8d5ef8d1b1e283edfbc115ddfacc96c5ab8716c5326b203d98d3aa",
+      "overlay_sha256": "9851b4aa6be1f3e8ac05ed7c021a0ebdee0371d4b48683b99fb3797d5ca48103",
+      "base_bytes": 11194,
+      "overlay_bytes": 11442
+    },
+    {
+      "path": "crates/mindustry/src/core/campaign_runtime.rs",
+      "status": "modified",
+      "base_sha256": "3b37b21a548e288e547dcc97c22e55d071875c9ba29e5e5b359614778ed243e1",
+      "overlay_sha256": "17e6776f5ffa6a1927378da69b785c3eaa10a9fb53bdc8e127d074c0a89cc994",
+      "base_bytes": 4450,
+      "overlay_bytes": 4496
+    },
+    {
+      "path": "crates/mindustry/src/core/control_landing.rs",
+      "status": "modified",
+      "base_sha256": "e699bafdf1c1758fb7a581fae8204c91c4901d9a5c5e98745d6b7e6f0ca77897",
+      "overlay_sha256": "1442ff29c5b4d553c4621e78f1076422425ca26fbb066d742592e8ad87238591",
+      "base_bytes": 13403,
+      "overlay_bytes": 13489
+    },
+    {
+      "path": "crates/mindustry/src/core/logic.rs",
+      "status": "modified",
+      "base_sha256": "001519d31b4fc506b43b0bb9c6413d92fd690e1ab2ed1a07eeff6220a4cc8810",
+      "overlay_sha256": "56c70a46aecd0e1ee4b016589c8afe44132f99edb28eddb4390e0327146f1c5f",
+      "base_bytes": 83848,
+      "overlay_bytes": 85284
+    },
+    {
+      "path": "crates/mindustry/src/core/net_client.rs",
+      "status": "modified",
+      "base_sha256": "62058182b0b0cda3aa5f1930a871e3666752ec48f956c5e89cac3f4c2ec00314",
+      "overlay_sha256": "390fc1ded5ec1e66e1e8b85679d4a2888f62c4b20b8d2e7b74f048947b08bdf9",
+      "base_bytes": 31253,
+      "overlay_bytes": 31296
+    },
+    {
+      "path": "crates/mindustry/src/core/net_server.rs",
+      "status": "modified",
+      "base_sha256": "9bd0e79138e82c5c059cfc84dfb224aadeea2b76f15d8cc6ca6c4f06179c41ff",
+      "overlay_sha256": "68640b43ca2c39af97cc3c265ec6ef286f2bf72411ad65f3adfd2e8b1052b383",
+      "base_bytes": 61234,
+      "overlay_bytes": 61320
+    },
+    {
+      "path": "crates/mindustry/src/core/runtime_context.rs",
+      "status": "modified",
+      "base_sha256": "fac573e4126bbe6c440650a51381306717539c41cc16bd34369152684f74ccec",
+      "overlay_sha256": "f5c25ae4deb6a85ee3f9b9c8436ad40704d450d2e3d3d58aa1b226825735d5a0",
+      "base_bytes": 19134,
+      "overlay_bytes": 20676
+    },
+    {
+      "path": "crates/mindustry/src/core/sector_loader.rs",
+      "status": "modified",
+      "base_sha256": "7cce1707b6e9a5792ff06133f987a57c07d52131c73f29b79ed81c12b90e848a",
+      "overlay_sha256": "943c2c968fbca5a0bb4fe851fd328c5b91f5ea07eb693650a06d6310360017ef",
+      "base_bytes": 19091,
+      "overlay_bytes": 19142
+    },
+    {
+      "path": "crates/mindustry/src/core/simulation_events.rs",
+      "status": "modified",
+      "base_sha256": "f3ffd75c9e5512b150d65a2ecfc3ca73d107acc38d755a36f4399dea69c686ea",
+      "overlay_sha256": "dbf19e9f82b6d4baa94dc83c3562b7cd4f66161883f47e17a3c7dc180a8626a6",
+      "base_bytes": 33624,
+      "overlay_bytes": 33909
+    },
+    {
+      "path": "crates/mindustry/src/core/world.rs",
+      "status": "modified",
+      "base_sha256": "86d99f04e8b49d53fa53338429e694839eb04b9543c90af7cdaee49883573f94",
+      "overlay_sha256": "db92992ce6087c913e2d01cef8d58b28124416c9879fc13686846e10bf1a55b6",
+      "base_bytes": 81653,
+      "overlay_bytes": 83141
+    },
+    {
+      "path": "crates/mindustry/src/entities/comp/builder_comp.rs",
+      "status": "modified",
+      "base_sha256": "10f14acee0bba00a48864c27ae002413d8117685dd33a60146b3a695c138fe8a",
+      "overlay_sha256": "4ba75a7453761c35d1d42793164afbb7b7ab9f4c855c37e4d257fd8c552d5bb0",
+      "base_bytes": 24006,
+      "overlay_bytes": 24200
+    },
+    {
+      "path": "crates/mindustry/src/entities/units/build_plan.rs",
+      "status": "modified",
+      "base_sha256": "00db6f9b6304cc524d7ed1350f721b8a0ed5f39150aa2b0f39ba58b9f98410fd",
+      "overlay_sha256": "5bc1e3f264cdbba7a072bb3602a72099057d82cfd0ead845c24c8236f0ad89cf",
+      "base_bytes": 9532,
+      "overlay_bytes": 9902
+    },
+    {
+      "path": "crates/mindustry/src/io/entity_save.rs",
+      "status": "modified",
+      "base_sha256": "43138f0aca9bb4af390526f82d8e32bb1b752905f8bbdb5101f19b5477bf7eb5",
+      "overlay_sha256": "5862d3b61e2bccf21ebf02ff994cf558c1fc94b52264be469bae6b11c81f93a7",
+      "base_bytes": 36883,
+      "overlay_bytes": 36865
+    },
+    {
+      "path": "crates/mindustry/src/io/entity_sync.rs",
+      "status": "modified",
+      "base_sha256": "831fc1170c6e70008355b5437541787d0498a2b5338cbd7a2233c70adc2b793a",
+      "overlay_sha256": "7a530cae6cde46b8ca7f39dceaddfc0d9fb4227404b51ae442177c413db8815d",
+      "base_bytes": 43229,
+      "overlay_bytes": 43107
+    },
+    {
+      "path": "crates/mindustry/src/io/network_io.rs",
+      "status": "modified",
+      "base_sha256": "be4c6974d4efeb51bb3f2b9898c4a35c298fac4790cdd49bebdacb6e6654c17f",
+      "overlay_sha256": "650dd56c45f2b94cf1d110b8075a7400c1fa940055f04bf22003c61a4653a8ca",
+      "base_bytes": 18508,
+      "overlay_bytes": 18551
+    },
+    {
+      "path": "crates/mindustry/src/io/save_runtime.rs",
+      "status": "modified",
+      "base_sha256": "a4c0fcf7282fd93098cdae6c9923c30f1627d1c33f46f5d0a424313890a2e0e2",
+      "overlay_sha256": "fcdad7535974dd49a10d0cb29fae543637ab2d252f9eddee23a3cca5ab6def9d",
+      "base_bytes": 37621,
+      "overlay_bytes": 37779
+    },
+    {
+      "path": "crates/mindustry/src/io/world_entity_io.rs",
+      "status": "modified",
+      "base_sha256": "27b897d170f8291d310db17e972f57247345c8a2d97dd3c3530e42518d45eec5",
+      "overlay_sha256": "c0b78782dbc943e3e30513d5ccfc2f0de3aa45e0bae1721511e647dfead182c2",
+      "base_bytes": 14306,
+      "overlay_bytes": 14353
+    },
+    {
+      "path": "crates/mindustry/src/maps/generators/file_map_generator.rs",
+      "status": "modified",
+      "base_sha256": "0bac6f0dc390dc15d26ebd9b253dd4bf0d5e7fe209f0cdcad2e1c83e0f4c2f1e",
+      "overlay_sha256": "3408fcf760d92cbbbe1e5b64b3fc237915e08238cdff9de95e2d903424c42904",
+      "base_bytes": 12925,
+      "overlay_bytes": 12980
+    },
+    {
+      "path": "crates/mindustry/src/net/call.rs",
+      "status": "modified",
+      "base_sha256": "75ae6430de7d6ca718f54c4c78f025e20f74dc9e8ba1b26f08ef3b94fe2b4780",
+      "overlay_sha256": "0dba8cae5ccf6fe932fc3a0247e8332906f06bb6d0479029cb24692c4f1336fa",
+      "base_bytes": 14881,
+      "overlay_bytes": 14959
+    },
+    {
+      "path": "crates/mindustry/src/world/blocks/defense/block_unit_world.rs",
+      "status": "modified",
+      "base_sha256": "faec564d6a193285ca592c85f131b53014aa5d7befc29a3482a84d7d060a4bbe",
+      "overlay_sha256": "e88cbde355b6e3a07eb9b0bf8c404a19cdc5ff15d9ab2e3d9b861c0482b60e08",
+      "base_bytes": 44854,
+      "overlay_bytes": 45217
+    },
+    {
+      "path": "crates/mindustry/src/world/blocks/defense/build_turret.rs",
+      "status": "modified",
+      "base_sha256": "ec7ad73dac7c1ed10fc58c826d7103e4581fa705d8f4b67ce3059d4921628b6a",
+      "overlay_sha256": "fe75aefd0567ed1486a2ff8cec2ce4df28f7edb939333f7686f09b240eb89d6c",
+      "base_bytes": 15938,
+      "overlay_bytes": 16065
+    },
+    {
+      "path": "crates/mindustry/src/world/blocks/defense/turrets/runtime.rs",
+      "status": "modified",
+      "base_sha256": "79ca974a78d394bf39d4d4ed2e7724cdc6833e34826769c9056ad11ea0aeeafd",
+      "overlay_sha256": "6d70c739b89fccdf7359f84af2f6a28df9d5df1893e0990612029731a7869016",
+      "base_bytes": 92065,
+      "overlay_bytes": 92177
+    },
+    {
+      "path": "crates/mindustry/src/world/blocks/logic/runtime.rs",
+      "status": "modified",
+      "base_sha256": "33b7de0cb9922673a670ae26c559def5384cc6336d753551c7523da831c948e3",
+      "overlay_sha256": "e293031059d3d47251a710cbcda4e2ecd99d11c1c5d32d6a3f316a865b7ab878",
+      "base_bytes": 83715,
+      "overlay_bytes": 83791
+    },
+    {
+      "path": "crates/mindustry/src/world/retained_objects.rs",
+      "status": "modified",
+      "base_sha256": "0717ef3fbbb4e26259ff5957e952d9832d0ef27cec865222aa828bebf19c92eb",
+      "overlay_sha256": "95d3c17e9d85271805d286aa59f9b6374610f8b6e1e8882151d5fc1595f656f9",
+      "base_bytes": 47030,
+      "overlay_bytes": 48329
+    },
+    {
+      "path": "crates/server/src/runtime.rs",
+      "status": "modified",
+      "base_sha256": "0bd91df306107421a6f7538764750d78b09a8eed2e1e1523723cc8cdf8cbe4ed",
+      "overlay_sha256": "b49c68882660104bccc579abb76156e8a74b5bc6341c7596f952807cfa2430a7",
+      "base_bytes": 44647,
+      "overlay_bytes": 44847
+    },
+    {
+      "path": "crates/server/src/server_network.rs",
+      "status": "modified",
+      "base_sha256": "798714564185218abf3831891b54647d6b4a722fcc2abb6e6aa7767e4be43a67",
+      "overlay_sha256": "5a28d94179b75204b97a28edce491957d99a2c85e820616fe32b9afd70bc71ee",
+      "base_bytes": 6635,
+      "overlay_bytes": 6682
+    }
+  ],
+  "scope_count": 52,
+  "added_paths": [],
+  "patch": "target/verification/user-builder-ai/patch/complete-builder-runtime.patch",
+  "patch_sha256": "89c267be617f739aed47e340fe911234a0edcf53f015e1797445d3189074cb6e",
+  "source_review": [
+    "manifest/caller-chain-audit.md",
+    "manifest/caller-chain-audit-provenance.json",
+    "manifest/runtime-dispatch-audit.json",
+    "manifest/null-plan-audit.md",
+    "manifest/null-plan-provenance.json",
+    "manifest/turret-borrow-frame-independent-audit.json",
+    "manifest/turret-borrow-core-audit.json",
+    "manifest/complete-parse-candidate.json",
+    "manifest/complete-patch-replay.json",
+    "manifest/force-ranged-scope-audit.json"
+  ],
+  "caller_api": "manifest/caller-api-and-116-pairing.md",
+  "native_acceptance_plan": "manifest/native-acceptance-plan.md",
+  "not_claimed": [
+    "Cargo compilation or tests by source owners",
+    "Native/server validation",
+    "Whole-queue-null IO migration",
+    "116/117 schema composition"
+  ],
+  "validated": "52 source files parse-only; exact unified patch replay; independent Java and caller/identity/nullable/frame source reviews.",
+  "pre_existing_separate_backlog": [
+    "Whole-queue-null IO container representation",
+    "Executing ForceProjector base visibility during synchronous absorbed-bullet fragments; actual source audit proves it is not a new turretTree range failure"
+  ]
+}

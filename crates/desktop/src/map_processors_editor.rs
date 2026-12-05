@@ -87,6 +87,7 @@ impl super::Application {
                 };
                 self.with_editor_simulation(|editor, logic, services| {
                     let mut frame = UnitFrameContext {
+                        detached_turrets: Vec::new(),
                         state: &mut logic.state, paths: &mut logic.pathfinder, fog: &mut logic.fog,
                         players: &mut logic.players, effects: &mut logic.effects, spawner: &mut logic.spawner,
                         unit_physics: &mut logic.physics, services,
@@ -104,6 +105,7 @@ impl super::Application {
                 let (tile, block) = context::deletion_tile(&self.logic.world, &self.logic.units, &reference);
                 self.with_editor_simulation(|editor, logic, services| {
                     let mut frame = UnitFrameContext {
+                        detached_turrets: Vec::new(),
                         state: &mut logic.state, paths: &mut logic.pathfinder, fog: &mut logic.fog,
                         players: &mut logic.players, effects: &mut logic.effects, spawner: &mut logic.spawner,
                         unit_physics: &mut logic.physics, services,
