@@ -64,7 +64,10 @@ pub(crate) fn strong_position_parent(
     if let Some(reference) = data.downcast_ref::<crate::world::BuildingRef>() {
         let building = world.resolve_building_ref_with_detached(units, reference, &[], detached.as_slice(), &[]);
         return Some(ParentTransform {
-            position: Vec2::new(building.x, building.y), rotation: None,
+            position: Vec2::new(building.x, building.y),
+            rotation: crate::world::blocks::units::repair_turret_parent::rotation(
+                world, units, reference, detached,
+            ),
         });
     }
     None
@@ -316,13 +319,27 @@ enum EffectCreation {
     },
 }
 
-#[derive(Default)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct EffectGroupRef(EntityHandle);
+
+impl crate::entities::sync_group::GroupEntity for EffectGroupRef {
+    const MAPPING: bool = false;
+
+    fn id(&self) -> EntityId {
+        self.0.id()
+    }
+}
+
 pub struct EffectSystem {
     pub logic_fx: crate::logic::logic_fx::LogicFxRef,
     pub definitions: BTreeMap<i32, Effect>,
     names: HashMap<String, i32>,
-    pub states: Vec<EffectState>,
-    retired: BTreeMap<EntityId, EffectState>,
+    /// Canonical live bodies keyed by stable allocation identity. Iteration
+    /// order belongs exclusively to the effect and draw reference groups.
+    pub states: HashMap<EntityHandle, EffectState>,
+    group: crate::entities::sync_group::EntityReferenceGroup<EffectGroupRef>,
+    draw_entities: crate::entities::draw_group::DrawGroup,
+    retired: Vec<EffectState>,
     free_states: Vec<EffectState>,
     overflow: Vec<EffectState>,
     next_effect: i32,
@@ -331,16 +348,25 @@ pub struct EffectSystem {
 
 impl EffectSystem {
     pub fn clear(&mut self, queue: &EntityFreeQueue<EntityPoolTask>) {
-        // EntityGroup.clear removes in array order while its clearing flag
-        // suppresses the usual swap-removal.
-        for mut state in self.states.drain(..) {
-            state.added = false;
-            queue.queue_free(EntityPoolTask::Effect(state.identity.clone()));
-            self.retired.insert(state.id, state);
+        let group = self.group.clone();
+        group.clear(|reference| self.remove_ref(&reference.0, queue));
+    }
+    /// Generated EffectState.remove: both reference groups are changed before
+    /// EntityComp clears added, and the same allocation is queued for pooling.
+    pub fn remove_ref(&mut self, reference: &EntityHandle, queue: &EntityFreeQueue<EntityPoolTask>) {
+        if !self.resolve(reference).added {
+            return;
         }
+        self.group.remove(&EffectGroupRef(reference.clone()));
+        self.draw_entities.remove(&crate::entities::draw_group::DrawEntity::Effect(reference.clone()));
+        let mut state = self.states.remove(reference).unwrap();
+        state.added = false;
+        queue.queue_free(EntityPoolTask::Effect(reference.clone()));
+        self.retired.push(state);
     }
     pub fn free_effect(&mut self, handle: EntityHandle) {
-        let mut state = self.retired.remove(&handle.id()).unwrap();
+        let index = self.retired.iter().position(|state| state.identity.ptr_eq(&handle)).unwrap();
+        let mut state = self.retired.swap_remove(index);
         state.reset_generated();
         if self.free_states.len() < 5000 {
             self.free_states.push(state);
@@ -352,15 +378,27 @@ impl EffectSystem {
     }
     pub fn resolve(&self, handle: &EntityHandle) -> &EffectState {
         self.states
-            .iter()
-            .chain(self.retired.values())
-            .chain(self.free_states.iter())
-            .chain(self.overflow.iter())
-            .find(|state| state.identity.ptr_eq(handle))
+            .get(handle)
+            .or_else(|| self.retired.iter()
+                .chain(self.free_states.iter())
+                .chain(self.overflow.iter())
+                .find(|state| state.identity.ptr_eq(handle)))
             .unwrap()
     }
-    pub fn new() -> Self {
-        Self::default()
+    pub fn new(draw_entities: crate::entities::draw_group::DrawGroup) -> Self {
+        Self {
+            logic_fx: crate::logic::logic_fx::LogicFxRef::default(),
+            definitions: BTreeMap::new(),
+            names: HashMap::new(),
+            states: HashMap::new(),
+            group: crate::entities::sync_group::EntityReferenceGroup::new(),
+            draw_entities,
+            retired: Vec::new(),
+            free_states: Vec::new(),
+            overflow: Vec::new(),
+            next_effect: 0,
+            creation: BTreeMap::new(),
+        }
     }
     pub fn register(&mut self, mut effect: Effect) -> i32 {
         let id = self.next_effect;
@@ -551,7 +589,7 @@ impl EffectSystem {
     }
     fn add(&mut self, spawn: EffectSpawn, parent: &dyn Fn(EntityId) -> Option<ParentTransform>) {
         let effect = &self.definitions[&spawn.effect];
-        let mut child = ChildComp {
+        let child = ChildComp {
             parent: if effect.follow_parent {
                 spawn.parent
             } else {
@@ -562,7 +600,6 @@ impl EffectSystem {
         };
         let position = Vec2::new(spawn.x, spawn.y);
         let rotation = effect.base_rotation + spawn.rotation;
-        child.add(position, rotation, child.parent.and_then(parent));
         let mut state = self.free_states.pop().unwrap_or_else(EffectState::new);
         state.effect = spawn.effect;
         state.position = position;
@@ -574,8 +611,13 @@ impl EffectSystem {
             time: 0.0,
             lifetime: effect.lifetime,
         };
+        let reference = state.identity.clone();
+        self.states.insert(reference.clone(), state);
+        self.group.add(EffectGroupRef(reference.clone()));
+        self.draw_entities.add(crate::entities::draw_group::DrawEntity::Effect(reference.clone()));
+        let state = self.states.get_mut(&reference).unwrap();
+        state.child.add(position, rotation, state.child.parent.and_then(parent));
         state.added = true;
-        self.states.push(state);
     }
     /// Effect.startDelay's Time.run closure calls add directly, without a
     /// second visibility/settings check when its delay expires.
@@ -594,9 +636,10 @@ impl EffectSystem {
         parent: impl Fn(EntityId) -> Option<ParentTransform>,
         queue: &EntityFreeQueue<EntityPoolTask>,
     ) {
-        let mut index = 0;
-        while index < self.states.len() {
-            let state = &mut self.states[index];
+        let group = self.group.clone();
+        group.begin_update();
+        while let Some(reference) = group.next_update() {
+            let state = self.states.get_mut(&reference.0).unwrap();
             let transform = state.child.parent.and_then(|id| {
                 state.data.as_ref()
                     .and_then(|data| strong_position_parent(data, world, units, None))
@@ -604,14 +647,7 @@ impl EffectSystem {
             });
             state.child.update(&mut state.position, &mut state.rotation, transform);
             if state.timed.update(delta) {
-                // EntityGroup.removeIndex swaps the last entry into this
-                // position and adjusts the update cursor to visit it next.
-                let mut state = self.states.swap_remove(index);
-                state.added = false;
-                queue.queue_free(EntityPoolTask::Effect(state.identity.clone()));
-                self.retired.insert(state.id, state);
-            } else {
-                index += 1;
+                self.remove_ref(&reference.0, queue);
             }
         }
     }
@@ -627,21 +663,40 @@ impl EffectSystem {
         paused: bool,
         animate_shields: bool,
     ) {
-        for state in &mut self.states {
-            state.draw(
-                &self.definitions[&state.effect],
-                world,
-                units,
-                assets,
-                draw,
-                lights,
-                lighting,
-                delta,
-                paused,
-                animate_shields,
-            );
-        }
+        let group = self.group.clone();
+        group.each(|reference| {
+            self.draw_ref(&reference.0, world, units, assets, draw, lights, lighting,
+                delta, paused, animate_shields);
+        });
     }
+    /// Mutate the renderer-adjusted lifetime on the allocation retained by
+    /// Groups.draw, without reconstructing it from its current numeric ID.
+    pub fn draw_ref(
+        &mut self,
+        reference: &EntityHandle,
+        world: &crate::core::World,
+        units: &crate::entities::UnitWorld,
+        assets: &dyn EffectRenderAssets,
+        draw: &mut DrawList,
+        lights: &mut LightRenderer,
+        lighting: &Lighting,
+        delta: f32,
+        paused: bool,
+        animate_shields: bool,
+    ) {
+        let state = match self.states.get_mut(reference) {
+            Some(state) => state,
+            None => self.retired.iter_mut()
+                .chain(self.free_states.iter_mut())
+                .chain(self.overflow.iter_mut())
+                .find(|state| state.identity.ptr_eq(reference)).unwrap(),
+        };
+        state.draw(
+            &self.definitions[&state.effect], world, units, assets,
+            draw, lights, lighting, delta, paused, animate_shields,
+        );
+    }
+
 }
 
 // Wrapped effects override create instead of rendering an entity of their own.

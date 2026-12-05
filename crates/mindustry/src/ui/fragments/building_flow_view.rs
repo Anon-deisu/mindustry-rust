@@ -1,6 +1,6 @@
 // Source: core/src/mindustry/entities/comp/BuildingComp.java (display/flowItems)
 // Source: core/src/mindustry/world/blocks/sandbox/ItemVoid.java (flowItems)
-//! Borrowed header and flow rows for the canonical placement hover panel.
+//! Borrowed header, persistent bars and flow rows for the placement hover panel.
 //! Sampling belongs to PlacementFragment's update listener, never to drawing.
 use crate::{
     TeamId,
@@ -94,6 +94,7 @@ pub fn height(
     reference: &BuildingRef,
     player_team: TeamId,
     network_active: bool,
+    bars: &super::building_bars::BuildingBars,
     scale: f32,
     bundle: &Bundle,
     metrics: &dyn TextMetrics,
@@ -104,6 +105,7 @@ pub fn height(
     if building.team != player_team {
         return height;
     }
+    height += bars.height(scale);
     if displays_flow(world, building.block) {
         if let Some(items) = flow_items(world, units, reference) {
             height += world
@@ -166,11 +168,15 @@ pub fn draw(
     reference: &BuildingRef,
     player_team: TeamId,
     network_active: bool,
+    bars: &mut super::building_bars::BuildingBars,
     bounds: Bounds,
     scale: f32,
     bundle: &Bundle,
     _styles: &Styles,
     metrics: &dyn TextMetrics,
+    delta: f32,
+    bar_top_width: f32,
+    environment_attributes: &crate::world::blocks::Attributes,
 ) {
     let building = world.resolve_building_ref(units, reference, None);
     let (name, header_icon) = display_header(world, units, reference, bundle);
@@ -192,6 +198,11 @@ pub fn draw(
         list.color = WHITE;
         return;
     }
+    let bar_height = bars.height(scale);
+    bars.draw(list, world, units, reference,
+        Bounds::new(x, y - bar_height, bounds.width - 10.0 * scale, bar_height),
+        scale, bundle, delta, bar_top_width, environment_attributes);
+    y -= bar_height;
     if displays_flow(world, building.block) {
         let suffix = bundle.get("unit.persecond").unwrap();
         let row_height = (32.0 * scale).max(metrics.line_height(FontKind::Default, scale));

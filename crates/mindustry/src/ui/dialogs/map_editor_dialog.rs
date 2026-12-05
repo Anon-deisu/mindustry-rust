@@ -27,8 +27,12 @@ use std::rc::Rc;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EditorCommand {
+    Resize,
+    SectorGenerate,
+    Info,
     Waves,
     Locales,
+    Assets,
     Save,
     Import,
     ImportMap,
@@ -43,8 +47,9 @@ pub enum EditorCommand {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Hit {
-    Waves,
-    Locales,
+    Info,
+    Resize,
+    SectorGenerate,
     Menu,
     Back,
     Save,
@@ -66,7 +71,6 @@ enum Hit {
     Buildings,
     Rotate,
     Color,
-    Name,
     Search,
 }
 
@@ -74,8 +78,16 @@ pub struct MapEditorDialog {
     pub shown: bool,
     pub editor: MapEditor,
     pub generate: MapGenerateDialog,
+    pub sector_generate: crate::editor::sector_generate_dialog::SectorGenerateDialog,
     pub map_load: crate::editor::map_load_dialog::MapLoadDialog,
     pub locales: crate::editor::map_locales_dialog::MapLocalesDialog,
+    pub assets: crate::editor::map_assets_dialog::MapAssetsDialog,
+    pub objectives: crate::editor::map_objectives_dialog::MapObjectivesDialog,
+    pub resize_dialog: crate::editor::map_resize_dialog::MapResizeDialog,
+    pub processors: crate::editor::map_processors_dialog::MapProcessorsDialog,
+    pub info: crate::editor::map_info_dialog::MapInfoDialog,
+    pub info_rules: super::custom_rules_dialog::CustomRulesDialog,
+    pub info_generate: MapGenerateDialog,
     pub saved: bool,
     pub menu_shown: bool,
     pub tool: EditorTool,
@@ -105,8 +117,16 @@ impl Default for MapEditorDialog {
             shown: false,
             editor: MapEditor::new(Blocks::STONE),
             generate: MapGenerateDialog::default(),
+            sector_generate: crate::editor::sector_generate_dialog::SectorGenerateDialog::default(),
             map_load: crate::editor::map_load_dialog::MapLoadDialog::default(),
             locales: crate::editor::map_locales_dialog::MapLocalesDialog::default(),
+            assets: crate::editor::map_assets_dialog::MapAssetsDialog::default(),
+            objectives: crate::editor::map_objectives_dialog::MapObjectivesDialog::default(),
+            resize_dialog: crate::editor::map_resize_dialog::MapResizeDialog::default(),
+            processors: crate::editor::map_processors_dialog::MapProcessorsDialog::default(),
+            info: crate::editor::map_info_dialog::MapInfoDialog::default(),
+            info_rules: super::custom_rules_dialog::CustomRulesDialog::new(false),
+            info_generate: MapGenerateDialog::new(false),
             saved: true,
             menu_shown: false,
             tool: EditorTool::Zoom,
@@ -235,8 +255,16 @@ impl MapEditorDialog {
         self.height = height;
         self.scale = scale;
         self.generate.resize(width, height, scale);
+        self.sector_generate.resize(width, height, scale);
         self.map_load.resize(width, height, scale);
         self.locales.resize(width, height, scale);
+        self.assets.resize(width, height, scale);
+        self.objectives.resize(width, height, scale);
+        self.resize_dialog.resize(width, height, scale);
+        self.processors.resize(width, height, scale);
+        self.info.resize(width, height, scale);
+        self.info_rules.resize(width, height, scale);
+        self.info_generate.resize(width, height, scale);
         self.color_picker.resize(width, height, scale);
     }
     pub fn view_bounds(&self) -> Bounds {
@@ -298,41 +326,29 @@ impl MapEditorDialog {
         let s = self.scale;
         let mut out = Vec::new();
         if self.menu_shown {
-            out.push((
-                Hit::Name,
-                Bounds::new(
-                    self.width / 2.0 - 185.0 * s,
-                    self.height / 2.0 + 160.0 * s,
-                    370.0 * s,
-                    54.0 * s,
-                ),
-                self.editor.tags.get("name").cloned().unwrap_or_default(),
-            ));
-            for (index, (hit, label)) in [
-                (Hit::Save, "@editor.savemap"),
-                (Hit::Generate, "@editor.generate"),
-                (Hit::Waves, "@editor.waves"),
-                (Hit::Locales, "@editor.locales"),
-                (Hit::Import, "@editor.import"),
-                (Hit::Export, "@editor.export"),
-                (Hit::Playtest, "@editor.playtest"),
-                (Hit::Exit, "@quit"),
-                (Hit::Back, "@back"),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                out.push((
-                    hit,
-                    Bounds::new(
-                        self.width / 2.0 - 185.0 * s + (index % 2) as f32 * 190.0 * s,
-                        self.height / 2.0 + 90.0 * s - (index / 2) as f32 * 65.0 * s,
-                        180.0 * s,
-                        60.0 * s,
-                    ),
-                    label.into(),
-                ));
+            // MapEditorDialog's menu rows; metadata and its seven child routes
+            // belong to MapInfoDialog, not inline fields or duplicate buttons.
+            for (slot, hit, label) in [
+                (0, Hit::Save, "@editor.savemap"),
+                (1, Hit::Info, "@editor.mapinfo"),
+                (2, Hit::Generate, "@editor.generate"),
+                (3, Hit::Resize, "@editor.resize"),
+                (4, Hit::Import, "@editor.import"),
+                (5, Hit::Export, "@editor.export"),
+                (7, Hit::Playtest, "@editor.playtest"),
+            ] {
+                out.push((hit, Bounds::new(
+                    self.width / 2.0 - 185.0 * s + (slot % 2) as f32 * 190.0 * s,
+                    self.height / 2.0 + 160.0 * s - (slot / 2) as f32 * 65.0 * s,
+                    180.0 * s, 60.0 * s,
+                ), label.into()));
             }
+            out.push((Hit::SectorGenerate, Bounds::new(self.width/2.0-185.0*s,
+                self.height/2.0-100.0*s,370.0*s,60.0*s), "@editor.sectorgenerate".into()));
+            out.push((Hit::Exit, Bounds::new(self.width/2.0-185.0*s,
+                self.height/2.0-165.0*s,370.0*s,60.0*s), "@quit".into()));
+            out.push((Hit::Back, Bounds::new(self.width/2.0-105.0*s,
+                self.height/2.0-235.0*s,210.0*s,64.0*s), "@back".into()));
             return out;
         }
         for (index, tool) in EditorTool::ALL.into_iter().enumerate() {
@@ -471,13 +487,20 @@ impl MapEditorDialog {
             for command in self.generate.input(event, world) {
                 match command {
                     GenerateCommand::Apply => {
-                        self.editor.apply_filters(world, &mut self.generate.filters, combat, access, frame)?;
+                        self.editor.apply_filters(
+                            world,
+                            &mut self.generate.filters,
+                            combat,
+                            access,
+                            frame,
+                        )?;
                         self.generate.shown = false;
                         self.saved = false;
                     }
                     GenerateCommand::Copy => commands.push(EditorCommand::CopyFilters),
                     GenerateCommand::Paste => commands.push(EditorCommand::PasteFilters),
                     GenerateCommand::Store => unreachable!(),
+                    GenerateCommand::Reset => unreachable!("The applied generator has no reset menu item"),
                 }
             }
             return Ok(commands);
@@ -522,14 +545,6 @@ impl MapEditorDialog {
                 self.focused = None;
             }
             UiInput::Text(text) => match self.focused {
-                Some(Hit::Name) => {
-                    self.editor
-                        .tags
-                        .entry("name".into())
-                        .or_default()
-                        .push_str(&text);
-                    self.saved = false;
-                }
                 Some(Hit::Search) => {
                     self.search.push_str(&text);
                     self.block_scroll = 0.0;
@@ -537,10 +552,6 @@ impl MapEditorDialog {
                 _ => {}
             },
             UiInput::KeyBackspace => match self.focused {
-                Some(Hit::Name) => {
-                    self.editor.tags.entry("name".into()).or_default().pop();
-                    self.saved = false;
-                }
                 Some(Hit::Search) => {
                     self.search.pop();
                     self.block_scroll = 0.0;
@@ -565,7 +576,7 @@ impl MapEditorDialog {
                 self.pressed = self.hit(world);
                 self.focused = self
                     .pressed
-                    .filter(|hit| matches!(hit, Hit::Name | Hit::Search));
+                    .filter(|hit| matches!(hit, Hit::Search));
                 if self.pressed.is_none()
                     && !self.menu_shown
                     && self
@@ -629,8 +640,9 @@ impl MapEditorDialog {
                     Some(Hit::Menu) => self.menu_shown = true,
                     Some(Hit::Back) => self.menu_shown = false,
                     Some(Hit::Save) => commands.push(EditorCommand::Save),
-                    Some(Hit::Waves) => commands.push(EditorCommand::Waves),
-                    Some(Hit::Locales) => commands.push(EditorCommand::Locales),
+                    Some(Hit::Info) => commands.push(EditorCommand::Info),
+                    Some(Hit::Resize) => commands.push(EditorCommand::Resize),
+                    Some(Hit::SectorGenerate) => commands.push(EditorCommand::SectorGenerate),
                     Some(Hit::Generate) => {
                         self.generate.show(world);
                         self.menu_shown = false;
@@ -852,7 +864,7 @@ impl MapEditorDialog {
                         list.color = rgba(0x777777ff);
                     }
                     list.text(
-                        if matches!(hit, Hit::Name | Hit::Search) {
+                        if matches!(hit, Hit::Search) {
                             label.as_str()
                         } else {
                             bundle.resolve(&label)

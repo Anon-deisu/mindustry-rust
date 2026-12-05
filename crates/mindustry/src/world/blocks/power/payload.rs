@@ -31,6 +31,7 @@ impl LogisticsRuntime {
                 | LogisticsBlock::ThermalGenerator(_)
                 | LogisticsBlock::ConsumeGenerator(_)
                 | LogisticsBlock::PowerNode(_)
+                | LogisticsBlock::LongPowerNode(_)
                 | LogisticsBlock::PowerSource(_)
                 | LogisticsBlock::PowerVoid(_)
                 | LogisticsBlock::Battery(_)
@@ -165,6 +166,9 @@ impl LogisticsRuntime {
                 }
                 state.generator.generate_time -=
                     build.delta(delta) / (config.item_duration * state.item_duration_multiplier);
+            }
+            (LogisticsBlock::LongPowerNode(_), LogisticsState::LongPowerNode(state)) => {
+                state.update(build, delta);
             }
             (LogisticsBlock::PowerNode(_), LogisticsState::PowerNode)
             | (LogisticsBlock::PowerSource(_), LogisticsState::PowerNode)

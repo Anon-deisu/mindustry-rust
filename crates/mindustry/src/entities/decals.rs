@@ -4,7 +4,7 @@
 // Source: annotations/src/main/java/mindustry/annotations/entity/EntityProcess.java
 // Source: Arc/arc-core/src/arc/util/pooling/Pools.java
 // Source: Arc/arc-core/src/arc/util/pooling/Pool.java
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::{
     EntityId,
@@ -13,7 +13,7 @@ use crate::{
     entities::{
         all_group::AllEntity,
         comp::decal_comp::Decal,
-        entity_group::EntityIdGroup,
+        draw_group::DrawEntity,
         entity_pool::{EntityHandle, EntityPoolTask},
     },
     graphics::{DrawList, Pal, TextureRegion, Viewport, draw::RegionSource},
@@ -24,11 +24,11 @@ use crate::{
 #[derive(Debug, Default)]
 pub struct Decals {
     pub by_id: BTreeMap<EntityId, Decal>,
-    /// Decal-only Drawc membership index, not the complete cross-entity Groups.draw.
-    pub draw_group: EntityIdGroup,
-    retired: BTreeMap<EntityId, Decal>,
+    retired: HashMap<EntityHandle, Decal>,
     free_decals: Vec<Decal>,
-    unpooled: BTreeMap<EntityId, Decal>,
+    unpooled: HashMap<EntityHandle, Decal>,
+    /// An ID slot may be replaced while a group still holds the old allocation.
+    retained: HashMap<EntityHandle, Decal>,
     pool_created: bool,
 }
 
@@ -38,6 +38,7 @@ impl Decals {
             .chain(self.retired.values())
             .chain(self.free_decals.iter())
             .chain(self.unpooled.values())
+            .chain(self.retained.values())
             .find(|decal| decal.identity.ptr_eq(handle))
             .unwrap()
     }
@@ -47,6 +48,7 @@ impl Decals {
             .chain(self.retired.values_mut())
             .chain(self.free_decals.iter_mut())
             .chain(self.unpooled.values_mut())
+            .chain(self.retained.values_mut())
             .find(|decal| decal.identity.ptr_eq(handle))
             .unwrap()
     }
@@ -65,9 +67,11 @@ impl Decals {
         }
         let id = decal.id;
         world.all_entities.add(AllEntity::Decal(decal.identity.clone()));
-        world.decals.draw_group.add(id);
+        world.draw_entities.add(DrawEntity::Decal(decal.identity.clone()));
         decal.added = true;
-        world.decals.by_id.insert(id, decal);
+        if let Some(previous) = world.decals.by_id.insert(id, decal) {
+            world.decals.retained.insert(previous.identity.clone(), previous);
+        }
     }
 
     pub fn remove(world: &mut World, id: EntityId) {
@@ -79,26 +83,26 @@ impl Decals {
         if !world.decals.resolve(handle).added {
             return;
         }
-        let id = world.decals.by_id.iter()
-            .find_map(|(&id, decal)| decal.identity.ptr_eq(handle).then_some(id))
-            .unwrap();
         world.all_entities.remove(&AllEntity::Decal(handle.clone()));
-        world.decals.draw_group.remove(id);
-        let mut decal = world.decals.by_id.remove(&id).unwrap();
+        world.draw_entities.remove(&DrawEntity::Decal(handle.clone()));
+        let mut decal = if let Some(id) = world.decals.by_id.iter()
+            .find_map(|(&id, decal)| decal.identity.ptr_eq(handle).then_some(id))
+        {
+            world.decals.by_id.remove(&id).unwrap()
+        } else {
+            world.decals.retained.remove(handle).unwrap()
+        };
         decal.added = false;
         world.entity_free_queue.queue_free(EntityPoolTask::Decal(decal.identity.clone()));
-        world.decals.retired.insert(id, decal);
+        world.decals.retired.insert(handle.clone(), decal);
     }
 
     /// Called by the shared insertion-ordered Groups.updatePooling phase.
     pub fn free_decal(world: &mut World, handle: EntityHandle) {
-        let id = world.decals.retired.iter()
-            .find_map(|(&id, decal)| decal.identity.ptr_eq(&handle).then_some(id))
-            .unwrap();
-        let mut decal = world.decals.retired.remove(&id).unwrap();
+        let mut decal = world.decals.retired.remove(&handle).unwrap();
         if !world.decals.pool_created {
             // Pools.free ignores classes whose pool has not been requested.
-            world.decals.unpooled.insert(decal.id, decal);
+            world.decals.unpooled.insert(decal.identity.clone(), decal);
             return;
         }
         let retain = world.decals.free_decals.len() < 5000;
@@ -106,7 +110,7 @@ impl Decals {
         if retain {
             world.decals.free_decals.push(decal);
         } else {
-            world.decals.unpooled.insert(decal.id, decal);
+            world.decals.unpooled.insert(decal.identity.clone(), decal);
         }
     }
 
@@ -122,13 +126,20 @@ impl Decals {
     }
 
     pub fn draw(world: &World, view: Viewport, draw: &mut DrawList) {
-        let viewport = Rect::new(view.x - view.width / 2.0, view.y - view.height / 2.0, view.width, view.height);
-        for index in 0..world.decals.draw_group.size() {
-            let decal = &world.decals.by_id[&world.decals.draw_group.index(index)];
-            let clip = decal.clip_size();
-            if viewport.overlaps_xy(decal.x - clip / 2.0, decal.y - clip / 2.0, clip, clip) {
-                decal.draw(draw);
+        world.draw_entities.each(|entity| {
+            if let DrawEntity::Decal(reference) = entity {
+                Self::draw_ref(world, &reference, view, draw);
             }
+        });
+    }
+
+    /// Draw the same allocation held by Groups.draw, not its mutable ID slot.
+    pub fn draw_ref(world: &World, reference: &EntityHandle, view: Viewport, draw: &mut DrawList) {
+        let viewport = Rect::new(view.x - view.width / 2.0, view.y - view.height / 2.0, view.width, view.height);
+        let decal = world.decals.resolve(reference);
+        let clip = decal.clip_size();
+        if viewport.overlaps_xy(decal.x - clip / 2.0, decal.y - clip / 2.0, clip, clip) {
+            decal.draw(draw);
         }
     }
 

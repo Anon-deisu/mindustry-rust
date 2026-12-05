@@ -378,7 +378,7 @@ impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
                         unit_physics: &mut logic.physics,
                         services,
                     };
-                    logic.world.end_map_load(&mut access, &mut frame)
+                    logic.world.end_map_load(&mut logic.combat, &mut access, &mut frame)
                 },
             )?;
             self.logic.on_world_load();

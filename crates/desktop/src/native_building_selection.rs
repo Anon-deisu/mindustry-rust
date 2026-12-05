@@ -13,6 +13,7 @@ impl Application {
         if self.ui.has_dialog()
             || self.ui.config.has_config_mouse(self.input.pointer)
             || self.ui.inventory.has_mouse(self.input.pointer)
+            || self.ui.hud.has_mouse(self.input.pointer, &self.logic)
         {
             return true;
         }
@@ -37,6 +38,20 @@ impl Application {
             sun_id: mindustry::content::Planets::SUN,
         };
         self.ui.placement.has_mouse(self.input.pointer, self.desktop_input.handler.block, &context)
+    }
+
+    pub(super) fn append_native_power_configuration(&mut self) {
+        if !self.ui.config.is_shown() {
+            return;
+        }
+        self.draw_list.reset();
+        self.draw_list.z = Layer::OVERLAY_UI;
+        building_selection::draw_power_configure(
+            &self.logic.world,
+            &self.logic.units,
+            self.ui.config.selected_reference().unwrap(),
+            &mut self.draw_list,
+        );
     }
 
     pub(super) fn append_native_item_selection(&mut self) {

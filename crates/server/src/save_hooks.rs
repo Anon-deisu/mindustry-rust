@@ -177,6 +177,7 @@ impl SaveRuntimeHooks for ServerSaveHooks<'_> {
             minimap: None,
             player_units: self.player_units,
             local_player_id: None,
+            command_selection: None,
             headless: true,
             effect_viewport: None,
         };

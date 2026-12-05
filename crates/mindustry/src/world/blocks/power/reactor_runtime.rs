@@ -7,7 +7,7 @@ use crate::{
     TilePosition,
     arc::{graphics::Color, math::Rand},
     core::{World, runtime_context::UnitFrameContext},
-    entities::{CombatWorld, UnitCombatAccess, combat_world::CombatEvent},
+    entities::{CombatWorld, Unit, UnitCombatAccess, combat_world::CombatEvent},
     game::event_type::Trigger,
     world::{
         Block, Building, BuildingRef,
@@ -37,6 +37,26 @@ pub(crate) fn with_reactor<R>(
         &mut Rand,
     ) -> R,
 ) -> R {
+    with_reactor_detached(world, access, reference, None, visit)
+}
+
+/// The carrier remains the original Unit while its update is detached from
+/// Groups.unit; its complete BuildPayload stays in the original payload slot.
+pub(crate) fn with_reactor_detached<R>(
+    world: &mut World,
+    access: &mut UnitCombatAccess<'_>,
+    reference: &BuildingRef,
+    detached_unit: Option<&mut Unit>,
+    visit: impl FnOnce(
+        &mut Building,
+        &mut LogisticsState,
+        &Block,
+        &LogisticsBlock,
+        ConsumerContext<'_>,
+        f32,
+        &mut Rand,
+    ) -> R,
+) -> R {
     let live = world
         .buildings
         .values()
@@ -45,7 +65,6 @@ pub(crate) fn with_reactor<R>(
     if let Some(id) = live {
         let building = world.buildings.get_mut(&id).unwrap();
         let block_id = building.block;
-        let position = building.tile;
         return visit(
             building,
             world.logistics.states.get_ref_mut(reference).unwrap(),
@@ -68,7 +87,7 @@ pub(crate) fn with_reactor<R>(
         block_units: &mut units.block_units,
         retired_units: &mut units.retired_units,
     }
-    .find_payload(reference, None, None)
+    .find_payload(reference, detached_unit, None)
     .unwrap();
     let block_id = payload.build.block;
     visit(

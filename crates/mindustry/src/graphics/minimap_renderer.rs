@@ -423,7 +423,8 @@ impl MinimapRenderer {
         }
         overlays.reset();
         for index in context.running_objectives {
-            let objective = rules.objectives.get(*index as i32).unwrap();
+            let reference = rules.objectives.get_ref(*index as i32).unwrap();
+            let objective = reference.borrow();
             for marker in &objective.markers {
                 if marker.common.minimap != -1 { draw_marker(marker, 1, &mut overlays); }
             }

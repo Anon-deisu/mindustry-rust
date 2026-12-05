@@ -202,29 +202,29 @@ impl<'a> UnitCombatAccess<'a> {
         detached: Option<&Unit>,
         detached_controller: Option<&mut crate::ai::types::ControllerState>,
     ) {
-        use crate::{ai::types::ControllerState, entities::units::weapon_mount::WeaponTargetId};
+        use crate::ai::types::{ControllerState, command_target::CommandTarget};
         let unit = self.resolve_ref(world, reference, detached);
         if !matches!(unit.controller, UnitControllerKind::Command) {
             return;
         }
         let unit_team = unit.team;
         let definition = self.world.unit_type(unit.type_id);
-        let (owner, team, check_target) = if let Some(owner) = &bullet.owner_unit {
-            let owner = self.resolve_ref(world, owner, detached);
+        let (owner, team, check_target) = if let Some(reference) = &bullet.owner_unit {
+            let owner = self.resolve_ref(world, reference, detached);
             (
-                WeaponTargetId::Unit(owner.id),
+                CommandTarget::Unit(reference.clone()),
                 owner.team,
                 owner.check_target(definition.target_air, definition.target_ground),
             )
-        } else if let Some(owner) = &bullet.owner_building {
+        } else if let Some(reference) = &bullet.owner_building {
             let owner = world.resolve_building_ref_with_detached(
                 self.world,
-                owner,
+                reference,
                 &[],
                 detached.as_slice(),
                 &[],
             );
-            (WeaponTargetId::Building(owner.id), owner.team, true)
+            (CommandTarget::Building(reference.clone()), owner.team, true)
         } else {
             return;
         };

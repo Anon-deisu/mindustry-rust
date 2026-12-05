@@ -10,7 +10,7 @@ use crate::{
         math::{Mathf, Rand},
     },
     core::{World, runtime_context::UnitFrameContext},
-    entities::{CombatWorld, UnitCombatAccess, combat_world::CombatEvent},
+    entities::{CombatWorld, Unit, UnitCombatAccess, combat_world::CombatEvent},
     game::event_type::GeneratorPressureExplodeEvent,
     world::{
         Block, Building, BuildingRef,
@@ -19,8 +19,7 @@ use crate::{
             distribution::runtime::{LogisticsBlock, LogisticsState},
             liquid::transfer_refs::dump_liquid_ref,
         },
-        building_ref::BuildingRefPartsMut,
-        consumers::ConsumerContext,
+        consumers::{ConsumerContext, ConsumptionState},
     },
 };
 
@@ -30,6 +29,7 @@ fn with_generator<R>(
     world: &mut World,
     access: &mut UnitCombatAccess<'_>,
     reference: &BuildingRef,
+    detached_unit: Option<&mut Unit>,
     visit: impl FnOnce(
         &mut Building,
         &mut ConsumeGeneratorBuild,
@@ -39,63 +39,23 @@ fn with_generator<R>(
         &mut Rand,
     ) -> R,
 ) -> R {
-    let live = world
-        .buildings
-        .values()
-        .find(|building| building.reference == *reference)
-        .map(|building| building.id);
-    if let Some(id) = live {
-        let building = world.buildings.get_mut(&id).unwrap();
-        let block_id = building.block;
-        let LogisticsState::ConsumeGenerator(state) =
-            world.logistics.states.get_ref_mut(reference).unwrap()
-        else {
-            unreachable!()
-        };
-        let LogisticsBlock::ConsumeGenerator(config) = &world.logistics.definitions[&block_id]
-        else {
-            unreachable!()
-        };
-        return visit(
-            building,
-            state,
-            &world.blocks[block_id as usize],
-            config,
-            ConsumerContext {
-                items: &world.items,
-                liquids: &world.liquids,
-            },
-            &mut world.rng,
-        );
-    }
-    let units = &mut *access.world;
-    let payload = BuildingRefPartsMut {
-        buildings: &mut world.buildings,
-        retired_buildings: &mut world.retired_buildings,
-        payloads: &mut world.payloads.states,
-        units: &mut units.units,
-        block_units: &mut units.block_units,
-        retired_units: &mut units.retired_units,
-    }
-    .find_payload(reference, None, None)
-    .unwrap();
-    let block_id = payload.build.block;
-    let LogisticsState::ConsumeGenerator(state) = payload.logistics.as_deref_mut().unwrap() else {
-        unreachable!()
-    };
-    let LogisticsBlock::ConsumeGenerator(config) = &world.logistics.definitions[&block_id] else {
-        unreachable!()
-    };
-    visit(
-        &mut payload.build,
-        state,
-        &world.blocks[block_id as usize],
-        config,
-        ConsumerContext {
-            items: &world.items,
-            liquids: &world.liquids,
+    super::reactor_runtime::with_reactor_detached(
+        world,
+        access,
+        reference,
+        detached_unit,
+        |building, state, block, config, content, _, random| {
+            let (state, config) = match (state, config) {
+                (LogisticsState::ConsumeGenerator(state), LogisticsBlock::ConsumeGenerator(config)) => {
+                    (state, config)
+                }
+                (LogisticsState::HeaterGenerator(state), LogisticsBlock::HeaterGenerator(config)) => {
+                    (&mut state.consumer, &config.consumer)
+                }
+                _ => unreachable!("consume generator state matches its definition"),
+            };
+            visit(building, state, block, config, content, random)
         },
-        &mut world.rng,
     )
 }
 
@@ -129,10 +89,63 @@ pub fn update(
     delta: f32,
 ) -> io::Result<()> {
     let reference = world.build_at(position).unwrap().object_ref();
+    update_ref(world, combat, access, frame, &reference, delta, None)
+}
+
+/// The original payload remains in its holder throughout synchronous callbacks.
+pub fn update_payload_ref(
+    world: &mut World,
+    combat: &mut CombatWorld,
+    access: &mut UnitCombatAccess<'_>,
+    frame: &mut UnitFrameContext<'_, '_>,
+    reference: &BuildingRef,
+    delta: f32,
+    mut detached_unit: Option<&mut Unit>,
+) -> io::Result<()> {
+    let update = with_generator(
+        world,
+        access,
+        reference,
+        detached_unit.as_deref_mut(),
+        |building, state, block, _, content, _| {
+            building.update_time_scale(delta);
+            let mut consumption = ConsumptionState::base(building);
+            consumption.cheating = frame.state.rules.teams.get(building.team).cheat;
+            consumption.trigger_valid = state.generator.generate_time > 0.0;
+            if building.enabled || consumption.cheating || !block.has_consumers {
+                let filter = block.consumers.iter().find(|consumer| consumer.is_item_filter())
+                    .or_else(|| block.consumers.iter().find(|consumer| consumer.is_liquid_filter()));
+                if let Some(filter) = filter {
+                    let multiplier = filter.efficiency_multiplier(building, content);
+                    if multiplier > 0.0 {
+                        state.efficiency_multiplier = multiplier;
+                    }
+                }
+            }
+            building.update_consumption(block, delta, consumption, content);
+            building.enabled || !block.no_update_disabled
+        },
+    );
+    if update {
+        update_ref(world, combat, access, frame, reference, delta, detached_unit)?;
+    }
+    Ok(())
+}
+
+fn update_ref(
+    world: &mut World,
+    combat: &mut CombatWorld,
+    access: &mut UnitCombatAccess<'_>,
+    frame: &mut UnitFrameContext<'_, '_>,
+    reference: &BuildingRef,
+    delta: f32,
+    mut detached_unit: Option<&mut Unit>,
+) -> io::Result<()> {
     let output = with_generator(
         world,
         access,
-        &reference,
+        reference,
+        detached_unit.as_deref_mut(),
         |building, state, block, config, content, random| {
             let valid = building.efficiency > 0.0;
             state.warmup = Mathf::lerp_delta(
@@ -192,11 +205,12 @@ pub fn update(
         },
     );
     if let Some(liquid) = output {
-        dump_liquid_ref(world, combat, access, frame, &reference, liquid, 2.0, -1, None, None)?;
+        dump_liquid_ref(world, combat, access, frame, reference, liquid, 2.0, -1, detached_unit.as_deref_mut(), None)?;
         let explode = with_generator(
             world,
             access,
-            &reference,
+            reference,
+            detached_unit.as_deref_mut(),
             |building, _, block, config, _, _| {
                 config.explode_on_full
                     && building
@@ -209,13 +223,13 @@ pub fn update(
         );
         if explode {
             block_unit_world::kill_building_ref(
-                world, combat, access, frame, &reference, None, None,
+                world, combat, access, frame, reference, detached_unit.as_deref_mut(), None,
             )?;
             frame.fire_event(
                 world,
                 access,
                 &mut GeneratorPressureExplodeEvent::new(reference.clone()),
-                None,
+                detached_unit.as_deref_mut(),
                 None,
             )?;
         }
@@ -223,10 +237,24 @@ pub fn update(
     with_generator(
         world,
         access,
-        &reference,
+        reference,
+        detached_unit.as_deref_mut(),
         |building, state, _, config, _, _| {
             state.generator.generate_time -=
                 building.delta(delta) / (config.item_duration * state.item_duration_multiplier);
+        },
+    );
+    super::reactor_runtime::with_reactor_detached(
+        world,
+        access,
+        reference,
+        detached_unit,
+        |building, state, _, config, _, _, _| {
+            if let (LogisticsState::HeaterGenerator(state), LogisticsBlock::HeaterGenerator(config)) =
+                (state, config)
+            {
+                state.update_heat(config, building, delta);
+            }
         },
     );
     Ok(())

@@ -5,17 +5,17 @@ use std::{rc::Rc, sync::atomic::{AtomicU64, Ordering}, hash::{Hash, Hasher}};
 static NEXT_TILE_OBJECT: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug)]
-struct TileIdentity { object_id: u64, x: i16, y: i16 }
+struct TileIdentity { object_id: u64, x: std::cell::Cell<i16>, y: std::cell::Cell<i16> }
 
 /// Strong reference to the same original Tile, independent of the current grid.
 #[derive(Clone, Debug)]
 pub struct TileRef(Rc<TileIdentity>);
 impl TileRef {
-    fn new(x: i16, y: i16) -> Self { Self(Rc::new(TileIdentity { object_id: NEXT_TILE_OBJECT.fetch_add(1, Ordering::Relaxed), x, y })) }
+    fn new(x: i16, y: i16) -> Self { Self(Rc::new(TileIdentity { object_id: NEXT_TILE_OBJECT.fetch_add(1, Ordering::Relaxed), x: std::cell::Cell::new(x), y: std::cell::Cell::new(y) })) }
     pub fn object_id(&self) -> u64 { self.0.object_id }
-    pub fn pos(&self) -> TilePosition { ((self.0.x as i32) << 16) | self.0.y as u16 as i32 }
-    pub fn x(&self) -> i32 { self.0.x as i32 }
-    pub fn y(&self) -> i32 { self.0.y as i32 }
+    pub fn pos(&self) -> TilePosition { (self.x() << 16) | self.y() as u16 as i32 }
+    pub fn x(&self) -> i32 { self.0.x.get() as i32 }
+    pub fn y(&self) -> i32 { self.0.y.get() as i32 }
     pub fn ptr_eq(&self, other: &Self) -> bool { Rc::ptr_eq(&self.0, &other.0) }
     pub fn reference_count(&self) -> usize { Rc::strong_count(&self.0) }
 }
@@ -83,6 +83,13 @@ impl crate::core::World {
     }
 }
 impl Tile {
+    /// MapEditor.resize moves this same Tile; every existing TileRef observes its coordinates.
+    pub(crate) fn set_coordinates(&mut self, x: i32, y: i32) {
+        self.x = x as i16;
+        self.y = y as i16;
+        self.reference.0.x.set(self.x);
+        self.reference.0.y.set(self.y);
+    }
     pub fn object_ref(&self) -> TileRef { self.reference.clone() }
     pub fn object_id(&self) -> u64 { self.reference.object_id() }
     pub fn reference_count(&self) -> usize { self.reference.reference_count() }

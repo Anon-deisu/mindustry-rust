@@ -9,6 +9,9 @@ pub struct Tiles {
     pub height: i32,
     pub array: Vec<Tile>,
     pub(crate) retired: BTreeMap<u64, Tile>,
+    /// MapEditor publishes each old Tile before assigning its new x/y. Keep
+    /// that original body resolvable during Building.config() in this interval.
+    published_unpositioned: BTreeMap<u64, usize>,
     empty: Tile,
     puddles: Vec<Option<EntityHandle>>,
     fires: Vec<Option<EntityHandle>>,
@@ -26,6 +29,7 @@ impl Tiles {
                 .map(|i| Tile::new(i % width, i / width))
                 .collect(),
             retired: BTreeMap::new(),
+            published_unpositioned: BTreeMap::new(),
             empty: Tile::new(i16::MAX as i32 - 20, i16::MAX as i32 - 20),
             puddles: vec![None; count],
             fires: vec![None; count],
@@ -41,8 +45,20 @@ impl Tiles {
         *self = next;
     }
     pub fn empty_ref(&self) -> TileRef { self.empty.object_ref() }
+    /// Publish an original retained Tile in the new editor grid, without cloning its body.
+    /// Coordinate assignment is a separate step because Building.config() reads the old position.
+    pub(crate) fn restore_grid_tile(&mut self, reference: &TileRef, x: i32, y: i32) {
+        let tile = self.retired.remove(&reference.object_id()).unwrap();
+        self.set(x, y, tile);
+        self.published_unpositioned.insert(reference.object_id(), (y * self.width + x) as usize);
+    }
+    pub(crate) fn position_restored_tile(&mut self, reference: &TileRef, x: i32, y: i32) {
+        let index = self.published_unpositioned.remove(&reference.object_id()).unwrap();
+        self.array[index].set_coordinates(x, y);
+    }
     pub fn empty(&self) -> &Tile { &self.empty }
     pub fn resolve(&self, reference: &TileRef) -> &Tile {
+        if let Some(index) = self.published_unpositioned.get(&reference.object_id()) { return &self.array[*index]; }
         if self.empty.object_id() == reference.object_id() { return &self.empty; }
         if let Some(tile) = self.get(reference.x(), reference.y()) {
             if tile.object_id() == reference.object_id() { return tile; }
@@ -50,6 +66,7 @@ impl Tiles {
         &self.retired[&reference.object_id()]
     }
     pub fn resolve_mut(&mut self, reference: &TileRef) -> &mut Tile {
+        if let Some(index) = self.published_unpositioned.get(&reference.object_id()) { return &mut self.array[*index]; }
         if self.empty.object_id() == reference.object_id() { return &mut self.empty; }
         if self.get(reference.x(), reference.y()).is_some_and(|tile| tile.object_id() == reference.object_id()) {
             return self.getn_mut(reference.x(), reference.y());

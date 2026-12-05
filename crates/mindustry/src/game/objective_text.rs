@@ -10,8 +10,8 @@ use crate::{
     ui::{Bundle, fonts::ContentIcons},
 };
 
-/// Canonical fields are read while the actual objectives are temporarily moved,
-/// then restored. Timer text's source mutation is retained, not applied to a clone.
+/// The original membership and bodies remain installed in Rules. Only its Seq
+/// handle is shared while Timer text mutates the original objective body.
 pub fn hud_objective_texts<'a>(
     logic: &mut Logic,
     registry: &ContentRegistry,
@@ -20,7 +20,7 @@ pub fn hud_objective_texts<'a>(
     current_locale: &str,
     extra_localized_name: impl Fn(ContentKey) -> &'a str,
 ) -> Vec<String> {
-    let mut objectives = std::mem::take(&mut logic.state.rules.objectives);
+    let mut objectives = super::MapObjectives::from_membership(logic.state.rules.objectives.membership());
     let context = ObjectiveTextContext {
         world: &logic.world,
         units: &logic.units,
@@ -33,11 +33,15 @@ pub fn hud_objective_texts<'a>(
         extra_localized_name,
     };
     let mut texts = Vec::new();
-    for index in 0..objectives.all().len() {
+    let mut cursor = 0;
+    while cursor < objectives.membership().len() {
+        let index = cursor;
+        cursor += 1;
         if !objectives.qualified(index) {
             continue;
         }
-        let objective = objectives.get_mut(index as i32).unwrap();
+        let reference = objectives.get_ref(index as i32).unwrap();
+        let mut objective = reference.borrow_mut();
         if objective.hidden {
             continue;
         }
@@ -47,7 +51,6 @@ pub fn hud_objective_texts<'a>(
             }
         }
     }
-    logic.state.rules.objectives = objectives;
     texts
 }
 

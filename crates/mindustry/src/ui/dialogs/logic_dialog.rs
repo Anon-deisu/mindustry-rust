@@ -123,6 +123,8 @@ pub struct LogicDialog {
     pub globals: Vec<GlobalEntry>,
     pub tag: String,
     pub in_editor: bool,
+    /// Captured LogicBuild.showEditDialog(forceEditor) submission policy.
+    pub force_editor_submission: bool,
     effect_color: super::color_picker::ColorPicker,
     effect_color_statement: Option<crate::ui::logic::StatementId>,
     processor_ref: Option<BuildingRef>,
@@ -155,6 +157,7 @@ impl Default for LogicDialog {
             globals: Vec::new(),
             tag: String::new(),
             in_editor: false,
+            force_editor_submission: false,
             effect_color: Default::default(),
             effect_color_statement: None,
             processor_ref: None,
@@ -282,6 +285,7 @@ impl LogicDialog {
         result
     }
     pub fn show_processor(&mut self, reference: BuildingRef, world: &World, units: &crate::entities::UnitWorld) -> Result<(), ParseError> {
+        self.force_editor_submission = false;
         let LogicState::Processor(processor) = super::building_view::logic_state(world, units, &reference) else {
             unreachable!()
         };

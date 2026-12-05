@@ -77,6 +77,7 @@ pub enum LogisticsBlock {
     Storage(StorageBlock),
     Core(CoreBlock),
     PowerNode(PowerNode),
+    LongPowerNode(crate::world::blocks::power::LongPowerNode),
     PowerSource(crate::world::blocks::sandbox::PowerSource),
     PowerVoid(crate::world::blocks::sandbox::PowerVoid),
     PowerDiode(PowerDiode),
@@ -84,6 +85,7 @@ pub enum LogisticsBlock {
     SolarGenerator(SolarGenerator),
     ThermalGenerator(ThermalGenerator),
     ConsumeGenerator(ConsumeGenerator),
+    HeaterGenerator(crate::world::blocks::power::HeaterGenerator),
     NuclearReactor(NuclearReactor),
     ImpactReactor(ImpactReactor),
     VariableReactor(VariableReactor),
@@ -127,12 +129,14 @@ pub enum LogisticsState {
     },
     Core(CoreBuild),
     PowerNode,
+    LongPowerNode(crate::world::blocks::power::LongPowerNodeBuild),
     PowerVoid,
     PowerDiode,
     Battery,
     SolarGenerator(GeneratorBuild),
     ThermalGenerator(ThermalGeneratorBuild),
     ConsumeGenerator(ConsumeGeneratorBuild),
+    HeaterGenerator(crate::world::blocks::power::HeaterGeneratorBuild),
     NuclearReactor(NuclearReactorBuild),
     ImpactReactor(ImpactReactorBuild),
     VariableReactor(VariableReactorBuild),
@@ -241,9 +245,9 @@ impl LogisticsRuntime {
 }
 
 impl LogisticsBlock {
-    /// Java PowerSource inherits every PowerNode behavior except its explicit overrides.
+    /// Java node subclasses inherit PowerNode except for their explicit overrides.
     pub fn power_node(&self) -> Option<&PowerNode> {
-        match self { Self::PowerNode(node) => Some(node), Self::PowerSource(source) => Some(&source.node), _ => None }
+        match self { Self::PowerNode(node) => Some(node), Self::LongPowerNode(long) => Some(&long.node), Self::PowerSource(source) => Some(&source.node), _ => None }
     }
 
     /// Constructor defaults, applied before content-specific overrides.
@@ -378,6 +382,7 @@ impl LogisticsBlock {
             }
             Self::Core(config) => config.apply(block),
             Self::PowerNode(config) => config.apply(block),
+            Self::LongPowerNode(config) => config.apply(block),
             Self::PowerSource(config) => config.apply(block),
             Self::PowerVoid(config) => config.apply(block),
             Self::PowerDiode(config) => config.apply(block),
@@ -385,6 +390,7 @@ impl LogisticsBlock {
             Self::SolarGenerator(config) => config.apply(block),
             Self::ThermalGenerator(config) => config.apply(block),
             Self::ConsumeGenerator(config) => config.apply(block),
+            Self::HeaterGenerator(config) => config.apply(block),
             Self::NuclearReactor(config) => config.apply(block),
             Self::ImpactReactor(config) => config.apply(block),
             Self::VariableReactor(config) => config.apply(block),
@@ -441,6 +447,7 @@ impl LogisticsBlock {
             Self::Storage(_) => LogisticsState::Storage { linked_core: None },
             Self::Core(_) => LogisticsState::Core(CoreBuild::new(0)),
             Self::PowerNode(_) | Self::PowerSource(_) => LogisticsState::PowerNode,
+            Self::LongPowerNode(_) => LogisticsState::LongPowerNode(Default::default()),
             Self::PowerVoid(_) => LogisticsState::PowerVoid,
             Self::BeamNode(_) => LogisticsState::BeamNode(crate::world::blocks::power::BeamNodeBuild::default()),
             Self::PowerDiode(_) => LogisticsState::PowerDiode,
@@ -452,6 +459,9 @@ impl LogisticsBlock {
             Self::ConsumeGenerator(_) => {
                 LogisticsState::ConsumeGenerator(ConsumeGeneratorBuild::default())
             }
+            Self::HeaterGenerator(_) => LogisticsState::HeaterGenerator(
+                crate::world::blocks::power::HeaterGeneratorBuild::default(),
+            ),
             Self::NuclearReactor(_) => {
                 LogisticsState::NuclearReactor(NuclearReactorBuild::default())
             }
@@ -469,10 +479,12 @@ impl LogisticsBlock {
             Self::BufferedItemBridge(config) => config.bridge.init(block),
             Self::LiquidBridge(config) => config.bridge.init(block),
             Self::PowerNode(config) => config.init(block),
+            Self::LongPowerNode(config) => config.node.init(block),
             Self::PowerSource(config) => config.node.init(block),
             Self::Battery(config) => config.init(),
             Self::ThermalGenerator(config) => config.init(block),
             Self::ConsumeGenerator(config) => config.init(block),
+            Self::HeaterGenerator(config) => config.init(block),
             Self::NuclearReactor(config) => config.init(block),
             Self::ImpactReactor(config) => config.init(block),
             Self::VariableReactor(config) => config.lights_region = format!("{}-lights", block.name),
@@ -566,19 +578,19 @@ impl World {
     /// Membership cleanup after Core's source onRemoved already ran with GameState.
     pub fn logistics_removed_after_core(
         &mut self,
-        position: TilePosition,
+        reference: &crate::world::BuildingRef,
     ) -> Option<LogisticsState> {
-        if let Some(power) = self.build_at(position).unwrap().power.as_ref() {
+        let building = self.buildings.values().find(|building| building.object_ref() == *reference).unwrap();
+        let position = building.tile;
+        if let Some(power) = building.power.as_ref() {
             let id = power.graph;
             let mut graph = self.logistics.graphs.remove(&id).unwrap();
-            let reference = self.build_at(position).unwrap().object_ref();
-            for branch in graph.remove(self, &reference, 1.0) {
+            for branch in graph.remove(self, reference, 1.0) {
                 self.logistics.graphs.insert(branch.id(), branch);
             }
             self.logistics.retired_graphs.insert(id, graph);
         }
-        let reference = self.build_at(position).unwrap().object_ref();
-        self.finish_logistics_removed(position, &reference)
+        self.finish_logistics_removed(position, reference)
     }
 
     /// The graph view borrows the original detached body; no tile entry is made.
@@ -768,6 +780,12 @@ impl World {
             }
             LogisticsBlock::LiquidVoid(_) => return Ok(()),
             LogisticsBlock::PowerSource(_) | LogisticsBlock::PowerVoid(_) => return Ok(()),
+            LogisticsBlock::LongPowerNode(_) => {
+                let linked = !b.power.as_ref().unwrap().links.is_empty();
+                let LogisticsState::LongPowerNode(state) = self.logistics.states.get_ref_mut(&receiver).unwrap() else { unreachable!() };
+                state.update_links(linked, delta);
+                return Ok(());
+            }
             LogisticsBlock::BeamNode(_) => {
                 crate::world::blocks::power::beam_node::update(self, access, &receiver);
                 return Ok(());
@@ -881,7 +899,7 @@ impl World {
                     self, combat, access, frame, position, delta,
                 );
             }
-            LogisticsBlock::ConsumeGenerator(_) => {
+            LogisticsBlock::ConsumeGenerator(_) | LogisticsBlock::HeaterGenerator(_) => {
                 return crate::world::blocks::power::consume_runtime::update(
                     self, combat, access, frame, position, delta,
                 );
@@ -1322,6 +1340,14 @@ pub(crate) fn power_production_of(world: &World, building: &Building) -> f32 {
 }
 
 pub(crate) fn requested_power_of(world: &World, building: &Building) -> f32 {
+    if matches!(world.defense.blocks.get(&building.block), Some(crate::world::blocks::defense::runtime::DefenseBlock::RepairTurret(_))) {
+        let state = world_power_payload(world, &building.reference)
+            .and_then(|p| p.defense.as_ref()).and_then(|p| p.defense.as_ref())
+            .or_else(|| world.defense.states.get(&building.id)).unwrap();
+        let crate::world::blocks::defense::runtime::DefenseState::RepairTurret(state) = state else { unreachable!() };
+        // ConsumePowerCondition only evaluates target != null, not shouldConsume/enabled.
+        return if state.target.is_some() { world.block(building.block).cons_power.as_ref().unwrap().usage } else { 0.0 };
+    }
     if matches!(world.defense.blocks.get(&building.block), Some(crate::world::blocks::defense::runtime::DefenseBlock::RepairTower(_))) {
         let state = world_power_payload(world, &building.reference)
             .and_then(|p| p.defense.as_ref()).and_then(|p| p.defense.as_ref())

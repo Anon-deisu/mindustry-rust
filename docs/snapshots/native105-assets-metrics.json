@@ -1,0 +1,2575 @@
+{
+  "generated_utc": "2026-12-04T12:24:49.143187+00:00",
+  "method": "Original RGBA8 PNG, chunk CRC verified, stdlib struct/zlib decoding. Physical PNG top-left coordinates, inclusive bounds and exclusive right/bottom ROIs. No application/source operation.",
+  "capture_name_to_actual_checked_category": {
+    "patch": "patch",
+    "content": "content",
+    "image": "bundle",
+    "bundle": "image",
+    "sound": "sound",
+    "music": "music"
+  },
+  "icon_threshold": "min(R,G,B)>=220 and max(R,G,B)-min(R,G,B)<15",
+  "search_label_threshold": "min(R,G,B)>=75 and max(R,G,B)-min(R,G,B)<15",
+  "versions": {
+    "102": {
+      "pages": {
+        "patch": {
+          "image": {
+            "file": "target/verification/native102-editor-assets-patch.png",
+            "sha256": "c525a742fc2e8c267a6aa51e0567be1f2f9f849dd48ffaad32b0b383ee0bc983",
+            "width": 1350,
+            "height": 1050,
+            "raw_rgba_sha256": "0f5279ad33aa46f2e27368c028cff0e2919e98910eb2f736d85dcf84f3628dd3"
+          },
+          "actual_checked_category": "patch",
+          "categories": {
+            "patch": {
+              "roi_half_open": [
+                113,
+                15,
+                171,
+                91
+              ],
+              "selected_pixels": 590,
+              "bbox_inclusive": [
+                123,
+                20,
+                160,
+                64
+              ],
+              "bbox_center": [
+                141.5,
+                42.0
+              ]
+            },
+            "content": {
+              "roi_half_open": [
+                200,
+                15,
+                258,
+                91
+              ],
+              "selected_pixels": 1088,
+              "bbox_inclusive": [
+                209,
+                42,
+                248,
+                76
+              ],
+              "bbox_center": [
+                228.5,
+                59.0
+              ]
+            },
+            "bundle": {
+              "roi_half_open": [
+                287,
+                15,
+                345,
+                91
+              ],
+              "selected_pixels": 636,
+              "bbox_inclusive": [
+                297,
+                37,
+                334,
+                81
+              ],
+              "bbox_center": [
+                315.5,
+                59.0
+              ]
+            },
+            "image": {
+              "roi_half_open": [
+                374,
+                15,
+                432,
+                91
+              ],
+              "selected_pixels": 956,
+              "bbox_inclusive": [
+                379,
+                41,
+                425,
+                77
+              ],
+              "bbox_center": [
+                402.0,
+                59.0
+              ]
+            },
+            "sound": {
+              "roi_half_open": [
+                461,
+                15,
+                519,
+                91
+              ],
+              "selected_pixels": 523,
+              "bbox_inclusive": [
+                469,
+                42,
+                510,
+                76
+              ],
+              "bbox_center": [
+                489.5,
+                59.0
+              ]
+            },
+            "music": {
+              "roi_half_open": [
+                548,
+                15,
+                606,
+                91
+              ],
+              "selected_pixels": 601,
+              "bbox_inclusive": [
+                558,
+                38,
+                595,
+                78
+              ],
+              "bbox_center": [
+                576.5,
+                58.0
+              ]
+            }
+          },
+          "search_icon": {
+            "roi_half_open": [
+              14,
+              108,
+              70,
+              179
+            ],
+            "selected_pixels": 766,
+            "bbox_inclusive": [
+              20,
+              115,
+              64,
+              159
+            ],
+            "bbox_center": [
+              42.0,
+              137.0
+            ]
+          },
+          "search_label": {
+            "roi_half_open": [
+              94,
+              132,
+              170,
+              174
+            ],
+            "selected_pixels": 513,
+            "bbox_inclusive": [
+              96,
+              141,
+              162,
+              164
+            ],
+            "bbox_center": [
+              129.0,
+              152.5
+            ]
+          },
+          "search_icon_minus_label_y": -15.5
+        },
+        "content": {
+          "image": {
+            "file": "target/verification/native102-editor-assets-content.png",
+            "sha256": "f1f99d8f77bfbbb773bc47e9709d1d97571297435b6e41ddf0e9123c15f4fa58",
+            "width": 1350,
+            "height": 1050,
+            "raw_rgba_sha256": "48eb52106cff75fd7b67e39dd6c5477a2919830701027b05dd1f21bf7a066c10"
+          },
+          "actual_checked_category": "content",
+          "categories": {
+            "patch": {
+              "roi_half_open": [
+                113,
+                15,
+                171,
+                91
+              ],
+              "selected_pixels": 617,
+              "bbox_inclusive": [
+                123,
+                37,
+                160,
+                81
+              ],
+              "bbox_center": [
+                141.5,
+                59.0
+              ]
+            },
+            "content": {
+              "roi_half_open": [
+                200,
+                15,
+                258,
+                91
+              ],
+              "selected_pixels": 1087,
+              "bbox_inclusive": [
+                209,
+                25,
+                248,
+                59
+              ],
+              "bbox_center": [
+                228.5,
+                42.0
+              ]
+            },
+            "bundle": {
+              "roi_half_open": [
+                287,
+                15,
+                345,
+                91
+              ],
+              "selected_pixels": 636,
+              "bbox_inclusive": [
+                297,
+                37,
+                334,
+                81
+              ],
+              "bbox_center": [
+                315.5,
+                59.0
+              ]
+            },
+            "image": {
+              "roi_half_open": [
+                374,
+                15,
+                432,
+                91
+              ],
+              "selected_pixels": 956,
+              "bbox_inclusive": [
+                379,
+                41,
+                425,
+                77
+              ],
+              "bbox_center": [
+                402.0,
+                59.0
+              ]
+            },
+            "sound": {
+              "roi_half_open": [
+                461,
+                15,
+                519,
+                91
+              ],
+              "selected_pixels": 523,
+              "bbox_inclusive": [
+                469,
+                42,
+                510,
+                76
+              ],
+              "bbox_center": [
+                489.5,
+                59.0
+              ]
+            },
+            "music": {
+              "roi_half_open": [
+                548,
+                15,
+                606,
+                91
+              ],
+              "selected_pixels": 601,
+              "bbox_inclusive": [
+                558,
+                38,
+                595,
+                78
+              ],
+              "bbox_center": [
+                576.5,
+                58.0
+              ]
+            }
+          },
+          "search_icon": {
+            "roi_half_open": [
+              14,
+              108,
+              70,
+              179
+            ],
+            "selected_pixels": 766,
+            "bbox_inclusive": [
+              20,
+              115,
+              64,
+              159
+            ],
+            "bbox_center": [
+              42.0,
+              137.0
+            ]
+          },
+          "search_label": {
+            "roi_half_open": [
+              94,
+              132,
+              170,
+              174
+            ],
+            "selected_pixels": 513,
+            "bbox_inclusive": [
+              96,
+              141,
+              162,
+              164
+            ],
+            "bbox_center": [
+              129.0,
+              152.5
+            ]
+          },
+          "search_icon_minus_label_y": -15.5
+        },
+        "image": {
+          "image": {
+            "file": "target/verification/native102-editor-assets-image.png",
+            "sha256": "a6afc80192d1c543553ad4ff44dec56c0d46c7856460cae0268ef4f02158f2ee",
+            "width": 1350,
+            "height": 1050,
+            "raw_rgba_sha256": "e2270cbfd151dd991702392f68b695a8f866cb4364f686f127fe439812120779"
+          },
+          "actual_checked_category": "bundle",
+          "categories": {
+            "patch": {
+              "roi_half_open": [
+                113,
+                15,
+                171,
+                91
+              ],
+              "selected_pixels": 617,
+              "bbox_inclusive": [
+                123,
+                37,
+                160,
+                81
+              ],
+              "bbox_center": [
+                141.5,
+                59.0
+              ]
+            },
+            "content": {
+              "roi_half_open": [
+                200,
+                15,
+                258,
+                91
+              ],
+              "selected_pixels": 1088,
+              "bbox_inclusive": [
+                209,
+                42,
+                248,
+                76
+              ],
+              "bbox_center": [
+                228.5,
+                59.0
+              ]
+            },
+            "bundle": {
+              "roi_half_open": [
+                287,
+                15,
+                345,
+                91
+              ],
+              "selected_pixels": 619,
+              "bbox_inclusive": [
+                297,
+                20,
+                334,
+                64
+              ],
+              "bbox_center": [
+                315.5,
+                42.0
+              ]
+            },
+            "image": {
+              "roi_half_open": [
+                374,
+                15,
+                432,
+                91
+              ],
+              "selected_pixels": 956,
+              "bbox_inclusive": [
+                379,
+                41,
+                425,
+                77
+              ],
+              "bbox_center": [
+                402.0,
+                59.0
+              ]
+            },
+            "sound": {
+              "roi_half_open": [
+                461,
+                15,
+                519,
+                91
+              ],
+              "selected_pixels": 523,
+              "bbox_inclusive": [
+                469,
+                42,
+                510,
+                76
+              ],
+              "bbox_center": [
+                489.5,
+                59.0
+              ]
+            },
+            "music": {
+              "roi_half_open": [
+                548,
+                15,
+                606,
+                91
+              ],
+              "selected_pixels": 601,
+              "bbox_inclusive": [
+                558,
+                38,
+                595,
+                78
+              ],
+              "bbox_center": [
+                576.5,
+                58.0
+              ]
+            }
+          },
+          "search_icon": {
+            "roi_half_open": [
+              14,
+              108,
+              70,
+              179
+            ],
+            "selected_pixels": 766,
+            "bbox_inclusive": [
+              20,
+              115,
+              64,
+              159
+            ],
+            "bbox_center": [
+              42.0,
+              137.0
+            ]
+          },
+          "search_label": {
+            "roi_half_open": [
+              94,
+              132,
+              170,
+              174
+            ],
+            "selected_pixels": 513,
+            "bbox_inclusive": [
+              96,
+              141,
+              162,
+              164
+            ],
+            "bbox_center": [
+              129.0,
+              152.5
+            ]
+          },
+          "search_icon_minus_label_y": -15.5
+        },
+        "bundle": {
+          "image": {
+            "file": "target/verification/native102-editor-assets-bundle.png",
+            "sha256": "8f0ad7dc51d431d79fdc845faa2fafdb274b551c0e4cafc9e6e25139d38386b2",
+            "width": 1350,
+            "height": 1050,
+            "raw_rgba_sha256": "d6f6b5ef349eec85e728c4d90ebf1de20c3485b222917d5fe976396a7f35c92b"
+          },
+          "actual_checked_category": "image",
+          "categories": {
+            "patch": {
+              "roi_half_open": [
+                113,
+                15,
+                171,
+                91
+              ],
+              "selected_pixels": 617,
+              "bbox_inclusive": [
+                123,
+                37,
+                160,
+                81
+              ],
+              "bbox_center": [
+                141.5,
+                59.0
+              ]
+            },
+            "content": {
+              "roi_half_open": [
+                200,
+                15,
+                258,
+                91
+              ],
+              "selected_pixels": 1088,
+              "bbox_inclusive": [
+                209,
+                42,
+                248,
+                76
+              ],
+              "bbox_center": [
+                228.5,
+                59.0
+              ]
+            },
+            "bundle": {
+              "roi_half_open": [
+                287,
+                15,
+                345,
+                91
+              ],
+              "selected_pixels": 636,
+              "bbox_inclusive": [
+                297,
+                37,
+                334,
+                81
+              ],
+              "bbox_center": [
+                315.5,
+                59.0
+              ]
+            },
+            "image": {
+              "roi_half_open": [
+                374,
+                15,
+                432,
+                91
+              ],
+              "selected_pixels": 952,
+              "bbox_inclusive": [
+                380,
+                24,
+                426,
+                60
+              ],
+              "bbox_center": [
+                403.0,
+                42.0
+              ]
+            },
+            "sound": {
+              "roi_half_open": [
+                461,
+                15,
+                519,
+                91
+              ],
+              "selected_pixels": 523,
+              "bbox_inclusive": [
+                469,
+                42,
+                510,
+                76
+              ],
+              "bbox_center": [
+                489.5,
+                59.0
+              ]
+            },
+            "music": {
+              "roi_half_open": [
+                548,
+                15,
+                606,
+                91
+              ],
+              "selected_pixels": 601,
+              "bbox_inclusive": [
+                558,
+                38,
+                595,
+                78
+              ],
+              "bbox_center": [
+                576.5,
+                58.0
+              ]
+            }
+          },
+          "search_icon": {
+            "roi_half_open": [
+              14,
+              108,
+              70,
+              179
+            ],
+            "selected_pixels": 766,
+            "bbox_inclusive": [
+              20,
+              115,
+              64,
+              159
+            ],
+            "bbox_center": [
+              42.0,
+              137.0
+            ]
+          },
+          "search_label": {
+            "roi_half_open": [
+              94,
+              132,
+              170,
+              174
+            ],
+            "selected_pixels": 513,
+            "bbox_inclusive": [
+              96,
+              141,
+              162,
+              164
+            ],
+            "bbox_center": [
+              129.0,
+              152.5
+            ]
+          },
+          "search_icon_minus_label_y": -15.5
+        },
+        "sound": {
+          "image": {
+            "file": "target/verification/native102-editor-assets-sound.png",
+            "sha256": "f37c36bf079765156f034ce143cb9345938c64d7e34dc758c8a686b1152ecb5a",
+            "width": 1350,
+            "height": 1050,
+            "raw_rgba_sha256": "02a9647a17511e9dc9c595b3e6c172374e5eb366284d3f5155f5aecd67c43017"
+          },
+          "actual_checked_category": "sound",
+          "categories": {
+            "patch": {
+              "roi_half_open": [
+                113,
+                15,
+                171,
+                91
+              ],
+              "selected_pixels": 617,
+              "bbox_inclusive": [
+                123,
+                37,
+                160,
+                81
+              ],
+              "bbox_center": [
+                141.5,
+                59.0
+              ]
+            },
+            "content": {
+              "roi_half_open": [
+                200,
+                15,
+                258,
+                91
+              ],
+              "selected_pixels": 1088,
+              "bbox_inclusive": [
+                209,
+                42,
+                248,
+                76
+              ],
+              "bbox_center": [
+                228.5,
+                59.0
+              ]
+            },
+            "bundle": {
+              "roi_half_open": [
+                287,
+                15,
+                345,
+                91
+              ],
+              "selected_pixels": 636,
+              "bbox_inclusive": [
+                297,
+                37,
+                334,
+                81
+              ],
+              "bbox_center": [
+                315.5,
+                59.0
+              ]
+            },
+            "image": {
+              "roi_half_open": [
+                374,
+                15,
+                432,
+                91
+              ],
+              "selected_pixels": 956,
+              "bbox_inclusive": [
+                379,
+                41,
+                425,
+                77
+              ],
+              "bbox_center": [
+                402.0,
+                59.0
+              ]
+            },
+            "sound": {
+              "roi_half_open": [
+                461,
+                15,
+                519,
+                91
+              ],
+              "selected_pixels": 509,
+              "bbox_inclusive": [
+                470,
+                25,
+                511,
+                58
+              ],
+              "bbox_center": [
+                490.5,
+                41.5
+              ]
+            },
+            "music": {
+              "roi_half_open": [
+                548,
+                15,
+                606,
+                91
+              ],
+              "selected_pixels": 601,
+              "bbox_inclusive": [
+                558,
+                38,
+                595,
+                78
+              ],
+              "bbox_center": [
+                576.5,
+                58.0
+              ]
+            }
+          },
+          "search_icon": {
+            "roi_half_open": [
+              14,
+              108,
+              70,
+              179
+            ],
+            "selected_pixels": 766,
+            "bbox_inclusive": [
+              20,
+              115,
+              64,
+              159
+            ],
+            "bbox_center": [
+              42.0,
+              137.0
+            ]
+          },
+          "search_label": {
+            "roi_half_open": [
+              94,
+              132,
+              170,
+              174
+            ],
+            "selected_pixels": 513,
+            "bbox_inclusive": [
+              96,
+              141,
+              162,
+              164
+            ],
+            "bbox_center": [
+              129.0,
+              152.5
+            ]
+          },
+          "search_icon_minus_label_y": -15.5
+        },
+        "music": {
+          "image": {
+            "file": "target/verification/native102-editor-assets-music.png",
+            "sha256": "f71d41348bf232d9788adbd064dc21151b7defdcad92e8098d08e709fd7cfd0b",
+            "width": 1350,
+            "height": 1050,
+            "raw_rgba_sha256": "e8ecf56dc0265f5b2c2ee5291040b2e3d120180f960685ac5ee1bd5bd2a5b154"
+          },
+          "actual_checked_category": "music",
+          "categories": {
+            "patch": {
+              "roi_half_open": [
+                113,
+                15,
+                171,
+                91
+              ],
+              "selected_pixels": 617,
+              "bbox_inclusive": [
+                123,
+                37,
+                160,
+                81
+              ],
+              "bbox_center": [
+                141.5,
+                59.0
+              ]
+            },
+            "content": {
+              "roi_half_open": [
+                200,
+                15,
+                258,
+                91
+              ],
+              "selected_pixels": 1088,
+              "bbox_inclusive": [
+                209,
+                42,
+                248,
+                76
+              ],
+              "bbox_center": [
+                228.5,
+                59.0
+              ]
+            },
+            "bundle": {
+              "roi_half_open": [
+                287,
+                15,
+                345,
+                91
+              ],
+              "selected_pixels": 636,
+              "bbox_inclusive": [
+                297,
+                37,
+                334,
+                81
+              ],
+              "bbox_center": [
+                315.5,
+                59.0
+              ]
+            },
+            "image": {
+              "roi_half_open": [
+                374,
+                15,
+                432,
+                91
+              ],
+              "selected_pixels": 956,
+              "bbox_inclusive": [
+                379,
+                41,
+                425,
+                77
+              ],
+              "bbox_center": [
+                402.0,
+                59.0
+              ]
+            },
+            "sound": {
+              "roi_half_open": [
+                461,
+                15,
+                519,
+                91
+              ],
+              "selected_pixels": 523,
+              "bbox_inclusive": [
+                469,
+                42,
+                510,
+                76
+              ],
+              "bbox_center": [
+                489.5,
+                59.0
+              ]
+            },
+            "music": {
+              "roi_half_open": [
+                548,
+                15,
+                606,
+                91
+              ],
+              "selected_pixels": 593,
+              "bbox_inclusive": [
+                560,
+                24,
+                596,
+                63
+              ],
+              "bbox_center": [
+                578.0,
+                43.5
+              ]
+            }
+          },
+          "search_icon": {
+            "roi_half_open": [
+              14,
+              108,
+              70,
+              179
+            ],
+            "selected_pixels": 766,
+            "bbox_inclusive": [
+              20,
+              115,
+              64,
+              159
+            ],
+            "bbox_center": [
+              42.0,
+              137.0
+            ]
+          },
+          "search_label": {
+            "roi_half_open": [
+              94,
+              132,
+              170,
+              174
+            ],
+            "selected_pixels": 513,
+            "bbox_inclusive": [
+              96,
+              141,
+              162,
+              164
+            ],
+            "bbox_center": [
+              129.0,
+              152.5
+            ]
+          },
+          "search_icon_minus_label_y": -15.5
+        }
+      },
+      "checked_vs_unchecked": {
+        "patch": {
+          "checked_capture": "patch",
+          "unchecked_capture": "content",
+          "checked_bbox": [
+            123,
+            20,
+            160,
+            64
+          ],
+          "unchecked_bbox": [
+            123,
+            37,
+            160,
+            81
+          ],
+          "checked_center": [
+            141.5,
+            42.0
+          ],
+          "unchecked_center": [
+            141.5,
+            59.0
+          ],
+          "checked_minus_unchecked_xy": [
+            0.0,
+            -17.0
+          ],
+          "identical_visible_bounds": false
+        },
+        "content": {
+          "checked_capture": "content",
+          "unchecked_capture": "image",
+          "checked_bbox": [
+            209,
+            25,
+            248,
+            59
+          ],
+          "unchecked_bbox": [
+            209,
+            42,
+            248,
+            76
+          ],
+          "checked_center": [
+            228.5,
+            42.0
+          ],
+          "unchecked_center": [
+            228.5,
+            59.0
+          ],
+          "checked_minus_unchecked_xy": [
+            0.0,
+            -17.0
+          ],
+          "identical_visible_bounds": false
+        },
+        "bundle": {
+          "checked_capture": "image",
+          "unchecked_capture": "content",
+          "checked_bbox": [
+            297,
+            20,
+            334,
+            64
+          ],
+          "unchecked_bbox": [
+            297,
+            37,
+            334,
+            81
+          ],
+          "checked_center": [
+            315.5,
+            42.0
+          ],
+          "unchecked_center": [
+            315.5,
+            59.0
+          ],
+          "checked_minus_unchecked_xy": [
+            0.0,
+            -17.0
+          ],
+          "identical_visible_bounds": false
+        },
+        "image": {
+          "checked_capture": "bundle",
+          "unchecked_capture": "content",
+          "checked_bbox": [
+            380,
+            24,
+            426,
+            60
+          ],
+          "unchecked_bbox": [
+            379,
+            41,
+            425,
+            77
+          ],
+          "checked_center": [
+            403.0,
+            42.0
+          ],
+          "unchecked_center": [
+            402.0,
+            59.0
+          ],
+          "checked_minus_unchecked_xy": [
+            1.0,
+            -17.0
+          ],
+          "identical_visible_bounds": false
+        },
+        "sound": {
+          "checked_capture": "sound",
+          "unchecked_capture": "content",
+          "checked_bbox": [
+            470,
+            25,
+            511,
+            58
+          ],
+          "unchecked_bbox": [
+            469,
+            42,
+            510,
+            76
+          ],
+          "checked_center": [
+            490.5,
+            41.5
+          ],
+          "unchecked_center": [
+            489.5,
+            59.0
+          ],
+          "checked_minus_unchecked_xy": [
+            1.0,
+            -17.5
+          ],
+          "identical_visible_bounds": false
+        },
+        "music": {
+          "checked_capture": "music",
+          "unchecked_capture": "content",
+          "checked_bbox": [
+            560,
+            24,
+            596,
+            63
+          ],
+          "unchecked_bbox": [
+            558,
+            38,
+            595,
+            78
+          ],
+          "checked_center": [
+            578.0,
+            43.5
+          ],
+          "unchecked_center": [
+            576.5,
+            58.0
+          ],
+          "checked_minus_unchecked_xy": [
+            1.5,
+            -14.5
+          ],
+          "identical_visible_bounds": false
+        }
+      },
+      "run_record": {
+        "file": "target/verification/native102-editor-run.json",
+        "sha256": "802f4b121b81c77c6c090d2627f068870dcf5b701be58cb8122f14917f766807",
+        "exe_sha256": "90d86983cd6595611c4cb342c9ae5029c1c4de83684ae159c74d253a0f90393e",
+        "exit_code": 0,
+        "all_capture_hashes_match": true
+      }
+    },
+    "105": {
+      "pages": {
+        "patch": {
+          "image": {
+            "file": "target/verification/native105-editor-assets-patch.png",
+            "sha256": "9eefee7af9a2d29d699557f64a987c87da6b24cef562c21bf285ea8ba0163ae3",
+            "width": 1350,
+            "height": 1050,
+            "raw_rgba_sha256": "59a113fdcfecd3c2d12e88992010922050bedd27c074ef9992415989b4b78a23"
+          },
+          "actual_checked_category": "patch",
+          "categories": {
+            "patch": {
+              "roi_half_open": [
+                113,
+                15,
+                171,
+                91
+              ],
+              "selected_pixels": 612,
+              "bbox_inclusive": [
+                123,
+                37,
+                160,
+                81
+              ],
+              "bbox_center": [
+                141.5,
+                59.0
+              ]
+            },
+            "content": {
+              "roi_half_open": [
+                200,
+                15,
+                258,
+                91
+              ],
+              "selected_pixels": 1088,
+              "bbox_inclusive": [
+                209,
+                42,
+                248,
+                76
+              ],
+              "bbox_center": [
+                228.5,
+                59.0
+              ]
+            },
+            "bundle": {
+              "roi_half_open": [
+                287,
+                15,
+                345,
+                91
+              ],
+              "selected_pixels": 636,
+              "bbox_inclusive": [
+                297,
+                37,
+                334,
+                81
+              ],
+              "bbox_center": [
+                315.5,
+                59.0
+              ]
+            },
+            "image": {
+              "roi_half_open": [
+                374,
+                15,
+                432,
+                91
+              ],
+              "selected_pixels": 956,
+              "bbox_inclusive": [
+                379,
+                41,
+                425,
+                77
+              ],
+              "bbox_center": [
+                402.0,
+                59.0
+              ]
+            },
+            "sound": {
+              "roi_half_open": [
+                461,
+                15,
+                519,
+                91
+              ],
+              "selected_pixels": 523,
+              "bbox_inclusive": [
+                469,
+                42,
+                510,
+                76
+              ],
+              "bbox_center": [
+                489.5,
+                59.0
+              ]
+            },
+            "music": {
+              "roi_half_open": [
+                548,
+                15,
+                606,
+                91
+              ],
+              "selected_pixels": 601,
+              "bbox_inclusive": [
+                558,
+                38,
+                595,
+                78
+              ],
+              "bbox_center": [
+                576.5,
+                58.0
+              ]
+            }
+          },
+          "search_icon": {
+            "roi_half_open": [
+              14,
+              108,
+              70,
+              179
+            ],
+            "selected_pixels": 766,
+            "bbox_inclusive": [
+              19,
+              131,
+              63,
+              175
+            ],
+            "bbox_center": [
+              41.0,
+              153.0
+            ]
+          },
+          "search_label": {
+            "roi_half_open": [
+              94,
+              132,
+              170,
+              174
+            ],
+            "selected_pixels": 513,
+            "bbox_inclusive": [
+              96,
+              141,
+              162,
+              164
+            ],
+            "bbox_center": [
+              129.0,
+              152.5
+            ]
+          },
+          "search_icon_minus_label_y": 0.5
+        },
+        "content": {
+          "image": {
+            "file": "target/verification/native105-editor-assets-content.png",
+            "sha256": "6aaf8ca9fafceb2d009d29b06d1016e8c5e96a466067918af8a46773288e7ca7",
+            "width": 1350,
+            "height": 1050,
+            "raw_rgba_sha256": "3a93cd08e32c2a1701a696e6d2a82ac9383f23c5a980e7b78459220283a9693e"
+          },
+          "actual_checked_category": "content",
+          "categories": {
+            "patch": {
+              "roi_half_open": [
+                113,
+                15,
+                171,
+                91
+              ],
+              "selected_pixels": 617,
+              "bbox_inclusive": [
+                123,
+                37,
+                160,
+                81
+              ],
+              "bbox_center": [
+                141.5,
+                59.0
+              ]
+            },
+            "content": {
+              "roi_half_open": [
+                200,
+                15,
+                258,
+                91
+              ],
+              "selected_pixels": 1087,
+              "bbox_inclusive": [
+                209,
+                42,
+                248,
+                76
+              ],
+              "bbox_center": [
+                228.5,
+                59.0
+              ]
+            },
+            "bundle": {
+              "roi_half_open": [
+                287,
+                15,
+                345,
+                91
+              ],
+              "selected_pixels": 636,
+              "bbox_inclusive": [
+                297,
+                37,
+                334,
+                81
+              ],
+              "bbox_center": [
+                315.5,
+                59.0
+              ]
+            },
+            "image": {
+              "roi_half_open": [
+                374,
+                15,
+                432,
+                91
+              ],
+              "selected_pixels": 956,
+              "bbox_inclusive": [
+                379,
+                41,
+                425,
+                77
+              ],
+              "bbox_center": [
+                402.0,
+                59.0
+              ]
+            },
+            "sound": {
+              "roi_half_open": [
+                461,
+                15,
+                519,
+                91
+              ],
+              "selected_pixels": 523,
+              "bbox_inclusive": [
+                469,
+                42,
+                510,
+                76
+              ],
+              "bbox_center": [
+                489.5,
+                59.0
+              ]
+            },
+            "music": {
+              "roi_half_open": [
+                548,
+                15,
+                606,
+                91
+              ],
+              "selected_pixels": 601,
+              "bbox_inclusive": [
+                558,
+                38,
+                595,
+                78
+              ],
+              "bbox_center": [
+                576.5,
+                58.0
+              ]
+            }
+          },
+          "search_icon": {
+            "roi_half_open": [
+              14,
+              108,
+              70,
+              179
+            ],
+            "selected_pixels": 766,
+            "bbox_inclusive": [
+              19,
+              131,
+              63,
+              175
+            ],
+            "bbox_center": [
+              41.0,
+              153.0
+            ]
+          },
+          "search_label": {
+            "roi_half_open": [
+              94,
+              132,
+              170,
+              174
+            ],
+            "selected_pixels": 513,
+            "bbox_inclusive": [
+              96,
+              141,
+              162,
+              164
+            ],
+            "bbox_center": [
+              129.0,
+              152.5
+            ]
+          },
+          "search_icon_minus_label_y": 0.5
+        },
+        "image": {
+          "image": {
+            "file": "target/verification/native105-editor-assets-image.png",
+            "sha256": "cc7effc27cdb2a0a525776ecd136b1e1d4ba6e9d1dcaf8d6af25d53cca444cd2",
+            "width": 1350,
+            "height": 1050,
+            "raw_rgba_sha256": "fcf5d97b4716d1c13b9408dcb5692c1d443ada47f892b3f84f202e4abfdd6296"
+          },
+          "actual_checked_category": "bundle",
+          "categories": {
+            "patch": {
+              "roi_half_open": [
+                113,
+                15,
+                171,
+                91
+              ],
+              "selected_pixels": 617,
+              "bbox_inclusive": [
+                123,
+                37,
+                160,
+                81
+              ],
+              "bbox_center": [
+                141.5,
+                59.0
+              ]
+            },
+            "content": {
+              "roi_half_open": [
+                200,
+                15,
+                258,
+                91
+              ],
+              "selected_pixels": 1088,
+              "bbox_inclusive": [
+                209,
+                42,
+                248,
+                76
+              ],
+              "bbox_center": [
+                228.5,
+                59.0
+              ]
+            },
+            "bundle": {
+              "roi_half_open": [
+                287,
+                15,
+                345,
+                91
+              ],
+              "selected_pixels": 636,
+              "bbox_inclusive": [
+                297,
+                37,
+                334,
+                81
+              ],
+              "bbox_center": [
+                315.5,
+                59.0
+              ]
+            },
+            "image": {
+              "roi_half_open": [
+                374,
+                15,
+                432,
+                91
+              ],
+              "selected_pixels": 956,
+              "bbox_inclusive": [
+                379,
+                41,
+                425,
+                77
+              ],
+              "bbox_center": [
+                402.0,
+                59.0
+              ]
+            },
+            "sound": {
+              "roi_half_open": [
+                461,
+                15,
+                519,
+                91
+              ],
+              "selected_pixels": 523,
+              "bbox_inclusive": [
+                469,
+                42,
+                510,
+                76
+              ],
+              "bbox_center": [
+                489.5,
+                59.0
+              ]
+            },
+            "music": {
+              "roi_half_open": [
+                548,
+                15,
+                606,
+                91
+              ],
+              "selected_pixels": 601,
+              "bbox_inclusive": [
+                558,
+                38,
+                595,
+                78
+              ],
+              "bbox_center": [
+                576.5,
+                58.0
+              ]
+            }
+          },
+          "search_icon": {
+            "roi_half_open": [
+              14,
+              108,
+              70,
+              179
+            ],
+            "selected_pixels": 766,
+            "bbox_inclusive": [
+              19,
+              131,
+              63,
+              175
+            ],
+            "bbox_center": [
+              41.0,
+              153.0
+            ]
+          },
+          "search_label": {
+            "roi_half_open": [
+              94,
+              132,
+              170,
+              174
+            ],
+            "selected_pixels": 513,
+            "bbox_inclusive": [
+              96,
+              141,
+              162,
+              164
+            ],
+            "bbox_center": [
+              129.0,
+              152.5
+            ]
+          },
+          "search_icon_minus_label_y": 0.5
+        },
+        "bundle": {
+          "image": {
+            "file": "target/verification/native105-editor-assets-bundle.png",
+            "sha256": "fb2aa6da85161b49a50999e09b142438fa6821bd1c6650e7db2744ca49b44728",
+            "width": 1350,
+            "height": 1050,
+            "raw_rgba_sha256": "4ac25ed3f06a84c2d1e1aa58df45f0551b3896879cde54e8645a12e05155f183"
+          },
+          "actual_checked_category": "image",
+          "categories": {
+            "patch": {
+              "roi_half_open": [
+                113,
+                15,
+                171,
+                91
+              ],
+              "selected_pixels": 617,
+              "bbox_inclusive": [
+                123,
+                37,
+                160,
+                81
+              ],
+              "bbox_center": [
+                141.5,
+                59.0
+              ]
+            },
+            "content": {
+              "roi_half_open": [
+                200,
+                15,
+                258,
+                91
+              ],
+              "selected_pixels": 1088,
+              "bbox_inclusive": [
+                209,
+                42,
+                248,
+                76
+              ],
+              "bbox_center": [
+                228.5,
+                59.0
+              ]
+            },
+            "bundle": {
+              "roi_half_open": [
+                287,
+                15,
+                345,
+                91
+              ],
+              "selected_pixels": 636,
+              "bbox_inclusive": [
+                297,
+                37,
+                334,
+                81
+              ],
+              "bbox_center": [
+                315.5,
+                59.0
+              ]
+            },
+            "image": {
+              "roi_half_open": [
+                374,
+                15,
+                432,
+                91
+              ],
+              "selected_pixels": 952,
+              "bbox_inclusive": [
+                379,
+                41,
+                425,
+                77
+              ],
+              "bbox_center": [
+                402.0,
+                59.0
+              ]
+            },
+            "sound": {
+              "roi_half_open": [
+                461,
+                15,
+                519,
+                91
+              ],
+              "selected_pixels": 523,
+              "bbox_inclusive": [
+                469,
+                42,
+                510,
+                76
+              ],
+              "bbox_center": [
+                489.5,
+                59.0
+              ]
+            },
+            "music": {
+              "roi_half_open": [
+                548,
+                15,
+                606,
+                91
+              ],
+              "selected_pixels": 601,
+              "bbox_inclusive": [
+                558,
+                38,
+                595,
+                78
+              ],
+              "bbox_center": [
+                576.5,
+                58.0
+              ]
+            }
+          },
+          "search_icon": {
+            "roi_half_open": [
+              14,
+              108,
+              70,
+              179
+            ],
+            "selected_pixels": 766,
+            "bbox_inclusive": [
+              19,
+              131,
+              63,
+              175
+            ],
+            "bbox_center": [
+              41.0,
+              153.0
+            ]
+          },
+          "search_label": {
+            "roi_half_open": [
+              94,
+              132,
+              170,
+              174
+            ],
+            "selected_pixels": 513,
+            "bbox_inclusive": [
+              96,
+              141,
+              162,
+              164
+            ],
+            "bbox_center": [
+              129.0,
+              152.5
+            ]
+          },
+          "search_icon_minus_label_y": 0.5
+        },
+        "sound": {
+          "image": {
+            "file": "target/verification/native105-editor-assets-sound.png",
+            "sha256": "a59087eddd326f607098114ab6b25ae5d32732fc7825e2d1af6e42eacd60762a",
+            "width": 1350,
+            "height": 1050,
+            "raw_rgba_sha256": "7edf82354361965c3385e9ebbdec944d9a6a5463b8b315dfe9c8febf0f36b38b"
+          },
+          "actual_checked_category": "sound",
+          "categories": {
+            "patch": {
+              "roi_half_open": [
+                113,
+                15,
+                171,
+                91
+              ],
+              "selected_pixels": 617,
+              "bbox_inclusive": [
+                123,
+                37,
+                160,
+                81
+              ],
+              "bbox_center": [
+                141.5,
+                59.0
+              ]
+            },
+            "content": {
+              "roi_half_open": [
+                200,
+                15,
+                258,
+                91
+              ],
+              "selected_pixels": 1088,
+              "bbox_inclusive": [
+                209,
+                42,
+                248,
+                76
+              ],
+              "bbox_center": [
+                228.5,
+                59.0
+              ]
+            },
+            "bundle": {
+              "roi_half_open": [
+                287,
+                15,
+                345,
+                91
+              ],
+              "selected_pixels": 636,
+              "bbox_inclusive": [
+                297,
+                37,
+                334,
+                81
+              ],
+              "bbox_center": [
+                315.5,
+                59.0
+              ]
+            },
+            "image": {
+              "roi_half_open": [
+                374,
+                15,
+                432,
+                91
+              ],
+              "selected_pixels": 956,
+              "bbox_inclusive": [
+                379,
+                41,
+                425,
+                77
+              ],
+              "bbox_center": [
+                402.0,
+                59.0
+              ]
+            },
+            "sound": {
+              "roi_half_open": [
+                461,
+                15,
+                519,
+                91
+              ],
+              "selected_pixels": 509,
+              "bbox_inclusive": [
+                469,
+                42,
+                510,
+                75
+              ],
+              "bbox_center": [
+                489.5,
+                58.5
+              ]
+            },
+            "music": {
+              "roi_half_open": [
+                548,
+                15,
+                606,
+                91
+              ],
+              "selected_pixels": 601,
+              "bbox_inclusive": [
+                558,
+                38,
+                595,
+                78
+              ],
+              "bbox_center": [
+                576.5,
+                58.0
+              ]
+            }
+          },
+          "search_icon": {
+            "roi_half_open": [
+              14,
+              108,
+              70,
+              179
+            ],
+            "selected_pixels": 766,
+            "bbox_inclusive": [
+              19,
+              131,
+              63,
+              175
+            ],
+            "bbox_center": [
+              41.0,
+              153.0
+            ]
+          },
+          "search_label": {
+            "roi_half_open": [
+              94,
+              132,
+              170,
+              174
+            ],
+            "selected_pixels": 513,
+            "bbox_inclusive": [
+              96,
+              141,
+              162,
+              164
+            ],
+            "bbox_center": [
+              129.0,
+              152.5
+            ]
+          },
+          "search_icon_minus_label_y": 0.5
+        },
+        "music": {
+          "image": {
+            "file": "target/verification/native105-editor-assets-music.png",
+            "sha256": "6825d8c19c92d6c4f26ed074a6585be191ee91f2f63c169c0e71dafe8bd053ef",
+            "width": 1350,
+            "height": 1050,
+            "raw_rgba_sha256": "82bc24a1d439be9e0cde22930fbb994087d47d74f6e1ba68d2b33922fb2f7e2e"
+          },
+          "actual_checked_category": "music",
+          "categories": {
+            "patch": {
+              "roi_half_open": [
+                113,
+                15,
+                171,
+                91
+              ],
+              "selected_pixels": 617,
+              "bbox_inclusive": [
+                123,
+                37,
+                160,
+                81
+              ],
+              "bbox_center": [
+                141.5,
+                59.0
+              ]
+            },
+            "content": {
+              "roi_half_open": [
+                200,
+                15,
+                258,
+                91
+              ],
+              "selected_pixels": 1088,
+              "bbox_inclusive": [
+                209,
+                42,
+                248,
+                76
+              ],
+              "bbox_center": [
+                228.5,
+                59.0
+              ]
+            },
+            "bundle": {
+              "roi_half_open": [
+                287,
+                15,
+                345,
+                91
+              ],
+              "selected_pixels": 636,
+              "bbox_inclusive": [
+                297,
+                37,
+                334,
+                81
+              ],
+              "bbox_center": [
+                315.5,
+                59.0
+              ]
+            },
+            "image": {
+              "roi_half_open": [
+                374,
+                15,
+                432,
+                91
+              ],
+              "selected_pixels": 956,
+              "bbox_inclusive": [
+                379,
+                41,
+                425,
+                77
+              ],
+              "bbox_center": [
+                402.0,
+                59.0
+              ]
+            },
+            "sound": {
+              "roi_half_open": [
+                461,
+                15,
+                519,
+                91
+              ],
+              "selected_pixels": 523,
+              "bbox_inclusive": [
+                469,
+                42,
+                510,
+                76
+              ],
+              "bbox_center": [
+                489.5,
+                59.0
+              ]
+            },
+            "music": {
+              "roi_half_open": [
+                548,
+                15,
+                606,
+                91
+              ],
+              "selected_pixels": 596,
+              "bbox_inclusive": [
+                559,
+                38,
+                595,
+                78
+              ],
+              "bbox_center": [
+                577.0,
+                58.0
+              ]
+            }
+          },
+          "search_icon": {
+            "roi_half_open": [
+              14,
+              108,
+              70,
+              179
+            ],
+            "selected_pixels": 766,
+            "bbox_inclusive": [
+              19,
+              131,
+              63,
+              175
+            ],
+            "bbox_center": [
+              41.0,
+              153.0
+            ]
+          },
+          "search_label": {
+            "roi_half_open": [
+              94,
+              132,
+              170,
+              174
+            ],
+            "selected_pixels": 513,
+            "bbox_inclusive": [
+              96,
+              141,
+              162,
+              164
+            ],
+            "bbox_center": [
+              129.0,
+              152.5
+            ]
+          },
+          "search_icon_minus_label_y": 0.5
+        }
+      },
+      "checked_vs_unchecked": {
+        "patch": {
+          "checked_capture": "patch",
+          "unchecked_capture": "content",
+          "checked_bbox": [
+            123,
+            37,
+            160,
+            81
+          ],
+          "unchecked_bbox": [
+            123,
+            37,
+            160,
+            81
+          ],
+          "checked_center": [
+            141.5,
+            59.0
+          ],
+          "unchecked_center": [
+            141.5,
+            59.0
+          ],
+          "checked_minus_unchecked_xy": [
+            0.0,
+            0.0
+          ],
+          "identical_visible_bounds": true
+        },
+        "content": {
+          "checked_capture": "content",
+          "unchecked_capture": "image",
+          "checked_bbox": [
+            209,
+            42,
+            248,
+            76
+          ],
+          "unchecked_bbox": [
+            209,
+            42,
+            248,
+            76
+          ],
+          "checked_center": [
+            228.5,
+            59.0
+          ],
+          "unchecked_center": [
+            228.5,
+            59.0
+          ],
+          "checked_minus_unchecked_xy": [
+            0.0,
+            0.0
+          ],
+          "identical_visible_bounds": true
+        },
+        "bundle": {
+          "checked_capture": "image",
+          "unchecked_capture": "content",
+          "checked_bbox": [
+            297,
+            37,
+            334,
+            81
+          ],
+          "unchecked_bbox": [
+            297,
+            37,
+            334,
+            81
+          ],
+          "checked_center": [
+            315.5,
+            59.0
+          ],
+          "unchecked_center": [
+            315.5,
+            59.0
+          ],
+          "checked_minus_unchecked_xy": [
+            0.0,
+            0.0
+          ],
+          "identical_visible_bounds": true
+        },
+        "image": {
+          "checked_capture": "bundle",
+          "unchecked_capture": "content",
+          "checked_bbox": [
+            379,
+            41,
+            425,
+            77
+          ],
+          "unchecked_bbox": [
+            379,
+            41,
+            425,
+            77
+          ],
+          "checked_center": [
+            402.0,
+            59.0
+          ],
+          "unchecked_center": [
+            402.0,
+            59.0
+          ],
+          "checked_minus_unchecked_xy": [
+            0.0,
+            0.0
+          ],
+          "identical_visible_bounds": true
+        },
+        "sound": {
+          "checked_capture": "sound",
+          "unchecked_capture": "content",
+          "checked_bbox": [
+            469,
+            42,
+            510,
+            75
+          ],
+          "unchecked_bbox": [
+            469,
+            42,
+            510,
+            76
+          ],
+          "checked_center": [
+            489.5,
+            58.5
+          ],
+          "unchecked_center": [
+            489.5,
+            59.0
+          ],
+          "checked_minus_unchecked_xy": [
+            0.0,
+            -0.5
+          ],
+          "identical_visible_bounds": false
+        },
+        "music": {
+          "checked_capture": "music",
+          "unchecked_capture": "content",
+          "checked_bbox": [
+            559,
+            38,
+            595,
+            78
+          ],
+          "unchecked_bbox": [
+            558,
+            38,
+            595,
+            78
+          ],
+          "checked_center": [
+            577.0,
+            58.0
+          ],
+          "unchecked_center": [
+            576.5,
+            58.0
+          ],
+          "checked_minus_unchecked_xy": [
+            0.5,
+            0.0
+          ],
+          "identical_visible_bounds": false
+        }
+      },
+      "run_record": {
+        "file": "target/verification/native105-editor-run.json",
+        "sha256": "e4f2c85d77738c8fea484a85d416cbad5d17768d2de3345096883c29053da465",
+        "exe_sha256": "28caadaabe81110e71ad051f2b241a7275dd47753df893f2dbeb6587b4555057",
+        "exit_code": 0,
+        "all_capture_hashes_match": true
+      }
+    }
+  },
+  "conclusion": {
+    "all_six_same_glyph_checked_unchecked_centers_identical_105": false,
+    "search_visible_bbox_gap_102": -15.5,
+    "search_visible_bbox_gap_105": 0.5,
+    "all_six_large_selection_offsets_removed": true,
+    "four_of_six_visible_bounds_identical_at_220": true,
+    "max_remaining_vertical_visible_bbox_center_delta_105": 0.5,
+    "remaining_half_pixel_deltas": "Sound Y and Music X involve a single selected antialiased edge pixel; threshold sweep retained verbatim."
+  },
+  "antialiased_edge_threshold_sensitivity": {
+    "sound": [
+      {
+        "threshold": 150,
+        "checked_bbox": [
+          469,
+          41,
+          510,
+          76
+        ],
+        "unchecked_bbox": [
+          469,
+          41,
+          510,
+          76
+        ],
+        "delta_xy": [
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "threshold": 180,
+        "checked_bbox": [
+          469,
+          41,
+          510,
+          76
+        ],
+        "unchecked_bbox": [
+          469,
+          41,
+          510,
+          76
+        ],
+        "delta_xy": [
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "threshold": 200,
+        "checked_bbox": [
+          469,
+          42,
+          510,
+          76
+        ],
+        "unchecked_bbox": [
+          469,
+          41,
+          510,
+          76
+        ],
+        "delta_xy": [
+          0.0,
+          0.5
+        ]
+      },
+      {
+        "threshold": 220,
+        "checked_bbox": [
+          469,
+          42,
+          510,
+          75
+        ],
+        "unchecked_bbox": [
+          469,
+          42,
+          510,
+          76
+        ],
+        "delta_xy": [
+          0.0,
+          -0.5
+        ]
+      },
+      {
+        "threshold": 240,
+        "checked_bbox": [
+          469,
+          42,
+          510,
+          75
+        ],
+        "unchecked_bbox": [
+          469,
+          42,
+          510,
+          75
+        ],
+        "delta_xy": [
+          0.0,
+          0.0
+        ]
+      }
+    ],
+    "music": [
+      {
+        "threshold": 150,
+        "checked_bbox": [
+          558,
+          38,
+          595,
+          79
+        ],
+        "unchecked_bbox": [
+          558,
+          38,
+          595,
+          79
+        ],
+        "delta_xy": [
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "threshold": 180,
+        "checked_bbox": [
+          558,
+          38,
+          595,
+          78
+        ],
+        "unchecked_bbox": [
+          558,
+          38,
+          595,
+          79
+        ],
+        "delta_xy": [
+          0.0,
+          -0.5
+        ]
+      },
+      {
+        "threshold": 200,
+        "checked_bbox": [
+          558,
+          38,
+          595,
+          78
+        ],
+        "unchecked_bbox": [
+          558,
+          38,
+          595,
+          78
+        ],
+        "delta_xy": [
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "threshold": 220,
+        "checked_bbox": [
+          559,
+          38,
+          595,
+          78
+        ],
+        "unchecked_bbox": [
+          558,
+          38,
+          595,
+          78
+        ],
+        "delta_xy": [
+          0.5,
+          0.0
+        ]
+      },
+      {
+        "threshold": 240,
+        "checked_bbox": [
+          559,
+          39,
+          594,
+          78
+        ],
+        "unchecked_bbox": [
+          559,
+          39,
+          594,
+          78
+        ],
+        "delta_xy": [
+          0.0,
+          0.0
+        ]
+      }
+    ]
+  }
+}

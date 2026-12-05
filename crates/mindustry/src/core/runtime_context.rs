@@ -48,6 +48,8 @@ pub struct RuntimeServices<'a> {
     /// None is the headless application without Control's local Player.
     /// Its current team is read from frame.players when a listener executes.
     pub local_player_id: Option<EntityId>,
+    /// Control.input.selectedUnits: the same live sequence, absent headless.
+    pub command_selection: Option<crate::input::CommandSelection>,
     pub headless: bool,
     pub effect_viewport: Option<crate::graphics::Viewport>,
 }

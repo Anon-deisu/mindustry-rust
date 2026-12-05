@@ -10,6 +10,7 @@ use crate::{
     entities::{
         UnitWorld,
         comp::player_comp::Player,
+        draw_group::{DrawEntity, DrawGroup},
         entity_pool::EntityHandle,
         sync_group::{SyncEntity, SyncGroup},
     },
@@ -25,6 +26,7 @@ pub struct PlayerWorld {
     pending: Vec<Player>,
     retired: Vec<Player>,
     pub sync_entities: SyncGroup,
+    pub draw_entities: DrawGroup,
 }
 
 /// Groups.player has its own ordered identity membership, independent of IDs.
@@ -89,13 +91,14 @@ impl std::error::Error for PlayerUpdateError {
 }
 
 impl PlayerWorld {
-    pub fn new(sync_entities: SyncGroup) -> Self {
+    pub fn new(sync_entities: SyncGroup, draw_entities: DrawGroup) -> Self {
         Self {
             players: BTreeMap::new(),
             player_group: PlayerGroup::default(),
             pending: Vec::new(),
             retired: Vec::new(),
             sync_entities,
+            draw_entities,
         }
     }
     pub fn create(&mut self) -> EntityId {
@@ -190,6 +193,7 @@ impl PlayerWorld {
         }
         self.player_group.add(handle.clone());
         self.sync_entities.add(SyncEntity::Player(handle.clone()));
+        self.draw_entities.add(DrawEntity::Player(handle.clone()));
         self.resolve_handle_mut(handle).added = true;
     }
     pub fn remove(
@@ -215,12 +219,14 @@ impl PlayerWorld {
         self.player_group.remove(handle);
         self.sync_entities
             .remove(&SyncEntity::Player(handle.clone()));
+        self.draw_entities
+            .remove(&DrawEntity::Player(handle.clone()));
         let player = self.resolve_handle_mut(handle);
         let id = player.id;
+        player.added = false;
         player
             .removed(world, units, rules)
             .map_err(|error| PlayerUpdateError { player: id, error })?;
-        player.added = false;
         Ok(())
     }
 

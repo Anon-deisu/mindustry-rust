@@ -18,6 +18,7 @@ pub mod payload_source;
 pub mod payload_unloader;
 pub mod payload_void;
 pub mod plan_render;
+pub(crate) mod reference_update;
 pub mod render;
 pub mod runtime;
 pub mod state_io;

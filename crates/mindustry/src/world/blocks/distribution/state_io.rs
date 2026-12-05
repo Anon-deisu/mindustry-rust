@@ -60,6 +60,7 @@ impl LogisticsState {
             | Self::SolarGenerator(_)
             | Self::ThermalGenerator(_)
             | Self::ConsumeGenerator(_)
+            | Self::HeaterGenerator(_)
             | Self::NuclearReactor(_)
             | Self::ImpactReactor(_)
             | Self::VariableReactor(_)
@@ -92,6 +93,7 @@ impl LogisticsState {
             Self::SolarGenerator(s) => s.write(output)?,
             Self::ThermalGenerator(s) => s.generator.write(output)?,
             Self::ConsumeGenerator(s) => s.generator.write(output)?,
+            Self::HeaterGenerator(s) => s.write(output)?,
             Self::NuclearReactor(s) => s.write(output)?,
             Self::ImpactReactor(s) => s.write(output)?,
             Self::VariableReactor(s) => s.write(output)?,
@@ -107,6 +109,7 @@ impl LogisticsState {
             | Self::LiquidJunction
             | Self::Storage { .. }
             | Self::PowerNode
+            | Self::LongPowerNode(_)
             | Self::PowerVoid
             // BeamNodeBuild has no write override: its four links/dests and
             // lastChange are recomputed after load, not additional wire fields.
@@ -156,6 +159,7 @@ impl LogisticsState {
             Self::SolarGenerator(s) => s.read(input, revision)?,
             Self::ThermalGenerator(s) => s.generator.read(input, revision)?,
             Self::ConsumeGenerator(s) => s.generator.read(input, revision)?,
+            Self::HeaterGenerator(s) => s.read(input, revision)?,
             Self::NuclearReactor(s) => s.read(input, revision)?,
             Self::ImpactReactor(s) => s.read(input, revision)?,
             Self::VariableReactor(s) => s.read(input, revision)?,
@@ -170,6 +174,7 @@ impl LogisticsState {
             | Self::LiquidJunction
             | Self::Storage { .. }
             | Self::PowerNode
+            | Self::LongPowerNode(_)
             | Self::PowerVoid
             | Self::BeamNode(_)
             | Self::PowerDiode

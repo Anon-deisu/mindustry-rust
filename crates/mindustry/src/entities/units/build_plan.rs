@@ -191,6 +191,34 @@ impl BuildPlan {
             size,
         )
     }
+    /// The original static pointConfig overload: non-positional values keep
+    /// their object identity; point values and transformed processor data do not.
+    pub fn point_config_shared(
+        world: &World,
+        block: ContentId,
+        config: &Rc<Object>,
+        mut transform: impl FnMut(&mut Point2),
+    ) -> std::io::Result<Rc<Object>> {
+        Ok(match config.as_ref() {
+            Object::Point2(point) => {
+                let mut point = *point;
+                transform(&mut point);
+                Rc::new(Object::Point2(point))
+            }
+            Object::Point2Array(points) => {
+                let mut points = points.clone();
+                for point in &mut points { transform(point); }
+                Rc::new(Object::Point2Array(points))
+            }
+            _ if matches!(world.processors.definitions.get(&block),
+                Some(crate::world::blocks::logic::runtime::LogicDefinition::Processor(_))) => {
+                crate::world::blocks::logic::LogicBlock::point_config_shared(config, &mut transform)
+                    .map_err(std::io::Error::other)?
+            }
+            _ => config.clone(),
+        })
+    }
+
     /// Special block configs (for example processor link byte arrays) are
     /// transformed by the concrete block's handler, not treated as points.
     pub fn point_config(

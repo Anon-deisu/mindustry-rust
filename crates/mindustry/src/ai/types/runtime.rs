@@ -12,6 +12,7 @@ fn implemented(kind: UnitControllerKind) -> bool {
             | UnitControllerKind::Command
             | UnitControllerKind::Factory(
                 ControllerFactory::Flying
+                    | ControllerFactory::Boost
                     | ControllerFactory::Hug
                     | ControllerFactory::Suicide
                     | ControllerFactory::None
@@ -132,7 +133,7 @@ impl AiRuntime {
                 building_solid: &building_solid,
             };
             paths.refresh_core_targets(&adapter, state, &spawn_positions, now_ms, |building| {
-                building_status(world, building, state.tick) == BlockStatus::NoInput
+                building_status(world, building, state) == BlockStatus::NoInput
             });
             for (team, cost) in required {
                 paths.ensure_core_field(
@@ -142,7 +143,7 @@ impl AiRuntime {
                     team,
                     cost,
                     now_ms,
-                    |building| building_status(world, building, state.tick) == BlockStatus::NoInput,
+                    |building| building_status(world, building, state) == BlockStatus::NoInput,
                 );
             }
         }
@@ -182,6 +183,9 @@ impl AiRuntime {
             }
             UnitControllerKind::Factory(ControllerFactory::Flying) => {
                 ControllerState::Flying(FlyingAI::new(AIController::new(id, time, random)))
+            }
+            UnitControllerKind::Factory(ControllerFactory::Boost) => {
+                ControllerState::Boost(BoostAI::new(AIController::new(id, time, random)))
             }
             UnitControllerKind::Missile { .. } => {
                 ControllerState::Missile(MissileAI::new(id, time))
@@ -403,6 +407,10 @@ impl AiRuntime {
                 flying.update_targeting(unit, definition, &view!());
                 unload!(flying.base);
                 flying.update_movement(unit, definition, &view!());
+                None
+            }
+            ControllerState::Boost(boost) => {
+                boost.update_unit(unit, definition, &view!());
                 None
             }
             ControllerState::Missile(missile) => {

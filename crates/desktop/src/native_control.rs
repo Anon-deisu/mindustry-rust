@@ -30,6 +30,7 @@ pub(super) struct NativeControlHost<'a> {
     fog_renderer: &'a mut mindustry::graphics::fog_renderer::FogRenderer,
     minimap: &'a mut mindustry::graphics::minimap_renderer::MinimapRenderer,
     player_units: &'a mut dyn mindustry::io::player_serialization::PlayerUnitResolver,
+    command_selection: mindustry::input::CommandSelection,
     announcements: mindustry::ui::announcements::Announcements,
     announcement_text: mindustry::ui::announcements::AnnouncementText<'a>,
     viewport: mindustry::graphics::Viewport,
@@ -56,6 +57,7 @@ impl ControlEventHandler for NativeControlHost<'_> {
             minimap: Some(self.minimap),
             player_units: self.player_units,
             local_player_id: Some(scope.local_player_id),
+            command_selection: Some(self.command_selection.clone()),
             headless: false,
             effect_viewport: Some(self.viewport),
         };
@@ -167,6 +169,7 @@ impl crate::Application {
             fog_renderer: &mut self.fog_renderer,
             minimap,
             player_units: &mut self.player_units,
+            command_selection: self.desktop_input.handler.command_units.clone(),
             announcements: self.ui.announcements.clone(),
             announcement_text: mindustry::ui::announcements::AnnouncementText {
                 bundle: &self.ui.bundle,

@@ -2,6 +2,9 @@
 // Source: core/src/mindustry/core/World.java
 // Source: core/src/mindustry/entities/comp/UnitComp.java
 use super::{PhysicsContext, PhysicsEntitySnapshot, PhysicsProcess};
+
+/// Vars.unitCollisionRadiusScale, shared by physics and its debug overlay.
+pub const UNIT_COLLISION_RADIUS_SCALE: f32 = 0.6;
 use crate::{
     arc::math::Rect,
     core::World,
@@ -97,7 +100,7 @@ impl PhysicsContext for UnitPhysicsContext<'_> {
         self.network_client
     }
     fn collision_radius_scale(&self) -> f32 {
-        0.6
+        UNIT_COLLISION_RADIUS_SCALE
     }
     fn quad_bounds(&self) -> Rect {
         const FINAL_WORLD_BOUNDS: f32 = 250.0;

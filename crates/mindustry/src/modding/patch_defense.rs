@@ -1,5 +1,6 @@
 // Source: core/src/mindustry/world/blocks/defense/{Wall,ShieldWall,MendProjector,OverdriveProjector,ForceProjector}.java
 // Source: core/src/mindustry/world/blocks/units/RepairTower.java
+// Source: core/src/mindustry/world/blocks/units/RepairTurret.java
 use super::{
     patch_blocks::BlockPatch,
     patch_fields::{Field, PatchObject},
@@ -16,6 +17,7 @@ use crate::world::{
     },
     blocks::defense::{shock_mine::ShockMine, thruster::Thruster},
     blocks::units::repair_tower::RepairTower,
+    blocks::units::repair_turret::RepairTurret,
 };
 
 impl BlockPatch for DefenseBlock {
@@ -36,7 +38,30 @@ impl BlockPatch for DefenseBlock {
             Self::Overdrive(value) => value.block_field(base, name),
             Self::Force(value) => value.block_field(base, name),
             Self::RepairTower(value) => value.block_field(base, name),
+            Self::RepairTurret(value) => value.block_field(base, name),
         }
+    }
+}
+impl BlockPatch for RepairTurret {
+    fn block_field<'a>(&'a mut self, base: &'a mut Block, name: &str) -> Result<Field<'a>, String> {
+        Ok(match name {
+            "timerTarget" => Field::I32(&mut self.timer_target),
+            "timerEffect" => Field::I32(&mut self.timer_effect),
+            "repairRadius" => Field::F32(&mut self.repair_radius),
+            "repairSpeed" => Field::F32(&mut self.repair_speed),
+            "powerUse" => Field::F32(&mut self.power_use),
+            "length" => Field::F32(&mut self.length),
+            "beamWidth" => Field::F32(&mut self.beam_width),
+            "pulseRadius" => Field::F32(&mut self.pulse_radius),
+            "pulseStroke" => Field::F32(&mut self.pulse_stroke),
+            "acceptCoolant" => Field::Bool(&mut self.accept_coolant),
+            "coolantUse" => Field::F32(&mut self.coolant_use),
+            "coolEffect" => Field::EffectName(&mut self.cool_effect),
+            "coolantMultiplier" => Field::F32(&mut self.coolant_multiplier),
+            "laserColor" => Field::Color(&mut self.laser_color),
+            "laserTopColor" => Field::Color(&mut self.laser_top_color),
+            _ => return base.field(name),
+        })
     }
 }
 impl BlockPatch for RepairTower {

@@ -38,32 +38,59 @@ impl PayloadRuntime {
         let building = resolve_payload_build(world, units, receiver, detached.as_deref());
         let definition = world.payloads.definitions[&building.block].clone();
         let holder = building.id;
-        let payload = with_payload_state(
-            world,
-            units,
-            receiver,
-            detached.as_deref_mut(),
-            |_, state| state.take(),
-        );
-        if let Some(payload) = payload {
-            match payload.update(world, units, combat, frame, detached.as_deref_mut(), None, Some(holder), delta) {
-                Ok(payload) if payload.is_dead() => units.retire_payload(world, payload),
-                Ok(payload) => with_payload_state(
-                    world,
-                    units,
-                    receiver,
-                    detached.as_deref_mut(),
-                    |_, state| state.put(payload),
-                ),
-                Err((error, payload)) => {
-                    with_payload_state(
+        let reference_update = payload_state(world, units, receiver, detached.as_deref())
+            .payload()
+            .and_then(|payload| super::reference_update::needs_reference_update(payload, world));
+        if let Some(payload_reference) = reference_update {
+            let block = payload_state(world, units, receiver, detached.as_deref())
+                .payload().unwrap().content_id();
+            super::reference_update::update_power_payload_ref(
+                world,
+                combat,
+                &mut crate::entities::UnitCombatAccess::new(units),
+                frame,
+                &payload_reference,
+                delta,
+                false,
+                detached.as_deref_mut(),
+            ).map_err(|error| PayloadRuntimeError::Event { block, error: error.to_string() })?;
+            // Java reads this.payload again after the synchronous update.
+            if payload_state(world, units, receiver, detached.as_deref())
+                .payload().unwrap().is_dead()
+            {
+                let payload = with_payload_state(
+                    world, units, receiver, detached.as_deref_mut(), |_, state| state.take(),
+                ).unwrap();
+                units.retire_payload(world, payload);
+            }
+        } else {
+            let payload = with_payload_state(
+                world,
+                units,
+                receiver,
+                detached.as_deref_mut(),
+                |_, state| state.take(),
+            );
+            if let Some(payload) = payload {
+                match payload.update(world, units, combat, frame, detached.as_deref_mut(), None, Some(holder), delta) {
+                    Ok(payload) if payload.is_dead() => units.retire_payload(world, payload),
+                    Ok(payload) => with_payload_state(
                         world,
                         units,
                         receiver,
                         detached.as_deref_mut(),
                         |_, state| state.put(payload),
-                    );
-                    return Err(error);
+                    ),
+                    Err((error, payload)) => {
+                        with_payload_state(
+                            world,
+                            units,
+                            receiver,
+                            detached.as_deref_mut(),
+                            |_, state| state.put(payload),
+                        );
+                        return Err(error);
+                    }
                 }
             }
         }

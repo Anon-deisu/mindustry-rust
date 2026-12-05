@@ -20,6 +20,7 @@ use crate::world::blocks::payloads::{
     payload_mass_driver::PayloadMassDriver, payload_source::PayloadSource,
 };
 use crate::world::blocks::power::light_block::LightBlock;
+use crate::world::blocks::power::long_power_node::LongPowerNode;
 use crate::world::blocks::power::{
     Battery, ConsumeGenerator, ImpactReactor, NuclearReactor, PowerDiode, PowerNode, BeamNode,
     SolarGenerator, ThermalGenerator,
@@ -9371,24 +9372,17 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "beam-link")?;
             let mut b = Block::new(id, "beam-link");
-            b.update = true;
-            b.solid = true;
-            b.has_power = true;
-            b.group = BlockGroup::Power;
-            b.configurable = true;
-            b.ignore_resize_config = true;
-            b.consumes_power = false;
-            b.outputs_power = false;
-            b.can_overdrive = false;
-            b.swap_diagonal_placement = true;
-            b.schematic_priority = -10;
-            b.draw_disabled = false;
-            b.env_enabled |= env::SPACE;
-            b.destructible = true;
-            b.delay_landing_config = true;
-            b.draw_cached = true;
-            b.update = false;
+            let mut config = LongPowerNode::default();
+            config.apply(&mut b);
             b.size = 3;
+            config.node.max_nodes = 1;
+            config.node.laser_range = 500.0;
+            config.node.power_layer = crate::graphics::Layer::LEG_UNIT + 2.0;
+            config.node.autolink = false;
+            config.node.same_block_connection = true;
+            config.node.laser_color2 = Color::rgba8888(0xffd9c2ff);
+            config.node.laser_scale = 0.8;
+            config.node.use_lod = false;
             b.scaled_health = 130.0;
             b.subclass = Some("LongPowerNode".into());
             b.category = Category::Power;
@@ -9402,7 +9396,9 @@ impl Blocks {
                 ItemStack::new(Items::PHASE_FABRIC, 75),
             ];
             initialize(&mut b, items, liquids);
+            config.node.init(&mut b);
             all.push(b.clone());
+            logistics.definitions.insert(id, LogisticsBlock::LongPowerNode(config));
         }
 
         // Blocks.java:2704 — ThermalGenerator
@@ -9664,6 +9660,60 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "neoplasia-reactor")?;
             let mut b = Block::new(id, "neoplasia-reactor");
+            let mut config = crate::world::blocks::power::HeaterGenerator::default();
+            config.apply(&mut b);
+            config.consumer.output_liquid = Some(LiquidStack::new(Liquids::NEOPLASM, 20.0 / 60.0));
+            config.consumer.explode_on_full = true;
+            config.heat_output = 60.0;
+            config.consumer.item_duration = 60.0 * 3.0;
+            config.consumer.generator.explosion_radius = 9;
+            config.consumer.generator.explosion_damage = 2000;
+            config.consumer.generator.explode_effect = "neoplasia-reactor-explode".into();
+            config.consumer.generator.explode_sound = "explosionReactorNeoplasm".into();
+            config.consumer.generator.power_production = 140.0;
+            config.consumer.generator.explosion_puddles = 80;
+            config.consumer.generator.explosion_puddle_range = crate::world::TILE_SIZE * 7.0;
+            config.consumer.generator.explosion_puddle_liquid = Some(Liquids::NEOPLASM);
+            config.consumer.generator.explosion_puddle_amount = 200.0;
+            config.consumer.generator.explosion_min_warmup = 0.5;
+            config.consumer.consume_effect = "neoplasia-reactor-consume".into();
+            config.consumer.generator.drawer = Drawer::multi(vec![
+                DrawRegion::new("-bottom").into(),
+                {
+                    let mut draw = DrawLiquidTile::new(Liquids::ARKYCITE);
+                    draw.padding = 3.0;
+                    draw.into()
+                },
+                {
+                    let mut draw = DrawCircles::default();
+                    draw.color = Color::rgba8888(0xfeb380ff);
+                    draw.color.a = 0.8;
+                    draw.stroke_max = 3.25;
+                    draw.radius = 65.0 / 4.0;
+                    draw.amount = 5;
+                    draw.time_scl = 200.0;
+                    draw.into()
+                },
+                DrawRegion::new("-center").into(),
+                {
+                    let mut draw = DrawCells::default();
+                    draw.color = Color::rgba8888(0xc33e2bff);
+                    draw.particle_color_from = Color::rgba8888(0xe8803fff);
+                    draw.particle_color_to = Color::rgba8888(0x8c1225ff);
+                    draw.particles = 50;
+                    draw.range = 4.0;
+                    draw.into()
+                },
+                DrawDefault::default().into(),
+                DrawHeatOutput::default().into(),
+                {
+                    let mut draw = DrawGlowRegion::default();
+                    draw.suffix = "-glow".into();
+                    draw.color = Color::rgba8888(0x70170bff);
+                    draw.alpha = 0.7;
+                    draw.into()
+                },
+            ]);
             b.update = true;
             b.solid = true;
             b.has_power = true;
@@ -9705,8 +9755,10 @@ impl Blocks {
                 Items::PHASE_FABRIC,
                 1,
             )])));
+            config.init(&mut b);
             initialize(&mut b, items, liquids);
             all.push(b.clone());
+            logistics.definitions.insert(id, LogisticsBlock::HeaterGenerator(config));
         }
 
         // Blocks.java:2884 — Drill
@@ -12277,16 +12329,16 @@ impl Blocks {
         // Blocks.java:6420 — RepairTurret
         {
             let id = registry.register(ContentType::Block, "repair-point")?;
-            let mut b = Block::new(id, "repair-point");
-            b.update = true;
-            b.solid = true;
-            b.flags = vec![BlockFlag::Repair];
-            b.has_power = true;
-            b.outline_icon = true;
-            b.group = BlockGroup::Projectors;
-            b.env_enabled |= env::SPACE;
-            b.ambient_sound = "beamHeal".into();
-            b.ambient_sound_volume = 1.0;
+            let mut config = crate::world::blocks::units::repair_turret::RepairTurret::new(
+                id,
+                "repair-point",
+            );
+            config.repair_speed = 0.45;
+            config.repair_radius = 60.0;
+            config.beam_width = 0.73;
+            config.power_use = 1.0;
+            config.pulse_radius = 5.0;
+            let b = &mut config.block;
             b.ambient_sound_volume = 0.9;
             b.subclass = Some("RepairTurret".into());
             b.category = Category::Units;
@@ -12296,23 +12348,28 @@ impl Blocks {
                 ItemStack::new(Items::COPPER, 30),
                 ItemStack::new(Items::SILICON, 20),
             ];
-            initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            config.init(|block| initialize(block, items, liquids));
+            all.push(config.block.clone());
+            defense.register(DefenseBlock::RepairTurret(config));
         }
 
         // Blocks.java:6430 — RepairTurret
         {
             let id = registry.register(ContentType::Block, "repair-turret")?;
-            let mut b = Block::new(id, "repair-turret");
-            b.update = true;
-            b.solid = true;
-            b.flags = vec![BlockFlag::Repair];
-            b.has_power = true;
-            b.outline_icon = true;
-            b.group = BlockGroup::Projectors;
-            b.env_enabled |= env::SPACE;
-            b.ambient_sound = "beamHeal".into();
-            b.ambient_sound_volume = 1.0;
+            let mut config = crate::world::blocks::units::repair_turret::RepairTurret::new(
+                id,
+                "repair-turret",
+            );
+            config.length = 6.0;
+            config.repair_speed = 3.0;
+            config.repair_radius = 145.0;
+            config.power_use = 5.0;
+            config.beam_width = 1.1;
+            config.pulse_radius = 6.1;
+            config.coolant_use = 0.16;
+            config.coolant_multiplier = 1.6;
+            config.accept_coolant = true;
+            let b = &mut config.block;
             b.size = 2;
             b.ambient_sound_volume = 1.25;
             b.subclass = Some("RepairTurret".into());
@@ -12323,8 +12380,9 @@ impl Blocks {
                 ItemStack::new(Items::THORIUM, 80),
                 ItemStack::new(Items::PLASTANIUM, 60),
             ];
-            initialize(&mut b, items, liquids);
-            all.push(b.clone());
+            config.init(|block| initialize(block, items, liquids));
+            all.push(config.block.clone());
+            defense.register(DefenseBlock::RepairTurret(config));
         }
 
         // Blocks.java:6448 — UnitFactory
@@ -13605,11 +13663,7 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "legacy-mech-pad")?;
             let mut b = Block::new(id, "legacy-mech-pad");
-            b.in_editor = false;
-            b.generate_icons = false;
-            b.update = true;
-            b.has_power = true;
-            b.subclass = Some("LegacyMechPad".into());
+            crate::world::blocks::legacy::LegacyDefinition::MechPad.apply(&mut b);
             initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
@@ -13618,13 +13672,7 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "legacy-unit-factory")?;
             let mut b = Block::new(id, "legacy-unit-factory");
-            b.in_editor = false;
-            b.generate_icons = false;
-            b.update = true;
-            b.has_power = true;
-            b.has_items = true;
-            b.solid = false;
-            b.subclass = Some("LegacyUnitFactory".into());
+            crate::world::blocks::legacy::LegacyDefinition::UnitFactory { replacement: Some(Self::AIR) }.apply(&mut b);
             initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
@@ -13633,13 +13681,7 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "legacy-unit-factory-air")?;
             let mut b = Block::new(id, "legacy-unit-factory-air");
-            b.in_editor = false;
-            b.generate_icons = false;
-            b.update = true;
-            b.has_power = true;
-            b.has_items = true;
-            b.solid = false;
-            b.subclass = Some("LegacyUnitFactory".into());
+            crate::world::blocks::legacy::LegacyDefinition::UnitFactory { replacement: Some(Self::AIR_FACTORY) }.apply(&mut b);
             initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
@@ -13648,13 +13690,7 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "legacy-unit-factory-ground")?;
             let mut b = Block::new(id, "legacy-unit-factory-ground");
-            b.in_editor = false;
-            b.generate_icons = false;
-            b.update = true;
-            b.has_power = true;
-            b.has_items = true;
-            b.solid = false;
-            b.subclass = Some("LegacyUnitFactory".into());
+            crate::world::blocks::legacy::LegacyDefinition::UnitFactory { replacement: Some(Self::GROUND_FACTORY) }.apply(&mut b);
             initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
@@ -13663,11 +13699,8 @@ impl Blocks {
         {
             let id = registry.register(ContentType::Block, "command-center")?;
             let mut b = Block::new(id, "command-center");
-            b.in_editor = false;
-            b.generate_icons = false;
-            b.update = true;
+            crate::world::blocks::legacy::LegacyDefinition::CommandCenter.apply(&mut b);
             b.size = 2;
-            b.subclass = Some("LegacyCommandCenter".into());
             initialize(&mut b, items, liquids);
             all.push(b.clone());
         }
@@ -26699,6 +26732,31 @@ impl Blocks {
             effects.register_multi(
                 "block-effect-f757f19fd565a9eb",
                 vec![child0, child1, child2, child3],
+            );
+        }
+        {
+            let shockwave = effects.find("bigShockwave").unwrap().id;
+            let smoke = effects.find("titanSmoke").unwrap().id;
+            let splat = effects.find("neoplasmSplat").unwrap().id;
+            let wrapped_smoke = effects.register_wrap(
+                "neoplasia-reactor-explode-smoke",
+                smoke,
+                liquids[Liquids::NEOPLASM as usize].color,
+                0.0,
+            );
+            effects.register_multi(
+                "neoplasia-reactor-explode",
+                vec![shockwave, wrapped_smoke, splat],
+            );
+            let consume_smoke = effects.find("neoplasiaSmoke").unwrap().id;
+            effects.register_radial(
+                "neoplasia-reactor-consume",
+                consume_smoke,
+                4,
+                90.0,
+                0.0,
+                54.0 / 4.0,
+                0.0,
             );
         }
         crate::content::block_missiles::load_effects(effects);

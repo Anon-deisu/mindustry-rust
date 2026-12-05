@@ -80,15 +80,34 @@ pub(crate) fn create_unit_payload(
     block: ContentId,
     unit_type: ContentId,
     team: TeamId,
-    command_position: Option<Vec2>,
-    command: Option<ContentId>,
+    command_source: &crate::world::BuildingRef,
+    detached: Option<&crate::entities::Unit>,
 ) -> Result<UnitPayload, PayloadRuntimeError> {
     let mut payload = create_unit_payload_base(world, units, rules, block, unit_type, team)?;
     let definition = units.unit_type(unit_type);
     if let ControllerState::Command(ai) = payload.controller_state.as_deref_mut().unwrap() {
+        // UnitType.create runs before the source reads commandPos; keep the
+        // actual receiver available and observe any creation callback changes.
+        let PayloadState::Units(state) = super::super::payloads::update::payload_state(
+            world, units, command_source, detached,
+        ) else {
+            unreachable!("unit production receiver retains its original unit state")
+        };
+        let command_position = state.command_position();
         if let Some(position) = command_position {
-            ai.command_position_world(position, false, &payload.unit, world, &world.unit_commands);
+            let position = *position.borrow();
+            ai.command_position_forwarded_world(position, &payload.unit, world, &world.unit_commands);
         }
+        let PayloadState::Units(state) = super::super::payloads::update::payload_state(
+            world, units, command_source, detached,
+        ) else {
+            unreachable!("unit production receiver retains its original unit state")
+        };
+        let command = match state {
+            UnitState::Factory(state) => state.command,
+            UnitState::Reconstructor(state) => state.command,
+            _ => unreachable!("factory/reconstructor production command dispatch"),
+        };
         if let Some(command) = command.or(definition.default_command) {
             ai.command(command, &mut payload.unit, definition);
         }

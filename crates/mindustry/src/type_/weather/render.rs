@@ -11,7 +11,7 @@ use crate::{
     },
     core::World,
     entities::comp::weather_comp::WeatherState,
-    graphics::{DrawList, Layer, Viewport, draw::TextureRegion},
+    graphics::{DrawList, Layer, Primitive, Viewport, draw::TextureRegion},
 };
 
 #[derive(Clone, Copy)]
@@ -63,6 +63,7 @@ pub fn draw_weather(
     weather_alpha: f32,
     draw_weather: bool,
     show_weather: bool,
+    noise_texture_size: [f32; 2],
     draw: &mut DrawList,
     noise: &mut Vec<NoiseLayerSpec>,
 ) {
@@ -86,6 +87,7 @@ pub fn draw_weather(
                 for _ in 0..particles.noise_layers {
                     noise.push(noise_layer(
                         &format!("sprites/{}.png", particles.noise_path),
+                        noise_texture_size,
                         particles.noise_color,
                         particles.noise_scale * scale,
                         state.opacity * opacity * weather.opacity_multiplier,
@@ -139,39 +141,90 @@ pub fn draw_particles(
     view: WeatherView,
     draw: &mut DrawList,
 ) {
+    draw_particle_field(
+        region,
+        config.color,
+        config.size_min,
+        config.size_max,
+        config.density,
+        state.intensity,
+        state.opacity,
+        wind,
+        config.min_alpha,
+        config.max_alpha,
+        config.sin_scl_min,
+        config.sin_scl_max,
+        config.sin_mag_min,
+        config.sin_mag_max,
+        config.random_particle_rotation,
+        view,
+        draw,
+    );
+}
+
+/// The static `Weather.drawParticles` entry point. Environment renderers pass
+/// their original scalar arguments without creating a WeatherState entity.
+pub fn draw_particle_field(
+    region: &TextureRegion,
+    color: Color,
+    size_min: f32,
+    size_max: f32,
+    density: f32,
+    intensity: f32,
+    opacity: f32,
+    wind: Vec2,
+    min_alpha: f32,
+    max_alpha: f32,
+    sin_scl_min: f32,
+    sin_scl_max: f32,
+    sin_mag_min: f32,
+    sin_mag_max: f32,
+    random_particle_rotation: bool,
+    view: WeatherView,
+    draw: &mut DrawList,
+) {
     let mut rand = Rand::new(0);
-    let bounds = view.spawn_bounds(config.size_max * 1.5);
+    let bounds = view.spawn_bounds(size_max * 1.5);
     let camera = view.bounds();
-    let total = (bounds.width * bounds.height / config.density * state.intensity) as i32;
+    let total = (bounds.width * bounds.height / density * intensity) as i32;
     draw.color = Color {
-        a: state.opacity,
-        ..config.color
+        a: opacity,
+        ..color
     };
     for _ in 0..total {
         let scale = rand.random(0.5, 1.0);
         let scale2 = rand.random(0.5, 1.0);
-        let size = rand.random(config.size_min, config.size_max);
+        let size = rand.random(size_min, size_max);
         let mut x = rand.random(0.0, 80000.0) + view.time * wind.x * scale2;
         let y = rand.random(0.0, 80000.0) + view.time * wind.y * scale;
-        let alpha = rand.random(config.min_alpha, config.max_alpha);
-        let rotation = if config.random_particle_rotation {
+        let alpha = rand.random(min_alpha, max_alpha);
+        let rotation = if random_particle_rotation {
             rand.random(0.0, 360.0)
         } else {
             0.0
         };
         x += Mathf::sin_scaled(
             y,
-            rand.random(config.sin_scl_min, config.sin_scl_max),
-            rand.random(config.sin_mag_min, config.sin_mag_max),
+            rand.random(sin_scl_min, sin_scl_max),
+            rand.random(sin_mag_min, sin_mag_max),
         );
         let [x, y] = wrap(x, y, bounds);
         if centered(x, y, size).overlaps(camera) {
-            draw.color.a = alpha * state.opacity;
-            draw.sprite(&region.name, x, y, size, size, rotation);
+            draw.color.a = alpha * opacity;
+            // The explicit-size Draw.rect overload does not apply Draw.xscl
+            // or Draw.yscl, unlike an intrinsic-region-size draw.
+            draw.push(Primitive::Sprite {
+                region: region.name.clone(),
+                center: [x, y],
+                size: [size, size],
+                origin: [size / 2.0, size / 2.0],
+                rotation,
+            });
         }
     }
     draw.reset();
 }
+
 pub fn draw_rain(config: &RainWeather, intensity: f32, view: WeatherView, draw: &mut DrawList) {
     let mut rand = Rand::new(0);
     let bounds = view.spawn_bounds(config.size_max * 0.9);
@@ -259,6 +312,7 @@ pub fn draw_splashes(
 }
 pub fn noise_layer(
     texture_path: &str,
+    texture_size: [f32; 2],
     color: Color,
     noise_scale: f32,
     opacity: f32,
@@ -275,21 +329,38 @@ pub fn noise_layer(
     let bounds = view.bounds();
     let mut u = bounds.x * scale;
     let mut v = bounds.y * scale;
-    let width = bounds.width * scale;
-    let height = bounds.height * scale;
+    let mut u2 = (bounds.x + bounds.width) * scale;
+    let mut v2 = (bounds.y + bounds.height) * scale;
+    // TextureRegion.set(float, float, float, float), including its original
+    // pixel-center adjustment for a region rounding to exactly one texel.
+    let width = ((u2 - u).abs() * texture_size[0]).round() as i32;
+    let height = ((v2 - v).abs() * texture_size[1]).round() as i32;
+    if width == 1 && height == 1 {
+        let adjust_x = 0.25 / texture_size[0];
+        u += adjust_x;
+        u2 -= adjust_x;
+        let adjust_y = 0.25 / texture_size[1];
+        v += adjust_y;
+        v2 -= adjust_y;
+    }
     let amount_x = -wind.x * scroll;
     let amount_y = -wind.y * scroll;
+    // Preserve TextureRegion.scroll's pixel multiplication/division order.
     if amount_x != 0.0 {
+        let width = (u2 - u) * texture_size[0];
         u = (u + amount_x) % 1.0;
+        u2 = u + width / texture_size[0];
     }
     if amount_y != 0.0 {
+        let height = (v2 - v) * texture_size[1];
         v = (v + amount_y) % 1.0;
+        v2 = v + height / texture_size[1];
     }
     NoiseLayerSpec {
         texture_path: texture_path.into(),
         center: [view.camera.x, view.camera.y],
         size: [view.camera.width, -view.camera.height],
-        uv: [u, v, u + width, v + height],
+        uv: [u, v, u2, v2],
         color: Color {
             a: opacity,
             ..color

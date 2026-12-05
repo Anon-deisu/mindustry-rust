@@ -47,7 +47,10 @@ impl ConsumeGenerator {
         }
         block.emit_light = true;
         block.light_radius = self.base_light_radius * block.size as f32;
-        for consumer in &mut block.consumers {
+        self.after_patch(block);
+    }
+    pub fn after_patch(&self, block: &mut Block) {
+        if let Some(consumer) = block.consumers.iter_mut().find(|consumer| consumer.is_item_filter()) {
             match consumer {
                 crate::world::consumers::Consumer::ItemEfficiency(c) => {
                     c.item_duration_multipliers = Some(self.item_duration_multipliers.clone())

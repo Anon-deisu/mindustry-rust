@@ -21,7 +21,7 @@ impl World {
         }
         if matches!(
             self.logistics.definitions.get(&block),
-            Some(super::runtime::LogisticsBlock::PowerNode(_) | super::runtime::LogisticsBlock::PowerSource(_))
+            Some(super::runtime::LogisticsBlock::PowerNode(_) | super::runtime::LogisticsBlock::LongPowerNode(_) | super::runtime::LogisticsBlock::PowerSource(_))
         ) {
             self.build_at_mut(position)
                 .unwrap()
@@ -100,7 +100,7 @@ impl World {
         }
         if matches!(
             self.logistics.states.get(&position),
-            Some(LogisticsState::PowerNode)
+            Some(LogisticsState::PowerNode | LogisticsState::LongPowerNode(_))
         ) {
             self.build_at_mut(position)
                 .unwrap()

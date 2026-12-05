@@ -2,7 +2,7 @@
 // Source: core/src/mindustry/editor/MapEditorDialog.java (createDialog/import choices)
 use crate::{
     graphics::draw::{DrawList, FontKind, TextureRegion, align},
-    maps::Map,
+    maps::{Map, map::MapRef},
     ui::{
         Bundle, Styles, UiInput,
         dialogs::network_widgets::DialogFrame,
@@ -10,7 +10,7 @@ use crate::{
         fonts::icon_code,
     },
 };
-use std::{collections::HashMap, path::PathBuf};
+use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MapImportChoice {
@@ -185,7 +185,7 @@ impl MapLoadDialog {
         &self,
         list: &mut DrawList,
         maps: &[Map],
-        previews: &HashMap<PathBuf, TextureRegion>,
+        previews: &HashMap<MapRef, TextureRegion>,
         bundle: &Bundle,
         styles: &Styles,
     ) {
@@ -293,7 +293,7 @@ impl MapLoadDialog {
                     .drawable(state)
                     .unwrap()
                     .draw(list, b, s, 1.);
-                let preview = previews.get(&map.file);
+                let preview = previews.get(&map.reference());
                 // Map.safeTexture's explicit original error texture when no preview exists.
                 let (name, w, h) = preview
                     .map(|r| (r.name.as_str(), r.width, r.height))

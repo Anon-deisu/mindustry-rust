@@ -122,6 +122,7 @@ pub fn rotated_output(world: &World, block: &Block, x: i32, y: i32) -> bool {
         Some(
             LogisticsBlock::DuctRouter(_)
             | LogisticsBlock::StackRouter(_)
+            | LogisticsBlock::HeaterGenerator(_)
             | LogisticsBlock::OverflowDuct(_),
         ) => false,
         _ => block.rotate,
@@ -170,7 +171,8 @@ pub fn outputs_items(world: &World, block: &Block) -> bool {
             | LogisticsBlock::Core(_)
             | LogisticsBlock::SolarGenerator(_)
             | LogisticsBlock::ThermalGenerator(_)
-            | LogisticsBlock::ConsumeGenerator(_),
+            | LogisticsBlock::ConsumeGenerator(_)
+            | LogisticsBlock::HeaterGenerator(_),
         ) => false,
         Some(
             LogisticsBlock::Sorter(_)

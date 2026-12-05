@@ -22,7 +22,7 @@ use crate::{
     },
     game::{FogControl, GameState, Rules, SpawnGroup, event_type::UnitSpawnEvent},
     net::{rpc::RpcPacket, rpc_schema::RpcId},
-    world::Building,
+    world::{Building, command_building::CommandPositionRef},
 };
 
 #[derive(Clone, Debug)]
@@ -113,7 +113,7 @@ impl WaveSpawnHost for UnitWaveSpawnHost<'_, '_> {
     fn boss_status(&self) -> ContentId {
         StatusEffects::BOSS
     }
-    fn core_command_position(&self, world: &World, core: &Building) -> Option<Vec2> {
+    fn core_command_position(&self, world: &World, core: &Building) -> Option<CommandPositionRef> {
         super::wave_spawner::core_command_position(world, self.units, core)
     }
 

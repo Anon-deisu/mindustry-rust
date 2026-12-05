@@ -305,8 +305,9 @@ pub struct LoadedMod {
     pub name: String,
     pub meta: ModMeta,
     pub state: ModState,
-    pub dependencies: Vec<String>,
-    pub soft_dependencies: Vec<String>,
+    /// The original mapped Seq retains null slots for unavailable dependencies.
+    pub dependencies: Vec<Option<String>>,
+    pub soft_dependencies: Vec<Option<String>>,
     pub missing_dependencies: Vec<String>,
     pub missing_soft_dependencies: Vec<String>,
     pub errored_content: Vec<ModContentError>,
@@ -407,6 +408,31 @@ pub struct ContentLoadRun {
     pub file: PathBuf,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModDependencyEntry {
+    pub name: String,
+    pub display_name: String,
+    pub missing_required: Vec<String>,
+    pub missing_soft: Vec<String>,
+}
+
+impl ModDependencyEntry {
+    fn from_loaded(loaded: &LoadedMod) -> Self {
+        Self {
+            name: loaded.name.clone(),
+            display_name: loaded.meta.display_name.as_ref().unwrap().clone(),
+            missing_required: loaded.missing_dependencies.clone(),
+            missing_soft: loaded.missing_soft_dependencies.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ModReloadPlan {
+    Exit,
+    Dependencies { entries: Vec<ModDependencyEntry>, soft: bool },
+}
+
 pub struct Mods {
     pub directory: PathBuf,
     pub cache_directory: PathBuf,
@@ -414,6 +440,10 @@ pub struct Mods {
     pub bundles: HashMap<String, Vec<PathBuf>>,
     research: Vec<super::content_research::PendingResearch>,
     pending_initialization: Vec<(ContentLoadRun, crate::ctype::ContentKey)>,
+    // A name identifies the currently installed LoadedMod in this owner. Reinstall
+    // removes the previous entry before appending the replacement, preserving the
+    // original newImports order rather than the separately sorted mods list.
+    new_imports: Vec<String>,
     requires_reload: bool,
 }
 
@@ -426,6 +456,7 @@ impl Mods {
             bundles: HashMap::new(),
             research: Vec::new(),
             pending_initialization: Vec::new(),
+            new_imports: Vec::new(),
             requires_reload: false,
         }
     }
@@ -447,6 +478,43 @@ impl Mods {
     }
     pub fn requires_reload(&self) -> bool {
         self.requires_reload
+    }
+    /// Mods.reload: refresh precisely the newly imported objects, retain the
+    /// original softDependencies predicate, then hand the actual prompt to UI.
+    pub fn prepare_reload(&mut self) -> ModReloadPlan {
+        let available: HashSet<_> = self.mods.iter()
+            .filter(|loaded| loaded.enabled()).map(|loaded| loaded.name.clone()).collect();
+        for name in &self.new_imports {
+            let loaded = self.mods.iter_mut().find(|loaded| loaded.name == *name).unwrap();
+            Self::update_loaded_dependencies(loaded, &available);
+        }
+        let mods = &self.mods;
+        self.new_imports.retain(|name| {
+            let loaded = mods.iter().find(|loaded| loaded.name == *name).unwrap();
+            !(loaded.missing_dependencies.is_empty() && loaded.soft_dependencies.is_empty())
+        });
+        if self.new_imports.is_empty() {
+            ModReloadPlan::Exit
+        } else {
+            let loaded: Vec<_> = self.new_imports.iter().map(|name| self.get_mod(name).unwrap()).collect();
+            ModReloadPlan::Dependencies {
+                soft: loaded.iter().any(|loaded| !loaded.soft_dependencies.is_empty()),
+                entries: loaded.into_iter().map(ModDependencyEntry::from_loaded).collect(),
+            }
+        }
+    }
+    /// Mods.checkWarnings uses the stored enable preference, not the current
+    /// dependency-resolved ModState. Missing dependencies may have disabled it.
+    pub fn missing_dependency_prompt(&self, settings: &Settings) -> Option<ModReloadPlan> {
+        let entries: Vec<_> = self.mods.iter()
+            .filter(|loaded| loaded.should_be_enabled(settings) && loaded.has_unmet_dependencies())
+            .map(ModDependencyEntry::from_loaded).collect();
+        if entries.is_empty() { None } else { Some(ModReloadPlan::Dependencies { entries, soft: false }) }
+    }
+    /// Browser dependency callbacks report matching catalog entries scheduled
+    /// for import, not invented successful downloads.
+    pub fn dependency_import_scheduled(&mut self, any: bool) {
+        self.requires_reload |= any;
     }
     pub fn has_content_errors(&self) -> bool {
         self.mods.iter().any(LoadedMod::has_content_errors)
@@ -507,35 +575,18 @@ impl Mods {
             .map(|loaded| loaded.name.clone())
             .collect();
         for loaded in &mut self.mods {
-            loaded.dependencies = loaded
-                .meta
-                .dependencies
-                .iter()
-                .filter(|name| available.contains(*name))
-                .cloned()
-                .collect();
-            loaded.soft_dependencies = loaded
-                .meta
-                .soft_dependencies
-                .iter()
-                .filter(|name| available.contains(*name))
-                .cloned()
-                .collect();
-            loaded.missing_dependencies = loaded
-                .meta
-                .dependencies
-                .iter()
-                .filter(|name| !available.contains(*name))
-                .cloned()
-                .collect();
-            loaded.missing_soft_dependencies = loaded
-                .meta
-                .soft_dependencies
-                .iter()
-                .filter(|name| !available.contains(*name))
-                .cloned()
-                .collect();
+            Self::update_loaded_dependencies(loaded, &available);
         }
+    }
+    fn update_loaded_dependencies(loaded: &mut LoadedMod, available: &HashSet<String>) {
+        loaded.dependencies = loaded.meta.dependencies.iter()
+            .map(|name| available.contains(name).then(|| name.clone())).collect();
+        loaded.soft_dependencies = loaded.meta.soft_dependencies.iter()
+            .map(|name| available.contains(name).then(|| name.clone())).collect();
+        loaded.missing_dependencies = loaded.meta.dependencies.iter().zip(&loaded.dependencies)
+            .filter(|(_, resolved)| resolved.is_none()).map(|(name, _)| name.clone()).collect();
+        loaded.missing_soft_dependencies = loaded.meta.soft_dependencies.iter().zip(&loaded.soft_dependencies)
+            .filter(|(_, resolved)| resolved.is_none()).map(|(name, _)| name.clone()).collect();
     }
     pub fn incompatibility(&self, remote: &mut Vec<String>) -> Vec<String> {
         let mut local = self.mod_strings();
@@ -625,6 +676,7 @@ impl Mods {
             java_entrypoint,
             workshop_id: None,
         });
+        self.new_imports.push(name.clone());
         self.requires_reload = true;
         self.update_dependencies();
         self.mods
@@ -655,6 +707,7 @@ impl Mods {
             self.requires_reload = true;
         }
         self.mods.remove(index);
+        self.new_imports.retain(|imported| imported != name);
         self.update_dependencies();
         Ok(())
     }
@@ -699,6 +752,7 @@ impl Mods {
         let skip_loading =
             options.failed_to_launch && settings.get_bool_or("modcrashdisable", true);
         self.mods.clear();
+        self.new_imports.clear();
         self.research.clear();
         self.pending_initialization.clear();
         for file in candidates {

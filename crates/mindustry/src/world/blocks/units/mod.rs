@@ -26,5 +26,9 @@ pub use unit_assembler_module::{UnitAssemblerModule, UnitAssemblerModuleBuild};
 pub use assembler_update::UnitAuxEvent;
 
 pub mod repair_tower;
+pub mod repair_turret;
+pub(crate) mod repair_turret_parent;
+pub(crate) mod repair_turret_render;
 
 mod repair_tower_render;
+mod repair_turret_content;

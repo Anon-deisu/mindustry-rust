@@ -48,6 +48,7 @@ use crate::{
         types::{
             AssemblerAI, ControllerState, GroundAI, LogicAI,
             command_ai::{CommandAI, CommandPosition},
+            command_target::CommandTarget,
         },
         unit_command::UnitCommand,
         unit_stance::UnitStance,
@@ -63,10 +64,7 @@ use crate::{
         Unit, UnitCombatAccess, UnitWorld,
         abilities::{Ability, EmptyDataAbility},
         unit_ref::UnitRef,
-        units::{
-            ai_controller::AIController, unit_controller::UnitControllerKind,
-            weapon_mount::WeaponTargetId,
-        },
+        units::{ai_controller::AIController, unit_controller::UnitControllerKind},
     },
     type_::ControllerFactory,
 };
@@ -957,13 +955,13 @@ fn read_controller_sync(
                         logic
                             .world
                             .build_at(input.read_i32()?)
-                            .map(|building| WeaponTargetId::Building(building.id))
+                            .map(|building| CommandTarget::Building(building.reference.clone()))
                     } else {
                         ai.read_attack_target = input.read_i32()?;
                         logic
                             .units
                             .unit_ref(ai.read_attack_target)
-                            .map(|unit| WeaponTargetId::Unit(unit.id()))
+                            .map(CommandTarget::Unit)
                     }
                 } else {
                     None
@@ -986,14 +984,14 @@ fn read_controller_sync(
                             0 => {
                                 if let Some(building) = logic.world.build_at(input.read_i32()?) {
                                     ai.command_queue.push(CommandPosition::Target(
-                                        WeaponTargetId::Building(building.id),
+                                        CommandTarget::Building(building.reference.clone()),
                                     ));
                                 }
                             }
                             1 => {
                                 if let Some(unit) = logic.units.unit_ref(input.read_i32()?) {
                                     ai.command_queue.push(CommandPosition::Target(
-                                        WeaponTargetId::Unit(unit.id()),
+                                        CommandTarget::Unit(unit),
                                     ));
                                 }
                             }

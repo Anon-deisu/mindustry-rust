@@ -85,11 +85,11 @@ impl UnitState {
             _ => None,
         }
     }
-    pub fn command_position(&self) -> Option<Vec2> {
+    pub fn command_position(&self) -> Option<crate::world::command_building::CommandPositionRef> {
         match self {
-            Self::Factory(state) => state.command_position,
-            Self::Reconstructor(state) => state.command_position,
-            Self::Assembler(state) => state.command_position,
+            Self::Factory(state) => state.command_position.clone(),
+            Self::Reconstructor(state) => state.command_position.clone(),
+            Self::Assembler(state) => state.command_position.clone(),
             Self::AssemblerModule(_) => None,
         }
     }

@@ -59,7 +59,7 @@ struct PreviewSubmission {
 }
 
 impl Application {
-    fn refresh_native_database_cursor(&self) {
+    fn refresh_native_content_cursor(&self) {
         let visibility = super::visibility(&self.logic);
         let context = mindustry::ui::dialogs::database_context::DatabaseContext {
             logic: &self.logic,
@@ -69,8 +69,13 @@ impl Application {
             visibility: &visibility,
             advanced_launch_pad_unlocked: super::advanced_launch_unlocked(&self.logic),
         };
+        let hand_cursor = if self.ui.mod_content.shown {
+            self.ui.mod_content.hand_cursor()
+        } else {
+            self.ui.database.hand_cursor_at(&context, self.input.pointer)
+        };
         self.native.as_ref().unwrap().window.set_cursor(
-            if self.ui.database.hand_cursor_at(&context, self.input.pointer) {
+            if hand_cursor {
                 winit::window::CursorIcon::Pointer
             } else {
                 winit::window::CursorIcon::Default
@@ -111,6 +116,10 @@ impl Application {
             } else { winit::window::CursorIcon::Default });
             return Ok(Some((Vec::new(), Vec::new())));
         }
+        if self.ui_actions.map_processors.icon_select.shown {
+            self.input_map_processor_icon(event)?;
+            return Ok(Some((Vec::new(), Vec::new())));
+        }
         if self.ui.logic_dialog.shown {
             let renderer = &self.native.as_ref().unwrap().renderer;
             return Ok(Some((
@@ -118,6 +127,19 @@ impl Application {
                     .input_logic(event, renderer.font_metrics(), renderer),
                 Vec::new(),
             )));
+        }
+        if self.ui.editor.processors.shown {
+            use mindustry::editor::map_processors_dialog::MapProcessorsCommand;
+            let commands = self.ui.editor.processors.input(event, &self.ui.bundle,
+                self.native.as_ref().unwrap().renderer.font_metrics());
+            let mut actions = Vec::new();
+            for command in commands {
+                match command {
+                    MapProcessorsCommand::TextField(commands) => actions.extend(commands.into_iter().map(UiAction::TextFieldCommand)),
+                    command => actions.push(UiAction::MapProcessorsCommand(command)),
+                }
+            }
+            return Ok(Some((actions, Vec::new())));
         }
         if self.ui.message_config.shown {
             return Ok(Some((
@@ -150,11 +172,17 @@ impl Application {
                 &mut self.logic,
                 &self.saves,
             );
-            if content_was_shown && !self.ui.content_info.shown && self.ui.database.shown {
+            if content_was_shown && !self.ui.content_info.shown
+                && (self.ui.database.shown || self.ui.mod_content.shown)
+            {
                 // The covering dialog was removed: Arc's scene hit test re-enters
                 // the underlying image at the current pointer, not its old hover.
-                self.ui.database.resume_pointer(self.input.pointer);
-                self.refresh_native_database_cursor();
+                if self.ui.mod_content.shown {
+                    self.ui.mod_content.resume_pointer(self.input.pointer);
+                } else {
+                    self.ui.database.resume_pointer(self.input.pointer);
+                }
+                self.refresh_native_content_cursor();
             }
             return Ok(Some(result));
         }
@@ -166,6 +194,11 @@ impl Application {
                 ),
                 Vec::new(),
             )));
+        }
+        if self.ui.mod_content.shown {
+            let actions = self.ui.mod_content.input(event);
+            self.refresh_native_content_cursor();
+            return Ok(Some((actions, Vec::new())));
         }
         if self.ui.database.shown {
             let visibility = super::visibility(&self.logic);
@@ -182,7 +215,17 @@ impl Application {
                 event, &context, renderer.font_metrics(), renderer.content_icons(),
                 self.input.pressed(mindustry::input::Key::ShiftLeft),
             )?;
-            self.refresh_native_database_cursor();
+            self.refresh_native_content_cursor();
+            return Ok(Some((actions, Vec::new())));
+        }
+        if self.ui.mod_browser.shown {
+            use mindustry::ui::dialogs::mod_browser_dialog::ModBrowserCommand;
+            let actions = self.ui.mod_browser.input(
+                event, &self.ui.bundle, self.native.as_ref().unwrap().renderer.font_metrics(),
+            ).into_iter().map(|command| match command {
+                ModBrowserCommand::TextField(command) => UiAction::TextFieldCommand(command),
+                command => UiAction::ModBrowserCommand(command),
+            }).collect();
             return Ok(Some((actions, Vec::new())));
         }
         if self.ui.restart.shown {
@@ -276,7 +319,73 @@ impl Application {
             }).collect();
             return Ok(Some((actions, Vec::new())));
         }
+        if self.ui.editor_maps.shown() {
+            let renderer = &self.native.as_ref().unwrap().renderer;
+            let actions = self.ui.input_editor_maps(event, renderer.font_metrics(), renderer)
+                .map_err(|error| io::Error::other(error.to_string()))?;
+            return Ok(Some((actions, Vec::new())));
+        }
         if self.ui.editor.shown {
+            if self.ui.editor.objectives.shown {
+                let clipboard = self.clipboard_text().map_err(|error| io::Error::other(error.to_string()))?;
+                self.ui.editor.objectives.set_clipboard_available(clipboard.as_deref());
+                let visibility = super::visibility(&self.logic);
+                let context = mindustry::ui::dialogs::database_context::DatabaseContext {
+                    logic: &self.logic, planets: &self.planets, presets: &self.sector_presets,
+                    registry: &self.content, visibility: &visibility,
+                    advanced_launch_pad_unlocked: super::advanced_launch_unlocked(&self.logic),
+                };
+                let commands = self.ui.editor.objectives.input(event, &self.ui.bundle,
+                    self.native.as_ref().unwrap().renderer.font_metrics(), &context)?;
+                return Ok(Some((commands.into_iter().map(UiAction::MapObjectivesCommand).collect(), Vec::new())));
+            }
+            if self.ui.editor.resize_dialog.shown {
+                let commands = self.ui.editor.resize_dialog.input(event,
+                    self.native.as_ref().unwrap().renderer.font_metrics());
+                let actions = commands.into_iter().map(|command| match command {
+                    mindustry::editor::map_resize_dialog::MapResizeCommand::Text(command) => UiAction::TextFieldCommand(command),
+                    command => UiAction::MapResizeCommand(command),
+                }).collect();
+                return Ok(Some((actions, Vec::new())));
+            }
+            if self.ui.editor.info.shown {
+                let commands = self.ui.editor.info.input(event, &mut self.ui.editor.editor.tags,
+                    self.native.as_ref().unwrap().renderer.font_metrics())?;
+                let actions = commands.into_iter().map(|command| match command {
+                    mindustry::editor::map_info_dialog::MapInfoCommand::Text(command) => UiAction::TextFieldCommand(command),
+                    command => UiAction::MapInfoCommand(command),
+                }).collect();
+                return Ok(Some((actions, Vec::new())));
+            }
+            if self.ui.editor.info_rules.shown {
+                self.input_editor_info_rules(event)?;
+                return Ok(Some((Vec::new(), Vec::new())));
+            }
+            if self.ui.editor.info_generate.shown {
+                self.input_editor_info_generate(event)?;
+                return Ok(Some((Vec::new(), Vec::new())));
+            }
+            if self.ui.editor.sector_generate.shown {
+                use mindustry::editor::sector_generate_dialog::SectorGenerateCommand;
+                let commands = self.ui.editor.sector_generate.input(
+                    event, &self.planets, self.native.as_ref().unwrap().renderer.font_metrics(),
+                );
+                let actions = commands.into_iter().map(|command| match command {
+                    SectorGenerateCommand::TextField(command) => UiAction::TextFieldCommand(command),
+                    command => UiAction::SectorGenerateCommand(command),
+                }).collect();
+                return Ok(Some((actions, Vec::new())));
+            }
+            if self.ui.editor.assets.shown {
+                let clipboard = self.clipboard_text().map_err(|error| io::Error::other(error.to_string()))?;
+                self.ui.editor.assets.clipboard_available = clipboard.is_some();
+                let commands = self.ui.editor.assets.input(event, self.native.as_ref().unwrap().renderer.font_metrics())?;
+                let actions = commands.into_iter().map(|command| match command {
+                    mindustry::editor::map_assets_dialog::MapAssetsCommand::Text(command) => UiAction::TextFieldCommand(command),
+                    command => UiAction::MapAssetsCommand(command),
+                }).collect();
+                return Ok(Some((actions, Vec::new())));
+            }
             if self.ui.editor.map_load.import_shown {
                 use mindustry::editor::map_load_dialog::MapImportChoice;
                 let commands = self.ui.editor.map_load.input_import(event).map(|choice| {
@@ -371,7 +480,7 @@ impl Application {
         self.draw_list.blend = BlendMode::Normal;
         self.draw_list.text_integer_positions = true;
         self.draw_list.text_markup = true;
-        let clipboard = if self.ui.schematics.shown || self.ui.logic_dialog.shown || self.ui.editor.locales.active() {
+        let clipboard = if self.ui.schematics.shown || self.ui.logic_dialog.shown || self.ui.editor.locales.active() || self.ui.editor.assets.shown || self.ui.editor.generate.shown || self.ui.editor.info_generate.shown {
             self.clipboard_text()?
         } else {
             None
@@ -382,6 +491,13 @@ impl Application {
         if self.ui.editor.locales.active() {
             self.ui.editor.locales.clipboard_available = clipboard.is_some();
         }
+        if self.ui.editor.assets.shown {
+            self.ui.editor.assets.clipboard_available = clipboard.is_some();
+            let views = self.editor_audio_views()?;
+            self.ui.editor.assets.set_audio_views(views);
+        }
+        self.ui.editor.generate.clipboard_available = clipboard.is_some();
+        self.ui.editor.info_generate.clipboard_available = clipboard.is_some();
         let schematic_context = self.schematic_ui_context(
             clipboard
                 .as_ref()
@@ -475,6 +591,7 @@ impl Application {
                 .menu
                 .draw(&mut self.draw_list, &self.ui.bundle, &self.ui.styles);
         }
+        self.ui.draw_editor_maps(&mut self.draw_list, native.renderer.font_metrics(), &native.renderer);
         self.ui.draw_editor(&mut self.draw_list, &self.logic.world);
         if self.ui.editor.shown {
             self.ui.editor.map_load.draw(&mut self.draw_list, &self.ui.custom.list.maps,
@@ -496,7 +613,46 @@ impl Application {
                 ),
             );
         }
+        if self.ui.editor.info.shown {
+            self.ui.editor.info.draw(&mut self.draw_list, &self.ui.bundle, &self.ui.styles,
+                native.renderer.font_metrics(), &native.renderer);
+        }
+        if self.ui.editor.info_rules.shown {
+            self.ui.editor.info_rules.draw(&mut self.draw_list, &self.logic.state.rules, &self.ui.bundle, &self.ui.styles);
+            self.ui.editor.info_rules.draw_content(&mut self.draw_list, &self.logic.state.rules, &self.logic, &self.ui.bundle, &self.ui.styles);
+        }
+        if self.ui.editor.info_generate.shown {
+            self.ui.editor.info_generate.draw(&mut self.draw_list, &self.logic.world, &self.ui.bundle, &self.ui.styles);
+        }
+        if self.ui.editor.sector_generate.shown {
+            self.ui.editor.sector_generate.draw(
+                &mut self.draw_list, &self.planets, &self.ui.bundle, &self.ui.styles,
+                native.renderer.font_metrics(), &native.renderer,
+            );
+        }
+        if self.ui.editor.assets.shown {
+            self.ui.editor.assets.draw(
+                &mut self.draw_list, &self.ui.bundle, &self.ui.styles,
+                native.renderer.font_metrics(), &native.renderer,
+            );
+        }
+        if self.ui.editor.objectives.shown {
+            let visibility = super::visibility(&self.logic);
+            let context = mindustry::ui::dialogs::database_context::DatabaseContext {
+                logic: &self.logic, planets: &self.planets, presets: &self.sector_presets,
+                registry: &self.content, visibility: &visibility,
+                advanced_launch_pad_unlocked: super::advanced_launch_unlocked(&self.logic),
+            };
+            self.ui.editor.objectives.draw(&mut self.draw_list, &self.ui.bundle, &self.ui.styles,
+                native.renderer.font_metrics(), &native.renderer, &context, delta_ticks, self.logic.world.time);
+        }
         let power = |id| displayed_power_production(&self.logic, id);
+        if self.ui.editor.resize_dialog.shown {
+            self.ui.editor.resize_dialog.draw(
+                &mut self.draw_list, &self.ui.bundle, &self.ui.styles,
+                native.renderer.font_metrics(), &native.renderer,
+            );
+        }
         let details = SchematicDetails {
             blocks: &self.logic.world.blocks,
             items: &self.logic.world.items,
@@ -559,6 +715,22 @@ impl Application {
             native.renderer.font_metrics(),
             &native.renderer,
         );
+        if self.ui.editor.processors.shown {
+            self.ui.editor.processors.draw(&mut self.draw_list, &self.ui.bundle, &self.ui.styles,
+                native.renderer.font_metrics(), &native.renderer);
+        }
+        if self.ui_actions.map_processors.icon_select.shown {
+            let visibility = super::visibility(&self.logic);
+            let context = mindustry::ui::dialogs::database_context::DatabaseContext {
+                logic: &self.logic, planets: &self.planets, presets: &self.sector_presets,
+                registry: &self.content, visibility: &visibility,
+                advanced_launch_pad_unlocked: super::advanced_launch_unlocked(&self.logic),
+            };
+            let size = native.window.inner_size();
+            self.ui_actions.map_processors.resize(size.width, size.height,
+                native.window.scale_factor() as f32 * self.ui_scale);
+            self.ui_actions.map_processors.icon_select.draw(&mut self.draw_list, &context, &self.ui.bundle, &self.ui.styles);
+        }
         self.ui.draw_logic(
             &mut self.draw_list,
             native.renderer.font_metrics(),
@@ -598,6 +770,24 @@ impl Application {
                 },
                 &self.ui.bundle, &self.ui.styles, native.renderer.font_metrics(),
                 &native.renderer, self.ui.settings.settings.get_bool("console"), delta_ticks,
+            );
+        }
+        if self.ui.mod_content.shown {
+            let visibility = super::visibility(&self.logic);
+            self.ui.mod_content.draw(
+                &mut self.draw_list,
+                &mindustry::ui::dialogs::database_context::DatabaseContext {
+                    logic: &self.logic,
+                    planets: &self.planets,
+                    presets: &self.sector_presets,
+                    registry: &self.content,
+                    visibility: &visibility,
+                    advanced_launch_pad_unlocked: super::advanced_launch_unlocked(&self.logic),
+                },
+                &self.ui.bundle,
+                &self.ui.styles,
+                native.renderer.font_metrics(),
+                delta_ticks,
             );
         }
         self.ui.draw_content_dialog(
@@ -915,6 +1105,7 @@ impl Application {
             &mut self.draw_list,self.desktop_input.handler.block,&self.logic,
             self.logic.players.player(self.local_player_id).team,self.net.active(),
             &self.ui.bundle,&self.ui.styles,self.native.as_ref().unwrap().renderer.font_metrics(),
+            mindustry::graphics::draw::RegionSource::region(&self.native.as_ref().unwrap().renderer, "bar-top").width,
         );
         self.ui
             .config
@@ -945,6 +1136,7 @@ fn displayed_power_production(logic: &Logic, id: ContentId) -> f32 {
         Some(LogisticsBlock::SolarGenerator(block)) => block.generator.power_production,
         Some(LogisticsBlock::ThermalGenerator(block)) => block.displayed_power_production(),
         Some(LogisticsBlock::ConsumeGenerator(block)) => block.generator.power_production,
+        Some(LogisticsBlock::HeaterGenerator(block)) => block.consumer.generator.power_production,
         Some(LogisticsBlock::NuclearReactor(block)) => block.generator.power_production,
         Some(LogisticsBlock::ImpactReactor(block)) => block.generator.power_production,
         Some(LogisticsBlock::VariableReactor(block)) => block.generator.power_production,

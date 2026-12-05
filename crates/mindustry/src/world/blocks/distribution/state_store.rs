@@ -14,6 +14,11 @@ pub struct LogisticsStateStore {
     tiles: BTreeMap<TilePosition, u64>,
 }
 impl LogisticsStateStore {
+    /// A replacement Tiles array has no current coordinate aliases yet. Original
+    /// Building-owned states survive and are rebound as the editor publishes tiles.
+    pub(crate) fn clear_tile_bindings(&mut self) {
+        self.tiles.clear();
+    }
     pub fn insert_for(
         &mut self,
         reference: &BuildingRef,

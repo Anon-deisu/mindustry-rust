@@ -4,8 +4,9 @@ use super::StorageBlock;
 use crate::{
     ContentId, TeamId,
     arc::math::{Interp, Vec2},
-    world::{Block, meta::BlockFlag},
+    world::{Block, command_building::CommandPositionRef, meta::BlockFlag},
 };
+use std::cell::RefCell;
 use std::io::{self, Read, Write};
 
 /// Core-specific simulation configuration.
@@ -201,7 +202,7 @@ pub struct CoreBuild {
     pub last_damage: TeamId,
     pub iframes: f32,
     pub thruster_time: f32,
-    pub command_position: Option<Vec2>,
+    pub command_position: Option<CommandPositionRef>,
     pub cloud_seed: f32,
     pub land_particle_timer: f32,
 }
@@ -227,8 +228,8 @@ impl CoreBuild {
     pub fn is_commandable(team: TeamId, default_team: TeamId, editor: bool) -> bool {
         team != default_team && editor
     }
-    pub fn command(&mut self, target: Vec2) {
-        self.command_position = Some(target);
+    pub fn command(&mut self, target: &CommandPositionRef) {
+        self.command_position = Some(target.clone());
     }
     pub fn can_unload(unloadable: bool, allow_core_unloaders: bool) -> bool {
         unloadable && allow_core_unloaders
@@ -251,9 +252,12 @@ impl CoreBuild {
         }
     }
     pub fn write(&self, output: &mut impl Write) -> io::Result<()> {
-        let (x, y) = self.command_position.map_or(
+        let (x, y) = self.command_position.as_ref().map_or(
             (f32::from_bits(0x7fc00000), f32::from_bits(0x7fc00000)),
-            |position| (position.x, position.y),
+            |position| {
+                let position = position.borrow();
+                (position.x, position.y)
+            },
         );
         output.write_all(&x.to_be_bytes())?;
         output.write_all(&y.to_be_bytes())
@@ -267,7 +271,7 @@ impl CoreBuild {
             self.command_position = if x.is_nan() || y.is_nan() {
                 None
             } else {
-                Some(Vec2::new(x, y))
+                Some(CommandPositionRef::new(RefCell::new(Vec2::new(x, y))))
             };
         }
         Ok(())

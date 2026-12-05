@@ -34,6 +34,7 @@ impl LogisticsRuntime {
                 | LogisticsBlock::SolarGenerator(_)
                 | LogisticsBlock::ThermalGenerator(_)
                 | LogisticsBlock::ConsumeGenerator(_)
+                | LogisticsBlock::HeaterGenerator(_)
                 | LogisticsBlock::NuclearReactor(_)
                 | LogisticsBlock::ImpactReactor(_)
                 | LogisticsBlock::VariableReactor(_)
@@ -56,6 +57,9 @@ impl LogisticsRuntime {
             }
             super::runtime::LogisticsState::ConsumeGenerator(state) => {
                 (building.should_consume(), state.generator.ambient_volume())
+            }
+            LogisticsState::HeaterGenerator(state) => {
+                (building.should_consume(), state.consumer.generator.ambient_volume())
             }
             LogisticsState::NuclearReactor(state) => {
                 (building.should_consume(), state.generator.ambient_volume())
@@ -195,6 +199,7 @@ impl LogisticsRuntime {
     pub fn stats_time_period(&self, id: ContentId) -> Option<f32> {
         match self.definitions.get(&id) {
             Some(LogisticsBlock::ConsumeGenerator(config)) => Some(config.item_duration),
+            Some(LogisticsBlock::HeaterGenerator(config)) => Some(config.consumer.item_duration),
             Some(LogisticsBlock::NuclearReactor(config)) => Some(config.item_duration),
             Some(LogisticsBlock::ImpactReactor(config)) => Some(config.item_duration),
             _ => None,
@@ -315,6 +320,7 @@ impl LogisticsRuntime {
             }
             LogisticsBlock::LiquidJunction => stats.remove(&Stat::LIQUID_CAPACITY),
             LogisticsBlock::PowerNode(config)
+            | LogisticsBlock::LongPowerNode(crate::world::blocks::power::LongPowerNode { node: config, .. })
             | LogisticsBlock::PowerSource(crate::world::blocks::sandbox::power_source::PowerSource { node: config, .. }) => {
                 stats.add_number(Stat::POWER_RANGE, config.laser_range, StatUnit::BLOCKS);
                 stats.add_number(
@@ -387,7 +393,10 @@ impl LogisticsRuntime {
                     );
                 }
             }
-            LogisticsBlock::ConsumeGenerator(config) => {
+            LogisticsBlock::ConsumeGenerator(config)
+            | LogisticsBlock::HeaterGenerator(crate::world::blocks::power::HeaterGenerator {
+                consumer: config, ..
+            }) => {
                 stats.add_number(
                     Stat::BASE_POWER_GENERATION,
                     config.generator.power_production * 60.0,
@@ -402,6 +411,9 @@ impl LogisticsRuntime {
                 }
                 if let Some(output) = &config.output_liquid {
                     stats.add_liquid(Stat::OUTPUT, output.liquid, output.amount * 60.0, true);
+                }
+                if let LogisticsBlock::HeaterGenerator(config) = definition {
+                    stats.add_number(Stat::OUTPUT, config.heat_output, StatUnit::HEAT_UNITS);
                 }
             }
             _ => {}
@@ -515,6 +527,13 @@ impl LogisticsRuntime {
             (LogisticsBlock::NuclearReactor(_), LogisticsState::NuclearReactor(state)) => {
                 Some(("heat", state.heat_bar(bundle)))
             }
+            (LogisticsBlock::HeaterGenerator(config), LogisticsState::HeaterGenerator(state)) => {
+                Some(("heat", Bar::new(
+                    bundle.get("bar.heat").unwrap(),
+                    crate::graphics::Pal::LIGHT_ORANGE,
+                    state.heat_frac(config),
+                )))
+            }
             (LogisticsBlock::ImpactReactor(config), LogisticsState::ImpactReactor(state)) => {
                 Some(("power", state.power_bar(config, building, block, bundle)))
             }
@@ -553,6 +572,7 @@ impl LogisticsState {
             Self::NuclearReactor(state) => state.sense(sensor),
             Self::ImpactReactor(state) => state.sense(sensor),
             Self::VariableReactor(state) => (sensor == LAccess::Heat).then_some(state.heat as f64),
+            Self::HeaterGenerator(state) => (sensor == LAccess::Heat).then_some(state.heat as f64),
             _ => None,
         }
     }
@@ -587,7 +607,8 @@ impl LogisticsRuntime {
         building: &crate::world::Building,
         bundle: &Bundle,
     ) -> Option<[(&'static str, Bar); 2]> {
-        if !matches!(world.logistics.definitions.get(&building.block), Some(LogisticsBlock::PowerNode(_) | LogisticsBlock::PowerSource(_) | LogisticsBlock::BeamNode(_))) {
+        let definition = world.logistics.definitions.get(&building.block)?;
+        if definition.power_node().is_none() && !matches!(definition, LogisticsBlock::BeamNode(_)) {
             return None;
         }
         let graph = world.power_graph(building.power.as_ref().unwrap().graph);
@@ -611,5 +632,20 @@ impl LogisticsRuntime {
                 crate::arc::math::Mathf::clamp(graph.last_power_stored() / graph.last_capacity()),
             )),
         ])
+    }
+
+    /// PowerNode.setBars: inherited by LongPowerNode and PowerSource, not BeamNode.
+    pub fn node_connections_bar(
+        world: &World,
+        building: &crate::world::Building,
+        bundle: &Bundle,
+    ) -> Option<(&'static str, Bar)> {
+        let config = world.logistics.definitions.get(&building.block)?.power_node()?;
+        let links = building.power.as_ref().unwrap().links.len();
+        Some(("connections", Bar::new(
+            bundle.format("bar.powerlines", &[&links.to_string(), &config.max_nodes.to_string()]),
+            crate::graphics::Pal::ITEMS,
+            links as f32 / config.max_nodes as f32,
+        )))
     }
 }

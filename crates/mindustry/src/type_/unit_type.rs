@@ -55,6 +55,7 @@ pub enum UnitEntityKind {
 pub enum ControllerFactory {
     Ground,
     Flying,
+    Boost,
     Command,
     Missile,
     Suicide,

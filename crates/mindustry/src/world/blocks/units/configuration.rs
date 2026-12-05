@@ -64,18 +64,19 @@ impl UnitDefinition {
         &self,
         state: &mut UnitState,
         world: &World,
+        units: &crate::entities::UnitWorld,
         building: &Building,
-        target: Vec2,
+        target: &crate::world::command_building::CommandPositionRef,
     ) {
         match (self, state) {
             (Self::Factory(_), UnitState::Factory(state)) => {
-                state.on_command(world, building, &world.unit_commands, target)
+                state.on_command(world, units, building, &world.unit_commands, target)
             }
             (Self::Reconstructor(_), UnitState::Reconstructor(state)) => {
-                state.on_command(world, building, &world.unit_commands, target)
+                state.on_command(world, units, building, &world.unit_commands, target)
             }
             (Self::Assembler(_), UnitState::Assembler(state)) => {
-                state.command_position = Some(target)
+                state.command_position = Some(target.clone())
             }
             (Self::AssemblerModule(_), UnitState::AssemblerModule(_)) => {}
             _ => unreachable!("unit definition matches state"),

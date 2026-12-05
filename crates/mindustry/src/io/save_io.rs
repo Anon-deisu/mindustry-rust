@@ -73,10 +73,25 @@ pub fn get_meta<R: Read>(
     registry: &crate::content::ContentRegistry,
     maps: Option<&[crate::maps::Map]>,
 ) -> io::Result<super::SaveMeta> {
+    meta_from_tags(read_meta_tags(input)?, registry, maps)
+}
+
+/// The IO-only part of SaveVersion.getMeta. Its StringMap can cross the loading
+/// worker boundary without moving runtime content or objective objects.
+pub(crate) fn read_meta_tags<R: Read>(input: &mut Reads<R>) -> io::Result<BTreeMap<String, String>> {
     read_header(input)?;
     read_version(input)?;
     input.read_i32()?; // SaveVersion.getMeta deliberately ignores the metadata region length.
-    let tags = read_string_map(input)?;
+    read_string_map(input)
+}
+
+/// Complete metadata construction on the thread that owns canonical game data.
+/// Parsing Rules and mods is part of getMeta success, not merely reading tags.
+pub(crate) fn meta_from_tags(
+    tags: BTreeMap<String, String>,
+    registry: &crate::content::ContentRegistry,
+    maps: Option<&[crate::maps::Map]>,
+) -> io::Result<super::SaveMeta> {
     let rules = super::json_io::read(tags.get("rules").map_or("{}", String::as_str), registry)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     let integer =

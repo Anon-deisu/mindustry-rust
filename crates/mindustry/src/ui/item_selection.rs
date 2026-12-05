@@ -173,6 +173,12 @@ impl ItemSelection {
     pub fn has_scroll_focus(&self, point: [f32; 2]) -> bool {
         self.pane().contains(point[0], point[1])
     }
+    /// ScrollPane's gesture listener accepts any button. The search field's
+    /// ClickListener, unlike its decorative search icon, accepts left only.
+    pub fn consumes_pointer_down(&self, point: [f32; 2], left_button: bool) -> bool {
+        self.pane().contains(point[0], point[1])
+            || left_button && self.search_shown && self.search_field().contains(point[0], point[1])
+    }
     fn hit(&self, ids: &[ContentKey]) -> Option<ContentKey> {
         if !self.pane().contains(self.pointer[0], self.pointer[1]) {
             return None;

@@ -3,6 +3,7 @@ use super::{
     BulletSpawn, CombatWorld, UnitWorld,
     all_group::AllEntity,
     comp::puddle_comp::Puddle,
+    draw_group::DrawEntity,
     entity_group,
     entity_pool::{EntityHandle, EntityPoolTask},
     fires::Fires,
@@ -227,6 +228,7 @@ impl Puddles {
         world
             .sync_entities
             .add(SyncEntity::Puddle(identity.clone()));
+        world.draw_entities.add(DrawEntity::Puddle(identity.clone()));
         world.puddles.resolve_mut(identity).added = true;
     }
 
@@ -254,6 +256,7 @@ impl Puddles {
         world
             .sync_entities
             .remove(&SyncEntity::Puddle(identity.clone()));
+        world.draw_entities.remove(&DrawEntity::Puddle(identity.clone()));
         let mut puddle = world.puddles.take_live(identity);
         puddle.added = false;
         Self::remove_tile(world, puddle.tile);
@@ -581,6 +584,9 @@ impl Puddles {
         world
             .all_entities
             .remove_direct(&AllEntity::Puddle(identity.clone()));
+        world
+            .draw_entities
+            .remove_direct(&DrawEntity::Puddle(identity.clone()));
         // The original retains the entity in the sync mapping and deliberately
         // does not free its pooled state on this path.
         world.puddles.resolve_mut(identity).added = false;

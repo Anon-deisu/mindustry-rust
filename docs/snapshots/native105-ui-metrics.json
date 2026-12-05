@@ -1,0 +1,927 @@
+{
+  "created_utc": "2026-12-04T12:23:07.998153+00:00",
+  "method": "Original RGBA8 PNG screenshots decoded losslessly with CRC verification, Python struct/zlib only. No generated images.",
+  "coordinates": "PNG top-left physical pixels; ROIs half-open, bounding boxes inclusive; positive image-minus-label delta means lower",
+  "mask": "min(RGB)>=220 and max(RGB)-min(RGB)<15",
+  "map_info": {
+    "102": {
+      "image": {
+        "file": "target/verification/native102-editor-metadata.png",
+        "sha256": "bfe2d2996f209f6324ba7c7045b7c6d95c0768270faa67d63dcb63f666e49350",
+        "width": 1350,
+        "height": 1050,
+        "raw_rgba_sha256": "3479e162751b27b1e4aa9e9cbd6dc55a46b43f4fa196065eea0dd2fce503685d"
+      },
+      "rows": [
+        {
+          "button": "rules",
+          "icon": {
+            "roi_half_open": [
+              438,
+              600,
+              492,
+              681
+            ],
+            "selected_pixels": 842,
+            "bbox_inclusive": [
+              443,
+              610,
+              485,
+              653
+            ],
+            "bbox_center": [
+              464.0,
+              631.5
+            ]
+          },
+          "label": {
+            "roi_half_open": [
+              500,
+              620,
+              561,
+              676
+            ],
+            "selected_pixels": 233,
+            "bbox_inclusive": [
+              503,
+              637,
+              550,
+              659
+            ],
+            "bbox_center": [
+              526.5,
+              648.0
+            ]
+          },
+          "ink_center_delta_y": -16.5,
+          "bottom_clipped": false
+        },
+        {
+          "button": "waves",
+          "icon": {
+            "roi_half_open": [
+              777,
+              600,
+              841,
+              681
+            ],
+            "selected_pixels": 907,
+            "bbox_inclusive": [
+              781,
+              610,
+              836,
+              654
+            ],
+            "bbox_center": [
+              808.5,
+              632.0
+            ]
+          },
+          "label": {
+            "roi_half_open": [
+              844,
+              620,
+              908,
+              676
+            ],
+            "selected_pixels": 189,
+            "bbox_inclusive": [
+              848,
+              637,
+              895,
+              659
+            ],
+            "bbox_center": [
+              871.5,
+              648.0
+            ]
+          },
+          "ink_center_delta_y": -16.0,
+          "bottom_clipped": false
+        },
+        {
+          "button": "objectives",
+          "icon": {
+            "roi_half_open": [
+              449,
+              690,
+              481,
+              771
+            ],
+            "selected_pixels": 300,
+            "bbox_inclusive": [
+              458,
+              703,
+              473,
+              737
+            ],
+            "bbox_center": [
+              465.5,
+              720.0
+            ]
+          },
+          "label": {
+            "roi_half_open": [
+              497,
+              710,
+              562,
+              766
+            ],
+            "selected_pixels": 267,
+            "bbox_inclusive": [
+              502,
+              727,
+              549,
+              749
+            ],
+            "bbox_center": [
+              525.5,
+              738.0
+            ]
+          },
+          "ink_center_delta_y": -18.0,
+          "bottom_clipped": false
+        },
+        {
+          "button": "generator",
+          "icon": {
+            "roi_half_open": [
+              780,
+              690,
+              840,
+              771
+            ],
+            "selected_pixels": 634,
+            "bbox_inclusive": [
+              787,
+              701,
+              831,
+              744
+            ],
+            "bbox_center": [
+              809.0,
+              722.5
+            ]
+          },
+          "label": {
+            "roi_half_open": [
+              844,
+              710,
+              908,
+              766
+            ],
+            "selected_pixels": 202,
+            "bbox_inclusive": [
+              848,
+              727,
+              895,
+              749
+            ],
+            "bbox_center": [
+              871.5,
+              738.0
+            ]
+          },
+          "ink_center_delta_y": -15.5,
+          "bottom_clipped": false
+        },
+        {
+          "button": "locales",
+          "icon": {
+            "roi_half_open": [
+              385,
+              780,
+              434,
+              861
+            ],
+            "selected_pixels": 636,
+            "bbox_inclusive": [
+              391,
+              790,
+              428,
+              834
+            ],
+            "bbox_center": [
+              409.5,
+              812.0
+            ]
+          },
+          "label": {
+            "roi_half_open": [
+              446,
+              800,
+              615,
+              856
+            ],
+            "selected_pixels": 706,
+            "bbox_inclusive": [
+              448,
+              817,
+              605,
+              839
+            ],
+            "bbox_center": [
+              526.5,
+              828.0
+            ]
+          },
+          "ink_center_delta_y": -16.0,
+          "bottom_clipped": false
+        },
+        {
+          "button": "processors",
+          "icon": {
+            "roi_half_open": [
+              743,
+              780,
+              796,
+              861
+            ],
+            "selected_pixels": 848,
+            "bbox_inclusive": [
+              749,
+              791,
+              790,
+              832
+            ],
+            "bbox_center": [
+              769.5,
+              811.5
+            ]
+          },
+          "label": {
+            "roi_half_open": [
+              804,
+              800,
+              950,
+              856
+            ],
+            "selected_pixels": 678,
+            "bbox_inclusive": [
+              806,
+              817,
+              935,
+              839
+            ],
+            "bbox_center": [
+              870.5,
+              828.0
+            ]
+          },
+          "ink_center_delta_y": -16.5,
+          "bottom_clipped": false
+        },
+        {
+          "button": "assets",
+          "icon": {
+            "roi_half_open": [
+              573,
+              870,
+              620,
+              927
+            ],
+            "selected_pixels": 612,
+            "bbox_inclusive": [
+              577,
+              880,
+              614,
+              924
+            ],
+            "bbox_center": [
+              595.5,
+              902.0
+            ]
+          },
+          "label": {
+            "roi_half_open": [
+              630,
+              895,
+              805,
+              927
+            ],
+            "selected_pixels": 441,
+            "bbox_inclusive": [
+              634,
+              907,
+              763,
+              926
+            ],
+            "bbox_center": [
+              698.5,
+              916.5
+            ]
+          },
+          "ink_center_delta_y": -14.5,
+          "bottom_clipped": true
+        },
+        {
+          "button": "back",
+          "icon": {
+            "roi_half_open": [
+              608,
+              950,
+              655,
+              1021
+            ],
+            "selected_pixels": 589,
+            "bbox_inclusive": [
+              613,
+              957,
+              649,
+              994
+            ],
+            "bbox_center": [
+              631.0,
+              975.5
+            ]
+          },
+          "label": {
+            "roi_half_open": [
+              665,
+              970,
+              730,
+              1015
+            ],
+            "selected_pixels": 283,
+            "bbox_inclusive": [
+              670,
+              979,
+              717,
+              1001
+            ],
+            "bbox_center": [
+              693.5,
+              990.0
+            ]
+          },
+          "ink_center_delta_y": -14.5,
+          "bottom_clipped": false
+        }
+      ]
+    },
+    "105": {
+      "image": {
+        "file": "target/verification/native105-editor-metadata.png",
+        "sha256": "62265752dc9d3088afcba52b4ea3fb560d645a2502ca4e71a96b33442d05e472",
+        "width": 1350,
+        "height": 1050,
+        "raw_rgba_sha256": "a8edc5b0b3a1352b433d68d36e03c54325707a0500fbac86c780d8d3ad9a444e"
+      },
+      "rows": [
+        {
+          "button": "rules",
+          "icon": {
+            "roi_half_open": [
+              438,
+              600,
+              492,
+              681
+            ],
+            "selected_pixels": 842,
+            "bbox_inclusive": [
+              443,
+              626,
+              485,
+              669
+            ],
+            "bbox_center": [
+              464.0,
+              647.5
+            ]
+          },
+          "label": {
+            "roi_half_open": [
+              500,
+              620,
+              561,
+              676
+            ],
+            "selected_pixels": 233,
+            "bbox_inclusive": [
+              503,
+              637,
+              550,
+              659
+            ],
+            "bbox_center": [
+              526.5,
+              648.0
+            ]
+          },
+          "ink_center_delta_y": -0.5,
+          "bottom_clipped": false
+        },
+        {
+          "button": "waves",
+          "icon": {
+            "roi_half_open": [
+              777,
+              600,
+              841,
+              681
+            ],
+            "selected_pixels": 907,
+            "bbox_inclusive": [
+              781,
+              626,
+              836,
+              670
+            ],
+            "bbox_center": [
+              808.5,
+              648.0
+            ]
+          },
+          "label": {
+            "roi_half_open": [
+              844,
+              620,
+              908,
+              676
+            ],
+            "selected_pixels": 189,
+            "bbox_inclusive": [
+              848,
+              637,
+              895,
+              659
+            ],
+            "bbox_center": [
+              871.5,
+              648.0
+            ]
+          },
+          "ink_center_delta_y": 0.0,
+          "bottom_clipped": false
+        },
+        {
+          "button": "objectives",
+          "icon": {
+            "roi_half_open": [
+              449,
+              690,
+              481,
+              771
+            ],
+            "selected_pixels": 300,
+            "bbox_inclusive": [
+              457,
+              721,
+              472,
+              755
+            ],
+            "bbox_center": [
+              464.5,
+              738.0
+            ]
+          },
+          "label": {
+            "roi_half_open": [
+              497,
+              710,
+              562,
+              766
+            ],
+            "selected_pixels": 267,
+            "bbox_inclusive": [
+              502,
+              727,
+              549,
+              749
+            ],
+            "bbox_center": [
+              525.5,
+              738.0
+            ]
+          },
+          "ink_center_delta_y": 0.0,
+          "bottom_clipped": false
+        },
+        {
+          "button": "generator",
+          "icon": {
+            "roi_half_open": [
+              780,
+              690,
+              840,
+              771
+            ],
+            "selected_pixels": 634,
+            "bbox_inclusive": [
+              787,
+              717,
+              831,
+              760
+            ],
+            "bbox_center": [
+              809.0,
+              738.5
+            ]
+          },
+          "label": {
+            "roi_half_open": [
+              844,
+              710,
+              908,
+              766
+            ],
+            "selected_pixels": 202,
+            "bbox_inclusive": [
+              848,
+              727,
+              895,
+              749
+            ],
+            "bbox_center": [
+              871.5,
+              738.0
+            ]
+          },
+          "ink_center_delta_y": 0.5,
+          "bottom_clipped": false
+        },
+        {
+          "button": "locales",
+          "icon": {
+            "roi_half_open": [
+              385,
+              780,
+              434,
+              861
+            ],
+            "selected_pixels": 636,
+            "bbox_inclusive": [
+              390,
+              806,
+              427,
+              850
+            ],
+            "bbox_center": [
+              408.5,
+              828.0
+            ]
+          },
+          "label": {
+            "roi_half_open": [
+              446,
+              800,
+              615,
+              856
+            ],
+            "selected_pixels": 706,
+            "bbox_inclusive": [
+              448,
+              817,
+              605,
+              839
+            ],
+            "bbox_center": [
+              526.5,
+              828.0
+            ]
+          },
+          "ink_center_delta_y": 0.0,
+          "bottom_clipped": false
+        },
+        {
+          "button": "processors",
+          "icon": {
+            "roi_half_open": [
+              743,
+              780,
+              796,
+              861
+            ],
+            "selected_pixels": 848,
+            "bbox_inclusive": [
+              748,
+              807,
+              789,
+              848
+            ],
+            "bbox_center": [
+              768.5,
+              827.5
+            ]
+          },
+          "label": {
+            "roi_half_open": [
+              804,
+              800,
+              950,
+              856
+            ],
+            "selected_pixels": 678,
+            "bbox_inclusive": [
+              806,
+              817,
+              935,
+              839
+            ],
+            "bbox_center": [
+              870.5,
+              828.0
+            ]
+          },
+          "ink_center_delta_y": -0.5,
+          "bottom_clipped": false
+        },
+        {
+          "button": "assets",
+          "icon": {
+            "roi_half_open": [
+              573,
+              870,
+              620,
+              927
+            ],
+            "selected_pixels": 403,
+            "bbox_inclusive": [
+              577,
+              896,
+              614,
+              926
+            ],
+            "bbox_center": [
+              595.5,
+              911.0
+            ]
+          },
+          "label": {
+            "roi_half_open": [
+              630,
+              895,
+              805,
+              927
+            ],
+            "selected_pixels": 441,
+            "bbox_inclusive": [
+              634,
+              907,
+              763,
+              926
+            ],
+            "bbox_center": [
+              698.5,
+              916.5
+            ]
+          },
+          "ink_center_delta_y": -5.5,
+          "bottom_clipped": true,
+          "measurement_note": "Both icon and label are clipped by the existing pane bottom at PNG y926; the visible-center delta is not a full-glyph alignment metric. Icon visible top moves880->896 (+16px); original button center/layout cannot be recovered from clipped ink alone."
+        },
+        {
+          "button": "back",
+          "icon": {
+            "roi_half_open": [
+              608,
+              950,
+              655,
+              1021
+            ],
+            "selected_pixels": 589,
+            "bbox_inclusive": [
+              613,
+              971,
+              649,
+              1008
+            ],
+            "bbox_center": [
+              631.0,
+              989.5
+            ]
+          },
+          "label": {
+            "roi_half_open": [
+              665,
+              970,
+              730,
+              1015
+            ],
+            "selected_pixels": 283,
+            "bbox_inclusive": [
+              670,
+              979,
+              717,
+              1001
+            ],
+            "bbox_center": [
+              693.5,
+              990.0
+            ]
+          },
+          "ink_center_delta_y": -0.5,
+          "bottom_clipped": false
+        }
+      ]
+    }
+  },
+  "library_footer": {
+    "102": {
+      "image": {
+        "file": "target/verification/native102-editor-library.png",
+        "sha256": "dfd0af1299d8257dbed6b07b47ba1aaf47ffabc749989b432fe96a5335d66039",
+        "width": 1350,
+        "height": 1050,
+        "raw_rgba_sha256": "f8b6ce5cc03c5c306ea3761af291ab6cc6bb43a70dfa5624a0fbc6c8fa42a3ed"
+      },
+      "rows": [
+        {
+          "button": "new_map",
+          "icon": {
+            "roi_half_open": [
+              585,
+              948,
+              639,
+              1027
+            ],
+            "selected_pixels": 506,
+            "bbox_inclusive": [
+              593,
+              956,
+              629,
+              992
+            ],
+            "bbox_center": [
+              611.0,
+              974.0
+            ]
+          },
+          "label": {
+            "roi_half_open": [
+              658,
+              972,
+              744,
+              1014
+            ],
+            "selected_pixels": 410,
+            "bbox_inclusive": [
+              662,
+              979,
+              736,
+              1001
+            ],
+            "bbox_center": [
+              699.0,
+              990.0
+            ]
+          },
+          "ink_center_delta_y": -16.0
+        },
+        {
+          "button": "import_map",
+          "icon": {
+            "roi_half_open": [
+              882,
+              946,
+              942,
+              1026
+            ],
+            "selected_pixels": 654,
+            "bbox_inclusive": [
+              891,
+              952,
+              935,
+              996
+            ],
+            "bbox_center": [
+              913.0,
+              974.0
+            ]
+          },
+          "label": {
+            "roi_half_open": [
+              959,
+              972,
+              1075,
+              1014
+            ],
+            "selected_pixels": 530,
+            "bbox_inclusive": [
+              963,
+              979,
+              1065,
+              1001
+            ],
+            "bbox_center": [
+              1014.0,
+              990.0
+            ]
+          },
+          "ink_center_delta_y": -16.0
+        }
+      ]
+    },
+    "105": {
+      "image": {
+        "file": "target/verification/native105-editor-library.png",
+        "sha256": "c0ffc3a31beafcdbb69453a143799b95709e4e40e87bd56c5622596c634f625f",
+        "width": 1350,
+        "height": 1050,
+        "raw_rgba_sha256": "8b812191e4446c28711ef6d1e5748a087df43afa51f0abd1462c018b131a3004"
+      },
+      "rows": [
+        {
+          "button": "new_map",
+          "icon": {
+            "roi_half_open": [
+              585,
+              948,
+              639,
+              1027
+            ],
+            "selected_pixels": 506,
+            "bbox_inclusive": [
+              593,
+              972,
+              629,
+              1008
+            ],
+            "bbox_center": [
+              611.0,
+              990.0
+            ]
+          },
+          "label": {
+            "roi_half_open": [
+              658,
+              972,
+              744,
+              1014
+            ],
+            "selected_pixels": 410,
+            "bbox_inclusive": [
+              662,
+              979,
+              736,
+              1001
+            ],
+            "bbox_center": [
+              699.0,
+              990.0
+            ]
+          },
+          "ink_center_delta_y": 0.0
+        },
+        {
+          "button": "import_map",
+          "icon": {
+            "roi_half_open": [
+              882,
+              946,
+              942,
+              1026
+            ],
+            "selected_pixels": 654,
+            "bbox_inclusive": [
+              890,
+              968,
+              934,
+              1012
+            ],
+            "bbox_center": [
+              912.0,
+              990.0
+            ]
+          },
+          "label": {
+            "roi_half_open": [
+              959,
+              972,
+              1075,
+              1014
+            ],
+            "selected_pixels": 530,
+            "bbox_inclusive": [
+              963,
+              979,
+              1065,
+              1001
+            ],
+            "bbox_center": [
+              1014.0,
+              990.0
+            ]
+          },
+          "ink_center_delta_y": 0.0
+        }
+      ]
+    }
+  },
+  "native_evidence": [
+    {
+      "file": "target/verification/native102-editor-run.json",
+      "sha256": "802f4b121b81c77c6c090d2627f068870dcf5b701be58cb8122f14917f766807",
+      "exe_sha256": "90d86983cd6595611c4cb342c9ae5029c1c4de83684ae159c74d253a0f90393e",
+      "exit_code": 0,
+      "all_capture_hashes_match": true
+    },
+    {
+      "file": "target/verification/native105-editor-run.json",
+      "sha256": "e4f2c85d77738c8fea484a85d416cbad5d17768d2de3345096883c29053da465",
+      "exe_sha256": "28caadaabe81110e71ad051f2b241a7275dd47753df893f2dbeb6587b4555057",
+      "exit_code": 0,
+      "all_capture_hashes_match": true
+    }
+  ]
+}

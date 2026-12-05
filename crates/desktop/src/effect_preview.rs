@@ -105,6 +105,13 @@ impl EffectPreviewGeometry for Renderer {
     fn vertices(&self, primitive: &Primitive) -> io::Result<Vec<[f32; 2]>> {
         let mut out = Vec::new();
         match primitive {
+            Primitive::TextureSprite { center, size, rotation, .. } => {
+                let mut points = rect(center[0] - size[0] / 2.0, center[1] - size[1] / 2.0, size[0], size[1]);
+                rotate(&mut points, *center, *rotation);
+                out.extend(points);
+            }
+            // Draw.blit goes directly to the full-screen mesh, not BoundsBatch.
+            Primitive::Caustics { .. } => {}
             Primitive::Sprite {
                 region,
                 center,

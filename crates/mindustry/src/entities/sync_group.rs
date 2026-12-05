@@ -118,7 +118,16 @@ impl<T: GroupEntity> EntityReferenceGroup<T> {
     }
 
     pub fn contains(&self, entity: &T) -> bool {
-        self.state.borrow().array.contains(entity)
+        let state = self.state.borrow();
+        // The generated group index identifies the ordinary live slot. Its
+        // identity check matters when source direct removal or duplicate add
+        // has changed the Seq without updating this allocation's index field.
+        if let Some(&index) = state.indices.get(entity) {
+            if index >= 0 && state.array.get(index as usize) == Some(entity) {
+                return true;
+            }
+        }
+        state.array.contains(entity)
     }
 
     pub fn size(&self) -> usize {

@@ -29,7 +29,7 @@ use crate::{
     game::{Rules, event_type::UnitCreateEvent},
     graphics::draw::{DrawList, RegionSource, TextureRegion},
     type_::{UnitRequirementSource, UnitType},
-    world::{Block, Building, BuildingRef, TILE_SIZE, meta::Stats},
+    world::{Block, Building, BuildingRef, TILE_SIZE, command_building::CommandPositionRef, meta::Stats},
 };
 use std::io::{self, Read, Write};
 
@@ -917,13 +917,13 @@ impl PayloadExtraState {
             _ => None,
         }
     }
-    pub fn command_position(&self) -> Option<Vec2> {
+    pub fn command_position(&self) -> Option<CommandPositionRef> {
         match self {
-            Self::Source(state) => state.command_position,
+            Self::Source(state) => state.command_position.clone(),
             _ => None,
         }
     }
-    pub fn on_command(&mut self, position: Vec2) {
+    pub fn on_command(&mut self, position: &CommandPositionRef) {
         if let Self::Source(state) = self {
             state.on_command(position);
         }
@@ -1285,7 +1285,7 @@ fn update_source(
         .payload
         .is_none();
     if empty {
-        let (unit_type, config_block, command_position) = with_extra(
+        let (unit_type, config_block) = with_extra(
             world,
             units,
             receiver,
@@ -1295,7 +1295,7 @@ fn update_source(
                     unreachable!()
                 };
                 state.scale = 0.0;
-                (state.unit, state.config_block, state.command_position)
+                (state.unit, state.config_block)
             },
         );
         let building = resolve_payload_build(world, units, receiver, detached.as_deref());
@@ -1309,13 +1309,18 @@ fn update_source(
                 unit_type,
                 team,
             )?;
+            // PayloadSource reads its current commandPos after UnitType.create.
+            // The handle remains the same object shared with other commanded buildings.
+            let command_position = extra(world, units, receiver, detached.as_deref())
+                .command_position();
             if let (Some(position), Some(controller)) =
                 (command_position, payload.controller_state.as_mut())
             {
                 if let ControllerState::Command(ai) = controller.as_mut() {
-                    ai.command_position_world(
+                    // CommandAI.commandPosition makes its own Vec2 copy here.
+                    let position = *position.borrow();
+                    ai.command_position_forwarded_world(
                         position,
-                        false,
                         &payload.unit,
                         world,
                         &world.unit_commands,

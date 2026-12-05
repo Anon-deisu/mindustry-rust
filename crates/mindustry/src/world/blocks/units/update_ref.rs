@@ -215,8 +215,6 @@ fn update_factory_ref(
                     building.x,
                     building.y,
                     building.rotation as f32 * 90.0,
-                    state.command_position,
-                    state.command,
                     config.consumption_block(state, &frame.state.rules, building.team),
                 ))
             } else {
@@ -224,7 +222,7 @@ fn update_factory_ref(
             }
         },
     );
-    let event = if let Some((team, x, y, rotation, command_position, command, consumption)) = ready
+    let event = if let Some((team, x, y, rotation, consumption)) = ready
     {
         let payload = create_unit_payload(
             world,
@@ -233,8 +231,8 @@ fn update_factory_ref(
             config.unit.payload.block.id,
             plan.unit,
             team,
-            command_position,
-            command,
+            receiver,
+            detached.as_deref(),
         )?;
         let unit = payload.unit.unit_ref();
         let pitch = 1.0 + world.rng.range(0.06);
@@ -375,15 +373,13 @@ fn update_reconstructor_ref(
                     Some((
                         config.upgrade(payload.unit.type_id).unwrap(),
                         payload.unit.team,
-                        state.command_position,
-                        state.command,
                     ))
                 } else {
                     None
                 }
             },
         );
-        if let Some((output, team, command_position, command)) = ready {
+        if let Some((output, team)) = ready {
             let produced = create_unit_payload(
                 world,
                 units,
@@ -391,8 +387,8 @@ fn update_reconstructor_ref(
                 config.unit.payload.block.id,
                 output,
                 team,
-                command_position,
-                command,
+                receiver,
+                detached.as_deref(),
             )?;
             let unit = produced.unit.unit_ref();
             let pitch = 1.0 + world.rng.range(0.06);
@@ -908,11 +904,10 @@ pub(super) fn spawn_assembler_ref(
     };
     let state = assembler_state(world, units, receiver, detached.as_deref());
     let plan = state.plan(&config);
-    let (team, rotation, output, command_position) = (
+    let (team, rotation, output) = (
         building.team,
         building.rotation as f32 * 90.0,
         plan.unit,
-        state.command_position,
     );
     let spawn = config.spawn_position(building);
     let consumption = config.consumption_block(state, &frame.state.rules, team);
@@ -945,10 +940,13 @@ pub(super) fn spawn_assembler_ref(
         output,
         team,
     )?;
+    let command_position = assembler_state(world, units, receiver, detached.as_deref())
+        .command_position.clone();
     if let (Some(position), Some(ControllerState::Command(ai))) =
         (command_position, payload.controller_state.as_deref_mut())
     {
-        ai.command_position_world(position, false, &payload.unit, world, &world.unit_commands);
+        let position = *position.borrow();
+        ai.command_position_forwarded_world(position, &payload.unit, world, &world.unit_commands);
     }
     payload.set(
         spawn.x + world.rng.range(0.001),

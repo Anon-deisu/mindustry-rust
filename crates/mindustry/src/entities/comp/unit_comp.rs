@@ -630,6 +630,31 @@ impl Unit {
     pub fn bounds(&self) -> f32 {
         self.hit_size * 2.0
     }
+    /// UnitComp.clipSize; building and mining beams extend the same draw
+    /// entity's culling bounds rather than creating another group member.
+    pub fn clip_size(
+        &self,
+        definition: &UnitType,
+        world: &crate::core::World,
+        rules: &Rules,
+        editor: bool,
+    ) -> f32 {
+        if self.is_building() {
+            if rules.infinite_resources {
+                f32::MAX
+            } else {
+                Mathf::max(
+                    definition.clip_size,
+                    definition.region.as_ref().unwrap().width,
+                ) + definition.build_range
+                    + crate::world::TILE_SIZE * 4.0
+            }
+        } else if self.mining(definition, world, rules, editor) {
+            definition.clip_size + definition.mine_range
+        } else {
+            definition.clip_size
+        }
+    }
     pub fn tile_x(&self) -> i32 {
         crate::core::World::to_tile(self.x)
     }

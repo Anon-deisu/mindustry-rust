@@ -43,6 +43,7 @@ pub use gamemode::Gamemode;
 pub use map_markers::{MapMarkers, MarkerChannel};
 pub use map_objectives::{
     MapObjective, MapObjectiveContext, MapObjectiveKind, MapObjectiveUpdateContext, MapObjectives,
+    ObjectiveRef, ObjectiveMembership, collect_map_objectives,
 };
 pub use objective_markers::{MarkerKind, ObjectiveMarker};
 pub use objective_runtime::{ObjectiveEnvironment, ObjectiveRuntimeEvent, update_map_objectives};

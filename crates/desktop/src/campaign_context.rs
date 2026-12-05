@@ -68,6 +68,7 @@ macro_rules! borrow_services {
             minimap,
             player_units: &mut *$hooks.player_units,
             local_player_id: Some($hooks.local_player_id),
+            command_selection: Some($hooks.command_selection.clone()),
             headless: false,
             effect_viewport: $hooks.effect_viewport,
         }
@@ -140,6 +141,7 @@ pub struct DesktopCampaignHooks<'a> {
     pub blocks: &'a mut BlockRenderer,
     pub fog_renderer: &'a mut FogRenderer,
     pub local_player_id: EntityId,
+    pub command_selection: mindustry::input::CommandSelection,
     pub world_ui: WorldUiReset<'a>,
     pub effect_viewport: Option<mindustry::graphics::Viewport>,
 }

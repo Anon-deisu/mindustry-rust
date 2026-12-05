@@ -138,8 +138,8 @@ impl super::Application {
             key,
             self.native.as_ref().unwrap().renderer.content_icons(),
         )?;
-        if self.ui.database.shown && self.ui.content_info.shown {
-            // The new modal covers the database image, firing its original
+        if (self.ui.database.shown || self.ui.mod_content.shown) && self.ui.content_info.shown {
+            // The new modal covers the content image, firing its original
             // HandCursorListener exit even when the pointer has not moved.
             self.native
                 .as_ref()
@@ -165,6 +165,13 @@ impl super::Application {
                 // LogicDialog hidden consumer compresses/configures its code.
                 self.ui.logic_dialog.begin_hidden();
                 self.sync_native_modal_pause()?;
+                if self.ui.editor.objectives.editing_logic() {
+                    self.ui.logic_dialog.canvas.validate_text()?;
+                    let code = self.ui.logic_dialog.edited_code();
+                    self.ui.editor.objectives.finish_logic(code);
+                    self.ui.logic_dialog.applied();
+                    return Ok(());
+                }
                 if let Some((building, configuration)) = self
                     .ui
                     .logic_dialog

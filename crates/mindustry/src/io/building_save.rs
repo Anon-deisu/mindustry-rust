@@ -104,6 +104,9 @@ pub fn capture_building(
     } else if block.subclass.as_deref() == Some("ConstructBlock") {
         world.construction.states[&building.id].write_state(&mut data)?;
         1
+    } else if let Some(legacy) = block.legacy {
+        legacy.write_saved(&mut data)?;
+        0
     } else {
         no_subclass_state(block)?;
         0
@@ -159,6 +162,9 @@ pub fn write_payload(
     } else if block.subclass.as_deref() == Some("SwitchBlock") {
         SwitchBlock::write_saved(&payload.build, &mut Writes::new(&mut data))?;
         1
+    } else if let Some(legacy) = block.legacy {
+        legacy.write_saved(&mut data)?;
+        0
     } else {
         no_subclass_state(block)?;
         0
@@ -251,6 +257,8 @@ pub fn read_payload(
             &mut |kind, id| header.map_id(registry, kind, id),
         )? {
             payload.payloads = Some(Box::new(state));
+        } else if let Some(legacy) = block.legacy {
+            legacy.read_saved(&mut input, revision as u8)?;
         } else {
             no_subclass_state(block)?;
         }
@@ -286,7 +294,9 @@ pub fn read_building_all(
         )?;
     }
     let position = building.tile;
-    if !world
+    if let Some(legacy) = world.blocks[block as usize].legacy {
+        legacy.read_saved(&mut input, revision as u8)?;
+    } else if !world
         .logistics
         .read_state(position, block, &mut input, revision)?
         && !world
@@ -394,6 +404,9 @@ pub fn building_revision(world: &crate::core::World, building: &Building) -> io:
     }
     if block.subclass.as_deref() == Some("ConstructBlock") {
         return Ok(1);
+    }
+    if block.legacy.is_some() {
+        return Ok(0);
     }
     no_subclass_state(block)?;
     Ok(0)

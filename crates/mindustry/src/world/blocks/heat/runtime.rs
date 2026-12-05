@@ -51,9 +51,18 @@ pub fn calculate_heat(
 
 /// Same heat algorithm for an original receiver in canonical ownership.
 pub fn calculate_heat_ref(world: &mut World, access: &mut UnitCombatAccess<'_>, source: &BuildingRef) -> (f32, [f32; 4], BTreeSet<EntityId>) {
-    let building = crate::world::blocks::defense::block_unit_world::resolve_building(world, access, source, None, None);
+    calculate_heat_ref_with_detached(world, access, source, None)
+}
+
+pub fn calculate_heat_ref_with_detached(
+    world: &mut World,
+    access: &mut UnitCombatAccess<'_>,
+    source: &BuildingRef,
+    detached_unit: Option<&mut Unit>,
+) -> (f32, [f32; 4], BTreeSet<EntityId>) {
+    let building = crate::world::blocks::defense::block_unit_world::resolve_building(world, access, source, detached_unit.as_deref(), None);
     let geometry = HeatGeometry::from(building);
-    calculate(world, access, &geometry, false, None, None)
+    calculate(world, access, &geometry, false, detached_unit, None)
 }
 
 /// Geometry is not mutated by recursive HeatConductor.updateHeat. The neighbor
@@ -192,12 +201,12 @@ fn calculate(
                     (block.split_heat, Some(state), state.heat)
                 }
                 _ => {
-                    let Some(LogisticsBlock::NuclearReactor(config)) =
-                        world.logistics.definitions.get(&other.block)
-                    else {
-                        continue;
+                    let config = match world.logistics.definitions.get(&other.block) {
+                        Some(config @ (LogisticsBlock::NuclearReactor(_)
+                        | LogisticsBlock::HeaterGenerator(_))) => config,
+                        _ => continue,
                     };
-                    let LogisticsState::NuclearReactor(state) =
+                    let state =
                         crate::world::blocks::distribution::state_refs::state(
                             world,
                             access,
@@ -205,11 +214,17 @@ fn calculate(
                             detached_unit.as_deref(),
                             detached_building,
                         )
-                        .unwrap()
-                    else {
-                        unreachable!("nuclear reactor state matches its registered definition")
+                        .unwrap();
+                    let heat = match (config, state) {
+                        (LogisticsBlock::NuclearReactor(config), LogisticsState::NuclearReactor(state)) => {
+                            state.heat_block(config).heat()
+                        }
+                        (LogisticsBlock::HeaterGenerator(config), LogisticsState::HeaterGenerator(state)) => {
+                            state.heat_block(config).heat()
+                        }
+                        _ => unreachable!("heat provider state matches its registered definition"),
                     };
-                    (false, None, state.heat_block(config).heat())
+                    (false, None, heat)
                 }
             };
         let conductor = conductor_state.is_some();

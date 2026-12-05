@@ -23,9 +23,8 @@ impl UnitGroup {
         &mut self,
         destination: Vec2,
         collision_layer: i32,
-        world: &World,
-        units: &UnitWorld,
-        mut assign_index: impl FnMut(&UnitRef, usize),
+        world: &mut World,
+        units: &mut UnitWorld,
     ) {
         self.collision_layer = collision_layer;
         self.destination = destination;
@@ -43,7 +42,12 @@ impl UnitGroup {
             positions[index * 2] = unit.x - center.x;
             positions[index * 2 + 1] = unit.y - center.y;
             hit_sizes.push(unit.hit_size);
-            assign_index(reference, index);
+            let Some(crate::ai::types::ControllerState::Command(command)) =
+                units.controller_ref_mut(world, reference, None)
+            else {
+                unreachable!()
+            };
+            command.group_index = index;
         }
         self.positions = Some(positions.clone());
         let bounds = Rect::new(0.0, 0.0, world.unit_width(), world.unit_height());

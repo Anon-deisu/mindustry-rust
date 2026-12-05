@@ -217,6 +217,17 @@ impl BulletSpawn {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct BulletGroupRef(super::entity_pool::EntityHandle);
+
+impl super::sync_group::GroupEntity for BulletGroupRef {
+    const MAPPING: bool = false;
+
+    fn id(&self) -> EntityId {
+        self.0.id()
+    }
+}
+
 pub struct CombatWorld {
     pub bullets: BTreeMap<EntityId, Bullet>,
     pub bullet_types: Vec<BulletDefinition>,
@@ -225,12 +236,12 @@ pub struct CombatWorld {
     pub headless: bool,
     pub special_bullets: Option<crate::content::bullets::Bullets>,
     pub environment: CombatEnvironment,
-    group: super::entity_group::EntityIdGroup,
-    retired: BTreeMap<EntityId, Bullet>,
+    group: super::sync_group::EntityReferenceGroup<BulletGroupRef>,
+    retired: Vec<Bullet>,
     free_bullets: Vec<Bullet>,
-    overflow: BTreeMap<EntityId, Bullet>,
+    overflow: Vec<Bullet>,
     clearing: bool,
-    pub bullet_tree: crate::arc::math::geom::QuadTree<EntityId>,
+    pub bullet_tree: crate::arc::math::geom::QuadTree<super::entity_pool::EntityHandle>,
 }
 impl Default for CombatWorld {
     fn default() -> Self {
@@ -242,10 +253,10 @@ impl Default for CombatWorld {
             headless: false,
             special_bullets: None,
             environment: CombatEnvironment::default(),
-            group: super::entity_group::EntityIdGroup::new(),
-            retired: BTreeMap::new(),
+            group: super::sync_group::EntityReferenceGroup::new(),
+            retired: Vec::new(),
             free_bullets: Vec::new(),
-            overflow: BTreeMap::new(),
+            overflow: Vec::new(),
             clearing: false,
             bullet_tree: crate::arc::math::geom::QuadTree::new(
                 crate::arc::math::geom::Rect::default(),
@@ -277,69 +288,67 @@ impl Default for CombatEnvironment {
 }
 impl CombatWorld {
     pub fn free_bullet(&mut self, handle: super::entity_pool::EntityHandle) {
-        let mut bullet = self.retired.remove(&handle.id()).unwrap();
+        let mut bullet = self.take_captured_bullet(&handle);
         bullet.reset_generated();
         if self.free_bullets.len() < 5000 {
             self.free_bullets.push(bullet);
         } else {
-            self.overflow.insert(bullet.id, bullet);
+            self.overflow.push(bullet);
         }
     }
     pub fn captured_bullet_ref(&self, handle: &super::entity_pool::EntityHandle) -> &Bullet {
-        let id = handle.id();
-        if let Some(bullet) = self
-            .bullets
-            .get(&id)
+        if let Some(bullet) = self.bullets.get(&handle.id())
             .filter(|bullet| bullet.identity.ptr_eq(handle))
         {
-            bullet
-        } else if let Some(bullet) = self
-            .retired
-            .get(&id)
-            .filter(|bullet| bullet.identity.ptr_eq(handle))
-        {
-            bullet
-        } else if let Some(bullet) = self
-            .overflow
-            .get(&id)
-            .filter(|bullet| bullet.identity.ptr_eq(handle))
-        {
-            bullet
-        } else {
-            self.free_bullets
-                .iter()
-                .find(|bullet| bullet.identity.ptr_eq(handle))
-                .unwrap()
+            return bullet;
         }
+        self.bullets
+            .values()
+            .chain(self.retired.iter())
+            .chain(self.free_bullets.iter())
+            .chain(self.overflow.iter())
+            .find(|bullet| bullet.identity.ptr_eq(handle))
+            .unwrap()
     }
     pub fn captured_bullet_mut(
         &mut self,
         handle: &super::entity_pool::EntityHandle,
     ) -> &mut Bullet {
         let id = handle.id();
-        if self
-            .bullets
-            .get(&id)
-            .is_some_and(|bullet| bullet.identity.ptr_eq(handle))
+        if self.bullets.get(&id).is_some_and(|bullet| bullet.identity.ptr_eq(handle)) {
+            return self.bullets.get_mut(&id).unwrap();
+        }
+        self.bullets
+            .values_mut()
+            .chain(self.retired.iter_mut())
+            .chain(self.free_bullets.iter_mut())
+            .chain(self.overflow.iter_mut())
+            .find(|bullet| bullet.identity.ptr_eq(handle))
+            .unwrap()
+    }
+    /// Transfer the body selected by allocation identity, even when another
+    /// allocation has since taken the same numeric ID's current lookup slot.
+    fn take_captured_bullet(&mut self, handle: &super::entity_pool::EntityHandle) -> Bullet {
+        let id = handle.id();
+        if self.bullets.get(&id).is_some_and(|bullet| bullet.identity.ptr_eq(handle)) {
+            return self.bullets.remove(&id).unwrap();
+        }
+        if let Some(key) = self.bullets.iter()
+            .find_map(|(key, bullet)| bullet.identity.ptr_eq(handle).then_some(*key))
         {
-            self.bullets.get_mut(&id).unwrap()
-        } else if self
-            .retired
-            .get(&id)
-            .is_some_and(|bullet| bullet.identity.ptr_eq(handle))
+            self.bullets.remove(&key).unwrap()
+        } else if let Some(index) = self.retired.iter()
+            .position(|bullet| bullet.identity.ptr_eq(handle))
         {
-            self.retired.get_mut(&id).unwrap()
-        } else if self
-            .overflow
-            .get(&id)
-            .is_some_and(|bullet| bullet.identity.ptr_eq(handle))
+            self.retired.swap_remove(index)
+        } else if let Some(index) = self.free_bullets.iter()
+            .position(|bullet| bullet.identity.ptr_eq(handle))
         {
-            self.overflow.get_mut(&id).unwrap()
+            self.free_bullets.swap_remove(index)
         } else {
-            self.free_bullets
-                .iter_mut()
-                .find(|bullet| bullet.identity.ptr_eq(handle))
-                .unwrap()
+            let index = self.overflow.iter()
+                .position(|bullet| bullet.identity.ptr_eq(handle)).unwrap();
+            self.overflow.swap_remove(index)
         }
     }
     pub fn initialize_unit_ranges(&mut self, mut lookup: impl FnMut(ContentId) -> (f32, f32)) {
@@ -361,10 +370,14 @@ impl CombatWorld {
         if self.bullet_tree.bounds != bounds {
             self.bullet_tree = crate::arc::math::geom::QuadTree::new(bounds);
         }
-        let ids = self.group.copy();
+        let handles: Vec<_> = self.group.copy().into_iter().map(|entry| entry.0).collect();
         let bullets = &self.bullets;
-        self.bullet_tree.fill(&ids, &mut |id| {
-            let bullet = &bullets[&id];
+        let retired = &self.retired;
+        self.bullet_tree.fill(&handles, &mut |handle| {
+            let bullet = bullets.get(&handle.id())
+                .filter(|bullet| bullet.identity.ptr_eq(&handle))
+                .or_else(|| bullets.values().chain(retired.iter())
+                    .find(|bullet| bullet.identity.ptr_eq(&handle))).unwrap();
             let size = bullet.hit_size;
             crate::arc::math::geom::Rect::new(
                 bullet.x - size / 2.0,
@@ -373,28 +386,34 @@ impl CombatWorld {
                 size,
             )
         });
-        for id in ids {
-            self.bullets.get_mut(&id).unwrap().update_last_position();
+        for handle in handles {
+            self.captured_bullet_mut(&handle).update_last_position();
         }
         self.overflow
-            .retain(|_, bullet| bullet.identity.reference_count() > 1);
+            .retain(|bullet| bullet.identity.reference_count() > 1);
     }
     pub fn bullet_ref(&self, id: EntityId) -> &Bullet {
         self.bullets
             .get(&id)
-            .or_else(|| self.retired.get(&id))
+            .or_else(|| self.retired.iter().rev().find(|bullet| bullet.id == id))
             .unwrap()
     }
     pub fn bullet_ref_mut(&mut self, id: EntityId) -> &mut Bullet {
         if self.bullets.contains_key(&id) {
             self.bullets.get_mut(&id).unwrap()
         } else {
-            self.retired.get_mut(&id).unwrap()
+            self.retired.iter_mut().rev().find(|bullet| bullet.id == id).unwrap()
         }
     }
     pub fn intersect_bullets(&self, rect: crate::arc::math::geom::Rect) -> Vec<EntityId> {
-        self.bullet_tree.intersect(rect, &mut |id| {
-            let bullet = self.bullet_ref(id);
+        self.intersect_bullet_refs(rect).into_iter().map(|handle| handle.id()).collect()
+    }
+    pub fn intersect_bullet_refs(
+        &self,
+        rect: crate::arc::math::geom::Rect,
+    ) -> Vec<super::entity_pool::EntityHandle> {
+        self.bullet_tree.intersect(rect, &mut |handle| {
+            let bullet = self.captured_bullet_ref(&handle);
             let size = bullet.hit_size;
             crate::arc::math::geom::Rect::new(
                 bullet.x - size / 2.0,
@@ -1270,13 +1289,9 @@ impl CombatWorld {
                 rotation,
                 angle_random,
             } => {
-                let id = handle.id();
-                if self
-                    .bullets
-                    .get(&id)
-                    .is_some_and(|bullet| bullet.added && bullet.type_id == bullet_type)
-                {
-                    let mut bullet = self.bullets.remove(&id).unwrap();
+                let bullet = self.captured_bullet_ref(&handle);
+                if bullet.added && bullet.type_id == bullet_type {
+                    let mut bullet = self.take_captured_bullet(&handle);
                     let definition = self.bullet_types[bullet_type as usize].clone();
                     let rotation = rotation + world.rng.range(angle_random);
                     let length = definition.lightning_length
@@ -1360,10 +1375,12 @@ impl CombatWorld {
         Ok(())
     }
     fn store_bullet(&mut self, bullet: Bullet) {
-        if self.group.contains(bullet.id) {
-            self.bullets.insert(bullet.id, bullet);
+        if self.group.contains(&BulletGroupRef(bullet.identity.clone())) {
+            if let Some(previous) = self.bullets.insert(bullet.id, bullet) {
+                self.retired.push(previous);
+            }
         } else {
-            self.retired.insert(bullet.id, bullet);
+            self.retired.push(bullet);
         }
     }
     pub fn apply_suppression(
@@ -1673,11 +1690,7 @@ impl CombatWorld {
         if !self.captured_bullet_ref(handle).added {
             return Ok(());
         }
-        let mut bullet = self
-            .bullets
-            .remove(&handle.id())
-            .or_else(|| self.retired.remove(&handle.id()))
-            .unwrap();
+        let mut bullet = self.take_captured_bullet(handle);
         let definition = self.bullet_types[bullet.type_id as usize].clone();
         let mut context = CombatContext::new(self, world, units.reborrow(), frame);
         let result = bullet.remove(&definition, &mut context);
@@ -1701,8 +1714,8 @@ impl CombatWorld {
         delta: f32,
     ) -> io::Result<()> {
         self.group.begin_update();
-        while let Some(id) = self.group.next_update() {
-            let mut bullet = self.bullets.remove(&id).unwrap();
+        while let Some(reference) = self.group.next_update() {
+            let mut bullet = self.take_captured_bullet(&reference.0);
             let definition = self.bullet_types[bullet.type_id as usize].clone();
             let result = (|| -> io::Result<()> {
                 let mut context =
@@ -1733,8 +1746,9 @@ impl CombatWorld {
     ) -> io::Result<()> {
         use super::entity_collisions::CollisionSnapshot;
         self.group.begin_update();
-        while let Some(id) = self.group.next_update() {
-            let mut bullet = self.bullets.remove(&id).unwrap();
+        while let Some(reference) = self.group.next_update() {
+            let mut bullet = self.take_captured_bullet(&reference.0);
+            let id = bullet.id;
             let definition = self.bullet_types[bullet.type_id as usize].clone();
             let snapshot = CollisionSnapshot {
                 id,
@@ -1843,11 +1857,8 @@ impl CombatWorld {
         detached: Option<&'u mut super::Unit>,
         detached_building: Option<&'u mut Building>,
     ) -> io::Result<()> {
-        let mut bullet = self
-            .bullets
-            .remove(&id)
-            .or_else(|| self.retired.remove(&id))
-            .unwrap();
+        let handle = self.bullet_ref(id).identity.clone();
+        let mut bullet = self.take_captured_bullet(&handle);
         let definition = self.bullet_types[bullet.type_id as usize].clone();
         let mut context = CombatContext::new(self, world, units, frame);
         context.detached = detached;
@@ -1856,24 +1867,28 @@ impl CombatWorld {
         self.store_bullet(bullet);
         result
     }
+    /// Generated Bullet.remove while Groups.clear suppresses component callbacks.
+    pub fn clear_captured_bullet(
+        &mut self,
+        world: &mut World,
+        reference: &super::entity_pool::EntityHandle,
+    ) {
+        if !self.captured_bullet_ref(reference).added {
+            return;
+        }
+        let mut bullet = self.take_captured_bullet(reference);
+        self.group.remove(&BulletGroupRef(reference.clone()));
+        world.draw_entities.remove(&super::draw_group::DrawEntity::Bullet(reference.clone()));
+        bullet.added = false;
+        world.entity_free_queue.queue_free(
+            super::entity_pool::EntityPoolTask::Bullet(reference.clone()),
+        );
+        self.retired.push(bullet);
+    }
     pub fn clear(&mut self, world: &mut World) {
         self.clearing = true;
-        for id in self.group.copy() {
-            let mut bullet = self.bullets.remove(&id).unwrap();
-            // Generated remove during Groups.clear skips BulletComp's callbacks,
-            // but still removes groups, clears added, and queues the allocation.
-            if bullet.added {
-                self.group.remove(id);
-                bullet.added = false;
-                world
-                    .entity_free_queue
-                    .queue_free(super::entity_pool::EntityPoolTask::Bullet(
-                        bullet.identity.clone(),
-                    ));
-            }
-            self.retired.insert(id, bullet);
-        }
-        self.group.clear();
+        let group = self.group.clone();
+        group.clear(|reference| self.clear_captured_bullet(world, &reference.0));
         self.bullet_tree.clear();
         self.clearing = false;
     }
@@ -1885,58 +1900,71 @@ impl CombatWorld {
         world: &World,
         units: &super::UnitWorld,
     ) {
+        self.group.each(|reference| {
+            self.draw_ref(&reference.0, draw, regions, lod, world, units);
+        });
+    }
+    /// Draw the same allocation retained in Groups.draw; the caller performs
+    /// EntityGroup.draw's camera clipping before dispatching this method.
+    pub fn draw_ref(
+        &self,
+        reference: &super::entity_pool::EntityHandle,
+        draw: &mut crate::graphics::draw::DrawList,
+        regions: &impl crate::graphics::draw::RegionSource,
+        lod: &crate::graphics::Lod,
+        world: &World,
+        units: &super::UnitWorld,
+    ) {
+        let bullet = self.captured_bullet_ref(reference);
         let mut query = CombatDrawQuery { world, units };
-        for id in self.group.copy() {
-            let bullet = &self.bullets[&id];
-            let definition = &self.bullet_types[bullet.type_id as usize];
-            draw.z = definition.layer;
-            let endpoint = bullet.data_position.as_ref().map(|data| match data {
-                super::comp::bullet_comp::BulletPositionData::Position(position) => *position,
-                super::comp::bullet_comp::BulletPositionData::Unit(reference) => {
-                    let unit = units.resolve_ref(world, reference, None);
-                    Vec2::new(unit.x, unit.y)
-                }
-                super::comp::bullet_comp::BulletPositionData::Building(reference) => {
-                    let building = world.resolve_building_ref(units, reference, None);
-                    Vec2::new(building.x, building.y)
-                }
-            });
-            definition.draw(
-                bullet,
-                draw,
-                &|name| regions.has_region(name),
-                &world.liquids,
-                self.environment.heat,
-                world.time,
-                &mut query,
-                regions,
-                lod,
-                endpoint,
-            );
-            if !matches!(
-                definition,
-                BulletDefinition::Laser(_)
-                    | BulletDefinition::ContinuousLaser(_)
-                    | BulletDefinition::ContinuousFlame(_)
-                    | BulletDefinition::Sap(_)
-            ) && definition.light_opacity > 0.0
-                && definition.light_radius > 0.0
-            {
-                crate::graphics::Drawf::light_circle(
-                    draw,
-                    bullet.x,
-                    bullet.y,
-                    definition.light_radius,
-                    definition.light_color,
-                    definition.light_opacity,
-                );
+        let definition = &self.bullet_types[bullet.type_id as usize];
+        draw.z = definition.layer;
+        let endpoint = bullet.data_position.as_ref().map(|data| match data {
+            super::comp::bullet_comp::BulletPositionData::Position(position) => *position,
+            super::comp::bullet_comp::BulletPositionData::Unit(reference) => {
+                let unit = units.resolve_ref(world, reference, None);
+                Vec2::new(unit.x, unit.y)
             }
-            draw.reset();
+            super::comp::bullet_comp::BulletPositionData::Building(reference) => {
+                let building = world.resolve_building_ref(units, reference, None);
+                Vec2::new(building.x, building.y)
+            }
+        });
+        definition.draw(
+            bullet,
+            draw,
+            &|name| regions.has_region(name),
+            &world.liquids,
+            self.environment.heat,
+            world.time,
+            &mut query,
+            regions,
+            lod,
+            endpoint,
+        );
+        if !matches!(
+            definition,
+            BulletDefinition::Laser(_)
+                | BulletDefinition::ContinuousLaser(_)
+                | BulletDefinition::ContinuousFlame(_)
+                | BulletDefinition::Sap(_)
+        ) && definition.light_opacity > 0.0
+            && definition.light_radius > 0.0
+        {
+            crate::graphics::Drawf::light_circle(
+                draw,
+                bullet.x,
+                bullet.y,
+                definition.light_radius,
+                definition.light_color,
+                definition.light_opacity,
+            );
         }
+        draw.reset();
     }
     pub fn draw_trails(&self, draw: &mut crate::graphics::draw::DrawList) {
-        for id in self.group.copy() {
-            let bullet = &self.bullets[&id];
+        for reference in self.group.copy() {
+            let bullet = self.captured_bullet_ref(&reference.0);
             let definition = &self.bullet_types[bullet.type_id as usize];
             draw.z = definition.layer;
             definition.draw_trail(bullet, draw);

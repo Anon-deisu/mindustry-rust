@@ -241,7 +241,9 @@ impl BlockRenderer {
                             return true;
                         }
                     }
-                    LogisticsRuntime::draw_reactor(
+                    crate::world::blocks::defense::runtime::DefenseRuntime::draw_repair_turret(
+                        world, units, id, regions, draw, &self.lod,
+                    ) || LogisticsRuntime::draw_reactor(
                     world,
                     id,
                     delta,
@@ -362,8 +364,7 @@ impl BlockRenderer {
         };
         let mut result = vec![regions.region(&name)];
         let team = format!("{}-team", block.name);
-        if !matches!(block.minfo.origin, Some(crate::ctype::ModOrigin::Mod { .. }))
-            && regions.has_region(&team)
+        if block.minfo.origin.is_none() && regions.has_region(&team)
         {
             let sharded = format!("{}-team-sharded", block.name);
             result.push(regions.region(if regions.has_region(&sharded) {

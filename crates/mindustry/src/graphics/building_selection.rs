@@ -3,6 +3,7 @@
 // Source: core/src/mindustry/world/blocks/sandbox/ItemSource.java
 // Source: core/src/mindustry/world/blocks/sandbox/LiquidSource.java
 // Source: core/src/mindustry/world/blocks/units/UnitCargoUnloadPoint.java
+// Source: core/src/mindustry/world/blocks/power/PowerNode.java
 use crate::{
     core::World,
     entities::UnitWorld,
@@ -27,6 +28,18 @@ pub fn draw_item_select(
 ) -> bool {
     let building = world.resolve_building_ref(units, reference, None);
     let block = world.block(building.block);
+    if let Some(crate::world::blocks::defense::runtime::DefenseBlock::RepairTurret(config)) =
+        world.defense.blocks.get(&building.block)
+    {
+        config.draw_select(building, draw);
+        return true;
+    }
+    if let Some(config) = world.logistics.definitions.get(&building.block)
+        .and_then(LogisticsBlock::power_node)
+    {
+        config.draw_select(building, draw);
+        return true;
+    }
     match world.logistics.definitions.get(&building.block) {
         Some(LogisticsBlock::ItemSource(_)) | Some(LogisticsBlock::LiquidSource(_)) => {
             let state = world.logistics.states.get_ref(reference).or_else(|| {
@@ -57,5 +70,22 @@ pub fn draw_item_select(
                 false
             }
         }
+    }
+}
+
+pub fn draw_power_configure(
+    world: &World,
+    units: &UnitWorld,
+    reference: &BuildingRef,
+    draw: &mut DrawList,
+) -> bool {
+    let building = world.resolve_building_ref(units, reference, None);
+    if let Some(config) = world.logistics.definitions.get(&building.block)
+        .and_then(LogisticsBlock::power_node)
+    {
+        config.draw_configure(world, building, draw);
+        true
+    } else {
+        false
     }
 }

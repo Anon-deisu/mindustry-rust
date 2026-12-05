@@ -53,8 +53,8 @@ pub enum BulletPositionData {
 /// Integration boundary for type polymorphism, world lookup, damage, and visuals.
 /// Every hook is required: no event or collision can silently disappear.
 pub trait BulletContext {
-    fn add_to_groups(&mut self, id: EntityId);
-    fn remove_from_groups(&mut self, id: EntityId);
+    fn add_to_groups(&mut self, reference: &crate::entities::entity_pool::EntityHandle);
+    fn remove_from_groups(&mut self, reference: &crate::entities::entity_pool::EntityHandle);
     fn queue_free(&mut self, handle: crate::entities::entity_pool::EntityHandle);
     fn groups_clearing(&self) -> bool;
     fn world_size(&self) -> (i32, i32);
@@ -216,7 +216,7 @@ impl Bullet {
         if self.added {
             return Ok(());
         } // EntityProcess-generated add guard.
-        context.add_to_groups(self.id);
+        context.add_to_groups(&self.identity);
         // EntityProcess equal-priority ordering is BulletComp, EntityComp, HitboxComp.
         // Thus init observes added == false, despite group membership already existing.
         context.init_type(self, definition)?;
@@ -232,7 +232,7 @@ impl Bullet {
         if !self.added {
             return Ok(());
         } // EntityProcess-generated remove guard.
-        context.remove_from_groups(self.id);
+        context.remove_from_groups(&self.identity);
         if !context.groups_clearing() {
             if !self.hit {
                 context.despawned(self, definition)?;

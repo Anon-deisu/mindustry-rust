@@ -10,6 +10,7 @@
 // Source: core/src/mindustry/world/blocks/liquid/Conduit.java
 // Source: core/src/mindustry/world/blocks/storage/Unloader.java
 // Source: core/src/mindustry/world/blocks/power/PowerNode.java
+// Source: core/src/mindustry/world/blocks/power/LongPowerNode.java
 // Source: core/src/mindustry/world/blocks/power/BeamNode.java
 // Source: core/src/mindustry/world/blocks/sandbox/ItemSource.java
 // Source: core/src/mindustry/world/blocks/sandbox/ItemVoid.java
@@ -212,6 +213,15 @@ impl LogisticsRuntime {
                 draw,
                 player_team,
             ),
+            LogisticsBlock::HeaterGenerator(config) => draw_plan_drawer(
+                world,
+                plan,
+                &config.consumer.generator.drawer,
+                config.consumer.output_liquid.as_slice(),
+                regions,
+                draw,
+                player_team,
+            ),
             // Both reactors inherit PowerGenerator.drawPlanRegion. Their
             // runtime draw overrides do not replace the generator plan drawer.
             LogisticsBlock::NuclearReactor(config) => draw_plan_drawer(
@@ -264,6 +274,7 @@ impl LogisticsRuntime {
             | LogisticsBlock::Storage(_)
             | LogisticsBlock::Core(_)
             | LogisticsBlock::PowerNode(_)
+            | LogisticsBlock::LongPowerNode(_)
             | LogisticsBlock::PowerSource(_)
             | LogisticsBlock::PowerVoid(_)
             | LogisticsBlock::BeamNode(_)
@@ -314,6 +325,7 @@ impl LogisticsRuntime {
                 | LogisticsBlock::Storage(_)
                 | LogisticsBlock::Core(_)
                 | LogisticsBlock::PowerNode(_)
+                | LogisticsBlock::LongPowerNode(_)
                 | LogisticsBlock::PowerSource(_)
                 | LogisticsBlock::PowerVoid(_)
                 | LogisticsBlock::BeamNode(_)
@@ -322,6 +334,7 @@ impl LogisticsRuntime {
                 | LogisticsBlock::SolarGenerator(_)
                 | LogisticsBlock::ThermalGenerator(_)
                 | LogisticsBlock::ConsumeGenerator(_)
+                | LogisticsBlock::HeaterGenerator(_)
                 | LogisticsBlock::Duct(_)
                 | LogisticsBlock::DuctJunction(_)
                 | LogisticsBlock::DuctRouter(_)
@@ -408,12 +421,12 @@ impl LogisticsRuntime {
                     bridge_opacity,
                 );
             }
-            Some(LogisticsBlock::PowerNode(config)
-                | LogisticsBlock::PowerSource(crate::world::blocks::sandbox::power_source::PowerSource { node: config, .. })) => {
+            Some(definition @ (LogisticsBlock::PowerNode(_)
+                | LogisticsBlock::PowerSource(_) | LogisticsBlock::LongPowerNode(_))) => {
                 power_node_top(
                     world,
                     block,
-                    config,
+                    definition.power_node().unwrap(),
                     plan,
                     plans,
                     regions,
@@ -455,6 +468,7 @@ impl LogisticsRuntime {
                 | LogisticsBlock::SolarGenerator(_)
                 | LogisticsBlock::ThermalGenerator(_)
                 | LogisticsBlock::ConsumeGenerator(_)
+                | LogisticsBlock::HeaterGenerator(_)
                 | LogisticsBlock::Duct(_)
                 | LogisticsBlock::DuctJunction(_)
                 | LogisticsBlock::DuctRouter(_)
@@ -728,18 +742,9 @@ fn power_node_top(
     draw.color
         .lerp(config.laser_color2, Mathf::absin(world.time, 3.0, 0.1));
     draw.color.a = opacity * if config.use_lod { lod.alpha2 } else { 1.0 };
-    let laser_name = format!("{}-laser", block.name);
-    let laser = regions.region(if regions.has_region(&laser_name) {
-        &laser_name
-    } else {
-        "laser"
-    });
-    let end_name = format!("{}-laser-end", block.name);
-    let end = regions.region(if regions.has_region(&end_name) {
-        &end_name
-    } else {
-        "laser-end"
-    });
+    let (laser, end) = crate::world::blocks::power::render::power_node_regions(
+        &world.logistics.definitions[&block.id], block, regions,
+    );
     for point in points {
         let target_x = plan.x.wrapping_add(point.x);
         let target_y = plan.y.wrapping_add(point.y);

@@ -328,7 +328,10 @@ impl BlockInventoryFragment {
         )
     }
     fn hit(&self) -> Option<ContentId> {
-        let point = self.actor_point(self.pointer);
+        self.hit_at(self.pointer)
+    }
+    fn hit_at(&self, point: [f32; 2]) -> Option<ContentId> {
+        let point = self.actor_point(point);
         self.items
             .iter()
             .enumerate()
@@ -338,6 +341,11 @@ impl BlockInventoryFragment {
     pub fn has_mouse(&self, point: [f32; 2]) -> bool {
         let point = self.actor_point(point);
         self.visible && self.touchable && self.bounds.contains(point[0], point[1])
+    }
+    /// Only item image ClickListeners accept a left down; inventory padding
+    /// remains a touchable scene hit without creating pointer focus.
+    pub fn consumes_pointer_down(&self, point: [f32; 2]) -> bool {
+        self.visible && self.touchable && self.hit_at(point).is_some()
     }
     // Element.parentToLocalCoordinates; absolute-layout cells retain the table's translation.
     fn actor_point(&self, point: [f32; 2]) -> [f32; 2] {

@@ -376,7 +376,7 @@ pub fn configuration_for_reference_detached(
                 link as i16 as i32 - building.tile_y(),
             )));
         }
-        if matches!(state, LogisticsState::PowerNode) {
+        if matches!(state, LogisticsState::PowerNode | LogisticsState::LongPowerNode(_)) {
             return Ok(Object::Point2Array(
                 building
                     .power
@@ -582,27 +582,20 @@ pub fn configured_parts_detached(
     }
     if world.logistics.definitions.get(&block).and_then(LogisticsBlock::power_node).is_some() {
         if matches!(value, Object::Integer(_) | Object::Point2Array(_)) {
-            // The current PowerGraph implementation owns live tile members.
-            // A retained, non-live receiver needs its strong-reference graph
-            // adapter rather than configuring whichever occupies its old tile.
-            let building = world.resolve_building_ref_with_detached(units, reference, &[], detached.as_deref().as_slice(), &[]);
-            let position = building.tile;
-            if world
-                .build_at(position)
-                .is_none_or(|current| current.reference != *reference)
-            {
-                return Err(io::Error::new(
-                    io::ErrorKind::Unsupported,
-                    "PowerNode configuration requires the carried/retired PowerGraph adapter",
-                ));
-            }
+            let mut access = UnitCombatAccess::new(units);
             match value {
                 Object::Integer(link) => {
-                    world.configure_power_link(position, *link);
+                    world.configure_power_link_ref(
+                        reference, *link, &mut access, combat.environment.delta,
+                        detached.as_deref_mut(), None,
+                    );
                 }
                 Object::Point2Array(offsets) => {
                     let offsets: Vec<_> = offsets.iter().map(|p| [p.x, p.y]).collect();
-                    world.configure_power_offsets(position, &offsets);
+                    world.configure_power_offsets_ref(
+                        reference, &offsets, &mut access, combat.environment.delta,
+                        detached.as_deref_mut(), None,
+                    );
                 }
                 _ => unreachable!(),
             }

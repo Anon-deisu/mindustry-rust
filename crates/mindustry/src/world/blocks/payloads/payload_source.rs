@@ -9,9 +9,9 @@ use crate::{
     game::Rules,
     graphics::draw::{DrawList, RegionSource, TextureRegion},
     type_::UnitType,
-    world::{Block, Building, draw::sprite, meta::VisibilityContext},
+    world::{Block, Building, command_building::CommandPositionRef, draw::sprite, meta::VisibilityContext},
 };
-use std::io::{self, Read, Write};
+use std::{cell::RefCell, io::{self, Read, Write}};
 
 #[derive(Clone, Debug)]
 pub struct PayloadSource {
@@ -136,7 +136,7 @@ pub struct PayloadSourceState {
     pub base: PayloadBlockState,
     pub unit: Option<ContentId>,
     pub config_block: Option<ContentId>,
-    pub command_position: Option<Vec2>,
+    pub command_position: Option<CommandPositionRef>,
     pub scale: f32,
 }
 
@@ -201,8 +201,8 @@ impl PayloadSourceState {
         self.scale = 0.0;
     }
 
-    pub fn on_command(&mut self, position: Vec2) {
-        self.command_position = Some(position);
+    pub fn on_command(&mut self, position: &CommandPositionRef) {
+        self.command_position = Some(position.clone());
     }
     pub fn accept_payload(&self) -> bool {
         false
@@ -228,7 +228,8 @@ impl PayloadSourceState {
         output.write_all(&self.config_block.unwrap_or(-1).to_be_bytes())?;
         let position = self
             .command_position
-            .unwrap_or(Vec2::new(f32::NAN, f32::NAN));
+            .as_ref()
+            .map_or(Vec2::new(f32::NAN, f32::NAN), |position| *position.borrow());
         output.write_all(&position.x.to_be_bytes())?;
         output.write_all(&position.y.to_be_bytes())
     }
@@ -263,7 +264,7 @@ impl PayloadSourceState {
             self.command_position = if x.is_nan() || y.is_nan() {
                 None
             } else {
-                Some(Vec2::new(x, y))
+                Some(CommandPositionRef::new(RefCell::new(Vec2::new(x, y))))
             };
         }
         Ok(())

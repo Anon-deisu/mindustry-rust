@@ -10,6 +10,7 @@ pub mod damage_suppression;
 pub mod decals;
 pub use decals::Decals;
 pub mod dynamic_explosion;
+pub mod draw_group;
 pub mod effect;
 pub mod entity_collisions;
 pub mod entity_group;

@@ -1,7 +1,8 @@
 // Source: core/src/mindustry/world/blocks/power/PowerNode.java
+// Source: core/src/mindustry/world/blocks/power/LongPowerNode.java
 // Source: core/src/mindustry/world/blocks/power/Battery.java
 // Source: core/src/mindustry/world/blocks/power/PowerGenerator.java
-use super::PowerNode;
+use super::{HeaterGenerator, HeaterGeneratorBuild, PowerNode};
 use crate::world::blocks::distribution::runtime::{
     LogisticsBlock, LogisticsRuntime, LogisticsState,
 };
@@ -169,6 +170,24 @@ impl LogisticsRuntime {
                     unreachable!();
                 };
                 state.draw_light(config, building, world.time, delta, draw);
+                true
+            }
+            Some(LogisticsBlock::HeaterGenerator(config)) => {
+                let LogisticsState::HeaterGenerator(state) =
+                    &world.logistics.states[&building.tile]
+                else {
+                    unreachable!();
+                };
+                let context = heater_draw_context(world, building, config, state, *lod);
+                config.consumer.generator.drawer.draw_light(&context, regions, lights, lighting);
+                Drawf::light_circle(
+                    draw,
+                    building.x,
+                    building.y,
+                    (60.0 + Mathf::absin(world.time, 10.0, 5.0)) * world.block(building.block).size as f32,
+                    Color::ORANGE,
+                    0.5 * state.consumer.warmup,
+                );
                 true
             }
             Some(LogisticsBlock::ImpactReactor(_) | LogisticsBlock::VariableReactor(_)) => {
@@ -343,7 +362,8 @@ impl LogisticsRuntime {
                 draw.reset();
                 true
             }
-            (definition, LogisticsState::PowerNode) if definition.power_node().is_some() => {
+            (definition, LogisticsState::PowerNode | LogisticsState::LongPowerNode(_))
+                if definition.power_node().is_some() => {
                 let config = definition.power_node().unwrap();
                 if phase.cached() {
                     draw.z = Layer::BLOCK;
@@ -357,64 +377,66 @@ impl LogisticsRuntime {
                         0.0,
                     );
                 }
-                if !phase.dynamic()
-                    || carried
-                    || laser_opacity.abs() <= 0.000001
-                    || building.team == 0
+                if phase.dynamic()
+                    && !carried
+                    && laser_opacity.abs() > 0.000001
+                    && building.team != 0
                 {
-                    return true;
-                }
-                draw.z = config.power_layer;
-                let power = building.power.as_ref().unwrap();
-                let satisfaction = world.logistics.graphs[&power.graph].satisfaction();
-                draw.color = config.laser_color1;
-                draw.color.lerp(
-                    config.laser_color2,
-                    (1.0 - satisfaction) * 0.86 + Mathf::absin(world.time, 3.0, 0.1),
-                );
-                draw.color.a = laser_opacity * if config.use_lod { lod.alpha2 } else { 1.0 };
-                let laser_name = format!("{}-laser", block.name);
-                let laser = regions.region(if regions.has_region(&laser_name) {
-                    &laser_name
-                } else {
-                    "laser"
-                });
-                let end_name = format!("{}-laser-end", block.name);
-                let end = regions.region(if regions.has_region(&end_name) {
-                    &end_name
-                } else {
-                    "laser-end"
-                });
-                for &link in &power.links {
-                    if !config.link_valid(world, building.tile, link, true) {
-                        continue;
-                    }
-                    let other = world.build_at(link).unwrap();
-                    if PowerNode::definition(world, link).is_some() && other.id >= building.id {
-                        continue;
-                    }
-                    let [[x, y], [x2, y2]] = PowerNode::laser_endpoints(
-                        building,
-                        other,
-                        block.size,
-                        world.block(other.block).size,
+                    draw.z = config.power_layer;
+                    let power = building.power.as_ref().unwrap();
+                    let satisfaction = world.logistics.graphs[&power.graph].satisfaction();
+                    draw.color = config.laser_color1;
+                    draw.color.lerp(
+                        config.laser_color2,
+                        (1.0 - satisfaction) * 0.86 + Mathf::absin(world.time, 3.0, 0.1),
                     );
-                    Drawf::laser_full(
-                        draw,
-                        &laser,
-                        &end,
-                        &end,
-                        x,
-                        y,
-                        x2,
-                        y2,
-                        config.laser_scale,
-                        lod,
-                        true,
-                        config.use_lod,
-                    );
+                    draw.color.a = laser_opacity * if config.use_lod { lod.alpha2 } else { 1.0 };
+                    let (laser, end) = power_node_regions(definition, block, regions);
+                    for &link in &power.links {
+                        if !config.link_valid(world, building.tile, link, true) {
+                            continue;
+                        }
+                        let other = world.build_at(link).unwrap();
+                        if PowerNode::definition(world, link).is_some() && other.id >= building.id {
+                            continue;
+                        }
+                        let [[x, y], [x2, y2]] = PowerNode::laser_endpoints(
+                            building,
+                            other,
+                            block.size,
+                            world.block(other.block).size,
+                        );
+                        Drawf::laser_full(
+                            draw,
+                            &laser,
+                            &end,
+                            &end,
+                            x,
+                            y,
+                            x2,
+                            y2,
+                            config.laser_scale,
+                            lod,
+                            true,
+                            config.use_lod,
+                        );
+                    }
+                    draw.reset();
                 }
-                draw.reset();
+                if let (LogisticsBlock::LongPowerNode(config), LogisticsState::LongPowerNode(state)) =
+                    (definition, state)
+                {
+                    if phase.dynamic() && state.warmup > 0.001 {
+                        let mut color = config.glow_color;
+                        color.mul_a(state.warmup).mul_a(
+                            1.0 - config.glow_mag
+                                + Mathf::absin(world.time, config.glow_scl, config.glow_mag),
+                        );
+                        let glow = regions.region(&format!("{}-glow", block.name));
+                        Drawf::additive(draw, &glow, color, 1.0, building.x, building.y,
+                            0.0, Layer::BLOCK_ADDITIVE);
+                    }
+                }
                 true
             }
             (LogisticsBlock::Battery(config), LogisticsState::Battery) => {
@@ -499,6 +521,22 @@ impl LogisticsRuntime {
                 );
                 true
             }
+            (LogisticsBlock::HeaterGenerator(config), LogisticsState::HeaterGenerator(state)) => {
+                let context = heater_draw_context(world, building, config, state, *lod);
+                draw.z = Layer::BLOCK;
+                config.consumer.generator.drawer.draw(&context, regions, draw, random);
+                if carried {
+                    Drawf::light_circle(
+                        draw,
+                        building.x,
+                        building.y,
+                        (60.0 + Mathf::absin(world.time, 10.0, 5.0)) * block.size as f32,
+                        Color::ORANGE,
+                        0.5 * state.consumer.warmup,
+                    );
+                }
+                true
+            }
             _ => {
                 LogisticsRuntime::draw_distribution_state(
                     world, building, definition, state, regions, draw, phase,
@@ -508,6 +546,162 @@ impl LogisticsRuntime {
             }
         }
     }
+}
+
+impl PowerNode {
+    pub fn draw_place(
+        &self,
+        world: &World,
+        access: &crate::entities::UnitCombatAccess<'_>,
+        block: &crate::world::Block,
+        team: crate::TeamId,
+        x: i32,
+        y: i32,
+        laser_opacity: f32,
+        regions: &impl RegionSource,
+        lod: &Lod,
+        draw: &mut DrawList,
+    ) {
+        let Some(tile) = world.tile(x, y) else {
+            return;
+        };
+        if !self.autolink {
+            return;
+        }
+        let (source_x, source_y) = (
+            x as f32 * crate::world::TILE_SIZE + block.offset,
+            y as f32 * crate::world::TILE_SIZE + block.offset,
+        );
+        draw.stroke = 1.0;
+        draw.color = crate::graphics::Pal::PLACING;
+        // The source overload without a color draws Pal.accent and resets.
+        Drawf::circles(draw, source_x, source_y,
+            self.laser_range * crate::world::TILE_SIZE, crate::graphics::Pal::ACCENT);
+
+        let (laser, end) = power_node_regions(&world.logistics.definitions[&block.id], block, regions);
+        super::placement_callbacks::preview_links(
+            world, access, &tile.object_ref(), block.id, team, |reference| {
+                let other = crate::world::blocks::defense::block_unit_world::resolve_building(
+                    world, access, reference, None, None,
+                );
+                let other_block = world.block(other.block);
+                draw.color = self.laser_color1;
+                draw.color.a = laser_opacity * 0.5;
+                let [[x1, y1], [x2, y2]] = Self::laser_endpoints_at(
+                    source_x, source_y, other.x, other.y, block.size, other_block.size,
+                );
+                Drawf::laser_full(draw, &laser, &end, &end, x1, y1, x2, y2,
+                    self.laser_scale, lod, true, self.use_lod);
+                let color = crate::graphics::Pal::PLACE;
+                let mut background = crate::graphics::Pal::GRAY;
+                background.a = color.a;
+                Drawf::square(draw, other.x, other.y,
+                    other_block.size as f32 * crate::world::TILE_SIZE / 2.0 + 2.0,
+                    45.0, color, background, 1.0);
+            },
+        );
+        draw.reset();
+    }
+
+    pub fn draw_select(&self, building: &Building, draw: &mut DrawList) {
+        if self.draw_range {
+            Drawf::circles(draw, building.x, building.y,
+                self.laser_range * crate::world::TILE_SIZE, crate::graphics::Pal::ACCENT);
+            draw.reset();
+        }
+    }
+
+    pub fn draw_configure(&self, world: &World, building: &Building, draw: &mut DrawList) {
+        let tile = world.resolve_tile(building.tile_ref());
+        Drawf::circles(draw, building.x, building.y,
+            world.block(tile.block).size as f32 * crate::world::TILE_SIZE / 2.0
+                + 1.0 + Mathf::absin(world.time, 4.0, 1.0),
+            crate::graphics::Pal::ACCENT);
+
+        let power = building.power.as_ref().unwrap();
+        if self.draw_range {
+            Drawf::circles(draw, building.x, building.y,
+                self.laser_range * crate::world::TILE_SIZE, crate::graphics::Pal::ACCENT);
+            let mut x = (tile.x as f32 - self.laser_range - 2.0) as i32;
+            while x as f32 <= tile.x as f32 + self.laser_range + 2.0 {
+                let mut y = (tile.y as f32 - self.laser_range - 2.0) as i32;
+                while y as f32 <= tile.y as f32 + self.laser_range + 2.0 {
+                    if let Some(other) = world.build(x, y) {
+                        if other.reference != building.reference
+                            && self.link_valid_buildings(world, building, other, false)
+                            && power.links.contains(&other.pos())
+                        {
+                            draw_link_square(world, other, draw);
+                        }
+                    }
+                    y += 1;
+                }
+                x += 1;
+            }
+            draw.reset();
+        } else {
+            for &position in &power.links {
+                if let Some(other) = world.build_at(position) {
+                    if self.link_valid_buildings(world, building, other, false) {
+                        draw_link_square(world, other, draw);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn draw_link_square(world: &World, building: &Building, draw: &mut DrawList) {
+    let color = crate::graphics::Pal::PLACE;
+    let mut background = crate::graphics::Pal::GRAY;
+    background.a = color.a;
+    Drawf::square(draw, building.x, building.y,
+        world.block(building.block).size as f32 * crate::world::TILE_SIZE / 2.0 + 1.0,
+        45.0, color, background, 1.0);
+}
+
+pub(crate) fn power_node_regions(
+    definition: &LogisticsBlock,
+    block: &crate::world::Block,
+    regions: &impl RegionSource,
+) -> (crate::graphics::draw::TextureRegion, crate::graphics::draw::TextureRegion) {
+    let (suffix, default_laser, default_end) = match definition {
+        LogisticsBlock::LongPowerNode(_) => ("beam", "power-beam", "power-beam-end"),
+        _ => ("laser", "laser", "laser-end"),
+    };
+    let laser_name = format!("{}-{suffix}", block.name);
+    let end_name = format!("{}-{suffix}-end", block.name);
+    let laser = regions.region(if regions.has_region(&laser_name) {
+        &laser_name
+    } else {
+        default_laser
+    });
+    let end = regions.region(if regions.has_region(&end_name) {
+        &end_name
+    } else {
+        default_end
+    });
+    (laser, end)
+}
+
+fn heater_draw_context<'a>(
+    world: &'a World,
+    building: &'a Building,
+    config: &'a HeaterGenerator,
+    state: &HeaterGeneratorBuild,
+    lod: Lod,
+) -> DrawContext<'a> {
+    let mut context = reactor_draw_context(
+        world,
+        building,
+        lod,
+        state.consumer.warmup,
+        state.consumer.total_time,
+        state.heat,
+        state.heat_frac(config),
+    );
+    context.output_liquids = config.consumer.output_liquid.as_slice();
+    context
 }
 
 fn draw_generator(

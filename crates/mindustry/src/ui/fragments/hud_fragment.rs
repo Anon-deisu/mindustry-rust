@@ -316,6 +316,21 @@ impl HudFragment {
             80.0 * self.scale,
         )
     }
+    /// makeStatusTable is touchable even without an enabled skip action; both
+    /// the original wave pane and its button prevent clicks reaching the world.
+    pub fn has_mouse(&self, point: [f32; 2], logic: &Logic) -> bool {
+        if !self.shown() || logic.state.is_editor() || logic.state.is_menu() {
+            return false;
+        }
+        let skip = self.skip_bounds();
+        Bounds::new(0.0, skip.y, skip.x + skip.width, skip.height).contains(point[0], point[1])
+    }
+    /// The skip Button's ClickListener accepts left down even while disabled.
+    /// The wave-status background is touchable but has no active click listener.
+    pub fn consumes_pointer_down(&self, point: [f32; 2], logic: &Logic) -> bool {
+        self.shown() && !logic.state.is_editor() && !logic.state.is_menu()
+            && self.skip_bounds().contains(point[0], point[1])
+    }
     pub fn input(&mut self, event: &UiInput, logic: &Logic) -> Vec<UiAction> {
         if !self.shown() || logic.state.is_editor() || logic.state.is_menu() {
             return Vec::new();
@@ -323,10 +338,7 @@ impl HudFragment {
         match event {
             UiInput::PointerMoved { x, y } => self.pointer = [*x, *y],
             UiInput::PointerDown => {
-                self.pressed = self.can_skip_wave(logic)
-                    && self
-                        .skip_bounds()
-                        .contains(self.pointer[0], self.pointer[1])
+                self.pressed = self.skip_bounds().contains(self.pointer[0], self.pointer[1])
             }
             UiInput::PointerUp => {
                 let pressed = std::mem::take(&mut self.pressed);

@@ -659,6 +659,16 @@ impl CustomRulesDialog {
         reset_rules: &Rules,
         bundle: &Bundle,
     ) {
+        self.input_with_reset(event, rules, || reset_rules.clone(), bundle);
+    }
+
+    pub fn input_with_reset(
+        &mut self,
+        event: UiInput,
+        rules: &mut Rules,
+        reset: impl FnOnce() -> Rules,
+        bundle: &Bundle,
+    ) {
         match event {
             UiInput::TextField(_) => {}
             UiInput::KeyLeft
@@ -714,7 +724,7 @@ impl CustomRulesDialog {
                         Some(Hit::Child(child)) => self.child_request = Some(child),
                         Some(Hit::Planet(id)) => self.planet_choice = Some(id),
                         Some(Hit::Reset) => {
-                            *rules = reset_rules.clone();
+                            *rules = reset();
                             self.changed = true;
                             self.show(rules);
                             self.edit_shown = true;
@@ -867,11 +877,12 @@ impl CustomRulesDialog {
         )
     }
     pub fn open_content_child(&mut self, rules: &mut Rules, logic: &crate::core::Logic) {
+        self.open_content_child_parts(rules, &logic.world.items);
+    }
+
+    pub fn open_content_child_parts(&mut self, rules: &mut Rules, items: &[crate::type_::Item]) {
         match self.child_request.take() {
-            Some(RulesChild::Loadout) => {
-                self.loadout
-                    .show(999999, &rules.loadout, &logic.world.items, |_| true)
-            }
+            Some(RulesChild::Loadout) => self.loadout.show(999999, &rules.loadout, items, |_| true),
             Some(RulesChild::BannedBlocks) => self.banned_blocks.show(),
             Some(RulesChild::BannedUnits) => self.banned_units.show(),
             Some(RulesChild::Weather) => {
@@ -890,6 +901,25 @@ impl CustomRulesDialog {
         logic: &mut crate::core::Logic,
         bundle: &Bundle,
     ) -> Option<String> {
+        self.input_content_parts(
+            event,
+            rules,
+            &mut logic.world,
+            &logic.units,
+            &logic.weather.definitions,
+            bundle,
+        )
+    }
+
+    pub fn input_content_parts(
+        &mut self,
+        event: UiInput,
+        rules: &mut Rules,
+        world: &mut crate::core::World,
+        units: &crate::entities::UnitWorld,
+        weather: &[crate::type_::Weather],
+        bundle: &Bundle,
+    ) -> Option<String> {
         if self.loadout.shown {
             match self.loadout.input(event, &mut rules.loadout, None) {
                 Some(LoadoutAction::Reset) => {
@@ -898,8 +928,7 @@ impl CustomRulesDialog {
                         crate::content::Items::COPPER,
                         100,
                     ));
-                    self.loadout
-                        .reseed(&rules.loadout, &logic.world.items, |_| true);
+                    self.loadout.reseed(&rules.loadout, &world.items, |_| true);
                     self.changed = true;
                 }
                 Some(LoadoutAction::InvalidAmount(capacity)) => {
@@ -911,22 +940,19 @@ impl CustomRulesDialog {
         } else if self.banned_blocks.shown {
             self.changed |= self.banned_blocks.input(
                 event,
-                BannedCatalog::Blocks(&logic.world.blocks),
+                BannedCatalog::Blocks(&world.blocks),
                 &mut rules.banned_blocks,
             );
         } else if self.banned_units.shown {
             self.changed |= self.banned_units.input(
                 event,
-                BannedCatalog::Units(&logic.units.unit_types),
+                BannedCatalog::Units(&units.unit_types),
                 &mut rules.banned_units,
             );
         } else if self.weather.shown {
-            self.changed |= self.weather.input(
-                event,
-                &mut rules.weather,
-                &logic.weather.definitions,
-                &mut logic.world.rng,
-            );
+            self.changed |= self
+                .weather
+                .input(event, &mut rules.weather, weather, &mut world.rng);
         } else if self.color_picker.shown {
             if let Some(color) = self.color_picker.input(event) {
                 rules.ambient_light = color;

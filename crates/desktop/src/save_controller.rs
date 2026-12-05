@@ -149,6 +149,7 @@ impl super::Application {
                 blocks: &mut self.blocks,
                 fog_renderer: &mut self.fog_renderer,
                 local_player_id: self.local_player_id,
+                command_selection: self.desktop_input.handler.command_units.clone(),
                 effect_viewport,
                 world_ui: mindustry::ui::WorldUiReset {
                     announcements: self.ui.announcements.clone(),

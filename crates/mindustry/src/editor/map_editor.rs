@@ -171,8 +171,109 @@ impl MapEditor {
     }
 
     pub fn load(&mut self, action: impl FnOnce(&mut Self)) {
-        self.loading = true;
+        self.begin_load();
         action(self);
+        self.end_load();
+    }
+
+    /// Original resize retains Tile and Building objects. It is not a new-map load.
+    pub fn resize_map(
+        &mut self,
+        world: &mut World,
+        units: &mut crate::entities::UnitWorld,
+        combat: &mut CombatWorld,
+        frame: &mut UnitFrameContext<'_, '_>,
+        size: super::map_resize_dialog::MapResizeValues,
+    ) -> std::io::Result<()> {
+        use crate::{content::Blocks, entities::units::BuildPlan,
+            io::type_io::Object, world::building_configuration::configuration_for_reference};
+        use std::rc::Rc;
+        self.clear_op();
+        let (old_width, old_height) = (world.width(), world.height());
+        let offset_x = (old_width - size.width) / 2 - size.shift_x;
+        let offset_y = (old_height - size.height) / 2 - size.shift_y;
+        let previous: Vec<_> = world.tiles.iter().map(Tile::object_ref).collect();
+        self.loading = true;
+        world.clear_buildings();
+        world.tiles.replace_grid(size.width, size.height);
+        world.logistics.states.clear_tile_bindings();
+        for x in 0..size.width {
+            for y in 0..size.height {
+                let (px, py) = (offset_x + x, offset_y + y);
+                if px < 0 || py < 0 || px >= old_width || py >= old_height {
+                    world.tiles.set(x, y, Tile::with_editor_blocks(x, y, Blocks::STONE, Blocks::AIR, Blocks::AIR));
+                    continue;
+                }
+                let tile_ref = &previous[(py * old_width + px) as usize];
+                world.tiles.restore_grid_tile(tile_ref, x, y);
+                let center = world.resolve_tile(tile_ref).build.as_ref().filter(|reference| {
+                    world.resolve_building_ref(units, reference, None).tile_ref() == tile_ref
+                }).cloned();
+                let config = center.as_ref().map(|reference| {
+                    configuration_for_reference(world, units, reference).map(Rc::new)
+                }).transpose()?;
+                world.tiles.position_restored_tile(tile_ref, x, y);
+                if let Some(reference) = center {
+                    let block = world.resolve_tile(tile_ref).block;
+                    let offset = world.block(block).offset;
+                    let ignore_resize_config = {
+                        let building = world.resolve_building_ref(units, &reference, None);
+                        world.block(building.block).ignore_resize_config
+                    };
+                    {
+                        let building = world.resolve_building_ref_mut(units, &reference, None);
+                        building.bind_tile_ref(tile_ref.clone());
+                        building.x = x as f32 * crate::world::TILE_SIZE + offset;
+                        building.y = y as f32 * crate::world::TILE_SIZE + offset;
+                    }
+                    world.logistics.states.bind_tile(&reference, tile_ref.pos());
+                    let config = config.unwrap();
+                    if !matches!(config.as_ref(), Object::Null) {
+                        let transformed = BuildPlan::point_config_shared(world, block, &config, |point| {
+                            if !ignore_resize_config {
+                                point.x = point.x.wrapping_sub(offset_x);
+                                point.y = point.y.wrapping_sub(offset_y);
+                            }
+                        })?;
+                        if !Rc::ptr_eq(&transformed, &config) {
+                            let editor = frame.state.rules.editor;
+                            frame.state.rules.editor = true;
+                            crate::net::input_calls::tile_config(frame, world, units, combat,
+                                None, Some(&reference), &transformed)?;
+                            frame.state.rules.editor = editor;
+                        }
+                    }
+                }
+            }
+        }
+        // A cropped center may still be referenced by a retained multiblock
+        // proxy. That same Building stays in the world owner, with membership
+        // still removed; only objects with no current tile move to retirement.
+        let current_buildings: BTreeSet<_> = world.tiles.iter()
+            .filter_map(|tile| tile.build.as_ref().map(|reference| reference.object_id())).collect();
+        let cropped: Vec<_> = world.buildings.values()
+            .filter(|building| !current_buildings.contains(&building.object_ref().object_id()))
+            .map(|building| building.id).collect();
+        for id in cropped {
+            let building = world.buildings.remove(&id).unwrap();
+            world.finish_removed_building(building);
+        }
+        // EditorRenderer.resize clears darkness before its full recache.
+        for tile in world.tiles.iter_mut() {
+            if world.static_walls.contains_key(&tile.block) { tile.data = 0; }
+        }
+        self.invalidations.resized = Some((size.width, size.height));
+        self.loading = false;
+        Ok(())
+    }
+
+    /// The desktop's canonical load spans reset, sector generation and renderer
+    /// conversion; these phases hold the same MapEditor.load scope.
+    pub fn begin_load(&mut self) {
+        self.loading = true;
+    }
+
+    pub fn end_load(&mut self) {
         self.loading = false;
     }
 

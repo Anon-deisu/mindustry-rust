@@ -107,6 +107,7 @@ impl LogisticsState {
             | Self::LiquidBlock
             | Self::LiquidJunction
             | Self::PowerNode
+            | Self::LongPowerNode(_)
             | Self::PowerVoid
             | Self::BeamNode(_)
             | Self::PowerDiode
@@ -114,6 +115,7 @@ impl LogisticsState {
             | Self::SolarGenerator(_)
             | Self::ThermalGenerator(_)
             | Self::ConsumeGenerator(_)
+            | Self::HeaterGenerator(_)
             | Self::NuclearReactor(_)
             | Self::ImpactReactor(_)
             | Self::VariableReactor(_)
@@ -230,6 +232,7 @@ impl LogisticsState {
             | Self::LiquidBlock
             | Self::LiquidJunction
             | Self::PowerNode
+            | Self::LongPowerNode(_)
             | Self::PowerVoid
             | Self::BeamNode(_)
             | Self::PowerDiode
@@ -237,6 +240,7 @@ impl LogisticsState {
             | Self::SolarGenerator(_)
             | Self::ThermalGenerator(_)
             | Self::ConsumeGenerator(_)
+            | Self::HeaterGenerator(_)
             | Self::NuclearReactor(_)
             | Self::ImpactReactor(_)
             | Self::VariableReactor(_)
@@ -296,6 +300,7 @@ impl LogisticsState {
             | Self::LiquidBlock
             | Self::LiquidJunction
             | Self::PowerNode
+            | Self::LongPowerNode(_)
             | Self::PowerVoid
             | Self::BeamNode(_)
             | Self::PowerDiode
@@ -303,6 +308,7 @@ impl LogisticsState {
             | Self::SolarGenerator(_)
             | Self::ThermalGenerator(_)
             | Self::ConsumeGenerator(_)
+            | Self::HeaterGenerator(_)
             | Self::NuclearReactor(_)
             | Self::ImpactReactor(_)
             | Self::VariableReactor(_)
@@ -377,6 +383,7 @@ impl LogisticsState {
             | Self::LiquidBlock
             | Self::LiquidJunction
             | Self::PowerNode
+            | Self::LongPowerNode(_)
             | Self::PowerVoid
             | Self::BeamNode(_)
             | Self::PowerDiode
@@ -384,6 +391,7 @@ impl LogisticsState {
             | Self::SolarGenerator(_)
             | Self::ThermalGenerator(_)
             | Self::ConsumeGenerator(_)
+            | Self::HeaterGenerator(_)
             | Self::NuclearReactor(_)
             | Self::ImpactReactor(_)
             | Self::VariableReactor(_)

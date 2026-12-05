@@ -137,6 +137,7 @@ impl Logic {
         });
         let mut units = UnitWorld::new(
             world.sync_entities.clone(),
+            world.draw_entities.clone(),
             state.teams.unit_counts(),
             unit_content_count,
         );
@@ -149,7 +150,11 @@ impl Logic {
                 .as_nanos() as i64,
         );
         let physics = PhysicsProcess::new(std::array::from_fn(|_| physics_random.next_long()));
-        let players = crate::entities::PlayerWorld::new(world.sync_entities.clone());
+        let players = crate::entities::PlayerWorld::new(
+            world.sync_entities.clone(),
+            world.draw_entities.clone(),
+        );
+        let effects = crate::entities::effect::EffectSystem::new(world.draw_entities.clone());
         Self {
             time: crate::arc::util::Time::default(),
             world,
@@ -157,7 +162,7 @@ impl Logic {
             combat: CombatWorld::default(),
             units,
             players,
-            effects: crate::entities::effect::EffectSystem::new(),
+            effects,
             pathfinder,
             spawner: WaveSpawner::new(),
             weather: WeatherWorld::default(),
@@ -323,7 +328,9 @@ impl Logic {
     }
 
     pub fn clear_groups(&mut self, services: &mut RuntimeServices<'_>) -> io::Result<()> {
-        use crate::entities::{all_group::AllEntity, sync_group::SyncEntity};
+        use crate::entities::{
+            all_group::AllEntity, draw_group::DrawEntity, sync_group::SyncEntity,
+        };
         let all = self.world.all_entities.clone();
         all.try_clear(|entity| {
             match entity {
@@ -405,6 +412,54 @@ impl Logic {
             }
             Ok::<(), io::Error>(())
         })?;
+        let draw = self.world.draw_entities.clone();
+        draw.try_clear(|entity| {
+            match entity {
+                DrawEntity::Unit(reference) => self.units.remove_ref(
+                    &mut self.world, &mut self.combat, &reference, None,
+                ),
+                DrawEntity::Bullet(reference) => {
+                    self.combat.clear_captured_bullet(&mut self.world, &reference)
+                }
+                DrawEntity::Effect(reference) => {
+                    self.effects.remove_ref(&reference, &self.world.entity_free_queue)
+                }
+                DrawEntity::Player(reference) => self.players.remove_handle(
+                    &reference, &mut self.world, &mut self.units, &self.state.rules,
+                ).map_err(io::Error::other)?,
+                DrawEntity::Fire(reference) => Fires::remove_ref(&mut self.world, &reference),
+                DrawEntity::Puddle(reference) => Puddles::remove_ref(&mut self.world, &reference),
+                DrawEntity::Decal(reference) => {
+                    crate::entities::decals::Decals::remove_ref(&mut self.world, &reference)
+                }
+                DrawEntity::LaunchPayload(reference) => {
+                    let mut frame = UnitFrameContext {
+                        state: &mut self.state,
+                        paths: &mut self.pathfinder,
+                        fog: &mut self.fog,
+                        players: &mut self.players,
+                        effects: &mut self.effects,
+                        spawner: &mut self.spawner,
+                        unit_physics: &mut self.physics,
+                        services,
+                    };
+                    let mut access = crate::entities::UnitCombatAccess::new(&mut self.units);
+                    self.world.remove_launch_payload(
+                        &reference, &mut self.combat, &mut access, &mut frame,
+                    )?;
+                }
+                DrawEntity::WorldLabel(reference) => {
+                    let mut context = crate::net::world_label_context::NetworkWorldLabelContext {
+                        net: &mut *services.net,
+                        client: services.net_client.as_deref_mut(),
+                    };
+                    crate::entities::world_labels::WorldLabels::remove(
+                        &mut self.world, &reference, &mut context,
+                    );
+                }
+            }
+            Ok::<(), io::Error>(())
+        })?;
         self.world.puddles.clear_sync_mapping();
         Ok(())
     }
@@ -420,7 +475,9 @@ impl Logic {
         clear_groups(self).map_err(LogicResetError::ClearGroups)?;
         self.world.timers.clear();
         self.units.mining = Default::default();
+        let queued_commands = std::mem::take(&mut self.units.ai.queued_commands);
         self.units.ai = Default::default();
+        self.units.ai.queued_commands = queued_commands;
         self.units.unit_index = Default::default();
         self.events.push(LogicEvent::Reset);
         reset_event(self).map_err(LogicResetError::ResetEvent)?;
@@ -524,6 +581,7 @@ impl Logic {
         delta_seconds: f32,
         services: &mut RuntimeServices<'_>,
     ) -> io::Result<()> {
+        crate::game::map_objectives::collect_map_objectives();
         self.network_client = services.net.client();
         self.units.headless = services.headless;
         if let Some(player) = services.local_player_id {
@@ -607,6 +665,24 @@ impl Logic {
             if !self.network_client && !self.state.is_editor() {
                 self.update_weather(delta);
                 self.fill_core_items();
+            }
+
+            if !self.state.is_editor() {
+                let environment = crate::game::objective_runtime::ObjectiveEnvironment {
+                    selected_units: services.command_selection.clone(),
+                    weather: &self.weather.definitions,
+                };
+                let mut frame = UnitFrameContext {
+                    state: &mut self.state, paths: &mut self.pathfinder, fog: &mut self.fog,
+                    players: &mut self.players, effects: &mut self.effects, spawner: &mut self.spawner,
+                    unit_physics: &mut self.physics, services,
+                };
+                let events = crate::game::objective_runtime::update_map_objectives(
+                    &mut self.world, &mut self.units, &mut self.combat, &mut frame, &environment, delta,
+                )?;
+                for event in events {
+                    if let Some(error) = event.script_error { eprintln!("[ObjectiveScript] {error}"); }
+                }
             }
 
             if self.state.rules.waves
@@ -1653,7 +1729,9 @@ pub fn effect_parent(
     if let Some(building) = world.buildings.get(&id) {
         return Some(ParentTransform {
             position: Vec2::new(building.x, building.y),
-            rotation: world.defense.turrets.build_rotation(id),
+            rotation: crate::world::blocks::units::repair_turret_parent::rotation(
+                world, units, &building.reference, None,
+            ).or_else(|| world.defense.turrets.build_rotation(id)),
         });
     }
     combat.bullets.get(&id).map(|bullet| ParentTransform {

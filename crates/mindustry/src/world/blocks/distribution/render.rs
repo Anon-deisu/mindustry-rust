@@ -559,6 +559,9 @@ impl LogisticsRuntime {
             LogisticsBlock::ConsumeGenerator(config) => {
                 return Some(config.generator.drawer.final_icons(block, regions));
             }
+            LogisticsBlock::HeaterGenerator(config) => {
+                return Some(config.consumer.generator.drawer.final_icons(block, regions));
+            }
             LogisticsBlock::NuclearReactor(config) => {
                 return Some(config.generator.drawer.final_icons(block, regions));
             }

@@ -618,7 +618,7 @@ pub fn install_stored_map(
         Ok(())
     })();
     if finish_load && opened_load {
-        world.end_map_load(access, frame)?;
+        world.end_map_load(combat, access, frame)?;
     }
     result
 }

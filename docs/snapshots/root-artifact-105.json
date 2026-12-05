@@ -1,0 +1,21 @@
+{
+  "executable": "Mindustry.exe",
+  "launcher": "Play-Mindustry.cmd",
+  "snapshot": "snapshot105",
+  "base_source_commit": "0cf9a4682be9f1269d2d2ae5d663231102dc4209",
+  "source_manifest": "target/verification/snapshot105-src.json",
+  "sha256": "28caadaabe81110e71ad051f2b241a7275dd47753df893f2dbeb6587b4555057",
+  "assets": "target/assets",
+  "verification": [
+    "target/verification/check102-exit.txt",
+    "target/verification/build105-exit.txt",
+    "target/verification/native105-acceptance.json",
+    "target/verification/native102-acceptance.json"
+  ],
+  "verified_scope": "105 actual EditorMaps->NewMap->MapInfo->6 Assets tabs->return->Save, msav name/description/author and200x200 verified; root visually inspected corrected new editor icons.102 actual gameplay build/save/reset/load165+Duo250/postdemolish183 separately dated;105 differs only8 UI files. New implementation families require further individual runtime acceptance.",
+  "performance_feature": "OS sampler and menu setting were verified in base44a; same source retained",
+  "visual_fidelity": "89d accepted shared UI alignment retained in stable102;105 new MapInfo/Assets/EditorMaps standalone icons visually accepted, measured MapInfo6 complete buttons within0.5px/footers0px. Lower clipped seventh MapInfo button is not treated as full layout approval. Full UI fidelity incomplete.",
+  "previous_sha256": "11d9855f4e5af157a38b0b8eb5cb245fdf012a7336d5cb99ca2c449f187524bd",
+  "updated_utc": "2026-12-04T12:26:10.163866+00:00",
+  "replacement_policy": "Replace only after successful build, native startup and previously working basic build interaction; otherwise retain verified artifact."
+}

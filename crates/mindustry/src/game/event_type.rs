@@ -212,9 +212,9 @@ event!(PickupEvent { carrier: crate::entities::unit_ref::UnitRef, unit: Option<c
 event!(PayloadDropEvent { carrier: crate::entities::unit_ref::UnitRef, unit: Option<crate::entities::unit_ref::UnitRef>, build: Option<BuildingRef> });
 event!(UnitControlEvent { player: EntityHandle, unit: Option<crate::entities::unit_ref::UnitRef> });
 event!(BuildingCommandEvent {
-    player: EntityId,
-    building: EntityId,
-    position: Vec2
+    player: EntityHandle,
+    building: BuildingRef,
+    position: crate::world::command_building::CommandPositionRef
 });
 event!(GameOverEvent { winner: TeamId });
 event!(CoreChangeEvent { core: BuildingRef });

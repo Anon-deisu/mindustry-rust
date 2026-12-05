@@ -168,22 +168,19 @@ fn valid(
     !adjacent(world, tile, block, reference)
 }
 
-fn links(
-    world: &mut World,
-    combat: &mut CombatWorld,
-    access: &mut UnitCombatAccess<'_>,
-    frame: &mut UnitFrameContext<'_, '_>,
-    receiver: &BuildingRef,
+fn prepare_links(
+    world: &World,
+    access: &UnitCombatAccess<'_>,
     tile: &TileRef,
     block: ContentId,
     team: TeamId,
     potential: bool,
-    mut detached: Option<&mut Unit>,
-) -> io::Result<()> {
+    detached: Option<&Unit>,
+) -> bool {
     if potential {
         let node = world.logistics.definitions[&block].power_node().unwrap();
         if !node.autolink {
-            return Ok(());
+            return false;
         }
     }
     SCRATCH.with(|s| {
@@ -281,11 +278,24 @@ fn links(
     if potential {
         SCRATCH.with(|s| s.borrow_mut().returned = 0);
     }
-    let mut index = 0;
+    true
+}
+
+/// Validity is evaluated again between each source callback; placed callbacks
+/// can synchronously merge graphs or replace the original scratch candidates.
+fn next_link(
+    world: &World,
+    access: &UnitCombatAccess<'_>,
+    tile: &TileRef,
+    block: ContentId,
+    team: TeamId,
+    potential: bool,
+    detached: Option<&Unit>,
+    index: &mut usize,
+) -> Option<BuildingRef> {
     loop {
-        let other = SCRATCH.with(|s| s.borrow().builds.get(index).cloned());
-        let Some(other) = other else { break };
-        index += 1;
+        let other = SCRATCH.with(|s| s.borrow().builds.get(*index).cloned())?;
+        *index += 1;
         if !valid(
             world,
             access,
@@ -311,10 +321,53 @@ fn links(
             }
         }
         let other_build = resolve_building(world, access, &other, detached.as_deref(), None);
-        let (graph, other_pos) = (other_build.power.as_ref().unwrap().graph, other_build.tile);
+        let graph = other_build.power.as_ref().unwrap().graph;
         SCRATCH.with(|s| {
             s.borrow_mut().graphs.insert(graph);
         });
+        return Some(other);
+    }
+}
+
+/// PowerNode.drawPlace uses the same getPotentialLinks traversal as placed.
+/// Each callback receives the original candidate reference in source order.
+pub fn preview_links(
+    world: &World,
+    access: &UnitCombatAccess<'_>,
+    tile: &TileRef,
+    block: ContentId,
+    team: TeamId,
+    mut each: impl FnMut(&BuildingRef),
+) {
+    if !prepare_links(world, access, tile, block, team, true, None) {
+        return;
+    }
+    let mut index = 0;
+    while let Some(other) = next_link(world, access, tile, block, team, true, None, &mut index) {
+        each(&other);
+    }
+}
+
+fn links(
+    world: &mut World,
+    combat: &mut CombatWorld,
+    access: &mut UnitCombatAccess<'_>,
+    frame: &mut UnitFrameContext<'_, '_>,
+    receiver: &BuildingRef,
+    tile: &TileRef,
+    block: ContentId,
+    team: TeamId,
+    potential: bool,
+    mut detached: Option<&mut Unit>,
+) -> io::Result<()> {
+    if !prepare_links(world, access, tile, block, team, potential, detached.as_deref()) {
+        return Ok(());
+    }
+    let mut index = 0;
+    while let Some(other) = next_link(
+        world, access, tile, block, team, potential, detached.as_deref(), &mut index,
+    ) {
+        let other_pos = resolve_building(world, access, &other, detached.as_deref(), None).tile;
         if potential {
             if !resolve_building(world, access, receiver, detached.as_deref(), None)
                 .power

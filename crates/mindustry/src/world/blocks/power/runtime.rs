@@ -60,9 +60,12 @@ impl LogisticsRuntime {
         mut state: ConsumptionState,
     ) -> ConsumptionState {
         state.should_consume = self.should_consume(building);
-        if let Some(LogisticsState::ConsumeGenerator(generator)) =
-            self.states.get_mut(&building.tile)
-        {
+        let generator = match self.states.get_mut(&building.tile) {
+            Some(LogisticsState::ConsumeGenerator(generator)) => Some(generator),
+            Some(LogisticsState::HeaterGenerator(generator)) => Some(&mut generator.consumer),
+            _ => None,
+        };
+        if let Some(generator) = generator {
             state.trigger_valid = generator.generator.generate_time > 0.0;
             if building.enabled || state.cheating || !block.has_consumers {
                 let filter = block
@@ -117,6 +120,16 @@ impl super::PowerWorld for ReferencePowerWorld<'_, '_> {
     }
     fn requested_power(&self, reference: &BuildingRef) -> f32 {
         let building = self.building(reference);
+        if matches!(self.world.defense.blocks.get(&building.block), Some(crate::world::blocks::defense::runtime::DefenseBlock::RepairTurret(_))) {
+            let parts = crate::world::blocks::defense::block_unit_world::building_ref_parts(self.world, self.access);
+            let payload = self.detached_unit.as_deref()
+                .and_then(|unit| crate::world::building_ref::find_in_unit(unit, reference))
+                .or_else(|| parts.find_payload(reference));
+            let state = payload.and_then(|p| p.defense.as_ref()).and_then(|p| p.defense.as_ref())
+                .or_else(|| self.world.defense.states.get(&building.id)).unwrap();
+            let crate::world::blocks::defense::runtime::DefenseState::RepairTurret(state) = state else { unreachable!() };
+            return if state.target.is_some() { self.world.block(building.block).cons_power.as_ref().unwrap().usage } else { 0.0 };
+        }
         if self.world.cargo.definitions.contains_key(&building.block) {
             let body = self.world.cargo.state_ref(reference);
             return self.world.block(building.block).cons_power.as_ref().unwrap()
@@ -176,6 +189,88 @@ impl super::PowerWorld for ReferencePowerWorld<'_, '_> {
 }
 
 impl ReferencePowerWorld<'_, '_> {
+    fn node_link_valid(&self, receiver: &BuildingRef, other: Option<&BuildingRef>) -> bool {
+        use super::PowerWorld;
+        let Some(other) = other else { return false; };
+        let building = self.building(receiver);
+        let other = self.building(other);
+        let config = self.world.logistics.definitions[&building.block].power_node().unwrap();
+        config.link_valid_buildings(self.world, building, other, true)
+    }
+
+    fn reflow_configured_node(&mut self, receiver: &BuildingRef, delta: f32) -> i32 {
+        let mut graph = PowerGraph::new();
+        let replaced = graph.reflow(self, receiver);
+        for old in replaced { self.world.retire_power_graph(old); }
+        graph.update(self, delta);
+        let id = graph.id();
+        self.world.logistics.graphs.insert(id, graph);
+        id
+    }
+
+    fn configure_node_link(&mut self, receiver: &BuildingRef, target: TilePosition, delta: f32) -> bool {
+        use super::PowerWorld;
+        let other = self.world.current_build_ref(target);
+        let contains = self.building(receiver).power.as_ref().unwrap().links.contains(&target);
+        let valid = other.as_ref().is_some_and(|other| self.building(other).power.is_some());
+        if contains {
+            let position = self.building(receiver).pos();
+            let links = &mut self.building_mut(receiver).power.as_mut().unwrap().links;
+            let index = links.iter().position(|&link| link == target).unwrap();
+            links.remove(index);
+            if valid {
+                let links = &mut self.building_mut(other.as_ref().unwrap()).power.as_mut().unwrap().links;
+                if let Some(index) = links.iter().position(|&link| link == position) {
+                    links.remove(index);
+                }
+            }
+            let first = self.reflow_configured_node(receiver, delta);
+            if valid {
+                let other = other.as_ref().unwrap();
+                if self.building(other).power.as_ref().unwrap().graph != first {
+                    self.reflow_configured_node(other, delta);
+                }
+            }
+            true
+        } else if self.node_link_valid(receiver, other.as_ref()) && valid && {
+            let building = self.building(receiver);
+            let config = self.world.logistics.definitions[&building.block].power_node().unwrap();
+            (building.power.as_ref().unwrap().links.len() as i32) < config.max_nodes
+        } {
+            let other = other.as_ref().unwrap();
+            let position = self.building(receiver).pos();
+            let other_position = self.building(other).pos();
+            let links = &mut self.building_mut(receiver).power.as_mut().unwrap().links;
+            if !links.contains(&other_position) { links.push(other_position); }
+            if self.building(other).team == self.building(receiver).team {
+                let links = &mut self.building_mut(other).power.as_mut().unwrap().links;
+                if !links.contains(&position) { links.push(position); }
+            }
+            // Both callbacks invoke receiver.power.graph.addGraph(other.power.graph).
+            self.world.beam_merge_power_ref(
+                receiver, other, self.access,
+                self.detached_unit.as_deref_mut(), self.detached_building.as_deref_mut(),
+            );
+            true
+        } else {
+            false
+        }
+    }
+
+    fn configure_node_offsets(&mut self, receiver: &BuildingRef, offsets: &[[i32; 2]], delta: f32) {
+        use super::PowerWorld;
+        // The source explicitly copies IntSeq before invoking each Integer handler.
+        let old = self.building(receiver).power.as_ref().unwrap().links.clone();
+        for target in old { self.configure_node_link(receiver, target, delta); }
+        for &[dx, dy] in offsets {
+            let building = self.building(receiver);
+            let x = building.tile_x().wrapping_add(dx);
+            let y = building.tile_y().wrapping_add(dy);
+            let target = (x as i16 as i32) << 16 | y as i16 as u16 as i32;
+            self.configure_node_link(receiver, target, delta);
+        }
+    }
+
     fn reflow_team_branch(&mut self, receiver: &BuildingRef) {
         let mut graph = PowerGraph::new();
         let replaced = graph.reflow(self, receiver);
@@ -201,6 +296,28 @@ impl ReferencePowerWorld<'_, '_> {
 }
 
 impl World {
+    /// PowerNode's registered Integer handler on the original live, carried,
+    /// retired, or synchronously detached receiver.
+    pub fn configure_power_link_ref(
+        &mut self, receiver: &BuildingRef, target: TilePosition,
+        access: &mut UnitCombatAccess<'_>, delta: f32,
+        detached_unit: Option<&mut Unit>, detached_building: Option<&mut Building>,
+    ) -> bool {
+        ReferencePowerWorld { world: self, access, detached_unit, detached_building }
+            .configure_node_link(receiver, target, delta)
+    }
+
+    /// Point2[] invokes the same registered Integer handler for every old and
+    /// new link; receiver identity is retained across all graph callbacks.
+    pub fn configure_power_offsets_ref(
+        &mut self, receiver: &BuildingRef, offsets: &[[i32; 2]],
+        access: &mut UnitCombatAccess<'_>, delta: f32,
+        detached_unit: Option<&mut Unit>, detached_building: Option<&mut Building>,
+    ) {
+        ReferencePowerWorld { world: self, access, detached_unit, detached_building }
+            .configure_node_offsets(receiver, offsets, delta);
+    }
+
     /// BeamNode.updateDirections creates this original graph before testing
     /// whether the old endpoint belongs to it after the first reflow.
     pub(crate) fn beam_reflow_power_ref(
@@ -321,13 +438,9 @@ impl World {
                 .len()
                 < config.max_nodes as usize
         {
-            self.build_at_mut(position)
-                .unwrap()
-                .power
-                .as_mut()
-                .unwrap()
-                .links
-                .push(target);
+            let other_position = self.build_at(target).unwrap().pos();
+            let links = &mut self.build_at_mut(position).unwrap().power.as_mut().unwrap().links;
+            if !links.contains(&other_position) { links.push(other_position); }
             let other = self.build_at_mut(target).unwrap().power.as_mut().unwrap();
             if !other.links.contains(&position) {
                 other.links.push(position);
@@ -639,6 +752,7 @@ pub fn generator_state(state: &LogisticsState) -> Option<&GeneratorBuild> {
         LogisticsState::SolarGenerator(state) => Some(state),
         LogisticsState::ThermalGenerator(state) => Some(&state.generator),
         LogisticsState::ConsumeGenerator(state) => Some(&state.generator),
+        LogisticsState::HeaterGenerator(state) => Some(&state.consumer.generator),
         LogisticsState::NuclearReactor(state) => Some(&state.generator),
         LogisticsState::ImpactReactor(state) => Some(&state.generator),
         LogisticsState::VariableReactor(state) => Some(&state.base),
@@ -677,6 +791,12 @@ impl LogisticsState {
                 state
                     .generator
                     .power_production(&config.generator, building.enabled),
+            ),
+            (LogisticsBlock::HeaterGenerator(config), Self::HeaterGenerator(state)) => Some(
+                state
+                    .consumer
+                    .generator
+                    .power_production(&config.consumer.generator, building.enabled),
             ),
             (LogisticsBlock::NuclearReactor(config), Self::NuclearReactor(state)) => Some(
                 state

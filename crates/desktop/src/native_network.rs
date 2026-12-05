@@ -177,6 +177,7 @@ impl NetworkReadHooks for DesktopReadHooks<'_> {
             minimap,
             player_units,
             local_player_id: Some(local_player),
+            command_selection: Some(self.input.command_units.clone()),
             headless: false,
             effect_viewport: Some(self.camera.view(self.frame_size[0], self.frame_size[1])),
         };
@@ -483,6 +484,7 @@ impl DesktopClientContext<'_> {
             blocks: self.blocks,
             fog_renderer: self.fog_renderer,
             local_player_id: *self.local_player,
+            command_selection: self.input.command_units.clone(),
             world_ui: mindustry::ui::WorldUiReset {
                     announcements: self.ui.announcements.clone(),
                 labels: &mut self.ui.labels,
@@ -627,6 +629,7 @@ impl DesktopClientContext<'_> {
             minimap: Some(minimap),
             player_units: self.player_units,
             local_player_id: Some(*self.local_player),
+            command_selection: Some(self.input.command_units.clone()),
             headless: false,
             effect_viewport: Some(viewport),
         };
@@ -921,6 +924,7 @@ impl super::Application {
                                 minimap: Some(minimap),
                                 player_units: &mut self.player_units,
                                 local_player_id: Some(self.local_player_id),
+                                command_selection: Some(self.desktop_input.handler.command_units.clone()),
                                 headless: false,
                                 effect_viewport: Some(viewport),
                             };
@@ -1374,6 +1378,11 @@ impl super::Application {
                     )
                 })
             }),
+            id if mindustry::net::input_calls::handles(id) => {
+                self.with_simulation(|logic, services| {
+                    receive_input_rpc(logic, services, Some(connection), &packet)
+                })
+            }
             RpcId::MenuChoose => {
                 let (id, option) =
                     packet.read(|input| Ok((input.read_i32()?, input.read_i32()?)))?;
@@ -1721,6 +1730,7 @@ fn admin_request(
         minimap,
         player_units,
         local_player_id,
+        command_selection,
         headless,
         effect_viewport,
     } = services;
@@ -1755,6 +1765,7 @@ fn admin_request(
                 minimap: minimap.as_deref_mut(),
                 player_units: &mut **player_units,
                 local_player_id: *local_player_id,
+                command_selection: command_selection.clone(),
                 headless: *headless,
                 effect_viewport: *effect_viewport,
             };
@@ -1801,6 +1812,54 @@ fn present_command(
             audio.play_ui("uiChat");
         }
     }
+}
+
+/// Both native server and client dispatch reach the generated input-call reader.
+/// It owns caller decoding, the original body, then the schema's reliable forward.
+fn receive_input_rpc(
+    logic: &mut Logic,
+    services: &mut RuntimeServices<'_>,
+    connection: Option<ConnectionId>,
+    packet: &RpcPacket,
+) -> io::Result<()> {
+    let weathers = &logic.weather.definitions;
+    let mut frame = UnitFrameContext {
+        state: &mut logic.state,
+        paths: &mut logic.pathfinder,
+        fog: &mut logic.fog,
+        players: &mut logic.players,
+        effects: &mut logic.effects,
+        spawner: &mut logic.spawner,
+        unit_physics: &mut logic.physics,
+        services,
+    };
+    mindustry::net::input_calls::read_input_call(
+        &mut frame,
+        &mut logic.world,
+        &mut logic.units,
+        &mut logic.combat,
+        connection,
+        packet,
+        &|key, world, units, frame| {
+            use mindustry::ctype::ContentType;
+            let content = match key.content_type {
+                ContentType::Block => &world.blocks[key.id as usize].content,
+                ContentType::Item => &world.items[key.id as usize].unlockable,
+                ContentType::Liquid => &world.liquids[key.id as usize].unlockable,
+                ContentType::Unit => &units.unit_type(key.id).unlockable,
+                ContentType::Status => &units.status_effects[key.id as usize].unlockable,
+                ContentType::Weather => &weathers[key.id as usize].unlockable,
+                ContentType::Planet => &frame.services.planets[key.id as usize].unlockable,
+                ContentType::Sector => &frame.services.presets[key.id as usize].unlockable,
+                ContentType::Team => return Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "TeamEntry canonical content owner is not implemented",
+                )),
+                _ => unreachable!("TypeIO validates UnlockableContent before tech-node lookup"),
+            };
+            Ok(content.tech_node.is_some())
+        },
+    )
 }
 
 fn receive_client_rpc(
@@ -2044,6 +2103,14 @@ fn receive_client_rpc(
                 }
             })?;
         }
+        RpcId::CompleteObjective => {
+            let index = packet.read(|input| input.read_i32())?;
+            let delta = logic.time.delta;
+            let error = context.with_frame(client, logic, net, |world, units, combat, frame| {
+                mindustry::game::objective_runtime::complete_objective_body(world, units, combat, frame, index, delta)
+            })?;
+            if let Some(error) = error { eprintln!("[ObjectiveScript] {error}"); }
+        }
         RpcId::CreateBullet => {
             let spawn = packet.read(|input| {
                 let mut spawn = mindustry::entities::BulletSpawn::new(
@@ -2103,6 +2170,11 @@ fn receive_client_rpc(
                     world, frame, (position != -1).then_some(position), id,
                 );
                 Ok(())
+            })?;
+        }
+        id if mindustry::net::input_calls::handles(id) => {
+            context.with_services(client, logic, net, |logic, services| {
+                receive_input_rpc(logic, services, None, &packet)
             })?;
         }
         id if mindustry::net::item_transfer_calls::handles(id) => {

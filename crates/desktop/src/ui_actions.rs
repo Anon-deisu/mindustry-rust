@@ -48,6 +48,8 @@ use std::{
 };
 
 pub enum NativeUiFileRequest {
+    EditorMapsImport,
+    MapAssets(crate::map_assets_editor::MapAssetsFileRequest),
     EditorImport,
     EditorImageImport,
     EditorExport,
@@ -80,7 +82,13 @@ struct CommunityFetch {
     result: Receiver<Result<Vec<ServerGroup>, String>>,
 }
 
-enum EditorLoadTask {
+pub(super) enum EditorLoadTask {
+    Resize(mindustry::editor::map_resize_dialog::MapResizeValues),
+    SectorGenerateStart { sector: mindustry::type_::SectorId, seed: i32 },
+    GenerateSector { sector: mindustry::type_::SectorId, seed: i32 },
+    NewMap(String),
+    OpenMap(PathBuf),
+    ImportMaps(Vec<PathBuf>),
     Catalog(usize),
     File(PathBuf),
     Image(PathBuf),
@@ -88,6 +96,8 @@ enum EditorLoadTask {
 
 #[derive(Default)]
 pub struct NativeUiState {
+    pub editor_audio: crate::map_asset_audio::MapAssetAudioState,
+    pub map_processors: crate::map_processors_editor::MapProcessorsNative,
     discovery: Option<(u64, Receiver<DiscoveryEvent>)>,
     pings: Vec<ServerPing>,
     community: Option<CommunityFetch>,
@@ -108,6 +118,10 @@ impl super::Application {
             .join
             .load(&self.ui.settings.settings, &Version::custom());
         self.ui.host.load(&self.ui.settings.settings);
+        self.ui.mods.capabilities.github = true;
+        self.ui.mods.capabilities.browser = true;
+        self.ui.mods.capabilities.reload = true;
+        self.ui.mods.capabilities.view_content = true;
         self.ui.set_rule_planets(&self.planets);
         self.ui.game_data.set_planets(&self.planets);
         let mut mod_files = Vec::new();
@@ -219,6 +233,18 @@ impl super::Application {
                 self.ui.settings.settings.autosave()?;
             }
             UiAction::Mods => {
+                let visibility = super::visibility(&self.logic);
+                let context = mindustry::ui::dialogs::database_context::DatabaseContext {
+                    logic: &self.logic,
+                    planets: &self.planets,
+                    presets: &self.sector_presets,
+                    registry: &self.content,
+                    visibility: &visibility,
+                    advanced_launch_pad_unlocked: super::advanced_launch_unlocked(&self.logic),
+                };
+                self.ui.mods.set_content_counts(
+                    mindustry::ui::dialogs::mod_content_dialog::ModContentDialog::content_counts(&context),
+                );
                 self.ui
                     .mods
                     .sync(&self.mods, &self.ui.settings.settings, &Version::custom());
@@ -226,9 +252,7 @@ impl super::Application {
             }
             UiAction::Schematics => self.ui.schematics.show(),
             UiAction::Editor => {
-                self.reset_logic()?;
-                self.ui.editor.begin_edit(&mut self.logic.world);
-                self.map_render_dirty = true;
+                self.show_editor_maps()?;
             }
             UiAction::PlayMap { path, mode }
                 if self.ui.editor.shown
@@ -242,12 +266,24 @@ impl super::Application {
             UiAction::PauseCommand(PauseCommand::ResumeAfterPlaytest) => {
                 self.resume_editor_playtest()?;
             }
+            UiAction::MapAssetsCommand(mindustry::editor::map_assets_dialog::MapAssetsCommand::Guide) => {
+                return Ok(Some(UiAction::OpenUri("https://mindustrygame.github.io/wiki/datapatches/".into())));
+            }
+            UiAction::MapAssetsCommand(command) => self.map_assets_command(command)?,
+            UiAction::MapObjectivesCommand(command) => return self.handle_map_objectives(command),
+            UiAction::MapResizeCommand(command) => self.map_resize_command(command),
+            UiAction::MapProcessorsCommand(command) => self.map_processors_command(command)?,
+            UiAction::PauseCommand(PauseCommand::WorldProcessors) => self.show_map_processors()?,
+            UiAction::SectorGenerateCommand(command) => self.sector_generate_command(command),
+            UiAction::MapInfoCommand(command) => self.map_info_command(command)?,
             UiAction::EditorCommand(command) => self.editor_command(command)?,
+            UiAction::EditorMapsCommand(command) => self.editor_maps_command(command)?,
             UiAction::SchematicCommand(command) => self.schematic_command(command)?,
             UiAction::JoinCommand(command) => self.join_command(command)?,
             UiAction::HostCommand(command) => self.host_command(command)?,
             UiAction::AdministrationCommand(command) => self.administration_command(command)?,
             UiAction::ModsCommand(command) => self.mods_command(command)?,
+            UiAction::ModBrowserCommand(command) => self.mod_browser_command(command)?,
             UiAction::PlayerListCommand(command) => self.player_list_command(command)?,
             UiAction::ChatCommand(command) => self.chat_command(command)?,
             UiAction::MenuCommand(command) => self.menu_command(command)?,
@@ -297,8 +333,12 @@ impl super::Application {
         Ok(None)
     }
 
-    fn editor_command(&mut self, command: EditorCommand) -> Result<(), Box<dyn Error>> {
+    pub(super) fn editor_command(&mut self, command: EditorCommand) -> Result<(), Box<dyn Error>> {
         match command {
+            EditorCommand::SectorGenerate => self.show_sector_generate(),
+            EditorCommand::Assets => self.show_editor_assets()?,
+            EditorCommand::Resize => self.show_map_resize(),
+            EditorCommand::Info => self.show_editor_map_info()?,
             EditorCommand::Locales => {
                 let text = self.ui.editor.editor.tags.get("locales").map(String::as_str).unwrap_or("{}");
                 let parsed = mindustry::editor::map_locales_model::MapLocalesModel::read_json(text);
@@ -435,7 +475,7 @@ impl super::Application {
             rules.allow_edit_rules = false;
             rules.objective_flags.clear();
             for index in 0..rules.objectives.all().len() {
-                rules.objectives.get_mut(index as i32).unwrap().kind.reset();
+                rules.objectives.get_ref(index as i32).unwrap().borrow_mut().kind.reset();
             }
             self.logic.state.stats = mindustry::game::GameStats::default();
             self.ui.editor.editor.tags.insert(
@@ -504,6 +544,11 @@ impl super::Application {
                 mindustry::maps::maps::write_map(runtime, &mut map, false)
             })?;
             map.workshop = workshop.is_some();
+            let previous = self.ui.custom.list.maps.iter()
+                .find(|previous| previous.name() == map.name()).map(|map| map.reference());
+            if let Some(previous) = previous {
+                self.dispose_editor_map_preview(&previous);
+            }
             mindustry::maps::maps::finish_save(&mut self.ui.custom.list.maps, map.clone());
             self.ui.editor.saved_map(&map);
             self.ui.show_info_fade("@editor.saved");
@@ -525,7 +570,7 @@ impl super::Application {
         Ok(true)
     }
 
-    fn schedule_editor_load(&mut self, task: EditorLoadTask) {
+    pub(super) fn schedule_editor_load(&mut self, task: EditorLoadTask) {
         self.ui.loading.show("@loading");
         // UI.loadAnd -> Time.runTask(7f), using the existing native Timer wall clock.
         self.ui_actions.editor_loads.push((Instant::now() +
@@ -840,6 +885,8 @@ impl super::Application {
         };
         let result = (|| -> Result<(), Box<dyn Error>> {
             match purpose {
+                NativeUiFileRequest::EditorMapsImport => self.schedule_editor_load(EditorLoadTask::ImportMaps(files)),
+                NativeUiFileRequest::MapAssets(request) => self.complete_map_assets_file(request, files)?,
                 NativeUiFileRequest::EditorImport => self.schedule_editor_load(EditorLoadTask::File(files[0].clone())),
                 NativeUiFileRequest::EditorImageImport => self.schedule_editor_load(EditorLoadTask::Image(files[0].clone())),
                 NativeUiFileRequest::EditorExport => {
@@ -1313,21 +1360,38 @@ impl super::Application {
                     ))?;
                 }
                 ModsCommand::Browse => {
-                    return Err("Mod browser requires the catalog provider".into());
+                    let commands = self.ui.mod_browser.show(&self.mods, &self.ui.settings.settings, &Version::custom());
+                    for command in commands { self.mod_browser_command(command)?; }
+                    return Ok(false);
                 }
-                ModsCommand::ImportGithub(_) | ModsCommand::Reinstall { .. } => {
-                    return Err(
-                        "Mod installation from GitHub requires the download provider".into(),
-                    );
+                ModsCommand::ImportGithub(repo) => {
+                    self.import_github_mod(repo)?;
+                    return Ok(false);
                 }
-                ModsCommand::ViewContent(_) => {
-                    return Err("Mod content browsing requires the content dialog provider".into());
+                ModsCommand::Reinstall { repo, is_java } => {
+                    self.mod_browser_command(mindustry::ui::dialogs::mod_browser_dialog::ModBrowserCommand::ViewReleases {
+                        repo, is_java, reinstall: true,
+                    })?;
+                    return Ok(false);
+                }
+                ModsCommand::ViewContent(name) => {
+                    let loaded = self.mods.mods.iter().find(|loaded| loaded.name == name).unwrap();
+                    let visibility = super::visibility(&self.logic);
+                    let context = mindustry::ui::dialogs::database_context::DatabaseContext {
+                        logic: &self.logic,
+                        planets: &self.planets,
+                        presets: &self.sector_presets,
+                        registry: &self.content,
+                        visibility: &visibility,
+                        advanced_launch_pad_unlocked: super::advanced_launch_unlocked(&self.logic),
+                    };
+                    self.ui.mod_content.show(loaded, &context);
+                    self.ui.mod_content.resume_pointer(self.input.pointer);
+                    return Ok(false);
                 }
                 ModsCommand::Reload => {
-                    return Err(
-                        "Mod reloading requires the canonical content and script reload runtime"
-                            .into(),
-                    );
+                    self.reload_mods();
+                    return Ok(false);
                 }
                 ModsCommand::Publish(_) => {
                     return Err(
@@ -1366,9 +1430,12 @@ impl super::Application {
                 }
                 PlayerListCommand::Spectate(id) => {
                     let player = self.logic.players.player(id);
-                    self.camera.x = player.x;
-                    self.camera.y = player.y;
-                    self.desktop_input.camera_target.set(player.x, player.y);
+                    if !player.dead(&self.logic.world, &self.logic.units) {
+                        let reference = player.unit.as_ref().unwrap().clone();
+                        let position = self.desktop_input.spectate(reference, &self.logic.world, &self.logic.units);
+                        self.camera.x = position.x;
+                        self.camera.y = position.y;
+                    }
                 }
                 PlayerListCommand::AdminRequest {
                     player,
@@ -1489,7 +1556,7 @@ impl super::Application {
         Ok(())
     }
 
-    fn fire_native_ui_event<E: 'static>(&mut self, event: &mut E) -> io::Result<()> {
+    pub(super) fn fire_native_ui_event<E: 'static>(&mut self, event: &mut E) -> io::Result<()> {
         self.with_simulation(|logic, services| {
             let mut frame = mindustry::core::runtime_context::UnitFrameContext {
                 state: &mut logic.state,
@@ -1521,6 +1588,25 @@ impl super::Application {
             if self.ui_actions.editor_loads[index].0 > now { index += 1; continue; }
             let (_, task) = self.ui_actions.editor_loads.remove(index);
             let result: Result<(), Box<dyn Error>> = match task {
+                EditorLoadTask::SectorGenerateStart { sector, seed } => {
+                    // Original button loadAnd calls apply(), which schedules a
+                    // second loadAnd, then hides the options dialog.
+                    self.schedule_editor_load(EditorLoadTask::GenerateSector { sector, seed });
+                    self.ui.editor.sector_generate.hide();
+                    Ok(())
+                }
+                EditorLoadTask::GenerateSector { sector, seed } => self.apply_editor_sector(sector, seed),
+                EditorLoadTask::NewMap(name) => self.make_editor_map(name),
+                EditorLoadTask::Resize(size) => self.resize_editor_map(size).map_err(Into::into),
+                EditorLoadTask::OpenMap(path) => self.open_editor_map_file(&path),
+                EditorLoadTask::ImportMaps(files) => {
+                    for path in files {
+                        if let Err(error) = self.try_import_editor_catalog_map(&path) {
+                            self.show_editor_map_error(error.as_ref());
+                        }
+                    }
+                    Ok(())
+                }
                 EditorLoadTask::Catalog(index) => self.load_editor_catalog_map(index).map_err(Into::into),
                 EditorLoadTask::File(path) => self.import_editor_file_source(&path),
                 EditorLoadTask::Image(path) => self.import_editor_image(&path),
@@ -1555,6 +1641,7 @@ impl super::Application {
     }
 
     pub(super) fn poll_native_ui(&mut self) {
+        self.poll_mod_catalog();
         let community =
             self.ui_actions
                 .community

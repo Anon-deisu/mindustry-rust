@@ -11,6 +11,7 @@ use crate::{
         types::{
             ControllerState,
             command_ai::{CommandAI, CommandPosition},
+            command_target::CommandTarget,
         },
         unit_command::UnitCommand,
     },
@@ -23,7 +24,7 @@ use crate::{
         comp::unit_comp::Unit,
         units::{
             BuildPlan, BuildPlanRef, StatusEntry, ai_controller::AIController,
-            unit_controller::UnitControllerKind, weapon_mount::WeaponTargetId,
+            unit_controller::UnitControllerKind,
         },
     },
     type_::{ControllerFactory, ItemStack, UnitEntityKind, UnitType},
@@ -309,43 +310,34 @@ impl EntityWriter<'_> {
             if let Some(pos) = ai.target_pos {
                 type_io::write_vec2(out, Some(pos))?;
             }
-            if let Some(target) = ai.attack_target {
+            if let Some(target) = &ai.attack_target {
                 match target {
-                    WeaponTargetId::Building(id) => {
+                    CommandTarget::Building(reference) => {
                         out.write_u8(1)?;
-                        out.write_i32(self.world.buildings[&id].tile)?;
+                        out.write_i32(self.units.building_position(self.world, reference, unit))?;
                     }
-                    WeaponTargetId::Unit(id) => {
+                    CommandTarget::Unit(reference) => {
                         out.write_u8(0)?;
-                        out.write_i32(id)?;
-                    }
-                    WeaponTargetId::Position { .. } | WeaponTargetId::Bullet(_) => {
-                        return Err(io::Error::new(
-                            io::ErrorKind::InvalidInput,
-                            "CommandAI attack target is not a Building or Unit",
-                        ));
+                        out.write_i32(reference.id())?;
                     }
                 }
             }
             out.write_i8(ai.command.map_or(-1, |id| id as i8))?;
             out.write_u8(ai.command_queue.len() as u8)?;
             for entry in &ai.command_queue {
-                match *entry {
-                    CommandPosition::Target(WeaponTargetId::Building(id)) => {
+                match entry {
+                    CommandPosition::Target(CommandTarget::Building(reference)) => {
                         out.write_u8(0)?;
-                        out.write_i32(self.world.buildings[&id].tile)?;
+                        out.write_i32(self.units.building_position(self.world, reference, unit))?;
                     }
-                    CommandPosition::Target(WeaponTargetId::Unit(id)) => {
+                    CommandPosition::Target(CommandTarget::Unit(reference)) => {
                         out.write_u8(1)?;
-                        out.write_i32(id)?;
+                        out.write_i32(reference.id())?;
                     }
                     CommandPosition::Position(pos) => {
                         out.write_u8(2)?;
-                        type_io::write_vec2(out, Some(pos))?;
+                        type_io::write_vec2(out, Some(*pos))?;
                     }
-                    CommandPosition::Target(
-                        WeaponTargetId::Position { .. } | WeaponTargetId::Bullet(_),
-                    ) => out.write_u8(3)?,
                 }
             }
             let stances: Vec<_> = self
@@ -451,7 +443,8 @@ impl Default for UnitFields {
         }
     }
 }
-// Temporary wire values exist only until type (which occurs late in Java's sorted schema) is read.
+// Temporary controller fields exist until type (late in Java's sorted schema) is read.
+// Entity references bind at their read boundary, before the controller is restored.
 enum SavedController {
     Other,
     Discarded(AIController),
@@ -460,7 +453,8 @@ enum SavedController {
     Command {
         base: AIController,
         target: Option<Vec2>,
-        attack: Option<(u8, i32)>,
+        attack: Option<CommandTarget>,
+        read_attack_target: i32,
         command: Option<ContentId>,
         queue: Vec<CommandPosition>,
         stances: Vec<ContentId>,
@@ -656,8 +650,18 @@ impl EntityReader<'_> {
                 } else {
                     None
                 };
+                let mut read_attack_target = -1;
                 let attack = if has_attack {
-                    Some((input.read_u8()?, input.read_i32()?))
+                    if input.read_u8()? == 1 {
+                        self.world
+                            .build_at(input.read_i32()?)
+                            .map(|build| CommandTarget::Building(build.reference.clone()))
+                    } else {
+                        read_attack_target = input.read_i32()?;
+                        self.units
+                            .unit_ref(read_attack_target)
+                            .map(CommandTarget::Unit)
+                    }
                 } else {
                     None
                 };
@@ -676,15 +680,14 @@ impl EntityReader<'_> {
                         match input.read_u8()? {
                             0 => {
                                 if let Some(build) = self.world.build_at(input.read_i32()?) {
-                                    queue.push(CommandPosition::Target(WeaponTargetId::Building(
-                                        build.id,
+                                    queue.push(CommandPosition::Target(CommandTarget::Building(
+                                        build.reference.clone(),
                                     )));
                                 }
                             }
                             1 => {
-                                let id = input.read_i32()?;
-                                if self.units.units.contains_key(&id) {
-                                    queue.push(CommandPosition::Target(WeaponTargetId::Unit(id)));
+                                if let Some(unit) = self.units.unit_ref(input.read_i32()?) {
+                                    queue.push(CommandPosition::Target(CommandTarget::Unit(unit)));
                                 }
                             }
                             2 => queue.push(CommandPosition::Position(type_io::read_vec2(input)?)),
@@ -715,6 +718,7 @@ impl EntityReader<'_> {
                     base,
                     target,
                     attack,
+                    read_attack_target,
                     command,
                     queue,
                     stances,
@@ -737,6 +741,7 @@ impl EntityReader<'_> {
                 base,
                 target,
                 attack,
+                read_attack_target,
                 command,
                 queue,
                 stances,
@@ -747,21 +752,8 @@ impl EntityReader<'_> {
                 ai.command = command;
                 ai.command_queue = queue;
                 ai.init(def);
-                if let Some((kind, id)) = attack {
-                    if kind == 1 {
-                        ai.attack_target = self
-                            .world
-                            .build_at(id)
-                            .map(|build| WeaponTargetId::Building(build.id));
-                    } else {
-                        ai.read_attack_target = id;
-                        ai.attack_target = self
-                            .units
-                            .units
-                            .contains_key(&id)
-                            .then_some(WeaponTargetId::Unit(id));
-                    }
-                }
+                ai.attack_target = attack;
+                ai.read_attack_target = read_attack_target;
                 for id in stances {
                     ai.set_stance(&self.world.unit_stances.all[id as usize]);
                 }

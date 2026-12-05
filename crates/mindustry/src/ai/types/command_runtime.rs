@@ -1,7 +1,12 @@
 // Source: core/src/mindustry/ai/types/CommandAI.java (canonical world integration)
 use super::{
     AiContext, ControllerState,
-    command_ai::{CommandBehavior, CommandContext, CommandError, CommandPathResult, CommandUpdate},
+    boost_ai::BoostAI,
+    command_ai::{
+        CommandBehavior, CommandContext, CommandError, CommandOwnerUpdate, CommandPathResult,
+        CommandUpdate,
+    },
+    command_target::CommandTarget,
     flying_ai::FlyingAI,
     ground_ai::GroundAI,
     hug_ai::HugAI,
@@ -27,7 +32,6 @@ use crate::{
         unit_world::UnitWorld,
         units::{
             ai_controller::AIController, unit_controller::UnitController,
-            weapon_mount::WeaponTargetId,
         },
     },
     type_::{ControllerFactory, UnitType},
@@ -80,6 +84,7 @@ impl CommandContext for CommandWorld<'_, '_, '_> {
             | ControllerFactory::Flying
             | ControllerFactory::Hug
             | ControllerFactory::Suicide
+            | ControllerFactory::Boost
             | ControllerFactory::Miner
             | ControllerFactory::Repair => {
                 let base = AIController::new(unit.id, self.time, &mut self.world.rng);
@@ -88,6 +93,7 @@ impl CommandContext for CommandWorld<'_, '_, '_> {
                     ControllerFactory::Flying => NestedController::Flying(FlyingAI::new(base)),
                     ControllerFactory::Hug => NestedController::Hug(HugAI::new(base)),
                     ControllerFactory::Suicide => NestedController::Suicide(SuicideAI::new(base)),
+                    ControllerFactory::Boost => NestedController::Boost(BoostAI::new(base)),
                     ControllerFactory::Repair => NestedController::Repair(RepairAI::new(base)),
                     ControllerFactory::Miner => NestedController::Miner(MinerAI::new(base)),
                     _ => unreachable!(),
@@ -192,15 +198,8 @@ impl CommandContext for CommandWorld<'_, '_, '_> {
         );
         self.units.ai.groups[group].update_raycast(index, destination, &grid);
     }
-    fn attack_target_position(&self, target: WeaponTargetId) -> Option<Vec2> {
-        if let WeaponTargetId::Unit(id) = target {
-            let unit = self.units.units.get(&id)?;
-            if let Some(reference) = &unit.target_dummy_building {
-                let building = self.world.resolve_building_ref(self.units, reference, None);
-                return Some(Vec2::new(building.x, building.y));
-            }
-        }
-        self.ai().target(target).map(|target| target.position)
+    fn attack_target_position(&self, target: &CommandTarget, unit: &Unit) -> Vec2 {
+        target.movement_position(&self.ai(), Some(unit))
     }
     fn can_pickup_unit(&self, carrier: &Unit, definition: &UnitType, target: &Unit) -> bool {
         self.units
@@ -362,6 +361,7 @@ enum NestedController {
     Missile(MissileAI),
     Hug(HugAI),
     Suicide(SuicideAI),
+    Boost(BoostAI),
     Repair(RepairAI),
     Miner(MinerAI),
     None(NoAI),
@@ -374,6 +374,7 @@ impl NestedController {
             Self::Missile(ai) => Some(&ai.base),
             Self::Hug(ai) => Some(&ai.base),
             Self::Suicide(ai) => Some(&ai.base),
+            Self::Boost(ai) => Some(&ai.base),
             Self::Repair(ai) => Some(&ai.base),
             Self::Miner(ai) => Some(&ai.base),
             Self::None(_) => None,
@@ -386,6 +387,7 @@ impl NestedController {
             Self::Missile(ai) => Some(&mut ai.base),
             Self::Hug(ai) => Some(&mut ai.base),
             Self::Suicide(ai) => Some(&mut ai.base),
+            Self::Boost(ai) => Some(&mut ai.base),
             Self::Repair(ai) => Some(&mut ai.base),
             Self::Miner(ai) => Some(&mut ai.base),
             Self::None(_) => None,
@@ -393,6 +395,12 @@ impl NestedController {
     }
 }
 impl CommandBehavior for NestedController {
+    fn owner_update(&self) -> Option<CommandOwnerUpdate> {
+        match self {
+            Self::Boost(_) => Some(BoostAI::update_command_unit),
+            _ => None,
+        }
+    }
     fn stance_changed(&mut self, stances: &StanceBits) {
         if let Self::Miner(ai) = self {
             ai.stance_changed(stances);
@@ -460,6 +468,7 @@ impl CommandBehavior for NestedController {
                 ai.update_movement(unit, definition, &view);
             }
             Self::Suicide(ai) => ai.update_unit(unit, definition, &context.ai()),
+            Self::Boost(ai) => ai.update_unit(unit, definition, &context.ai()),
             Self::Repair(ai) => {
                 let view = context.ai();
                 ai.base.update_visuals(unit, definition, &view);

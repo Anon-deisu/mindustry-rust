@@ -32,6 +32,8 @@ pub mod map_list_dialog;
 pub mod map_play_dialog;
 pub mod message_config_dialog;
 pub mod mods_dialog;
+pub mod mod_content_dialog;
+pub mod mod_browser_dialog;
 pub(crate) mod network_widgets;
 pub mod palette_dialog;
 pub mod paused_dialog;
@@ -48,6 +50,7 @@ pub mod trace_dialog;
 pub mod weather_dialog;
 
 pub mod effects_dialog;
+pub mod editor_maps_dialog;
 pub mod effect_bounds;
 
 pub(crate) mod building_view;

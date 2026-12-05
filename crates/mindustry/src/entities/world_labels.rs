@@ -16,6 +16,7 @@ use crate::{
     entities::{
         all_group::AllEntity,
         comp::world_label_comp::{WorldLabel, WorldLabelDrawContext, WorldLabelParent},
+        draw_group::DrawEntity,
         entity_pool::EntityHandle,
         sync_group::SyncEntity,
     },
@@ -105,6 +106,9 @@ impl WorldLabels {
         world
             .sync_entities
             .add(SyncEntity::WorldLabel(reference.clone()));
+        world
+            .draw_entities
+            .add(DrawEntity::WorldLabel(reference.clone()));
         world.world_labels.resolve_mut(reference).added = true;
     }
 
@@ -129,6 +133,9 @@ impl WorldLabels {
         world
             .sync_entities
             .remove(&SyncEntity::WorldLabel(reference.clone()));
+        world
+            .draw_entities
+            .remove(&DrawEntity::WorldLabel(reference.clone()));
         let label = world.world_labels.resolve_mut(reference);
         label.added = false;
         if context.is_client() {
@@ -228,12 +235,37 @@ impl WorldLabels {
             view.width,
             view.height,
         );
-        for reference in &world.world_labels.draw {
-            let label = world.world_labels.resolve(reference);
-            let clip = label.clip_size();
-            if viewport.overlaps_xy(label.x - clip / 2.0, label.y - clip / 2.0, clip, clip) {
-                label.draw(draw, context, &mut measure, &mut parent_position);
+        world.draw_entities.each(|entity| {
+            if let DrawEntity::WorldLabel(reference) = entity {
+                let label = world.world_labels.resolve(&reference);
+                let clip = label.clip_size();
+                if viewport.overlaps_xy(label.x - clip / 2.0, label.y - clip / 2.0, clip, clip) {
+                    label.draw(draw, context, &mut measure, &mut parent_position);
+                }
             }
+        });
+    }
+
+    /// Draw one canonical label at its position in the shared Groups.draw Seq.
+    pub fn draw_ref(
+        world: &World,
+        reference: &EntityHandle,
+        view: Viewport,
+        context: WorldLabelDrawContext,
+        draw: &mut DrawList,
+        mut measure: impl FnMut(FontKind, &str, f32) -> [f32; 2],
+        mut parent_position: impl FnMut(&WorldLabelParent) -> [f32; 2],
+    ) {
+        let viewport = Rect::new(
+            view.x - view.width / 2.0,
+            view.y - view.height / 2.0,
+            view.width,
+            view.height,
+        );
+        let label = world.world_labels.resolve(reference);
+        let clip = label.clip_size();
+        if viewport.overlaps_xy(label.x - clip / 2.0, label.y - clip / 2.0, clip, clip) {
+            label.draw(draw, context, &mut measure, &mut parent_position);
         }
     }
 }

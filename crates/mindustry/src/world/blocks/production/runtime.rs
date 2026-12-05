@@ -199,6 +199,8 @@ pub enum ProductionState {
         total_progress: f32,
         warmup: f32,
         accumulator: Vec<f32>,
+        /// AttributeCrafterBuild's proximity-owned, non-serialized cache.
+        attrsum: f32,
     },
     Drill {
         progress: f32,
@@ -223,12 +225,14 @@ pub enum ProductionState {
         warmup: f32,
         pump_time: f32,
         last_pump: f32,
+        liquid_drop: Option<ContentId>,
     },
     Fracker {
         warmup: f32,
         pump_time: f32,
         last_pump: f32,
         accumulator: f32,
+        liquid_drop: Option<ContentId>,
     },
     Incinerator {
         heat: f32,
@@ -283,7 +287,6 @@ pub struct ProductionRuntime {
     pub states: BTreeMap<EntityId, ProductionState>,
     pub events: Vec<ProductionEvent>,
     pub heat_states: BTreeMap<EntityId, crate::world::blocks::heat::runtime::HeatState>,
-    pub environment_attributes: Attributes,
     pub update_id: i64,
     dump_timers: BTreeMap<EntityId, f32>,
 }
@@ -301,7 +304,6 @@ impl Default for ProductionRuntime {
             states: BTreeMap::new(),
             events: Vec::new(),
             heat_states: BTreeMap::new(),
-            environment_attributes: Attributes::default(),
             update_id: 0,
             dump_timers: BTreeMap::new(),
         }
@@ -466,14 +468,19 @@ impl ProductionRuntime {
         &self,
         building: &Building,
         state: &ProductionPayloadState,
+        env_attrs: &Attributes,
     ) -> bool {
         let definition = &self.blocks[&building.block];
         if let Some(crafter) = definition.crafter() {
             let mut modifiers = CrafterModifiers::default();
             if let ProductionBlock::AttributeCrafter(attribute) = definition {
                 if attribute.output_scale > 0.0 {
+                    let ProductionState::Crafter { attrsum, .. } = &state.state else {
+                        unreachable!()
+                    };
                     modifiers.output_multiplier = attribute.base_efficiency
-                        + self.environment_attributes.get(attribute.attribute);
+                        + crate::arc::math::Mathf::min(attribute.max_boost, attribute.output_scale * *attrsum)
+                        + env_attrs.get(attribute.attribute);
                 }
             }
             if let ProductionBlock::HeatCrafter(heat) = definition {
@@ -614,7 +621,7 @@ impl ProductionRuntime {
         }
     }
 
-    pub fn ambient_volume(&self, world: &World, building: &Building) -> Option<f32> {
+    pub fn ambient_volume(&self, world: &World, building: &Building, env_attrs: &Attributes) -> Option<f32> {
         let definition = self.blocks.get(&building.block)?;
         let block = definition.block();
         let mut scale = building.efficiency;
@@ -645,7 +652,7 @@ impl ProductionRuntime {
             }
             _ => {
                 use crate::world::meta::BlockStatus;
-                Self::building_status(world, building, 0.0).is_some_and(|status| {
+                Self::building_status(world, building, 0.0, env_attrs).is_some_and(|status| {
                     !matches!(status, BlockStatus::LogicDisable | BlockStatus::NoOutput)
                 })
             }
@@ -691,8 +698,9 @@ impl ProductionRuntime {
             self.blocks.get(&block),
             Some(ProductionBlock::AttributeCrafter(_))
         ) {
-            if let ProductionState::Crafter { warmup, .. } = &mut payload.state {
+            if let ProductionState::Crafter { warmup, attrsum, .. } = &mut payload.state {
                 *warmup = 0.0;
+                *attrsum = 0.0;
             }
         }
         Some(payload)
@@ -825,6 +833,7 @@ impl ProductionRuntime {
         world: &World,
         building: &Building,
         tick: f64,
+        env_attrs: &Attributes,
     ) -> Option<crate::world::meta::BlockStatus> {
         use crate::world::meta::BlockStatus;
         let definition = world.production.blocks.get(&building.block)?;
@@ -836,18 +845,12 @@ impl ProductionRuntime {
                 let mut modifiers = CrafterModifiers::default();
                 if let ProductionBlock::AttributeCrafter(attribute) = definition {
                     if attribute.output_scale > 0.0 {
-                        let attrsum = attribute_sum(
-                            world,
-                            building,
-                            &attribute.crafter.block,
-                            Some(attribute.attribute),
-                        );
+                        let ProductionState::Crafter { attrsum, .. } = &world.production.states[&building.id] else {
+                            unreachable!()
+                        };
                         modifiers.output_multiplier = attribute.base_efficiency
-                            + attribute.max_boost.min(attribute.output_scale * attrsum)
-                            + world
-                                .production
-                                .environment_attributes
-                                .get(attribute.attribute);
+                            + crate::arc::math::Mathf::min(attribute.max_boost, attribute.output_scale * *attrsum)
+                            + env_attrs.get(attribute.attribute);
                     }
                 }
                 if let ProductionBlock::HeatCrafter(heat) = definition {
@@ -1066,6 +1069,7 @@ impl ProductionRuntime {
             building_ref_parts_mut, resolve_building,
         };
         enum Update {
+            Attribute(f32),
             Drill(i32),
             Pump(Option<ContentId>),
             Beam(super::beam_drill::BeamFacing),
@@ -1077,6 +1081,9 @@ impl ProductionRuntime {
             return;
         };
         let update = match definition {
+            ProductionBlock::AttributeCrafter(crafter) => Update::Attribute(attribute_sum(
+                world, building, world.block(building.block), Some(crafter.attribute),
+            )),
             ProductionBlock::Drill(drill)
             | ProductionBlock::BurstDrill(BurstDrill { drill, .. }) => {
                 Update::Drill(drill.count_ore(drill_samples(world, building, drill))
@@ -1101,6 +1108,7 @@ impl ProductionRuntime {
                 .production.as_mut().unwrap().state
         };
         match (update, state) {
+            (Update::Attribute(value), ProductionState::Crafter { attrsum, .. }) => *attrsum = value,
             (Update::Drill(count), ProductionState::Drill { dominant_items, .. }
                 | ProductionState::BurstDrill { dominant_items, .. }) => *dominant_items = count,
             (Update::Pump(drop), ProductionState::Pump { liquid_drop, .. }) => *liquid_drop = drop,
@@ -1340,40 +1348,30 @@ impl ProductionRuntime {
             | ProductionBlock::HeatProducer(_) => {
                 let block = definition.crafter().unwrap();
                 let mut build = GenericCrafterBuild::new(base);
-                if let Some(ProductionState::Crafter {
+                let Some(ProductionState::Crafter {
                     progress,
                     total_progress,
                     warmup,
                     accumulator,
-                }) = previous
-                {
-                    build.progress = progress;
-                    build.total_progress = total_progress;
-                    build.warmup = warmup;
-                    build.output_accumulator = accumulator;
-                }
+                    attrsum,
+                }) = previous else { unreachable!() };
+                build.progress = progress;
+                build.total_progress = total_progress;
+                build.warmup = warmup;
+                build.output_accumulator = accumulator;
                 let mut consumption = ConsumptionState::base(&build.base);
                 consumption.cheating = frame.state.rules.teams.get(build.base.team).cheat;
                 let mut modifiers = CrafterModifiers::default();
                 match &definition {
                     ProductionBlock::AttributeCrafter(attribute) => {
-                        let attrsum = attribute_sum(
-                            world,
-                            &build.base,
-                            &attribute.crafter.block,
-                            Some(attribute.attribute),
-                        );
-                        let env = world
-                            .production
-                            .environment_attributes
-                            .get(attribute.attribute);
+                        let env = frame.state.env_attrs.get(attribute.attribute);
                         let efficiency = attribute.base_efficiency
-                            + attribute.max_boost.min(attribute.boost_scale * attrsum)
+                            + crate::arc::math::Mathf::min(attribute.max_boost, attribute.boost_scale * attrsum)
                             + env;
                         modifiers.progress_multiplier = efficiency;
                         if attribute.output_scale > 0.0 {
                             modifiers.output_multiplier = attribute.base_efficiency
-                                + attribute.max_boost.min(attribute.output_scale * attrsum)
+                                + crate::arc::math::Mathf::min(attribute.max_boost, attribute.output_scale * attrsum)
                                 + env;
                         }
                         if attribute.scale_liquid_consumption {
@@ -1442,6 +1440,7 @@ impl ProductionRuntime {
                         total_progress,
                         warmup,
                         accumulator: output_accumulator,
+                        attrsum,
                     },
                 )
             }
@@ -1654,23 +1653,27 @@ impl ProductionRuntime {
                         warmup,
                         pump_time,
                         last_pump,
+                        liquid_drop,
                     }) => {
                         build.warmup = warmup;
                         build.pump_time = pump_time;
                         build.last_pump = last_pump;
+                        build.pump.liquid_drop = liquid_drop;
                     }
                     Some(ProductionState::Fracker {
                         warmup,
                         pump_time,
                         last_pump,
                         accumulator: stored,
+                        liquid_drop,
                     }) => {
                         build.warmup = warmup;
                         build.pump_time = pump_time;
                         build.last_pump = last_pump;
                         accumulator = stored;
+                        build.pump.liquid_drop = liquid_drop;
                     }
-                    _ => {}
+                    _ => unreachable!(),
                 }
                 build.on_proximity_update(block, attrsum, solid_tiles);
                 let mut consumption = ConsumptionState::base(&build.pump.base);
@@ -1686,7 +1689,7 @@ impl ProductionRuntime {
                     },
                 );
                 let env = match block.attribute {
-                    Some(attribute) => world.production.environment_attributes.get(attribute),
+                    Some(attribute) => frame.state.env_attrs.get(attribute),
                     None => 0.0,
                 };
                 let mut context = WorldProductionContext::new(world, combat, access, frame, detached_unit.as_deref_mut());
@@ -1714,12 +1717,14 @@ impl ProductionRuntime {
                         pump_time,
                         last_pump,
                         accumulator,
+                        liquid_drop: pump.liquid_drop,
                     }
                 } else {
                     ProductionState::SolidPump {
                         warmup,
                         pump_time,
                         last_pump,
+                        liquid_drop: pump.liquid_drop,
                     }
                 };
                 (pump.base.into_building(), state)
@@ -1913,17 +1918,34 @@ fn attribute_sum(
     let Some(attribute) = attribute else {
         return 0.0;
     };
-    linked_tiles(world, building, block)
-        .into_iter()
-        .map(|tile| {
-            let floor = &world.floors[&tile.floor];
-            if !block.floating && !block.placeable_liquid && floor.is_deep() {
-                0.0
-            } else {
-                floor.block.attributes.get(attribute)
+    // Block.sumAttribute first resolves the central world tile. A carried
+    // building's empty tile must not sample an overlapping edge footprint.
+    let Some(center) = world.tile(building.tile_x(), building.tile_y()) else {
+        return 0.0;
+    };
+    let value = |tile: &crate::world::Tile| {
+        let floor = &world.floors[&tile.floor];
+        if !block.floating && !block.placeable_liquid && floor.is_deep() {
+            0.0
+        } else {
+            floor.block.attributes.get(attribute)
+        }
+    };
+    if !block.is_multiblock() {
+        return value(center);
+    }
+    let mut sum = 0.0;
+    for dx in 0..block.size {
+        for dy in 0..block.size {
+            if let Some(tile) = world.tile(
+                center.x as i32 + block.size_offset + dx,
+                center.y as i32 + block.size_offset + dy,
+            ) {
+                sum += value(tile);
             }
-        })
-        .sum()
+        }
+    }
+    sum
 }
 pub(super) fn drill_samples(world: &World, building: &Building, block: &Drill) -> Vec<OreSample> {
     linked_tiles(world, building, &block.block)
@@ -2113,6 +2135,7 @@ fn initial_state(definition: &ProductionBlock) -> ProductionState {
             total_progress: 0.0,
             warmup: 0.0,
             accumulator: Vec::new(),
+            attrsum: 0.0,
         },
         ProductionBlock::Drill(_) => ProductionState::Drill {
             progress: 0.0,
@@ -2137,12 +2160,14 @@ fn initial_state(definition: &ProductionBlock) -> ProductionState {
             warmup: 0.0,
             pump_time: 0.0,
             last_pump: 0.0,
+            liquid_drop: None,
         },
         ProductionBlock::Fracker(_) => ProductionState::Fracker {
             warmup: 0.0,
             pump_time: 0.0,
             last_pump: 0.0,
             accumulator: 0.0,
+            liquid_drop: None,
         },
         ProductionBlock::Incinerator(_) => ProductionState::Incinerator { heat: 0.0 },
         ProductionBlock::ItemIncinerator(_) => ProductionState::ItemIncinerator,

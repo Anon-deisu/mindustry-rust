@@ -11,6 +11,20 @@ pub(crate) fn resolve_class(
     if name.is_empty() && allow_patching {
         return Ok(BlockClass::Block);
     }
+    // These classes are absent from the pinned ClassMap. ContentParser can
+    // resolve their raw Java names only when class resolution is permitted.
+    if allow_patching {
+        let legacy = match name {
+            "mindustry.world.blocks.legacy.LegacyBlock" => Some(BlockClass::LegacyBlock),
+            "mindustry.world.blocks.legacy.LegacyMechPad" => Some(BlockClass::LegacyMechPad),
+            "mindustry.world.blocks.legacy.LegacyUnitFactory" => Some(BlockClass::LegacyUnitFactory),
+            "mindustry.world.blocks.legacy.LegacyCommandCenter" => Some(BlockClass::LegacyCommandCenter),
+            _ => None,
+        };
+        if let Some(class) = legacy {
+            return Ok(class);
+        }
+    }
     let mut chars = name.chars();
     let mapped = match chars.next() {
         Some(first) if first.is_lowercase() => {
@@ -44,6 +58,8 @@ pub(crate) fn resolve_class(
         "ArmoredConduit" => Ok(BlockClass::ArmoredConduit),
         "LiquidRouter" => Ok(BlockClass::LiquidRouter),
         "LiquidJunction" => Ok(BlockClass::LiquidJunction),
+        "LongPowerNode" => Ok(BlockClass::LongPowerNode),
+        "HeaterGenerator" => Ok(BlockClass::HeaterGenerator),
         _ => Err(format!(
             "Concrete class '{simple}' has no native Block content constructor"
         )),

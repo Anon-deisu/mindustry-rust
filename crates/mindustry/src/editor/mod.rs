@@ -1,6 +1,8 @@
 pub mod draw_operation;
 pub mod operation_stack;
 pub mod map_editor;
+pub mod map_editor_renderer;
+pub mod sector_generate_dialog;
 pub mod world_operation_target;
 pub mod editor_tile;
 
@@ -25,3 +27,17 @@ pub mod map_locales_dialog;
 pub mod map_load_dialog;
 
 pub mod map_locale_icons;
+
+pub mod map_assets_io;
+
+pub mod map_assets_dialog;
+pub mod map_resize_dialog;
+
+pub mod map_info_dialog;
+
+pub mod map_processors_dialog;
+pub mod map_processors_context;
+
+pub mod map_objective_fields;
+pub mod map_objectives_canvas;
+pub mod map_objectives_dialog;

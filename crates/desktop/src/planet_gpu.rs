@@ -794,7 +794,7 @@ unsafe fn integer(gl: &glow::Context, p: glow::Program, name: &str, v: i32) {
         gl.uniform_1_i32(gl.get_uniform_location(p, name).as_ref(), v);
     }
 }
-fn program(
+pub(crate) fn program(
     gl: &glow::Context,
     vertex: &str,
     fragment: &str,

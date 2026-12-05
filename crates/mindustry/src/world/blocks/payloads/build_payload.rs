@@ -12,7 +12,7 @@ use crate::{
     },
 };
 impl World {
-    /// Building.dropped dispatch; only these concrete source classes override it.
+    /// Building.dropped dispatch, including subclasses inheriting PowerNodeBuild.dropped.
     pub fn dropped_payload(
         &mut self,
         id: EntityId,
@@ -24,7 +24,7 @@ impl World {
         let block = self.block(building.block);
         if matches!(
             block.subclass.as_deref(),
-            Some("StackConveyor" | "PowerNode")
+            Some("StackConveyor" | "PowerNode" | "LongPowerNode" | "PowerSource")
         ) && !self.logistics.definitions.contains_key(&building.block)
         {
             return Err(super::runtime::PayloadRuntimeError::RuntimeUnavailable(
@@ -302,7 +302,7 @@ impl BuildPayload {
             return Ok(state.borrow().should_consume(&self.build));
         }
         if let Some(state) = &self.production {
-            return Ok(world.production.payload_should_consume(&self.build, state));
+            return Ok(world.production.payload_should_consume(&self.build, state, &game.env_attrs));
         }
         if let Some(state) = &self.logistics {
             return Ok(state.should_consume(&self.build));

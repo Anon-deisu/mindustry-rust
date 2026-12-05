@@ -85,7 +85,7 @@ struct TimedCampaignTask {
 
 #[derive(Default)]
 pub(super) struct NativeCampaignState {
-    loader: Option<SectorLoader>,
+    pub(super) loader: Option<SectorLoader>,
     tasks: Vec<TimedCampaignTask>,
     listener: Option<SectorListener>,
     high_score: Rc<Cell<bool>>,

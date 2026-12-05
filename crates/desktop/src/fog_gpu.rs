@@ -176,7 +176,7 @@ void main(){
     }
 
     /// Runs the exact quantized fog shader: dynamic first, then static. Returns
-    /// with screen viewport, framebuffer zero and conventional alpha blending.
+    /// with the enclosing scene viewport/target and conventional alpha blending.
     /// Caller rebinds its own shader and VAO before continuing the scene batch.
     pub fn composite(
         &self,
@@ -185,9 +185,10 @@ void main(){
         view: Viewport,
         screen_width: u32,
         screen_height: u32,
+        target: Option<glow::Framebuffer>,
     ) {
         unsafe {
-            gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+            gl.bind_framebuffer(glow::FRAMEBUFFER, target);
             gl.viewport(0, 0, screen_width as i32, screen_height as i32);
             gl.disable(glow::SCISSOR_TEST);
             gl.enable(glow::BLEND);

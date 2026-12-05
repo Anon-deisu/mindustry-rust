@@ -1,7 +1,9 @@
 pub mod assembler_ai;
+pub mod boost_ai;
 pub mod cargo_ai;
 pub mod command_ai;
 pub mod command_runtime;
+pub mod command_target;
 pub mod defender_ai;
 pub mod flying_ai;
 pub mod flying_follow_ai;
@@ -16,6 +18,7 @@ pub mod repair_ai;
 mod runtime;
 pub mod suicide_ai;
 pub use assembler_ai::AssemblerAI;
+pub use boost_ai::BoostAI;
 pub use cargo_ai::CargoAI;
 pub use defender_ai::DefenderAI;
 pub use flying_ai::FlyingAI;
@@ -62,6 +65,7 @@ pub enum ControllerState {
     Base(AIController),
     Ground(GroundAI),
     Flying(FlyingAI),
+    Boost(BoostAI),
     Missile(MissileAI),
     Hug(HugAI),
     Suicide(SuicideAI),
@@ -83,6 +87,27 @@ pub enum AiUpdate {
     },
 }
 impl ControllerState {
+    /// The Unit allocation bound by AIController.unit, independent of its ID.
+    pub(crate) fn bound_unit_object(&self) -> Option<u64> {
+        match self {
+            Self::Base(ai) => ai.bound_object,
+            Self::Ground(ai) => ai.base.bound_object,
+            Self::Flying(ai) => ai.base.bound_object,
+            Self::Boost(ai) => ai.base.bound_object,
+            Self::Missile(ai) => ai.base.bound_object,
+            Self::Hug(ai) => ai.base.bound_object,
+            Self::Suicide(ai) => ai.base.bound_object,
+            Self::Logic(ai) => ai.base.bound_object,
+            Self::NoAI(ai) => ai.bound_object,
+            Self::Command(ai) => ai.base.bound_object,
+            Self::Repair(ai) => ai.base.bound_object,
+            Self::Defender(ai) => ai.base.bound_object,
+            Self::FlyingFollow(ai) => ai.flying.base.bound_object,
+            Self::Miner(ai) => ai.base.bound_object,
+            Self::Assembler(ai) => ai.base.bound_object,
+            Self::Cargo(ai) => ai.base.bound_object,
+        }
+    }
     fn matches_kind(&self, kind: UnitControllerKind) -> bool {
         matches!(
             (self, kind),
@@ -91,6 +116,10 @@ impl ControllerState {
                 | (
                     Self::Flying(_),
                     UnitControllerKind::Factory(ControllerFactory::Flying)
+                )
+                | (
+                    Self::Boost(_),
+                    UnitControllerKind::Factory(ControllerFactory::Boost)
                 )
                 | (Self::Missile(_), UnitControllerKind::Missile { .. })
                 | (
@@ -151,6 +180,7 @@ impl ControllerState {
             Self::Base(ai) => ai,
             Self::Ground(ai) => &mut ai.base,
             Self::Flying(ai) => &mut ai.base,
+            Self::Boost(ai) => &mut ai.base,
             Self::Missile(ai) => &mut ai.base,
             Self::Hug(ai) => &mut ai.base,
             Self::Suicide(ai) => &mut ai.base,
@@ -180,6 +210,7 @@ impl ControllerState {
             Self::Base(c) => c.unit_id = Some(id),
             Self::Ground(c) => c.base.unit_id = Some(id),
             Self::Flying(c) => c.base.unit_id = Some(id),
+            Self::Boost(c) => c.base.unit_id = Some(id),
             Self::Missile(c) => c.base.unit_id = Some(id),
             Self::Hug(c) => c.base.unit_id = Some(id),
             Self::Suicide(c) => c.base.unit_id = Some(id),
@@ -207,6 +238,10 @@ impl ControllerState {
 }
 pub struct AiRuntime {
     pub controllers: BTreeMap<EntityId, ControllerState>,
+    pub queued_commands: BTreeMap<
+        (u32, u32),
+        std::rc::Rc<std::cell::RefCell<Vec<crate::entities::UnitRef>>>,
+    >,
     pub avoidance: AvoidanceProcess,
     pub control_pathfinder: ControlPathfinder,
     pub groups: Vec<UnitGroup>,
@@ -217,6 +252,7 @@ impl Default for AiRuntime {
     fn default() -> Self {
         Self {
             controllers: BTreeMap::new(),
+            queued_commands: BTreeMap::new(),
             avoidance: AvoidanceProcess::default(),
             control_pathfinder: ControlPathfinder::new(0, 0),
             groups: Vec::new(),
@@ -626,7 +662,7 @@ impl AiContext<'_> {
                 let block = self.world.block(building.block);
                 !active
                     || ((building.items.as_ref().is_some_and(|items| items.any())
-                        || building_status(self.world, building, self.state.tick)
+                        || building_status(self.world, building, self.state)
                             != BlockStatus::NoInput)
                         && block.targetable)
             })
@@ -645,14 +681,17 @@ pub fn path_cost(id: i32) -> PathCost {
     ][id as usize]
 }
 
-pub(crate) fn building_status(world: &World, building: &Building, tick: f64) -> BlockStatus {
+pub(crate) fn building_status(world: &World, building: &Building, state: &GameState) -> BlockStatus {
+    if let Some(status) = world.defense.repair_turret_status(building, state.tick) {
+        return status;
+    }
     if let Some(status) = crate::world::blocks::distribution::runtime::LogisticsRuntime::beam_node_status(world, building) {
         return status;
     }
     match crate::world::blocks::production::runtime::ProductionRuntime::building_status(
-        world, building, tick,
+        world, building, state.tick, &state.env_attrs,
     ) {
         Some(status) => status,
-        None => building.status(tick, true, true),
+        None => building.status(state.tick, true, true),
     }
 }

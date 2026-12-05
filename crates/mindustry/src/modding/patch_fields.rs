@@ -880,6 +880,7 @@ fn controller(value: &Jval) -> Result<ControllerFactory, String> {
         "CommandAI" => ControllerFactory::Command,
         "MissileAI" => ControllerFactory::Missile,
         "SuicideAI" => ControllerFactory::Suicide,
+        "BoostAI" => ControllerFactory::Boost,
         "DefenderAI" => ControllerFactory::Defender,
         "FlyingFollowAI" => ControllerFactory::FlyingFollow,
         "HugAI" => ControllerFactory::Hug,

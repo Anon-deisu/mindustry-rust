@@ -267,6 +267,11 @@ root_fields!(PowerNode,
     "laserColor1" => Color(laser_color1),
     "laserColor2" => Color(laser_color2),
 );
+inherited_fields!(crate::world::blocks::power::long_power_node::LongPowerNode, node,
+    "glowColor" => Color(glow_color),
+    "glowScl" => F32(glow_scl),
+    "glowMag" => F32(glow_mag),
+);
 root_fields!(crate::world::blocks::power::BeamNode,
     "range" => I32(range),
     "laserColor1" => Color(laser_color1),
@@ -320,6 +325,10 @@ inherited_fields!(ConsumeGenerator, generator,
     "explodeOnFull" => Bool(explode_on_full),
     "itemDurationMultipliers" => ContentFloatMap(item_duration_multipliers, ContentType::Item),
 );
+inherited_fields!(crate::world::blocks::power::HeaterGenerator, consumer,
+    "heatOutput" => F32(heat_output),
+    "warmupRate" => F32(warmup_rate),
+);
 
 impl BlockPatch for LogisticsBlock {
     fn block_field<'a>(
@@ -348,6 +357,7 @@ impl BlockPatch for LogisticsBlock {
             Self::Storage(v) => v.block_field(canonical, name),
             Self::Core(v) => v.block_field(canonical, name),
             Self::PowerNode(v) => v.block_field(canonical, name),
+            Self::LongPowerNode(v) => v.block_field(canonical, name),
             Self::PowerSource(v) => v.block_field(canonical, name),
             Self::PowerVoid(v) => v.block_field(canonical, name),
             Self::BeamNode(v) => v.block_field(canonical, name),
@@ -356,6 +366,7 @@ impl BlockPatch for LogisticsBlock {
             Self::SolarGenerator(v) => v.block_field(canonical, name),
             Self::ThermalGenerator(v) => v.block_field(canonical, name),
             Self::ConsumeGenerator(v) => v.block_field(canonical, name),
+            Self::HeaterGenerator(v) => v.block_field(canonical, name),
             Self::Duct(v) => v.block_field(canonical, name),
             Self::DuctJunction(v) => v.block_field(canonical, name),
             Self::DuctRouter(v) => v.block_field(canonical, name),

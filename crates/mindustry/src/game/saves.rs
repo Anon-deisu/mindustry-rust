@@ -9,7 +9,7 @@ use crate::{
     type_::{Planet, Sector, SectorId, SectorPreset},
 };
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
 };
@@ -308,27 +308,38 @@ impl Saves {
                     && save_io::is_save_valid(file, registry, maps)
             })
             .collect();
-        // Original loading uses the shared executor. Scoped workers read independent files.
+        // Original loading uses the shared executor. Workers perform file IO;
+        // Rules/Objectives are created only on their owning scene thread.
         let workers = std::thread::available_parallelism()?.get();
-        let chunks = files.len().div_ceil(workers).max(1);
-        let results = std::thread::scope(|scope| {
-            let handles: Vec<_> = files
-                .chunks(chunks)
-                .map(|chunk| {
-                    scope.spawn(move || {
-                        chunk
-                            .iter()
-                            .map(|path| (path.clone(), read_meta(path, registry, maps)))
-                            .collect::<Vec<_>>()
-                    })
-                })
-                .collect();
-            handles
-                .into_iter()
-                .flat_map(|handle| handle.join().unwrap())
-                .collect::<Vec<_>>()
-        });
-        for (file, result) in results {
+        let mut results = read_slot_meta_tags(&files, workers, false)
+            .into_iter()
+            .map(|tags| tags.and_then(|tags| save_io::meta_from_tags(tags, registry, maps)))
+            .collect::<Vec<_>>();
+        // SaveIO.getMeta(Fi) selects the backup after any primary getMeta
+        // failure, including Rules/mods conversion after a successful raw read.
+        let backup_indices = results
+            .iter()
+            .enumerate()
+            .filter_map(|(index, result)| match result {
+                Ok(_) => None,
+                Err(error) => {
+                    eprintln!("[SaveIO] {error}");
+                    Some(index)
+                }
+            })
+            .collect::<Vec<_>>();
+        let backup_files = backup_indices
+            .iter()
+            .map(|&index| files[index].clone())
+            .collect::<Vec<_>>();
+        for (index, tags) in backup_indices
+            .into_iter()
+            .zip(read_slot_meta_tags(&backup_files, workers, true))
+        {
+            results[index] = tags.and_then(|tags| save_io::meta_from_tags(tags, registry, maps));
+        }
+        // Preserve walk/submission order even when worker completion differs.
+        for (file, result) in files.into_iter().zip(results) {
             match result {
                 Ok(meta) => {
                     let id = self.allocate(file);
@@ -816,6 +827,38 @@ fn walk(directory: &Path, files: &mut Vec<PathBuf>) -> io::Result<()> {
     }
     Ok(())
 }
+fn read_slot_meta_tags(
+    files: &[PathBuf],
+    workers: usize,
+    backup: bool,
+) -> Vec<io::Result<BTreeMap<String, String>>> {
+    let chunks = files.len().div_ceil(workers).max(1);
+    std::thread::scope(|scope| {
+        let handles = files
+            .chunks(chunks)
+            .map(|chunk| {
+                scope.spawn(move || {
+                    chunk
+                        .iter()
+                        .map(|path| {
+                            let stream = if backup {
+                                save_io::get_backup_stream(path)
+                            } else {
+                                save_io::get_stream(path)
+                            };
+                            stream.and_then(|mut input| save_io::read_meta_tags(&mut input))
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect::<Vec<_>>();
+        handles
+            .into_iter()
+            .flat_map(|handle| handle.join().unwrap())
+            .collect()
+    })
+}
+
 fn read_meta(
     path: &Path,
     registry: &ContentRegistry,

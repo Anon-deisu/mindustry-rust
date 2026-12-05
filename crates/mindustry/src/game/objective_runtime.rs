@@ -2,23 +2,24 @@
 // Source: core/src/mindustry/logic/LExecutor.java
 use super::{GameState, GameStats, MapObjectiveUpdateContext};
 use crate::{
-    ContentId, EntityId, TeamId,
+    ContentId, TeamId,
     core::{World, simulation_events::UnitFrameContext},
     ctype::{ContentKey, ContentType},
     entities::{CombatWorld, UnitWorld},
     logic::{LExecutor, LogicError},
 };
-use std::collections::HashSet;
+use std::{collections::HashSet, io};
 
 pub struct ObjectiveRuntimeEvent {
-    pub completed: usize,
+    pub completed: i32,
     /// The source ignores invalid scripts; retain the actual unsupported/error evidence for the caller.
     pub script_error: Option<LogicError>,
 }
 
-/// External, read-only frame inputs needed by privileged objective scripts.
+/// The same input-selection container and weather definitions owned by the host.
 pub struct ObjectiveEnvironment<'a> {
-    pub selected_units: &'a [EntityId],
+    pub selected_units: Option<crate::input::CommandSelection>,
+    pub weather: &'a [crate::type_::Weather],
 }
 
 pub fn update_map_objectives(
@@ -27,42 +28,25 @@ pub fn update_map_objectives(
     combat: &mut CombatWorld,
     frame: &mut UnitFrameContext<'_, '_>,
     environment: &ObjectiveEnvironment<'_>,
-    headless: bool,
     delta: f32,
-    additional_unlocked: impl Fn(ContentKey, &GameState) -> bool,
-) -> Vec<ObjectiveRuntimeEvent> {
+) -> io::Result<Vec<ObjectiveRuntimeEvent>> {
     let network_client = frame.services.net.client();
-    let mut objectives = std::mem::take(&mut frame.state.rules.objectives);
-    let mut context = RuntimeContext {
-        world,
-        units,
-        combat,
-        frame,
-        environment,
-        headless,
-        delta,
-        additional_unlocked,
-        events: Vec::new(),
-    };
-    objectives.update(&mut context, delta, network_client);
-    context.frame.state.rules.objectives = objectives;
-    context.events
+    let mut objectives = super::MapObjectives::from_membership(frame.state.rules.objectives.membership());
+    let mut context = RuntimeContext { world, units, combat, frame, environment, delta, events: Vec::new() };
+    objectives.update(&mut context, delta, network_client)?;
+    Ok(context.events)
 }
 
-struct RuntimeContext<'a, 'frame, 'services, F: Fn(ContentKey, &GameState) -> bool> {
+struct RuntimeContext<'a, 'frame, 'services> {
     world: &'a mut World,
     units: &'a mut UnitWorld,
     combat: &'a mut CombatWorld,
     frame: &'a mut UnitFrameContext<'frame, 'services>,
     environment: &'a ObjectiveEnvironment<'a>,
-    headless: bool,
     delta: f32,
-    additional_unlocked: F,
     events: Vec<ObjectiveRuntimeEvent>,
 }
-impl<F: Fn(ContentKey, &GameState) -> bool> MapObjectiveUpdateContext
-    for RuntimeContext<'_, '_, '_, F>
-{
+impl MapObjectiveUpdateContext for RuntimeContext<'_, '_, '_> {
     fn unlocked(&self, key: ContentKey) -> bool {
         let content = match key.content_type {
             ContentType::Item => &self.world.items[key.id as usize].unlockable,
@@ -70,7 +54,10 @@ impl<F: Fn(ContentKey, &GameState) -> bool> MapObjectiveUpdateContext
             ContentType::Liquid => &self.world.liquids[key.id as usize].unlockable,
             ContentType::Unit => &self.units.unit_type(key.id).unlockable,
             ContentType::Status => &self.units.status_effects[key.id as usize].unlockable,
-            _ => return (self.additional_unlocked)(key, self.frame.state),
+            ContentType::Weather => &self.environment.weather[key.id as usize].unlockable,
+            ContentType::Planet => &self.frame.services.planets[key.id as usize].unlockable,
+            ContentType::Sector => &self.frame.services.presets[key.id as usize].unlockable,
+            _ => unreachable!("Research/Produce reference UnlockableContent"),
         };
         content.unlocked_rules(
             self.frame.services.net.client(),
@@ -118,53 +105,74 @@ impl<F: Fn(ContentKey, &GameState) -> bool> MapObjectiveUpdateContext
             .len()
     }
     fn headless(&self) -> bool {
-        self.headless
+        self.frame.services.headless
     }
     fn selected_commanded_unit(&self) -> bool {
-        self.environment.selected_units.iter().any(|id|matches!(self.units.ai.controllers.get(id),Some(crate::ai::types::ControllerState::Command(command))if command.has_command()))
+        self.environment.selected_units.as_ref().unwrap().borrow().iter().any(|reference| {
+            let unit = self.units.resolve_ref(self.world, reference, None);
+            if unit.controller != crate::entities::units::UnitControllerKind::Command { return false; }
+            let crate::ai::types::ControllerState::Command(command) = self.units.controller_ref(self.world, reference).unwrap() else {
+                unreachable!("Command unit owns its original CommandAI")
+            };
+            command.has_command()
+        })
     }
     fn flags(&self) -> &HashSet<String> {
         &self.frame.state.rules.objective_flags
     }
-    fn flags_mut(&mut self) -> &mut HashSet<String> {
-        &mut self.frame.state.rules.objective_flags
+    fn complete_objective(&mut self, index: i32) -> io::Result<()> {
+        let script_error = crate::net::call::complete_objective_parts(
+            self.world, self.units, self.combat, self.frame, index, self.delta,
+        )?;
+        self.events.push(ObjectiveRuntimeEvent { completed: index, script_error });
+        Ok(())
     }
-    fn broadcast_completion(&mut self, index: usize) {
-        self.events.push(ObjectiveRuntimeEvent {
-            completed: index,
-            script_error: None,
-        });
+
+}
+
+/// NetClient.completeObjective's local body, shared by the generated call and
+/// the received packet. Resolve the CURRENT executor before retaining its body.
+pub fn complete_objective_body(
+    world: &mut World, units: &mut UnitWorld, combat: &mut CombatWorld,
+    frame: &mut UnitFrameContext<'_, '_>, index: i32, delta: f32,
+) -> io::Result<Option<LogicError>> {
+    let Some(reference) = frame.state.rules.objectives.get_ref(index) else { return Ok(None); };
+    {
+        let objective = reference.borrow();
+        for flag in &objective.flags_removed { frame.state.rules.objective_flags.remove(flag); }
+        frame.state.rules.objective_flags.extend(objective.flags_added.iter().cloned());
     }
-    fn run_logic_script(&mut self, script: Option<&str>) {
-        let Some(code) = script.filter(|code| !code.is_empty()) else {
-            return;
-        };
-        let mut runtime = std::mem::take(&mut self.world.processors);
-        runtime.globals.update_time(
-            self.frame.state.tick,
-            self.frame.state.wave,
-            self.frame.state.wavetime,
-            self.world.width(),
-            self.world.height(),
-        );
-        runtime.rules = self.frame.state.rules.clone();
-        runtime.net_client = self.frame.services.net.client();
-        runtime.delta = self.delta;
-        let globals = runtime.globals.clone();
-        let mut host = crate::world::blocks::logic::runtime::WorldLogicHost {
-            world: self.world,
-            units: self.units,
-            combat: self.combat,
-            runtime: &mut runtime,
-            globals: &globals,
-            current: None,
-            frame: self.frame,
-        };
-        let result =
-            LExecutor::run_logic_script(code, 100_000, false, &globals, &mut host, self.delta);
-        self.world.processors = runtime;
-        if let Err(error) = result {
-            self.events.last_mut().unwrap().script_error = Some(error);
-        }
+    let code = {
+        let mut objective = reference.borrow_mut();
+        objective.set_completed_from_save(true);
+        objective.completion_logic_code.clone()
+    };
+    // The synchronous script may replace Rules/its membership. No RefCell
+    // borrow crosses this callback; reference retains the original done object.
+    run_objective_script(world, units, combat, frame, code.as_deref(), delta)
+}
+
+fn run_objective_script(
+    world: &mut World, units: &mut UnitWorld, combat: &mut CombatWorld,
+    frame: &mut UnitFrameContext<'_, '_>, script: Option<&str>, delta: f32,
+) -> io::Result<Option<LogicError>> {
+    let Some(code) = script.filter(|code| !code.is_empty()) else { return Ok(None); };
+    let mut runtime = std::mem::take(&mut world.processors);
+    runtime.globals.update_time(frame.state.tick, frame.state.wave, frame.state.wavetime, world.width(), world.height());
+    runtime.rules = frame.state.rules.clone();
+    runtime.net_client = frame.services.net.client();
+    runtime.delta = delta;
+    let globals = runtime.globals.clone();
+    let mut host = crate::world::blocks::logic::runtime::WorldLogicHost {
+        world, units, combat, runtime: &mut runtime, globals: &globals, current: None, frame,
+    };
+    let result = LExecutor::run_logic_script(code, 100_000, false, &globals, &mut host, delta);
+    world.processors = runtime;
+    match result {
+        Ok(_) => Ok(None),
+        // Original runLogicScript catches assembly errors only. An instruction
+        // execution error aborts this completion before its outgoing packet.
+        Err(error @ LogicError::Assembly(_)) => Ok(Some(error)),
+        Err(error @ LogicError::Execution(_)) => Err(io::Error::other(error)),
     }
 }

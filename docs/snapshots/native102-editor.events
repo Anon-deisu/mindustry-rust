@@ -1,0 +1,67 @@
+20 move 307.5 472.5
+21 left down
+22 left up
+45 capture target/verification/native102-editor-library.png
+45 trace native102-editor-library
+55 move 675 990
+56 left down
+57 left up
+70 text Native102Editor
+72 capture target/verification/native102-editor-name.png
+75 key enter down
+76 key enter up
+120 capture target/verification/native102-editor-created.png
+120 trace native102-editor-created
+130 move 75.75 994.5
+131 left down
+132 left up
+145 capture target/verification/native102-editor-menu.png
+150 move 817.5 240
+151 left down
+152 left up
+170 capture target/verification/native102-editor-info.png
+180 move 675 352.5
+181 left down
+182 left up
+185 text Native102Description
+190 move 675 521.25
+191 left down
+192 left up
+195 text Native102Author
+205 capture target/verification/native102-editor-metadata.png
+210 move 675 900
+211 left down
+212 left up
+235 capture target/verification/native102-editor-assets-patch.png
+235 trace native102-editor-assets
+245 move 229.5 58.5
+246 left down
+247 left up
+270 capture target/verification/native102-editor-assets-content.png
+280 move 316.5 58.5
+281 left down
+282 left up
+305 capture target/verification/native102-editor-assets-image.png
+315 move 403.5 58.5
+316 left down
+317 left up
+340 capture target/verification/native102-editor-assets-bundle.png
+350 move 490.5 58.5
+351 left down
+352 left up
+375 capture target/verification/native102-editor-assets-sound.png
+385 move 577.5 58.5
+386 left down
+387 left up
+410 capture target/verification/native102-editor-assets-music.png
+420 key escape down
+421 key escape up
+435 capture target/verification/native102-editor-assets-return.png
+455 move 75.75 994.5
+456 left down
+457 left up
+470 move 532.5 240
+471 left down
+472 left up
+520 capture target/verification/native102-editor-saved.png
+520 trace native102-editor-saved

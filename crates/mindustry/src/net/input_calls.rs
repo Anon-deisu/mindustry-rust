@@ -5,13 +5,17 @@
 
 use crate::{
     ContentId, EntityId, TilePosition,
-    ai::{UnitStance, types::ControllerState},
-    arc::{graphics::Color, math::geom::Point2},
+    ai::{
+        UnitStance,
+        types::{ControllerState, command_ai::CommandPosition, command_target::CommandTarget},
+        unit_command::UnitCommand,
+    },
+    arc::{graphics::Color, math::{Vec2, geom::Point2}},
     core::{World, runtime_context::UnitFrameContext},
     entities::{CombatEvent, CombatWorld, UnitRef, UnitWorld},
     game::{
         Teams,
-        event_type::{BuildRotateEvent, ConfigEvent, TapEvent},
+        event_type::{BuildRotateEvent, BuildingCommandEvent, ConfigEvent, TapEvent, Trigger},
     },
     io::{
         data::{Reads, Writes},
@@ -27,7 +31,7 @@ use crate::{
         validate_exception::ValidateException,
     },
     type_::{ItemStack, LiquidStack},
-    world::BuildingRef,
+    world::{BuildingRef, command_building::CommandPositionRef},
 };
 use std::io;
 
@@ -50,6 +54,18 @@ pub enum InputCall {
     UnitClear,
     DropItem {
         angle: f32,
+    },
+    CommandUnits {
+        unit_ids: Vec<i32>,
+        build_target: Option<BuildingRef>,
+        unit_target: Option<UnitRef>,
+        pos_target: Option<Vec2>,
+        queue_command: bool,
+        final_batch: bool,
+    },
+    CommandBuilding {
+        buildings: Vec<i32>,
+        target: Option<CommandPositionRef>,
     },
     SetUnitCommand {
         unit_ids: Vec<i32>,
@@ -116,6 +132,8 @@ impl InputCall {
             Self::UnitControl { .. } => RpcId::UnitControl,
             Self::UnitClear => RpcId::UnitClear,
             Self::DropItem { .. } => RpcId::DropItem,
+            Self::CommandUnits { .. } => RpcId::CommandUnits,
+            Self::CommandBuilding { .. } => RpcId::CommandBuilding,
             Self::SetUnitCommand { .. } => RpcId::SetUnitCommand,
             Self::SetUnitStance { .. } => RpcId::SetUnitStance,
             Self::DeletePlans { .. } => RpcId::DeletePlans,
@@ -142,6 +160,8 @@ pub fn handles(id: RpcId) -> bool {
             | RpcId::UnitControl
             | RpcId::UnitClear
             | RpcId::DropItem
+            | RpcId::CommandUnits
+            | RpcId::CommandBuilding
             | RpcId::SetUnitCommand
             | RpcId::SetUnitStance
             | RpcId::DeletePlans
@@ -208,6 +228,26 @@ pub fn read_input_call(
             RpcId::UnitClear => InputCall::UnitClear,
             RpcId::DropItem => InputCall::DropItem {
                 angle: input.read_f32()?,
+            },
+            RpcId::CommandUnits => InputCall::CommandUnits {
+                unit_ids: type_io::read_ints(input)?,
+                build_target: read_building(input, world)?,
+                unit_target: player_serialization::read_unit_reference(
+                    input,
+                    world,
+                    units,
+                    &frame.state.rules,
+                    frame.services.player_units,
+                )?,
+                pos_target: Some(type_io::read_vec2(input)?),
+                queue_command: input.read_bool()?,
+                final_batch: input.read_bool()?,
+            },
+            RpcId::CommandBuilding => InputCall::CommandBuilding {
+                buildings: type_io::read_ints(input)?,
+                target: Some(std::rc::Rc::new(std::cell::RefCell::new(
+                    type_io::read_vec2(input)?,
+                ))),
             },
             RpcId::SetUnitCommand => InputCall::SetUnitCommand {
                 unit_ids: type_io::read_ints(input)?,
@@ -559,6 +599,36 @@ fn encode_call_detached(
             }
             InputCall::UnitControl { .. } | InputCall::UnitClear => unreachable!(),
             InputCall::DropItem { angle } => output.write_f32(*angle),
+            InputCall::CommandUnits {
+                unit_ids,
+                build_target,
+                unit_target,
+                pos_target,
+                queue_command,
+                final_batch,
+            } => {
+                type_io::write_ints(output, unit_ids)?;
+                output.write_i32(build_target.as_ref().map_or(-1, |reference| {
+                    world.resolve_building_ref_with_detached(
+                        units, reference, &[], detached_unit.as_slice(), &[],
+                    ).tile
+                }))?;
+                player_serialization::write_unit_reference_with_detached(
+                    output,
+                    unit_target.as_ref(),
+                    world,
+                    units,
+                    frame.services.player_units,
+                    detached_unit,
+                )?;
+                type_io::write_vec2(output, *pos_target)?;
+                output.write_bool(*queue_command)?;
+                output.write_bool(*final_batch)
+            }
+            InputCall::CommandBuilding { buildings, target } => {
+                type_io::write_ints(output, buildings)?;
+                type_io::write_vec2(output, target.as_ref().map(|target| *target.borrow()))
+            }
             InputCall::SetUnitCommand { unit_ids, command } => {
                 type_io::write_ints(output, unit_ids)?;
                 type_io::write_content_id(output, *command)
@@ -721,6 +791,34 @@ fn input_body(
             units.resolve_ref_mut(world, reference, None).clear_item();
             Ok(())
         }
+        InputCall::CommandUnits {
+            unit_ids,
+            build_target,
+            unit_target,
+            pos_target,
+            queue_command,
+            final_batch,
+        } => command_units_body(
+            frame,
+            world,
+            units,
+            player,
+            unit_ids,
+            build_target.as_ref(),
+            unit_target.as_ref(),
+            *pos_target,
+            *queue_command,
+            *final_batch,
+        ),
+        InputCall::CommandBuilding { buildings, target } => command_building_body(
+            frame,
+            world,
+            units,
+            combat,
+            player,
+            buildings,
+            target.as_ref(),
+        ),
         InputCall::SetUnitCommand { unit_ids, command } => {
             set_unit_command_body(frame, world, units, player, unit_ids, *command)
         }
@@ -1151,6 +1249,258 @@ fn rotate_block_body(
         None,
         None,
     )
+}
+
+fn command_building_body(
+    frame: &mut UnitFrameContext<'_, '_>,
+    world: &mut World,
+    units: &mut UnitWorld,
+    combat: &mut CombatWorld,
+    player: Option<EntityId>,
+    positions: &[i32],
+    target: Option<&CommandPositionRef>,
+) -> io::Result<()> {
+    let (Some(player), Some(target)) = (player, target) else {
+        return Ok(());
+    };
+    let player_reference = frame.players.player(player).reference.clone();
+    if frame.services.net.server() {
+        let mut action = action(Some(player), ActionType::CommandBuilding);
+        action.building_positions = Some(positions);
+        if !allow_action(frame, &action)? {
+            return Err(ValidateException::io(player, "Player cannot command buildings."));
+        }
+    }
+    for &position in positions {
+        let Some(reference) = world.tile_at(position).and_then(|tile| tile.build.clone()) else {
+            continue;
+        };
+        let building = world.resolve_building_ref(units, &reference, None);
+        if building.team != frame.players.resolve_handle(&player_reference).team
+            || !crate::input::command_selection_queries::is_commandable_building(
+                world, building, &frame.state.rules,
+            )
+        {
+            continue;
+        }
+        crate::world::command_building::on_command(world, units, &reference, target);
+        world.resolve_building_ref_mut_with_detached(units, &reference, None, None, None)
+            .update_last_access(frame.players.resolve_handle(&player_reference));
+        let local = frame.services.local_player_id.is_some_and(|id| {
+            frame.players.player(id).reference.ptr_eq(&player_reference)
+        });
+        if !frame.state.is_paused() && local {
+            let position = *target.borrow();
+            frame.emit_position_effect(
+                world, "moveCommand", position.x, position.y, 0.0, Color::WHITE,
+            );
+        }
+        frame.fire_combat_event(
+            world,
+            units,
+            combat,
+            &mut BuildingCommandEvent {
+                player: player_reference.clone(),
+                building: reference,
+                position: target.clone(),
+            },
+            None,
+            None,
+            None,
+        )?;
+    }
+    Ok(())
+}
+
+fn command_units_body(
+    frame: &mut UnitFrameContext<'_, '_>,
+    world: &mut World,
+    units: &mut UnitWorld,
+    player: Option<EntityId>,
+    ids: &[i32],
+    build_target: Option<&BuildingRef>,
+    unit_target: Option<&UnitRef>,
+    pos_target: Option<Vec2>,
+    queue_command: bool,
+    final_batch: bool,
+) -> io::Result<()> {
+    let Some(player) = player else {
+        return Ok(());
+    };
+    let player_reference = frame.players.player(player).reference.clone();
+    if frame.services.net.server() {
+        let mut action = action(Some(player), ActionType::CommandUnits);
+        action.unit_ids = Some(ids);
+        if !allow_action(frame, &action)? {
+            return Err(ValidateException::io(player, "Player cannot command units."));
+        }
+    }
+    let team_target = match build_target {
+        Some(build) => Some(CommandTarget::Building(build.clone())),
+        None => unit_target.map(|unit| CommandTarget::Unit(unit.clone())),
+    };
+    let target_as_vec = match &team_target {
+        Some(CommandTarget::Building(reference)) => {
+            let build = world.resolve_building_ref(units, reference, None);
+            Vec2::new(build.x, build.y)
+        }
+        Some(CommandTarget::Unit(reference)) => {
+            let unit = units.resolve_ref(world, reference, None);
+            Vec2::new(unit.x, unit.y)
+        }
+        None => pos_target.unwrap(),
+    };
+    let bits = |value: f32| {
+        if value.is_nan() { 0x7fc00000 } else { value.to_bits() }
+    };
+    let key = (bits(target_as_vec.x), bits(target_as_vec.y));
+    let to_add = units.ai.queued_commands.entry(key).or_default().clone();
+    let mut any_commanded_target = false;
+    frame.fire_trigger(
+        world,
+        units,
+        if team_target.is_some() {
+            Trigger::UnitCommandAttack
+        } else {
+            Trigger::UnitCommandPosition
+        },
+    )?;
+
+    for &id in ids {
+        let Some(reference) = units.unit_ref(id) else {
+            continue;
+        };
+        let player_team = frame.players.resolve_handle(&player_reference).team;
+        let unit = units.resolve_ref(world, &reference, None);
+        if unit.team != player_team {
+            continue;
+        }
+        let Some(ControllerState::Command(ai)) = units.controller_ref(world, &reference) else {
+            continue;
+        };
+        let move_command = ai.command.is_none()
+            || world.unit_commands[ai.current_command() as usize].switch_to_move;
+        let definition = units.unit_type_ref(unit.type_id);
+        let mut controller = units.take_controller_ref(world, &reference).unwrap();
+        let ControllerState::Command(ai) = &mut *controller else {
+            unreachable!()
+        };
+        if move_command {
+            ai.command(
+                UnitCommand::MOVE,
+                units.resolve_ref_mut(world, &reference, None),
+                &definition,
+            );
+        }
+        let can_target = match &team_target {
+            Some(CommandTarget::Building(target)) => {
+                world.resolve_building_ref(units, target, None).team != player_team
+                    && definition.target_ground
+            }
+            Some(CommandTarget::Unit(target)) => {
+                let target = units.resolve_ref(world, target, None);
+                target.team != player_team
+                    && target.check_target(definition.target_air, definition.target_ground)
+            }
+            None => false,
+        };
+        if can_target {
+            any_commanded_target = true;
+            let target = team_target.as_ref().unwrap().clone();
+            if queue_command {
+                ai.queue_world(
+                    CommandPosition::Target(target),
+                    units.resolve_ref(world, &reference, None),
+                    world,
+                    &world.unit_commands,
+                );
+            } else {
+                ai.command_queue.clear();
+                ai.command_target_forwarded(target);
+            }
+        } else if let Some(position) = pos_target {
+            if queue_command {
+                ai.queue_world(
+                    CommandPosition::Position(position),
+                    units.resolve_ref(world, &reference, None),
+                    world,
+                    &world.unit_commands,
+                );
+            } else {
+                ai.command_queue.clear();
+                ai.command_position_forwarded_world(
+                    position,
+                    units.resolve_ref(world, &reference, None),
+                    world,
+                    &world.unit_commands,
+                );
+            }
+        }
+        units.resolve_ref_mut(world, &reference, None).last_commanded =
+            Some(frame.players.resolve_handle(&player_reference).colored_name());
+        if ai.command_queue.is_empty() {
+            ai.group = None;
+        }
+        units.put_controller_ref(world, &reference, controller);
+        to_add.borrow_mut().push(reference);
+    }
+
+    if final_batch {
+        let mut groups = [None; crate::asyncs::physics_process::LAYERS];
+        let commanded = units.ai.queued_commands.remove(&key).unwrap();
+        for reference in commanded.borrow().iter() {
+            let Some(ControllerState::Command(ai)) = units.controller_ref(world, reference) else {
+                continue;
+            };
+            if ai.command_queue.is_empty() && ids.len() > 1 {
+                let unit = units.resolve_ref(world, reference, None);
+                let layer = unit.collision_layer(units.unit_type(unit.type_id));
+                let layer = if layer == -1 { 0 } else { layer as usize };
+                let group = *groups[layer].get_or_insert_with(|| {
+                    let index = units.ai.groups.len();
+                    units.ai.groups.push(crate::ai::UnitGroup::default());
+                    index
+                });
+                units.ai.groups[group].units.push(reference.clone());
+                let Some(ControllerState::Command(ai)) =
+                    units.controller_ref_mut(world, reference, None)
+                else {
+                    unreachable!()
+                };
+                ai.group = Some(group);
+            }
+        }
+        for (layer, group) in groups.into_iter().enumerate() {
+            if let Some(index) = group {
+                let mut group = units.ai.groups.remove(index);
+                group.calculate_formation(target_as_vec, layer as i32, world, units);
+                units.ai.groups.insert(index, group);
+            }
+        }
+    }
+
+    let local = frame.services.local_player_id.is_some_and(|id| {
+        frame.players.player(id).reference.ptr_eq(&player_reference)
+    });
+    if !ids.is_empty() && local && !frame.state.is_paused() {
+        let (effect, position) = if any_commanded_target {
+            let position = match team_target.as_ref().unwrap() {
+                CommandTarget::Building(reference) => {
+                    let build = world.resolve_building_ref(units, reference, None);
+                    Vec2::new(build.x, build.y)
+                }
+                CommandTarget::Unit(reference) => {
+                    let unit = units.resolve_ref(world, reference, None);
+                    Vec2::new(unit.x, unit.y)
+                }
+            };
+            ("attackCommand", position)
+        } else {
+            ("moveCommand", pos_target.unwrap())
+        };
+        frame.emit_position_effect(world, effect, position.x, position.y, 0.0, Color::WHITE);
+    }
+    Ok(())
 }
 
 fn set_unit_stance_body(

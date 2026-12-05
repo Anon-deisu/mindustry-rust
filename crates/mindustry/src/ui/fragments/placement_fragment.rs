@@ -83,6 +83,7 @@ pub struct PlacementFragment {
     pub flow: super::placement_flow::PlacementFlow,
     hovered_building: Option<crate::world::BuildingRef>,
     hovered_bounds: Option<Bounds>,
+    building_bars: super::building_bars::BuildingBars,
     selected_blocks: [Option<ContentId>; 10],
     scroll_positions: [f32; 10],
     category_empty: [bool; 10],
@@ -103,6 +104,7 @@ impl Default for PlacementFragment {
             flow: super::placement_flow::PlacementFlow::default(),
             hovered_building: None,
             hovered_bounds: None,
+            building_bars: super::building_bars::BuildingBars::default(),
             selected_blocks: [None; 10],
             scroll_positions: [0.0; 10],
             category_empty: [false; 10],
@@ -129,6 +131,7 @@ impl PlacementFragment {
         self.menu_hover_block = None;
         self.hovered_building = None;
         self.hovered_bounds = None;
+        self.building_bars.clear();
     }
     pub fn reset(&mut self) {
         self.selected_blocks = [None; 10];
@@ -430,13 +433,15 @@ impl PlacementFragment {
     pub fn draw_building_hover(
         &mut self, list: &mut DrawList, selected: Option<ContentId>, logic: &Logic,
         player_team: crate::TeamId, network_active: bool, bundle: &Bundle, styles: &Styles, metrics: &dyn crate::ui::element::TextMetrics,
+        bar_top_width: f32,
     ) {
-        if self.menu_hover_block.or(selected).is_some() { self.hovered_bounds = None; return; }
-        let Some(reference) = self.hovered_building.as_ref() else { self.hovered_bounds = None; return; };
-        let height = super::building_flow_view::height(&logic.world,&logic.units,reference,player_team,network_active,self.scale,bundle,metrics);
+        if self.menu_hover_block.or(selected).is_some() { self.hovered_bounds = None; self.building_bars.clear(); return; }
+        let Some(reference) = self.hovered_building.as_ref() else { self.hovered_bounds = None; self.building_bars.clear(); return; };
+        self.building_bars.prepare(logic,reference,player_team,bundle);
+        let height = super::building_flow_view::height(&logic.world,&logic.units,reference,player_team,network_active,&self.building_bars,self.scale,bundle,metrics);
         let bounds = Bounds::new(self.frame().x,254.0*self.scale,302.0*self.scale,height);
         self.hovered_bounds = Some(bounds);
-        super::building_flow_view::draw(list,&logic.world,&logic.units,reference,player_team,network_active,bounds,self.scale,bundle,styles,metrics);
+        super::building_flow_view::draw(list,&logic.world,&logic.units,reference,player_team,network_active,&mut self.building_bars,bounds,self.scale,bundle,styles,metrics,logic.time.delta,bar_top_width,&logic.state.env_attrs);
     }
 
     pub fn has_mouse<U: UnlockContext>(
@@ -456,16 +461,24 @@ impl PlacementFragment {
         selected: Option<ContentId>,
         context: &PlacementContext<'_, U>,
     ) -> Option<Hit> {
+        self.hit_at(self.pointer, selected, context)
+    }
+    fn hit_at<U: UnlockContext>(
+        &self,
+        point: [f32; 2],
+        selected: Option<ContentId>,
+        context: &PlacementContext<'_, U>,
+    ) -> Option<Hit> {
         for (index, category) in self.categories().into_iter().enumerate() {
             if !self.category_empty[category as usize]
                 && self
                     .category_bounds(index)
-                    .contains(self.pointer[0], self.pointer[1])
+                    .contains(point[0], point[1])
             {
                 return Some(Hit::Category(category));
             }
         }
-        if self.grid().contains(self.pointer[0], self.pointer[1]) {
+        if self.grid().contains(point[0], point[1]) {
             for (index, id) in self
                 .unlocked_by_category(self.current_category, context)
                 .into_iter()
@@ -473,7 +486,7 @@ impl PlacementFragment {
             {
                 if self
                     .block_bounds(index)
-                    .contains(self.pointer[0], self.pointer[1])
+                    .contains(point[0], point[1])
                 {
                     return Some(Hit::Block(id));
                 }
@@ -486,7 +499,7 @@ impl PlacementFragment {
                 40.0 * self.scale,
                 40.0 * self.scale,
             )
-            .contains(self.pointer[0], self.pointer[1])
+            .contains(point[0], point[1])
             {
                 return Some(Hit::Info);
             }
@@ -502,12 +515,24 @@ impl PlacementFragment {
                 48.0 * self.scale,
                 48.0 * self.scale,
             )
-            .contains(self.pointer[0], self.pointer[1])
+            .contains(point[0], point[1])
             {
                 return Some(Hit::Toolbar(index));
             }
         }
         None
+    }
+    /// The grid ScrollPane's gesture listener accepts all pointer buttons;
+    /// ordinary buttons accept left only. Background hits are not touch focus.
+    pub fn consumes_pointer_down<U: UnlockContext>(
+        &self,
+        left_button: bool,
+        point: [f32; 2],
+        selected: Option<ContentId>,
+        context: &PlacementContext<'_, U>,
+    ) -> bool {
+        self.grid().contains(point[0], point[1])
+            || left_button && self.hit_at(point, selected, context).is_some()
     }
     pub fn input<U: UnlockContext>(
         &mut self,

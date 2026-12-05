@@ -2,13 +2,14 @@
 use crate::{
     arc::math::Mathf,
     core::{World, runtime_context::UnitFrameContext},
-    entities::{CombatWorld, UnitCombatAccess},
+    entities::{CombatWorld, Unit, UnitCombatAccess},
     world::{
         BuildingRef,
         blocks::{
             defense::block_unit_world,
             distribution::runtime::{LogisticsBlock, LogisticsState},
         },
+        consumers::ConsumptionState,
     },
 };
 use std::io;
@@ -21,12 +22,72 @@ pub fn update(
     receiver: &BuildingRef,
     delta: f32,
 ) -> io::Result<()> {
-    let (heat, side_heat, _) =
-        crate::world::blocks::heat::runtime::calculate_heat_ref(world, access, receiver);
-    let unstable = super::reactor_runtime::with_reactor(
+    update_ref(world, combat, access, frame, receiver, delta, None)
+}
+
+/// Building.updatePayload invokes the same Building.update consumption pass,
+/// with the reactor's complete state still owned by its real carrier.
+pub fn update_payload_ref(
+    world: &mut World,
+    combat: &mut CombatWorld,
+    access: &mut UnitCombatAccess<'_>,
+    frame: &mut UnitFrameContext<'_, '_>,
+    receiver: &BuildingRef,
+    delta: f32,
+    mut detached_unit: Option<&mut Unit>,
+) -> io::Result<()> {
+    let update_tile = super::reactor_runtime::with_reactor_detached(
         world,
         access,
         receiver,
+        detached_unit.as_deref_mut(),
+        |building, state, block, config, content, _, _| {
+            let LogisticsBlock::VariableReactor(config) = config else {
+                unreachable!()
+            };
+            let LogisticsState::VariableReactor(state) = state else {
+                unreachable!()
+            };
+            building.update_time_scale(delta);
+            let mut consumption = ConsumptionState::base(building);
+            consumption.cheating = frame.state.rules.teams.get(building.team).cheat;
+            building.update_consumption_with_multiplier(
+                block,
+                delta,
+                consumption,
+                content,
+                |building| state.update_efficiency_multiplier(config, building, delta),
+            );
+            building.enabled || !block.no_update_disabled
+        },
+    );
+    if update_tile {
+        update_ref(world, combat, access, frame, receiver, delta, detached_unit)?;
+    }
+    Ok(())
+}
+
+fn update_ref(
+    world: &mut World,
+    combat: &mut CombatWorld,
+    access: &mut UnitCombatAccess<'_>,
+    frame: &mut UnitFrameContext<'_, '_>,
+    receiver: &BuildingRef,
+    delta: f32,
+    mut detached_unit: Option<&mut Unit>,
+) -> io::Result<()> {
+    let (heat, side_heat, _) =
+        crate::world::blocks::heat::runtime::calculate_heat_ref_with_detached(
+            world,
+            access,
+            receiver,
+            detached_unit.as_deref_mut(),
+        );
+    let unstable = super::reactor_runtime::with_reactor_detached(
+        world,
+        access,
+        receiver,
+        detached_unit.as_deref_mut(),
         |building, state, _, config, _, _, _| {
             let LogisticsBlock::VariableReactor(config) = config else {
                 unreachable!()
@@ -51,12 +112,21 @@ pub fn update(
         },
     );
     if unstable {
-        block_unit_world::kill_building_ref(world, combat, access, frame, receiver, None, None)?;
+        block_unit_world::kill_building_ref(
+            world,
+            combat,
+            access,
+            frame,
+            receiver,
+            detached_unit.as_deref_mut(),
+            None,
+        )?;
     }
-    let effect = super::reactor_runtime::with_reactor(
+    let effect = super::reactor_runtime::with_reactor_detached(
         world,
         access,
         receiver,
+        detached_unit,
         |building, state, _, config, _, _, random| {
             let LogisticsBlock::VariableReactor(config) = config else {
                 unreachable!()

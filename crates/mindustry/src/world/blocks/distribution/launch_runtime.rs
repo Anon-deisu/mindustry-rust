@@ -8,6 +8,7 @@ use crate::{
     entities::{
         CombatWorld, UnitCombatAccess,
         all_group::{AllEntity, AllGroup},
+        draw_group::{DrawEntity, DrawGroup},
         entity_pool::EntityHandle,
     },
     game::event_type::LaunchItemEvent,
@@ -49,6 +50,7 @@ pub enum LaunchEvent {
 struct LiveLaunchContext<'a> {
     payloads: &'a mut Vec<LaunchPayload>,
     group: &'a AllGroup,
+    draw_group: &'a DrawGroup,
     events: &'a mut Vec<LaunchEvent>,
     random: &'a mut Rand,
 }
@@ -66,7 +68,7 @@ impl LaunchPadContext for LiveLaunchContext<'_> {
         });
     }
     fn add_payload(&mut self, payload: LaunchPayload) {
-        add_payload(self.payloads, self.group, payload);
+        add_payload(self.payloads, self.group, self.draw_group, payload);
     }
     fn launch_effect(&mut self, x: f32, y: f32) {
         self.events.push(LaunchEvent::LaunchEffect { x, y });
@@ -80,11 +82,17 @@ impl LaunchPadContext for LiveLaunchContext<'_> {
         });
     }
 }
-fn add_payload(payloads: &mut Vec<LaunchPayload>, group: &AllGroup, mut payload: LaunchPayload) {
+fn add_payload(
+    payloads: &mut Vec<LaunchPayload>,
+    group: &AllGroup,
+    draw_group: &DrawGroup,
+    mut payload: LaunchPayload,
+) {
     if payload.added {
         return;
     }
     group.add(AllEntity::LaunchPayload(payload.identity.clone()));
+    draw_group.add(DrawEntity::LaunchPayload(payload.identity.clone()));
     payload.added = true;
     payloads.push(payload);
 }
@@ -94,6 +102,7 @@ impl World {
         add_payload(
             &mut self.logistics.launch_payloads,
             &self.all_entities,
+            &self.draw_entities,
             payload,
         );
     }
@@ -120,6 +129,7 @@ impl World {
         let mut context = LiveLaunchContext {
             payloads: &mut self.logistics.launch_payloads,
             group: &self.all_entities,
+            draw_group: &self.draw_entities,
             events: &mut self.logistics.launch_events,
             random: &mut self.rng,
         };
@@ -183,6 +193,8 @@ impl World {
         let mut payload = self.logistics.launch_payloads.remove(index);
         self.all_entities
             .remove(&AllEntity::LaunchPayload(payload.identity.clone()));
+        self.draw_entities
+            .remove(&DrawEntity::LaunchPayload(payload.identity.clone()));
         payload.added = false;
         self.logistics.retired_launch_payloads.push(payload);
         if !frame.state.is_campaign() || frame.services.net.client() {

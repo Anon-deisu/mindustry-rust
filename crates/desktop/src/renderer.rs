@@ -15,7 +15,9 @@
 // Source: Arc/arc-core/src/arc/graphics/Colors.java
 //! Native OpenGL submission backend for the ported Arc draw command stream.
 #[path = "mod_atlas.rs"]
-mod mod_atlas;
+pub(crate) mod mod_atlas;
+#[path = "mod_catalog_gpu.rs"]
+mod mod_catalog_gpu;
 #[path = "logic_gpu.rs"]
 mod logic_gpu;
 #[path = "schematic_gpu.rs"]
@@ -26,6 +28,10 @@ mod minimap_gpu;
 mod effect_assets;
 #[path = "effect_preview.rs"]
 mod effect_preview;
+#[path = "pixelator_gpu.rs"]
+mod pixelator_gpu;
+#[path = "env_renderers_gpu.rs"]
+mod env_renderers_gpu;
 use crate::font::{Fonts, font_size};
 use glow::HasContext;
 use mindustry::{
@@ -73,6 +79,7 @@ pub struct PatchRegionSnapshot {
 
 struct PatchRegionState {
     generation: u64,
+    atlas: Option<u64>,
     region: Option<Region>,
     source_image: Option<mindustry::graphics::unit_icons::RgbaImage>,
     generated_texture: Option<Texture>,
@@ -105,7 +112,7 @@ pub struct PatchAtlasSnapshot {
 #[derive(Default)]
 struct PatchAtlasState {
     pages: Vec<PathBuf>,
-    regions: HashMap<String, PatchRegionSnapshot>,
+    regions: HashMap<String, Vec<PatchRegionSnapshot>>,
     environment: Option<PatchEnvironmentState>,
 }
 
@@ -140,7 +147,7 @@ pub struct Renderer {
     base_generated: bool,
     atlas_order: Vec<String>,
     mod_region_scales: HashMap<String, f32>,
-    patch_regions: HashMap<String, PatchRegionState>,
+    patch_regions: HashMap<String, Vec<PatchRegionState>>,
     patch_atlases: HashMap<u64, PatchAtlasState>,
     stream_textures: HashMap<usize, HashMap<String, PathBuf>>,
     next_patch_generation: u64,
@@ -152,6 +159,8 @@ pub struct Renderer {
     logic_gpu: logic_gpu::LogicGpu,
     light: crate::light_gpu::LightGpu,
     light_ambient: Option<Color>,
+    pixelator: pixelator_gpu::PixelatorGpu,
+    environment: env_renderers_gpu::EnvironmentGpu,
     construction: crate::construct_gpu::ConstructGpu,
     effect_bubbles: Vec<TextureRegion>,
     effect_fire_regions: Option<Vec<TextureRegion>>,
@@ -317,13 +326,15 @@ impl Renderer {
         self.fonts.set_content_icons(icons);
         Ok(())
     }
-    pub fn new(gl: glow::Context, assets: &Path) -> Result<Self, Box<dyn Error>> {
+    pub fn new(gl: glow::Context, assets: &Path, files: &mindustry::core::FileTree) -> Result<Self, Box<dyn Error>> {
         let fonts = Fonts::load(assets)?;
         let schematics = schematic_gpu::SchematicGpu::new(&gl, 64)?;
         let (regions, atlas_order) = load_regions(assets)?;
         let error_region = regions.get("error").cloned().map(|region| ("error".into(), region));
         let fog = crate::fog_gpu::FogGpu::new(&gl)?;
         let light = crate::light_gpu::LightGpu::new(&gl)?;
+        let pixelator = pixelator_gpu::PixelatorGpu::new(&gl)?;
+        let environment = env_renderers_gpu::EnvironmentGpu::new(&gl, assets, files)?;
         let construction = crate::construct_gpu::ConstructGpu::new(&gl)?;
         let planets = crate::planet_gpu::PlanetGpu::new(&gl, assets)?;
         let (program, vao, buffer, viewport, mix_uniform, transform_uniform, white) = unsafe {
@@ -429,6 +440,8 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             logic_gpu: logic_gpu::LogicGpu::default(),
             light,
             light_ambient: None,
+            pixelator,
+            environment,
             construction,
             effect_bubbles: Vec::new(),
             effect_fire_regions: None,
@@ -548,18 +561,47 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             mindustry::graphics::Viewport,
         )>,
     ) -> Result<(), Box<dyn Error>> {
+        self.draw_world(list, width, height, fog, None)
+    }
+
+    pub fn draw_world(
+        &mut self,
+        list: &mut DrawList,
+        width: u32,
+        height: u32,
+        fog: Option<(
+            &mindustry::graphics::fog_renderer::FogFrame,
+            mindustry::graphics::Viewport,
+        )>,
+        pixel_size: Option<[u32; 2]>,
+    ) -> Result<(), Box<dyn Error>> {
         if let Some((frame, _)) = fog {
             self.fog.prepare(&self.gl, frame)?;
         }
+        let mut target = None;
+        let mut extent = [width, height];
+        let pixel_transform = pixel_size.map(|[w, h]| Mat::from_values([
+            w as f32 / width as f32, 0.0, 0.0,
+            0.0, h as f32 / height as f32, 0.0,
+            0.0, 0.0, 1.0,
+        ]));
+        if let Some(size) = pixel_size {
+            self.pixelator.begin(&self.gl, size)?;
+            target = Some(self.pixelator.framebuffer());
+            extent = size;
+        }
         unsafe {
-            self.gl.viewport(0, 0, width as i32, height as i32);
+            self.gl.bind_framebuffer(glow::FRAMEBUFFER, target);
+            self.gl.viewport(0, 0, extent[0] as i32, extent[1] as i32);
             self.gl.disable(glow::SCISSOR_TEST);
+            // Renderer.draw clears its current target after Pixelator's
+            // transparent begin, just as the source drawPixelate -> draw pair.
             self.gl.clear_color(0.0, 0.0, 0.0, 1.0);
             self.gl.clear(glow::COLOR_BUFFER_BIT);
             self.gl.use_program(Some(self.program));
             self.gl.bind_vertex_array(Some(self.vao));
             self.gl
-                .uniform_2_f32(Some(&self.viewport), width as f32, height as f32);
+                .uniform_2_f32(Some(&self.viewport), extent[0] as f32, extent[1] as f32);
             self.gl.uniform_matrix_3_f32_slice(
                 Some(&self.transform_uniform),
                 false,
@@ -570,10 +612,11 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
         list.commands.sort_by(|a, b| a.z.total_cmp(&b.z));
         let mut composited = false;
         let mut light_composited = false;
+        let mut pixel_finished = pixel_size.is_none();
         for command in &list.commands {
             if !light_composited && command.z >= mindustry::graphics::Layer::LIGHT {
                 if let Some(ambient) = self.light_ambient {
-                    self.light.composite(&self.gl, ambient, width, height);
+                    self.light.composite(&self.gl, ambient, extent[0], extent[1], target);
                     unsafe {
                         self.gl.use_program(Some(self.program));
                         self.gl.bind_vertex_array(Some(self.vao));
@@ -583,7 +626,7 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             }
             if !composited && command.z >= mindustry::graphics::Layer::FOG_OF_WAR {
                 if let Some((frame, view)) = fog {
-                    self.fog.composite(&self.gl, frame, view, width, height);
+                    self.fog.composite(&self.gl, frame, view, extent[0], extent[1], target);
                     unsafe {
                         self.gl.use_program(Some(self.program));
                         self.gl.bind_vertex_array(Some(self.vao));
@@ -591,24 +634,40 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
                 }
                 composited = true;
             }
-            self.command(command)?;
+            // register() is queued at Layer.end, before world end overlays and
+            // the full-resolution UI. Fog/light must remain inside the same FBO.
+            if !pixel_finished && command.z >= mindustry::graphics::Layer::END {
+                self.pixelator.end(&self.gl, [width, height]);
+                extent = [width, height];
+                target = None;
+                pixel_finished = true;
+                unsafe {
+                    self.gl.use_program(Some(self.program));
+                    self.gl.bind_vertex_array(Some(self.vao));
+                    self.gl.uniform_2_f32(Some(&self.viewport), width as f32, height as f32);
+                }
+            }
+            self.command_with_transform(command, if pixel_finished { None } else { pixel_transform.as_ref() })?;
         }
         if !light_composited {
             if let Some(ambient) = self.light_ambient {
-                self.light.composite(&self.gl, ambient, width, height);
+                self.light.composite(&self.gl, ambient, extent[0], extent[1], target);
             }
         }
         if !composited {
             if let Some((frame, view)) = fog {
-                self.fog.composite(&self.gl, frame, view, width, height);
+                self.fog.composite(&self.gl, frame, view, extent[0], extent[1], target);
             }
+        }
+        if !pixel_finished {
+            self.pixelator.end(&self.gl, [width, height]);
         }
         Ok(())
     }
     pub fn prepare_light(
         &mut self,
         mut list: Option<DrawList>,
-        camera: &crate::camera::Camera,
+        view: mindustry::graphics::Viewport,
         width: u32,
         height: u32,
         ambient: Color,
@@ -616,14 +675,15 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
         self.light_ambient = list.as_ref().map(|_| ambient);
         if let Some(list) = &mut list {
             let [w, h] = self.light.begin(&self.gl, width, height)?;
-            let ratio = w as f32 / width as f32;
+            let scale = w as f32 / view.width;
             crate::camera::Camera {
-                x: camera.x,
-                y: camera.y,
-                scale: camera.scale * ratio,
-                target_scale: camera.scale * ratio,
+                x: view.x,
+                y: view.y,
+                scale,
+                target_scale: scale,
+                pixelated_view: None,
             }
-            .project(list, w, h);
+            .project_view(list, w, h, view);
             unsafe {
                 self.gl.use_program(Some(self.program));
                 self.gl.bind_vertex_array(Some(self.vao));
@@ -804,6 +864,14 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
         self.register_filtered_rgba(name, width, height, pixels, Some(false))
     }
 
+    /// Dispose a standalone generated Texture, such as Maps.removeMap's preview.
+    pub fn remove_generated_texture(&mut self, name: &str) {
+        let region = self.regions.remove(name).unwrap();
+        let texture = self.textures.remove(&region.image).unwrap();
+        self.source_images.remove(name);
+        unsafe { self.gl.delete_texture(texture.id) };
+    }
+
     fn register_filtered_rgba(
         &mut self,
         name: &str,
@@ -849,11 +917,11 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
     ) -> Result<PatchRegionSnapshot, Box<dyn Error>> {
         let texture = unsafe { upload(&self.gl, image.width, image.height, &image.pixels)? };
         self.filter(texture);
-        let snapshot = self.snapshot_patch_region(name);
-        let path = PathBuf::from(format!("patch://{name}"));
+        let snapshot = self.snapshot_patch_region(name, None);
+        let path = PathBuf::from(format!("patch://region/{}", snapshot.generation));
         self.discard_owned_patch_texture(name);
         self.textures.insert(path.clone(), texture);
-        self.patch_regions.get_mut(name).unwrap().owned_texture = Some(path.clone());
+        self.patch_regions.get_mut(name).unwrap().last_mut().unwrap().owned_texture = Some(path.clone());
         self.regions.insert(
             name.into(),
             Region {
@@ -873,40 +941,47 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
         Ok(snapshot)
     }
 
-    fn snapshot_patch_region(&mut self, name: &str) -> PatchRegionSnapshot {
-        let generation = if let Some(state) = self.patch_regions.get(name) {
-            state.generation
-        } else {
-            let region = self.regions.remove(name);
-            // Atlas pages remain shared by their other regions. Generated
-            // textures have one region and move into the retained snapshot.
-            let generated_texture = region.as_ref().and_then(|region| {
-                region
-                    .image
-                    .to_string_lossy()
-                    .starts_with("generated://")
-                    .then(|| self.textures.remove(&region.image))
-                    .flatten()
-            });
-            let generation = self.next_patch_generation;
-            self.next_patch_generation += 1;
-            self.patch_regions.insert(
-                name.into(),
-                PatchRegionState {
-                    generation,
-                    region,
-                    source_image: self.source_images.remove(name),
-                    generated_texture,
-                    owned_texture: None,
-                },
-            );
-            generation
-        };
+    fn snapshot_patch_region(&mut self, name: &str, atlas: Option<u64>) -> PatchRegionSnapshot {
+        if let Some(state) = self.patch_regions.get(name).and_then(|states| states.last()) {
+            if state.atlas == atlas {
+                return PatchRegionSnapshot { generation: state.generation };
+            }
+        }
+        let region = self.regions.remove(name);
+        // Atlas pages stay with their owner. A one-region generated allocation
+        // moves into the snapshot until this layer is restored or unlinked.
+        let generated_texture = region.as_ref().and_then(|region| {
+            region.image.to_string_lossy().starts_with("generated://")
+                .then(|| self.textures.remove(&region.image)).flatten()
+        });
+        let generation = self.next_patch_generation;
+        self.next_patch_generation += 1;
+        self.patch_regions.entry(name.into()).or_default().push(PatchRegionState {
+            generation,
+            atlas,
+            region,
+            source_image: self.source_images.remove(name),
+            generated_texture,
+            owned_texture: None,
+        });
         PatchRegionSnapshot { generation }
     }
 
+    fn record_patch_atlas_region(
+        &mut self,
+        atlas: u64,
+        name: &str,
+        snapshot: PatchRegionSnapshot,
+    ) {
+        let snapshots = self.patch_atlases.get_mut(&atlas).unwrap()
+            .regions.entry(name.into()).or_default();
+        if snapshots.last().is_none_or(|previous| previous.generation != snapshot.generation) {
+            snapshots.push(snapshot);
+        }
+    }
+
     fn discard_owned_patch_texture(&mut self, name: &str) {
-        if let Some(path) = self.patch_regions.get_mut(name).unwrap().owned_texture.take() {
+        if let Some(path) = self.patch_regions.get_mut(name).unwrap().last_mut().unwrap().owned_texture.take() {
             let texture = self.textures.remove(&path).unwrap();
             unsafe { self.gl.delete_texture(texture.id) };
         }
@@ -917,27 +992,76 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
         name: &str,
         snapshot: PatchRegionSnapshot,
     ) -> Result<(), Box<dyn Error>> {
-        let state = self.patch_regions.remove(name).unwrap();
-        assert_eq!(state.generation, snapshot.generation);
+        let mut states = self.patch_regions.remove(name).unwrap();
+        let index = states.iter().position(|state| state.generation == snapshot.generation).unwrap();
+        let state = states.remove(index);
         if let Some(path) = state.owned_texture {
             let texture = self.textures.remove(&path).unwrap();
             unsafe { self.gl.delete_texture(texture.id) };
         }
-        self.regions.remove(name);
-        if let Some(region) = state.region {
-            if let Some(texture) = state.generated_texture {
-                self.filter(texture);
-                if let Some(replaced) = self.textures.insert(region.image.clone(), texture) {
-                    unsafe { self.gl.delete_texture(replaced.id) };
-                }
+        if let Some(covering) = states.get_mut(index) {
+            // Another owner still covers this slot. Unlink only this layer:
+            // its successor must restore what preceded us, not our disposed
+            // atlas page. The currently published region is left untouched.
+            if let Some(texture) = covering.generated_texture.take() {
+                unsafe { self.gl.delete_texture(texture.id) };
             }
-            self.regions.insert(name.into(), region);
+            covering.region = state.region;
+            covering.source_image = state.source_image;
+            covering.generated_texture = state.generated_texture;
+        } else {
+            self.regions.remove(name);
+            if let Some(region) = state.region {
+                if let Some(texture) = state.generated_texture {
+                    self.filter(texture);
+                    if let Some(replaced) = self.textures.insert(region.image.clone(), texture) {
+                        unsafe { self.gl.delete_texture(replaced.id) };
+                    }
+                }
+                self.regions.insert(name.into(), region);
+            }
+            self.source_images.remove(name);
+            if let Some(image) = state.source_image {
+                self.source_images.insert(name.into(), image);
+            }
         }
-        self.source_images.remove(name);
-        if let Some(image) = state.source_image {
-            self.source_images.insert(name.into(), image);
+        if !states.is_empty() {
+            self.patch_regions.insert(name.into(), states);
         }
         Ok(())
+    }
+
+    /// MapImagesView's rename moves the existing atlas region, not its page.
+    /// The old slot retains its original undo record; the new slot gets its own
+    /// record under the same atlas owner, so unload restores both names.
+    pub(super) fn map_asset_rename_region(&mut self, old: &str, new: &str) {
+        let Some(region) = self.regions.remove(old) else {
+            // The original UI still permits renaming an unpacked image asset.
+            return;
+        };
+        let source_image = self.source_images.remove(old);
+        let atlas = self.patch_regions.get(old)
+            .and_then(|states| states.last()).and_then(|state| state.atlas);
+        if let Some(generation) = atlas {
+            let previous = self.snapshot_patch_region(new, Some(generation));
+            self.record_patch_atlas_region(generation, new, previous);
+        }
+        // Moving Region preserves its identity, texture allocation, UVs,
+        // dimensions, nine-patch metadata, and filtering on the shared page.
+        self.regions.insert(new.into(), region);
+        self.source_images.remove(new);
+        if let Some(image) = source_image {
+            self.source_images.insert(new.into(), image);
+        }
+    }
+
+    /// MapImagesView's delete removes the atlas lookup and drawable lookup.
+    /// Drawables use this same region table in the native renderer; there is no
+    /// second dynamic drawable cache. Page allocation and undo ownership stay
+    /// alive until the owning DataImagePacker is unloaded.
+    pub(super) fn map_asset_remove_region(&mut self, name: &str) {
+        self.regions.remove(name);
+        self.source_images.remove(name);
     }
 
     pub fn maximum_texture_size(&self) -> i32 {
@@ -1086,10 +1210,9 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
         origin: [u32; 2],
     ) {
         for rect in &page.regions {
-            let previous = self.snapshot_patch_region(&rect.name);
+            let previous = self.snapshot_patch_region(&rect.name, Some(atlas.generation));
             self.discard_owned_patch_texture(&rect.name);
-            self.patch_atlases.get_mut(&atlas.generation).unwrap().regions
-                .entry(rect.name.clone()).or_insert(previous);
+            self.record_patch_atlas_region(atlas.generation, &rect.name, previous);
             let x = origin[0] + rect.x;
             let y = origin[1] + rect.y;
             self.regions.insert(rect.name.clone(), Region {
@@ -1114,8 +1237,10 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
 
     pub fn restore_patch_atlas(&mut self, snapshot: PatchAtlasSnapshot) -> Result<(), Box<dyn Error>> {
         let atlas = self.patch_atlases.remove(&snapshot.generation).unwrap();
-        for (name, previous) in atlas.regions {
-            self.restore_patch_region(&name, previous)?;
+        for (name, snapshots) in atlas.regions {
+            for previous in snapshots.into_iter().rev() {
+                self.restore_patch_region(&name, previous)?;
+            }
         }
         if let Some(environment) = atlas.environment {
             let texture = self.textures[&environment.image];
@@ -1391,6 +1516,19 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             }
         }
         match &command.primitive {
+            Primitive::TextureSprite { texture_path, center, size, uv, rotation } => {
+                let texture = self.environment.texture(texture_path);
+                let mut points = rect(center[0] - size[0] / 2.0, center[1] - size[1] / 2.0, size[0], size[1]);
+                rotate(&mut points, *center, *rotation);
+                self.quad(points, *uv, texture, command.color);
+            }
+            Primitive::Caustics { camera, time } => {
+                self.environment.caustics(&self.gl, *camera, *time);
+                unsafe {
+                    self.gl.use_program(Some(self.program));
+                    self.gl.bind_vertex_array(Some(self.vao));
+                }
+            }
             Primitive::BlockBuild {
                 region,
                 center,
@@ -2072,6 +2210,8 @@ impl Drop for Renderer {
         self.schematics.dispose(&self.gl);
         self.fog.dispose(&self.gl);
         self.light.dispose(&self.gl);
+        self.pixelator.dispose(&self.gl);
+        self.environment.dispose(&self.gl);
         self.construction.dispose(&self.gl);
         self.planets.dispose(&self.gl);
         self.logic_gpu.dispose(&self.gl);
@@ -2079,9 +2219,11 @@ impl Drop for Renderer {
             for texture in self.textures.values() {
                 self.gl.delete_texture(texture.id);
             }
-            for state in self.patch_regions.values() {
-                if let Some(texture) = state.generated_texture {
-                    self.gl.delete_texture(texture.id);
+            for states in self.patch_regions.values() {
+                for state in states {
+                    if let Some(texture) = state.generated_texture {
+                        self.gl.delete_texture(texture.id);
+                    }
                 }
             }
             for glyph in self.glyphs.values() {

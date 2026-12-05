@@ -45,6 +45,7 @@ pub struct World {
     pub all_entities: crate::entities::all_group::AllGroup,
     pub collisions: crate::entities::entity_collisions::EntityCollisions,
     pub sync_entities: crate::entities::sync_group::SyncGroup,
+    pub draw_entities: crate::entities::draw_group::DrawGroup,
     building_updates_enabled: bool,
     pub blocks: Vec<Block>,
     pub color_mapper: crate::world::color_mapper::ColorMapper,
@@ -121,6 +122,7 @@ impl World {
             all_entities: crate::entities::all_group::AllGroup::new(),
             collisions: crate::entities::entity_collisions::EntityCollisions::default(),
             sync_entities: crate::entities::sync_group::SyncGroup::new(),
+            draw_entities: crate::entities::draw_group::DrawGroup::new(),
             building_updates_enabled: true,
             blocks,
             color_mapper: crate::world::color_mapper::ColorMapper::default(),
@@ -434,6 +436,7 @@ impl World {
     }
     pub fn end_map_load(
         &mut self,
+        combat: &mut crate::entities::CombatWorld,
         access: &mut crate::entities::UnitCombatAccess<'_>,
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
     ) -> std::io::Result<()> {
@@ -448,6 +451,12 @@ impl World {
         // Source iterates every tile, including multiblock proxies, while the
         // world is still generating. Core registration belongs to these calls.
         for index in 0..self.tiles.array.len() {
+            let tile = self.tiles.geti(index);
+            if let Some(legacy) = self.blocks[tile.block as usize].legacy {
+                let reference = tile.object_ref();
+                legacy.remove_self(self, &reference, combat, access, frame)?;
+                continue;
+            }
             if let Some(id) = self.tiles.geti(index).build_id() {
                 self.update_building_proximity_with_context(id, access, frame);
             }
@@ -686,7 +695,10 @@ impl World {
             let id = building.id;
             let reference = building.object_ref();
             building.set_tile(self.resolve_tile(&original_tile), block, rotation.rem_euclid(4));
-            if block.update && should_add {
+            // Generated Building.add returns when already added. Editor
+            // updateRenderer supplies the same live Building on a new Tile.
+            let add_to_group = block.update && should_add && !self.building_group.contains(id);
+            if add_to_group {
                 building.update_group = Some(self.building_group.clone());
                 self.building_group.add(id);
             }
@@ -730,7 +742,7 @@ impl World {
                     .construct(id, block_id, self.blocks[block_id as usize].privileged);
             }
             self.initialize_logistics_power_for(id);
-            if self.blocks[block_id as usize].update && should_add {
+            if add_to_group {
                 self.payloads.on_added(id, self.buildings[&id].rotation);
                 self.processors.added(id);
             }
@@ -899,6 +911,7 @@ impl World {
         let position = building.tile;
         let reference = building.object_ref();
         let (x, y, size, offset) = (building.tile_x(), building.tile_y(), self.block(building.block).size, self.block(building.block).size_offset);
+        let original_center = building.tile_ref().clone();
         let (logic, links) = self.processors.take_removed_state(id);
         if let Some(logic) = logic { self.processors.states.insert(id, logic); }
         for linked in links {
@@ -906,7 +919,7 @@ impl World {
                 if !target.enabled && target.last_disabler == Some(position) { target.enabled = true; }
             }
         }
-        let logistics = self.logistics_removed_after_core(position);
+        let logistics = self.logistics_removed_after_core(&reference);
         if let Some(logistics) = logistics { self.logistics.states.insert_for(&reference, position, logistics); }
         let mut building = self.buildings.remove(&id).unwrap();
         crate::world::blocks::logic::runtime::LogicRuntime::proximity_removed(self, units, &building, detached_unit.as_deref_mut());
@@ -928,7 +941,7 @@ impl World {
         self.buildings.get_mut(&id).unwrap().proximity.clear();
         if !self.generating {
             let mut indexer = std::mem::take(&mut self.block_indexer);
-            indexer.remove_index(self, self.tile_at(position).unwrap());
+            indexer.remove_index_with(self, self.resolve_tile(&original_center), Some(&self.buildings[&id]));
             self.block_indexer = indexer;
         }
         // Tile.preChanged clears every linked non-target tile with its own

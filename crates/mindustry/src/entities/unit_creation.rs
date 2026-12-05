@@ -98,6 +98,11 @@ impl UnitWorld {
         context: &mut UnitCreateContext<'_, '_, '_>,
     ) -> io::Result<EntityId> {
         let id = unit.id;
+        if let Some(previous) = self.units.remove(&id) {
+            // Replacing an ID lookup does not remove the previous object from
+            // its reference groups or invalidate existing UnitRef values.
+            self.retain_removed(previous);
+        }
         if let Some(controller) = controller {
             self.ai.controllers.insert(id, *controller);
         }
@@ -109,6 +114,8 @@ impl UnitWorld {
         self.unit_group.add(id);
         self.sync_entities
             .add(super::sync_group::SyncEntity::Unit(reference.clone()));
+        self.draw_entities
+            .add(super::draw_group::DrawEntity::Unit(reference.clone()));
         if let Some(crawl) = &mut unit.crawl {
             crawl.add(unit.rotation);
         }

@@ -46,19 +46,37 @@ impl LogicBlock {
         config: &Object,
         transformer: &mut dyn FnMut(&mut Point2),
     ) -> Result<Object, LogicConfigError> {
+        Ok(Self::point_config_replacement(config, transformer)?.unwrap_or_else(|| config.clone()))
+    }
+
+    /// Preserve the original object when the Java pointConfig returns its input.
+    pub fn point_config_shared(
+        config: &std::rc::Rc<Object>,
+        transformer: &mut dyn FnMut(&mut Point2),
+    ) -> Result<std::rc::Rc<Object>, LogicConfigError> {
+        Ok(match Self::point_config_replacement(config, transformer)? {
+            Some(value) => std::rc::Rc::new(value),
+            None => config.clone(),
+        })
+    }
+
+    fn point_config_replacement(
+        config: &Object,
+        transformer: &mut dyn FnMut(&mut Point2),
+    ) -> Result<Option<Object>, LogicConfigError> {
         let Object::Bytes(data) = config else {
-            return Ok(config.clone());
+            return Ok(None);
         };
         if data.len() > Self::MAX_COMPRESSED_LEN {
-            return Ok(config.clone());
+            return Ok(None);
         }
         match read_point_config(data, transformer) {
             Ok((bytes, links)) => Self::compress(&bytes, &links)
-                .map(Object::Bytes)
+                .map(|data| Some(Object::Bytes(data)))
                 .map_err(LogicConfigError::Compression),
             // Java pointConfig catches only IOException; invalid array lengths
             // and the explicit maximum-length RuntimeException still escape.
-            Err(ConfigReadError::Io(_error)) => Ok(config.clone()),
+            Err(ConfigReadError::Io(_error)) => Ok(None),
             Err(ConfigReadError::CodeLength(length)) => Err(LogicConfigError::CodeLength(length)),
         }
     }

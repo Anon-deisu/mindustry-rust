@@ -1,6 +1,6 @@
 // Source: core/src/mindustry/game/MapObjectives.java
 // Source: core/src/mindustry/io/JsonIO.java
-use super::{MapObjective, MapObjectiveKind, MapObjectives, ObjectiveMarker};
+use super::{MapObjective, MapObjectiveKind, MapObjectives, ObjectiveMarker, ObjectiveRef};
 use crate::{
     ContentId,
     content::ContentRegistry,
@@ -10,37 +10,74 @@ use serde_json::{Map, Value};
 
 impl MapObjectives {
     pub fn to_json(&self, registry: &ContentRegistry) -> Result<Value, String> {
-        Ok(Value::Array(
-            self.all()
-                .iter()
-                .map(|objective| objective_to_json(objective, registry))
-                .collect::<Result<_, _>>()?,
-        ))
+        let all = self.all();
+        let mut array = Vec::with_capacity(all.len());
+        for reference in all.iter() {
+            let objective = reference.borrow();
+            let mut value = objective_to_json(&objective, registry)?;
+            let object = value.as_object_mut().unwrap();
+            object.insert("parents".into(), Value::Array(objective.parents.iter().map(|parent| {
+                all.iter().position(|entry| entry == parent)
+                    .map_or(Value::from(-1), |index| Value::from(index as i32))
+            }).collect()));
+            object.insert("editorPos".into(),
+                ((objective.editor_x << 16) | (objective.editor_y & 0xffff)).into());
+            array.push(value);
+        }
+        Ok(Value::Array(array))
     }
     pub fn from_json(value: &Value, registry: &ContentRegistry) -> Result<Self, String> {
         let array = value.as_array().ok_or("MapObjectives must be an array")?;
         let mut all = Vec::with_capacity(array.len());
         for value in array {
             let object = value.as_object().ok_or("MapObjective must be an object")?;
-            let class = object
-                .get("class")
-                .and_then(Value::as_str)
+            let class = object.get("class").and_then(Value::as_str)
                 .ok_or("MapObjective.class is required")?;
             if class.chars().next().is_some_and(char::is_lowercase) {
                 return Ok(Self::default());
             }
-            all.push(objective_from_json(object, class, registry)?);
+            let mut objective = objective_from_json(object, class, registry)?;
+            if let Some(value) = object.get("editorPos") {
+                let packed: i32 = serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
+                objective.editor_x = (packed >> 16) as i16 as i32;
+                objective.editor_y = packed as i16 as i32;
+            }
+            all.push(ObjectiveRef::new(objective));
         }
         let length = all.len();
         for (index, value) in array.iter().enumerate() {
             let parents: Vec<i32> = read(value.as_object().unwrap(), "parents", Vec::new())?;
-            all[index].parents = parents
-                .into_iter()
+            all[index].borrow_mut().parents = parents.into_iter()
                 .filter(|&parent| parent >= 0 && (parent as usize) < length)
-                .map(|parent| parent as usize)
-                .collect();
+                .map(|parent| all[parent as usize].clone()).collect();
         }
-        Ok(Self::new(all))
+        Ok(Self::from_refs(all))
+    }
+}
+
+impl MapObjective {
+    /// JsonIO.json.toJson(objective, Object.class), not the MapObjectives
+    /// sequence serializer. Parents and editor coordinates are transient.
+    pub fn to_clipboard_json(&self, registry: &ContentRegistry) -> Result<Value, String> {
+        objective_to_json(self, registry)
+    }
+    pub fn from_clipboard_json(value: &Value, registry: &ContentRegistry) -> Result<Option<Self>, String> {
+        if value.is_null() {
+            return Ok(None);
+        }
+        let object = value.as_object().ok_or("MapObjective must be an object")?;
+        let class = object.get("class").and_then(Value::as_str)
+            .ok_or("MapObjective.class is required")?;
+        // registerObjective registers both camelized and raw class tags. Only
+        // the enclosing MapObjectives reader rejects the old lowercase format.
+        let class = match class {
+            "research" => "Research", "produce" => "Produce", "item" => "Item",
+            "coreItem" => "CoreItem", "buildCount" => "BuildCount", "unitCount" => "UnitCount",
+            "destroyUnits" => "DestroyUnits", "timer" => "Timer", "destroyBlock" => "DestroyBlock",
+            "destroyBlocks" => "DestroyBlocks", "destroyCore" => "DestroyCore",
+            "commandMode" => "CommandMode", "flag" => "Flag", class => class,
+        };
+        objective_from_json(object, class, registry).map(Some)
     }
 }
 
@@ -78,14 +115,6 @@ fn objective_to_json(
         ),
     );
     object.insert("completed".into(), objective.is_completed().into());
-    object.insert(
-        "parents".into(),
-        serde_json::to_value(&objective.parents).map_err(|e| e.to_string())?,
-    );
-    object.insert(
-        "editorPos".into(),
-        ((objective.editor_x << 16) | (objective.editor_y & 0xffff)).into(),
-    );
     match &objective.kind {
         MapObjectiveKind::Research { content } | MapObjectiveKind::Produce { content } => {
             object.insert(
@@ -271,11 +300,6 @@ fn objective_from_json(
             .iter()
             .map(|value| ObjectiveMarker::from_json(value, registry))
             .collect::<Result<_, _>>()?;
-    }
-    if let Some(value) = object.get("editorPos") {
-        let packed: i32 = serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
-        objective.editor_x = (packed >> 16) as i16 as i32;
-        objective.editor_y = packed as i16 as i32;
     }
     Ok(objective)
 }

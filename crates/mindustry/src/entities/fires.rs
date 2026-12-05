@@ -3,6 +3,7 @@ use super::{
     CombatWorld, UnitWorld,
     all_group::AllEntity,
     comp::fire_comp::Fire,
+    draw_group::DrawEntity,
     entity_group,
     entity_pool::{EntityHandle, EntityPoolTask},
     sync_group::SyncEntity,
@@ -255,6 +256,9 @@ impl Fires {
         world
             .sync_entities
             .add(SyncEntity::Fire(fire.identity.clone()));
+        world
+            .draw_entities
+            .add(DrawEntity::Fire(fire.identity.clone()));
         fire.added = true;
     }
     /// The static Java remove only clears the tile mapping.
@@ -290,6 +294,9 @@ impl Fires {
         world
             .sync_entities
             .remove(&SyncEntity::Fire(fire.identity.clone()));
+        world
+            .draw_entities
+            .remove(&DrawEntity::Fire(fire.identity.clone()));
         world.fires.events.push(FireEvent::Effect {
             name: "fireRemove",
             x: fire.x,

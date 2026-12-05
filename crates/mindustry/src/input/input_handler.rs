@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/input/InputHandler.java
-use super::placement::Placement;
+use super::{placement::Placement, placement_hooks};
 use crate::{
     ContentId, EntityId, TilePosition,
     core::{World, runtime_context::UnitFrameContext},
@@ -44,14 +44,22 @@ pub struct InputHandler {
     pub controlled_type: Option<ContentId>,
     pub control_groups: Vec<Option<Vec<i32>>>,
     pub logic_cutscene: bool,
+    input_locks: Vec<Box<dyn Fn() -> bool>>,
     pub logic_hide_hud: bool,
     pub recent_respawn_timer: f32,
     pub last_unit: Option<crate::entities::unit_ref::UnitRef>,
+    pub spectating: Option<crate::entities::unit_ref::UnitRef>,
+    pub logic_cam_pan: crate::arc::math::Vec2,
+    pub logic_cam_speed: f32,
     pub last_plans: Vec<BuildPlanRef>,
     pub rotation: i32,
     pub command_mode: bool,
-    pub command_units: Vec<EntityId>,
-    pub command_buildings: Vec<EntityId>,
+    pub command_units: super::CommandSelection,
+    pub command_buildings: Vec<crate::world::BuildingRef>,
+    pub command_rect: bool,
+    pub command_rect_x: f32,
+    pub command_rect_y: f32,
+    pub tapped_one: bool,
     pub is_building: bool,
     pub build_was_auto_paused: bool,
     pub was_shooting: bool,
@@ -68,14 +76,22 @@ impl Default for InputHandler {
             controlled_type: None,
             control_groups: vec![None; 10],
             logic_cutscene: false,
+            input_locks: Vec::new(),
             logic_hide_hud: false,
             recent_respawn_timer: 0.0,
             last_unit: None,
+            spectating: None,
+            logic_cam_pan: crate::arc::math::Vec2::ZERO,
+            logic_cam_speed: 0.1,
             last_plans: Vec::new(),
             rotation: 1,
             command_mode: false,
-            command_units: Vec::new(),
+            command_units: Default::default(),
             command_buildings: Vec::new(),
+            command_rect: false,
+            command_rect_x: 0.0,
+            command_rect_y: 0.0,
+            tapped_one: false,
             is_building: true,
             build_was_auto_paused: false,
             was_shooting: false,
@@ -92,6 +108,14 @@ impl InputHandler {
     pub const ITEM_TRANSFER_RANGE: f32 = 220.0;
     pub const PLAYER_SELECT_RANGE: f32 = 11.0;
 
+    /// Original InputHandler.inputLocks, including its two built-in live predicates.
+    pub fn add_lock(&mut self, lock: impl Fn() -> bool + 'static) {
+        self.input_locks.push(Box::new(lock));
+    }
+    pub fn locked(&self, renderer_is_cutscene: bool) -> bool {
+        renderer_is_cutscene || self.logic_cutscene || self.input_locks.iter().any(|lock| lock())
+    }
+
     pub fn clear_control_groups(&mut self) {
         self.control_groups.fill(None);
     }
@@ -100,7 +124,7 @@ impl InputHandler {
         self.logic_cutscene = false;
         self.logic_hide_hud = false;
         self.command_buildings.clear();
-        self.command_units.clear();
+        self.command_units.borrow_mut().clear();
         self.item_deposit_cooldown = 0.0;
         self.clear_control_groups();
         self.last_unit = None;
@@ -129,6 +153,7 @@ impl InputHandler {
             self.controlled_type = None;
             self.logic_cutscene = false;
             self.command_mode = false;
+            self.command_rect = false;
         }
     }
 
@@ -799,6 +824,7 @@ impl InputHandler {
         diagonal: bool,
         _rectangle: bool,
         conveyor_pathfinding: bool,
+        block_replace: bool,
     ) {
         self.line_plans.clear();
         let Some(id) = self.block else { return };
@@ -825,6 +851,30 @@ impl InputHandler {
             crate::world::blocks::power::beam_placement::change_placement_path(
                 &mut points, config.range, block.size, diagonal,
                 |point| Build::valid_place(&context, id, team, point.x, point.y, self.rotation, true, true),
+            );
+        }
+        if let Some(config) = world.logistics.definitions.get(&id)
+            .and_then(crate::world::blocks::distribution::runtime::LogisticsBlock::power_node)
+        {
+            let context = environment.context(world, units);
+            config.change_placement_path(world, block, &mut points, |point| {
+                Build::valid_place(&context, id, team, point.x, point.y, self.rotation, true, true)
+            });
+        }
+        let bridge_range = match world.logistics.definitions.get(&id) {
+            Some(crate::world::blocks::distribution::runtime::LogisticsBlock::ItemBridge(config)) => Some(config.range),
+            Some(crate::world::blocks::distribution::runtime::LogisticsBlock::BufferedItemBridge(config)) => Some(config.bridge.range),
+            Some(crate::world::blocks::distribution::runtime::LogisticsBlock::LiquidBridge(config)) => Some(config.bridge.range),
+            Some(crate::world::blocks::distribution::runtime::LogisticsBlock::DuctBridge(config)) => Some(config.bridge.range),
+            Some(crate::world::blocks::distribution::runtime::LogisticsBlock::DirectionLiquidBridge(config)) => Some(config.bridge.range),
+            _ => None,
+        };
+        if let Some(range) = bridge_range {
+            let context = environment.context(world, units);
+            Placement::calculate_nodes(
+                &mut points,
+                |point| Build::valid_place(&context, id, team, point.x, point.y, self.rotation, true, true),
+                |point, other| (point.x - other.x).abs().max((point.y - other.y).abs()) <= range,
             );
         }
         let base_rotation = if x == x2 && y == y2 {
@@ -865,6 +915,23 @@ impl InputHandler {
             plan.anim_scale = 1.0;
             self.line_plans.push(plan.into());
             self.rotation = rotation;
+        }
+        if block_replace {
+            let context = environment.context(world, units);
+            for plan in &self.line_plans {
+                let replacement = placement_hooks::get_replacement(&context, plan, &self.line_plans);
+                if world.block(replacement).unlocked_now_rules(
+                    environment.state.is_campaign(),
+                    units.network_client,
+                    &environment.state.rules.researched,
+                ) {
+                    plan.borrow_mut().block = Some(replacement);
+                }
+            }
+            if let Some(bridge) = placement_hooks::bridge_spec(&context, id) {
+                Placement::calculate_bridges(&mut self.line_plans, &context, team, &bridge);
+            }
+            placement_hooks::handle_direct_placement_line(world, id, &self.line_plans);
         }
     }
 }

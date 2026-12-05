@@ -42,6 +42,7 @@ pub(crate) fn finish_building_update(world: &mut World, building: Building) {
 
 #[derive(Clone, Debug)]
 pub enum DefenseBlock {
+    RepairTurret(crate::world::blocks::units::repair_turret::RepairTurret),
     RepairTower(crate::world::blocks::units::repair_tower::RepairTower),
     Door(super::door::Door),
     AutoDoor(super::auto_door::AutoDoor),
@@ -61,6 +62,7 @@ pub enum DefenseBlock {
 impl DefenseBlock {
     pub fn block(&self) -> &Block {
         match self {
+            Self::RepairTurret(v) => &v.block,
             Self::RepairTower(v) => &v.block,
             Self::Door(v) => &v.wall.block,
             Self::AutoDoor(v) => &v.wall.block,
@@ -82,6 +84,7 @@ impl DefenseBlock {
 
 /// Only subclass fields live here; Building remains exclusively in World.buildings.
 pub enum DefenseState {
+    RepairTurret(crate::world::blocks::units::repair_turret::RepairPointBuild),
     RepairTower(crate::world::blocks::units::repair_tower::RepairTowerBuild),
     Door(super::door::DoorBuild),
     AutoDoor(super::auto_door::AutoDoorBuild),
@@ -265,6 +268,9 @@ impl DefensePayloadState {
         }
     }
     pub fn should_consume(&self, world: &World, building: &Building) -> bool {
+        if let Some(DefenseState::RepairTurret(state)) = &self.defense {
+            return state.should_consume(building);
+        }
         if let Some(DefenseState::RepairTower(state)) = &self.defense {
             return state.should_consume();
         }
@@ -290,6 +296,20 @@ impl DefensePayloadState {
     }
 }
 impl DefenseRuntime {
+    pub fn repair_turret_status(&self, building: &Building, tick: f64) -> Option<crate::world::meta::BlockStatus> {
+        match self.states.get(&building.id) {
+            Some(DefenseState::RepairTurret(state)) => Some(state.status(building, tick)),
+            _ => None,
+        }
+    }
+    pub fn repair_turret_ambient_volume(&self, building: &Building, block: &Block) -> Option<f32> {
+        match self.states.get(&building.id) {
+            Some(DefenseState::RepairTurret(state)) => Some(if state.should_ambient_sound(building) {
+                block.ambient_sound_volume * building.efficiency
+            } else { 0.0 }),
+            _ => None,
+        }
+    }
     pub fn unit_on(
         world: &mut World,
         combat: &mut CombatWorld,
@@ -370,6 +390,7 @@ impl DefenseRuntime {
                 regions.region(&format!("{}-top", config.wall.block.name)),
             ]),
             DefenseBlock::Regen(config) => Some(config.icons(regions)),
+            DefenseBlock::RepairTurret(config) => Some(config.icons(&config.block, regions)),
             DefenseBlock::Radar(config) => Some(vec![
                 regions.region(&format!("{}-base", config.block.name)),
                 regions.region(&config.block.name),
@@ -444,10 +465,37 @@ impl DefenseRuntime {
     pub fn load_drawers(world: &mut World, regions: &dyn crate::graphics::draw::RegionSource) {
         TurretRuntime::load_drawers(world, regions);
         for (&id, config) in &mut world.defense.blocks {
-            if let DefenseBlock::Regen(config) = config {
-                config.drawer.load(&mut world.blocks[id as usize], regions);
+            match config {
+                DefenseBlock::Regen(config) => config.drawer.load(&mut world.blocks[id as usize], regions),
+                DefenseBlock::RepairTurret(config) => config.load_regions(&world.blocks[id as usize], regions),
+                _ => {},
             }
         }
+    }
+    /// RepairTurret.draw mutates the original offset and lastEnd used by its next update.
+    pub fn draw_repair_turret(
+        world: &mut World,
+        units: &UnitWorld,
+        id: EntityId,
+        regions: &dyn crate::graphics::draw::RegionSource,
+        draw: &mut DrawList,
+        lod: &crate::graphics::Lod,
+    ) -> bool {
+        let building = &world.buildings[&id];
+        let Some(DefenseBlock::RepairTurret(config)) = world.defense.blocks.get(&building.block) else {
+            return false;
+        };
+        let DefenseState::RepairTurret(state) = &world.defense.states[&id] else { unreachable!() };
+        let target = state.target.as_ref().map(|reference| {
+            crate::world::blocks::units::repair_turret_render::beam_target(
+                units.resolve_ref(world, reference, None))
+        });
+        let block = &world.blocks[building.block as usize];
+        let DefenseState::RepairTurret(state) = world.defense.states.get_mut(&id).unwrap() else {
+            unreachable!()
+        };
+        state.draw(building, block, config, target, regions, world.time, draw, lod);
+        true
     }
     /// Full draw overrides which replace Building.draw; additive overlays retain their separate pass.
     pub fn draw_building(
@@ -1027,6 +1075,13 @@ impl DefenseRuntime {
                     world.time, draw,
                 );
             }
+            (DefenseBlock::RepairTurret(config), DefenseState::RepairTurret(state)) => {
+                let target = state.target.as_ref().map(|reference| {
+                    crate::world::blocks::units::repair_turret_render::beam_target(
+                        units.resolve_ref(world, reference, None))
+                });
+                state.draw(building, block, config, target, regions, world.time, draw, &lod);
+            }
             (DefenseBlock::TargetDummy(config), DefenseState::TargetDummy(state)) => {
                 crate::graphics::BlockRenderer::draw_building_default(
                     building, block, regions, draw,
@@ -1210,7 +1265,7 @@ impl DefenseRuntime {
             | DefenseBlock::BaseShield(_)
             | DefenseBlock::Shockwave(_) => None,
             DefenseBlock::Thruster(_) | DefenseBlock::Door(_) | DefenseBlock::AutoDoor(_) => None,
-            DefenseBlock::ShockMine(_) | DefenseBlock::RepairTower(_) => None,
+            DefenseBlock::ShockMine(_) | DefenseBlock::RepairTower(_) | DefenseBlock::RepairTurret(_) => None,
         }
     }
     /// Turret.rotatedOutput override; BaseTurret-derived Point/Tractor inherit Block.
@@ -1283,6 +1338,7 @@ impl DefenseRuntime {
             return Some(range);
         }
         match self.blocks.get(&building.block)? {
+            DefenseBlock::RepairTurret(config) => Some(config.repair_radius),
             DefenseBlock::RepairTower(config) => Some(config.range),
             DefenseBlock::Mend(config) => Some(config.range),
             DefenseBlock::Overdrive(config) => Some(config.range),
@@ -1354,7 +1410,7 @@ impl DefenseRuntime {
     pub fn state_revision(&self, block: ContentId) -> Option<i8> {
         self.turrets.version(block).or_else(|| {
             self.blocks.get(&block).map(|config| {
-                if matches!(config, DefenseBlock::BaseShield(_)) {
+                if matches!(config, DefenseBlock::BaseShield(_) | DefenseBlock::RepairTurret(_)) {
                     1
                 } else {
                     0
@@ -1452,6 +1508,7 @@ impl DefenseRuntime {
                 LAccess::Progress,
             ) => Some((charge / config.reload).clamp(0.0, 1.0) as f64),
             (DefenseBlock::RepairTower(config), _, LAccess::Range) => Some((config.range / 8.0) as f64),
+            (DefenseBlock::RepairTurret(config), _, LAccess::Range) => Some((config.repair_radius / 8.0) as f64),
             (DefenseBlock::Mend(config), _, LAccess::Range) => Some((config.range / 8.0) as f64),
             (DefenseBlock::Overdrive(config), _, LAccess::Range) => {
                 Some((config.range / 8.0) as f64)
@@ -1532,6 +1589,7 @@ impl DefenseRuntime {
                 DefenseBlock::Regen(value) => value.block = block.clone(),
                 DefenseBlock::Shockwave(value) => value.block = block.clone(),
                 DefenseBlock::RepairTower(value) => value.block = block.clone(),
+                DefenseBlock::RepairTurret(value) => value.block = block.clone(),
             }
         }
         if let Some(definition) = self.turrets.blocks.get_mut(&id) {
@@ -1581,6 +1639,7 @@ impl DefenseRuntime {
         block: ContentId,
         bullets: &mut [crate::entities::bullet::BulletDefinition],
         liquids: &[crate::type_::Liquid],
+        strength_label: &str,
     ) -> bool {
         use crate::world::meta::{Stat, StatUnit, StatValue};
         let wall_stats = |stats: &mut crate::world::meta::Stats, wall: &Wall| {
@@ -1667,6 +1726,7 @@ impl DefenseRuntime {
                     stats.add_number(Stat::RANGE, config.range / 8.0, StatUnit::BLOCKS);
                 }
                 DefenseBlock::RepairTower(config) => config.append_stats(stats),
+                DefenseBlock::RepairTurret(config) => config.append_stats(stats, liquids, strength_label),
             }
             return true;
         }
@@ -2379,6 +2439,7 @@ impl DefenseRuntime {
                 }
                 (DefenseBlock::Door(_), DefenseState::Door(_))
                 | (DefenseBlock::AutoDoor(_), DefenseState::AutoDoor(_))
+                | (DefenseBlock::RepairTurret(_), DefenseState::RepairTurret(_))
                 | (DefenseBlock::TargetDummy(_), DefenseState::TargetDummy(_))
                 | (DefenseBlock::Radar(_), DefenseState::Radar(_))
                 | (DefenseBlock::Regen(_), DefenseState::Regen(_)) => base,
@@ -2423,6 +2484,9 @@ impl DefenseRuntime {
         let mut consumption = ConsumptionState::base(&building);
         consumption.cheating = frame.state.rules.teams.get(building.team).cheat;
         match (&config, &world.defense.states[&id]) {
+            (DefenseBlock::RepairTurret(_), DefenseState::RepairTurret(state)) => {
+                consumption.should_consume = state.should_consume(&building)
+            }
             (DefenseBlock::RepairTower(_), DefenseState::RepairTower(state)) => {
                 consumption.should_consume = state.should_consume()
             }
@@ -2456,6 +2520,12 @@ impl DefenseRuntime {
         };
         let mut result = Ok(());
         let building = match (&config, &mut state) {
+            (DefenseBlock::RepairTurret(_), DefenseState::RepairTurret(state)) => {
+                let mut building = building;
+                state.update_tile(&mut building, context.world,
+                    &mut crate::entities::UnitCombatAccess::new(units), delta, None);
+                building
+            }
             (DefenseBlock::RepairTower(_), DefenseState::RepairTower(state)) => {
                 state.update_tile(&building, context.world,
                     &mut crate::entities::UnitCombatAccess::new(units), context.frame, delta, None);
@@ -3074,6 +3144,7 @@ fn new_defense_state(
     random: &mut crate::arc::math::Rand,
 ) -> DefenseState {
     match config {
+        DefenseBlock::RepairTurret(_) => DefenseState::RepairTurret(crate::world::blocks::units::repair_turret::RepairPointBuild::default()),
         DefenseBlock::RepairTower(_) => DefenseState::RepairTower(crate::world::blocks::units::repair_tower::RepairTowerBuild::new(random)),
         DefenseBlock::Door(_) => DefenseState::Door(super::door::DoorBuild::default()),
         DefenseBlock::AutoDoor(config) => DefenseState::AutoDoor(
@@ -3132,6 +3203,7 @@ fn read_defense_fields_into(
     revision: i8,
 ) -> std::io::Result<()> {
     match state {
+        DefenseState::RepairTurret(state) => state.read_state(input, revision)?,
         DefenseState::Door(state) => state.read_state(input)?,
         DefenseState::AutoDoor(state) => state.read_state(input)?,
         DefenseState::Radar(state) => state.read_state(input)?,
@@ -3175,6 +3247,7 @@ fn read_defense_fields_into(
 }
 fn write_defense_fields<W: Write>(state: &DefenseState, output: &mut W) -> std::io::Result<()> {
     match state {
+        DefenseState::RepairTurret(state) => state.write_state(output)?,
         DefenseState::Door(state) => state.write_state(output)?,
         DefenseState::AutoDoor(state) => state.write_state(output)?,
         DefenseState::Radar(state) => state.write_state(output)?,

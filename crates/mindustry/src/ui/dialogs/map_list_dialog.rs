@@ -7,7 +7,7 @@ use crate::ui::{
 use crate::{
     game::Gamemode,
     graphics::draw::{DrawList, FontKind, TextureRegion, align},
-    maps::Map,
+    maps::{Map, map::MapRef},
 };
 use std::{collections::HashMap, path::PathBuf, time::UNIX_EPOCH};
 
@@ -54,11 +54,13 @@ pub struct MapListDialog {
     pub shown: bool,
     pub title: String,
     pub display_type: bool,
+    /// The inherited MapList footer starts with Back; subclasses append their own buttons.
+    pub footer_slots: usize,
     pub maps: Vec<Map>,
     pub settings: MapViewSettings,
     pub modes: Vec<Gamemode>,
     pub search_string: String,
-    pub previews: HashMap<PathBuf, TextureRegion>,
+    pub previews: HashMap<MapRef, TextureRegion>,
     pub mod_names: HashMap<PathBuf, String>,
     pub map_planets: HashMap<PathBuf, String>,
     pub available_planets: Vec<String>,
@@ -79,6 +81,7 @@ impl MapListDialog {
             shown: false,
             title: title.into(),
             display_type,
+            footer_slots: 1,
             maps: Vec::new(),
             settings: MapViewSettings::default(),
             modes: Vec::new(),
@@ -126,6 +129,9 @@ impl MapListDialog {
         self.width = width;
         self.height = height;
         self.scale = scale;
+    }
+    pub(crate) fn set_pointer(&mut self, pointer: [f32; 2]) {
+        self.pointer = pointer;
     }
     pub fn filtered_indices(&self) -> Vec<usize> {
         let search = self.search_string.to_lowercase();
@@ -197,11 +203,16 @@ impl MapListDialog {
         ((self.width / (230.0 * self.scale)) as usize).max(1)
     }
     fn pane(&self) -> Bounds {
+        let extra = if self.portrait_footer() {
+            64.0 * self.scale
+        } else {
+            0.0
+        };
         Bounds::new(
             28.0 * self.scale,
-            78.0 * self.scale,
+            78.0 * self.scale + extra,
             self.width - 56.0 * self.scale,
-            self.height - 202.0 * self.scale,
+            self.height - 202.0 * self.scale - extra,
         )
     }
     fn search_bounds(&self) -> Bounds {
@@ -221,8 +232,31 @@ impl MapListDialog {
         )
     }
     fn back_bounds(&self) -> Bounds {
+        self.footer_button_bounds(0)
+    }
+    fn portrait_footer(&self) -> bool {
+        self.display_type && self.footer_slots > 1 && self.height > self.width
+    }
+    pub fn footer_button_bounds(&self, index: usize) -> Bounds {
+        if self.portrait_footer() {
+            if index == 0 {
+                return Bounds::new(
+                    (self.width - 420.0 * self.scale) / 2.0,
+                    72.0 * self.scale,
+                    420.0 * self.scale,
+                    64.0 * self.scale,
+                );
+            }
+            return Bounds::new(
+                (self.width - 420.0 * self.scale) / 2.0 + (index - 1) as f32 * 210.0 * self.scale,
+                8.0 * self.scale,
+                210.0 * self.scale,
+                64.0 * self.scale,
+            );
+        }
         Bounds::new(
-            (self.width - 210.0 * self.scale) / 2.0,
+            (self.width - 210.0 * self.scale * self.footer_slots as f32) / 2.0
+                + index as f32 * 210.0 * self.scale,
             8.0 * self.scale,
             210.0 * self.scale,
             64.0 * self.scale,
@@ -441,7 +475,7 @@ impl MapListDialog {
                 bounds.width - 26.0 * self.scale,
                 self.scale,
             );
-            let preview = self.previews.get(&map.file);
+            let preview = self.previews.get(&map.reference());
             let (name, width, height) = preview
                 .map(|region| (region.name.as_str(), region.width, region.height))
                 .unwrap_or(("error", 1.0, 1.0));

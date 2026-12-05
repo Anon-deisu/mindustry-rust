@@ -245,18 +245,35 @@ impl Unit {
         delta: f32,
     ) -> Result<Vec<Payload>, PayloadRuntimeError> {
         self.update_payload_power(world, units, frame.state, delta)?;
-        let mut pending = std::mem::take(&mut self.payloads).into_iter();
-        while let Some(mut payload) = pending.next() {
-            payload.set(self.x, self.y, self.rotation);
-            let holder = self.id;
-            match payload.update(world, units, combat, frame, Some(self), Some(holder), None, delta) {
-                Ok(payload) => self.payloads.push(payload),
-                Err((error, payload)) => {
-                    self.payloads.push(payload);
-                    self.payloads.extend(pending);
-                    return Err(error);
+        let mut index = 0;
+        while index < self.payloads.len() {
+            self.payloads[index].set(self.x, self.y, self.rotation);
+            if let Some(reference) = crate::world::blocks::payloads::reference_update::needs_reference_update(
+                &self.payloads[index], world,
+            ) {
+                let block = self.payloads[index].content_id();
+                crate::world::blocks::payloads::reference_update::update_power_payload_ref(
+                    world,
+                    combat,
+                    &mut crate::entities::UnitCombatAccess::new(units),
+                    frame,
+                    &reference,
+                    delta,
+                    true,
+                    Some(self),
+                ).map_err(|error| PayloadRuntimeError::Event { block, error: error.to_string() })?;
+            } else {
+                let payload = self.payloads.remove(index);
+                let holder = self.id;
+                match payload.update(world, units, combat, frame, Some(self), Some(holder), None, delta) {
+                    Ok(payload) => self.payloads.insert(index, payload),
+                    Err((error, payload)) => {
+                        self.payloads.insert(index, payload);
+                        return Err(error);
+                    }
                 }
             }
+            index += 1;
         }
         let mut retired = Vec::new();
         for payload in std::mem::take(&mut self.payloads) {
@@ -429,13 +446,15 @@ impl UnitWorld {
             color: Color::WHITE,
             parentize: false,
         });
+        self.unit_group.remove(unit.id);
         self.sync_entities
             .remove(&crate::entities::sync_group::SyncEntity::Unit(
                 unit.unit_ref(),
             ));
+        self.draw_entities
+            .remove(&crate::entities::draw_group::DrawEntity::Unit(unit.unit_ref()));
         self.update_count(unit.team, unit.type_id, -1);
         unit.added = false;
-        self.unit_group.remove(unit.id);
         self.events.push(UnitEvent::Removed(unit.id));
         self.remove_carried_payloads(world, &mut unit);
         controller.removed();
@@ -704,13 +723,15 @@ impl UnitWorld {
                 controller,
             });
         }
+        self.unit_group.remove(unit.id);
         self.sync_entities
             .remove(&crate::entities::sync_group::SyncEntity::Unit(
                 unit.unit_ref(),
             ));
+        self.draw_entities
+            .remove(&crate::entities::draw_group::DrawEntity::Unit(unit.unit_ref()));
         self.update_count(unit.team, unit.type_id, -1);
         unit.added = false;
-        self.unit_group.remove(unit.id);
         self.events.push(UnitEvent::Removed(unit.id));
         self.remove_carried_payloads(world, &mut unit);
         controller.removed();

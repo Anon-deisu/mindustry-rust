@@ -82,6 +82,7 @@ pub struct UnitWorld {
     pub retired_controllers: BTreeMap<u64, Box<crate::ai::types::ControllerState>>,
     pub unit_group: super::entity_group::EntityIdGroup,
     pub sync_entities: super::sync_group::SyncGroup,
+    pub draw_entities: super::draw_group::DrawGroup,
     pub unit_counts: crate::game::team_unit_count::TeamUnitCounts,
     pub content_unit_count: usize,
     pub unit_index: UnitSpatialIndex,
@@ -104,6 +105,7 @@ pub struct UnitWorld {
 impl UnitWorld {
     pub fn new(
         sync_entities: super::sync_group::SyncGroup,
+        draw_entities: super::draw_group::DrawGroup,
         unit_counts: crate::game::team_unit_count::TeamUnitCounts,
         content_unit_count: usize,
     ) -> Self {
@@ -114,6 +116,7 @@ impl UnitWorld {
             retired_controllers: BTreeMap::new(),
             unit_group: super::entity_group::EntityIdGroup::new(),
             sync_entities,
+            draw_entities,
             unit_counts,
             content_unit_count,
             unit_index: UnitSpatialIndex::default(),
@@ -255,7 +258,9 @@ impl UnitWorld {
         )
     }
     pub fn retain_removed(&mut self, unit: Unit) {
-        let controller = self.ai.controllers.remove(&unit.id).map(Box::new);
+        let controller = self.ai.controllers.get(&unit.id)
+            .is_some_and(|controller| controller.bound_unit_object() == Some(unit.object_id))
+            .then(|| Box::new(self.ai.controllers.remove(&unit.id).unwrap()));
         self.retain_removed_with_controller(unit, controller);
     }
     pub fn retain_removed_with_controller(
@@ -287,11 +292,14 @@ impl UnitWorld {
         &mut self,
         controllers: &mut BTreeMap<EntityId, crate::ai::types::ControllerState>,
     ) {
-        for unit in self.retired_units.values() {
-            if let Some(controller) = controllers.remove(&unit.id) {
-                self.retired_controllers
-                    .insert(unit.object_id, Box::new(controller));
-            }
+        let retained: Vec<_> = controllers.iter().filter_map(|(&id, controller)| {
+            controller.bound_unit_object()
+                .filter(|object| self.retired_units.contains_key(object))
+                .map(|object| (id, object))
+        }).collect();
+        for (id, object) in retained {
+            self.retired_controllers
+                .insert(object, Box::new(controllers.remove(&id).unwrap()));
         }
     }
     pub fn unit(&self, id: EntityId) -> Option<&Unit> {
@@ -485,9 +493,11 @@ impl UnitWorld {
     }
     pub fn remove(&mut self, id: EntityId) -> Option<Unit> {
         let mut unit = self.units.remove(&id)?;
+        self.unit_group.remove(id);
         self.sync_entities
             .remove(&super::sync_group::SyncEntity::Unit(unit.unit_ref()));
-        self.unit_group.remove(id);
+        self.draw_entities
+            .remove(&super::draw_group::DrawEntity::Unit(unit.unit_ref()));
         unit.added = false;
         self.update_count(unit.team, unit.type_id, -1);
         if let Some(parent) = unit.parent_segment {
@@ -505,10 +515,12 @@ impl UnitWorld {
         Some(unit)
     }
     fn remove_body(&mut self, world: &mut World, combat: &mut CombatWorld, unit: &mut Unit) {
+        self.unit_group.remove(unit.id);
         self.sync_entities
             .remove(&super::sync_group::SyncEntity::Unit(unit.unit_ref()));
+        self.draw_entities
+            .remove(&super::draw_group::DrawEntity::Unit(unit.unit_ref()));
         unit.added = false;
-        self.unit_group.remove(unit.id);
         self.remove_carried_payloads(world, unit);
         self.update_count(unit.team, unit.type_id, -1);
         if let Some(parent) = unit.parent_segment {
@@ -521,7 +533,11 @@ impl UnitWorld {
                 other.parent_segment = None;
             }
         }
-        if let Some(controller) = self.ai.controllers.get_mut(&unit.id) {
+        if let Some(controller) = self.retired_controllers.get_mut(&unit.object_id) {
+            controller.removed();
+        } else if let Some(controller) = self.ai.controllers.get_mut(&unit.id)
+            .filter(|controller| controller.bound_unit_object() == Some(unit.object_id))
+        {
             controller.removed();
         }
         let definition = self.unit_type_ref(unit.type_id);
@@ -567,12 +583,20 @@ impl UnitWorld {
                 return;
             }
         }
-        let mut unit = self
-            .units
-            .remove(&reference.id())
-            .expect("An added Unit has a group-owned body");
-        self.remove_body(world, combat, &mut unit);
-        self.retain_removed(unit);
+        let live_key = self.units.iter().find_map(|(&key, unit)| {
+            (unit.unit_ref() == *reference).then_some(key)
+        });
+        if let Some(key) = live_key {
+            let mut unit = self.units.remove(&key).unwrap();
+            self.remove_body(world, combat, &mut unit);
+            self.retain_removed(unit);
+        } else {
+            // Another allocation can replace this ID's map entry while the
+            // original draw/sync memberships still retain this Unit object.
+            let mut unit = self.retired_units.remove(&reference.object_id()).unwrap();
+            self.remove_body(world, combat, &mut unit);
+            self.retain_removed_with_controller(unit, None);
+        }
     }
     /// Local body of Units.unitDespawn. The remote nullable argument is resolved by its caller.
     pub fn unit_despawn_ref(

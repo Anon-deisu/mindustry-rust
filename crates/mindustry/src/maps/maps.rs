@@ -173,6 +173,68 @@ pub fn finish_save(maps: &mut Vec<Map>, map: Map) {
     maps.sort_by(Map::compare_to);
 }
 
+/// The synchronous part of Maps.importMap / createNewPreview. The application
+/// installs this exact preview in its renderer and queues the PNG/cache writes.
+pub struct ImportedMap {
+    pub map: Map,
+    pub preview: crate::graphics::unit_icons::RgbaImage,
+}
+
+pub fn import_map(
+    maps: &mut Vec<Map>,
+    source: &std::path::Path,
+    custom_map_directory: &std::path::Path,
+    world: &World,
+    registry: &ContentRegistry,
+    current_build: i32,
+) -> io::Result<ImportedMap> {
+    // The source passes file.name(), including its existing extension, to
+    // findFile. Do not replace it with the display name or file stem.
+    let destination = find_file(
+        custom_map_directory,
+        &source.file_name().unwrap().to_string_lossy(),
+    );
+    std::fs::create_dir_all(custom_map_directory)?;
+    std::fs::copy(source, &destination)?;
+    let map = crate::io::map_io::create_map(&destination, true, current_build)?;
+    let reference = map.reference();
+    maps.push(map);
+    maps.sort_by(Map::compare_to);
+    let index = maps
+        .iter()
+        .position(|map| map.reference() == reference)
+        .unwrap();
+    // Preview decoding refreshes spawns/teams on the registered map itself.
+    // Original loadMap sorts before createNewPreview changes those attributes.
+    match crate::io::map_io::generate_preview(&mut maps[index], world, registry) {
+        Ok(preview) => Ok(ImportedMap {
+            map: maps[index].clone(),
+            preview,
+        }),
+        Err(error) => {
+            remove_map(maps, &reference)?;
+            Err(error)
+        }
+    }
+}
+
+/// Maps.removeMap removes the map file, not its cached PNG or metadata file.
+/// The renderer owner disposes the map texture before invoking this function.
+pub fn remove_map(maps: &mut Vec<Map>, target: &super::map::MapRef) -> io::Result<()> {
+    // Seq.remove(object) is permitted to return false: another confirmation
+    // may already have removed this captured object. A new Map at the same
+    // path remains a different member of the directory.
+    if let Some(index) = maps.iter().position(|map| map.reference() == *target) {
+        maps.remove(index);
+    }
+    match std::fs::remove_file(target.file()) {
+        Ok(()) => Ok(()),
+        // Fi.delete returns false when the captured file no longer exists.
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
 pub fn refresh_attributes(map: &mut Map, world: &World) {
     map.teams.clear();
     map.spawns = 0;

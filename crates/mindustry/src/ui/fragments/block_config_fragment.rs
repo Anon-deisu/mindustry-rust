@@ -3,6 +3,7 @@
 // Source: reference/Mindustry/core/src/mindustry/world/blocks/units/Reconstructor.java
 // Source: reference/Mindustry/core/src/mindustry/world/blocks/defense/TargetDummy.java
 // Source: reference/Mindustry/core/src/mindustry/world/blocks/power/LightBlock.java
+// Source: reference/Mindustry/core/src/mindustry/world/blocks/power/PowerNode.java
 // Source: reference/Mindustry/core/src/mindustry/world/blocks/storage/CoreBlock.java
 // Source: reference/Mindustry/core/src/mindustry/world/blocks/payloads/Constructor.java
 // Source: reference/Mindustry/core/src/mindustry/world/blocks/payloads/PayloadRouter.java
@@ -22,6 +23,7 @@
 // Source: reference/Mindustry/core/src/mindustry/world/blocks/campaign/LandingPad.java
 use crate::{
     ContentId, EntityId,
+    arc::math::geom::Point2,
     core::World,
     ctype::{ContentKey, ContentType, UnlockContext},
     entities::UnitWorld,
@@ -63,6 +65,7 @@ pub enum BuildingConfigValue {
     Boolean(bool),
     Content(ContentKey),
     Ints(Vec<i32>),
+    Point2Array(Vec<Point2>),
     UnitCommand(ContentId),
     Text(String),
     Bytes(Vec<u8>),
@@ -75,6 +78,7 @@ impl BuildingConfigValue {
             Self::Boolean(value) => Object::Boolean(value),
             Self::Content(key) => Object::Content(key.content_type, key.id),
             Self::Ints(values) => Object::Ints(values),
+            Self::Point2Array(points) => Object::Point2Array(points),
             Self::UnitCommand(command) => Object::UnitCommand(command as u16),
             Self::Text(text) => Object::String(text),
             Self::Bytes(bytes) => Object::Bytes(bytes),
@@ -138,6 +142,7 @@ enum Panel {
     Dummy,
     Core,
     Campaign,
+    PowerNode,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Hit {
@@ -265,6 +270,9 @@ impl BlockConfigFragment {
     pub fn is_shown(&self) -> bool {
         self.visible && self.selected.is_some()
     }
+    pub fn selected_reference(&self) -> Option<&crate::world::BuildingRef> {
+        self.selected.and(self.actor_ref.as_ref())
+    }
     /// BuildingComp.onConfigureBuildTapped and the pencil-provider overrides.
     /// A false result consumes the tap without switching the selected configuration actor.
     pub fn on_configure_build_tapped(
@@ -280,6 +288,34 @@ impl BlockConfigFragment {
         let other = &world.buildings[&other];
         let block = &world.blocks[building.block as usize];
         let same = building.reference == other.reference;
+        if let Some(node) = world.logistics.definitions.get(&building.block).and_then(
+            crate::world::blocks::distribution::runtime::LogisticsBlock::power_node,
+        ) {
+            if node.link_valid_buildings(world, building, other, true) {
+                self.configure(id, BuildingConfigValue::Integer(other.pos()));
+                return false;
+            }
+            if same {
+                let mut points = Vec::new();
+                if building.power.as_ref().unwrap().links.is_empty() {
+                    for position in node.potential_links(world, building.pos()) {
+                        if !crate::world::blocks::power::PowerNode::insulated(world, building.pos(), position)
+                            && (points.len() as i32) < node.max_nodes
+                        {
+                            let link = world.build_at(position).unwrap();
+                            points.push(Point2::new(
+                                link.tile_x() - building.tile_x(),
+                                link.tile_y() - building.tile_y(),
+                            ));
+                        }
+                    }
+                }
+                self.configure(id, BuildingConfigValue::Point2Array(points));
+                self.hide_config();
+                return false;
+            }
+            return true;
+        }
         match block.subclass.as_deref() {
             Some("LogicBlock") => {
                 if same || !LogicBlock::accessible(block, &context.game.rules) {
@@ -346,7 +382,17 @@ impl BlockConfigFragment {
         context: &BuildingConfigContext<'_>,
     ) -> bool {
         let reference = world.buildings[&id].object_ref();
-        let build = world.resolve_building_ref(context.units, &reference, None);
+        self.show_config_ref(world, &reference, unlocks, context)
+    }
+    pub fn show_config_ref(
+        &mut self,
+        world: &World,
+        reference: &crate::world::BuildingRef,
+        unlocks: &impl UnlockContext,
+        context: &BuildingConfigContext<'_>,
+    ) -> bool {
+        let build = world.resolve_building_ref(context.units, reference, None);
+        let id = build.id;
         let block = &world.blocks[build.block as usize];
         if block.subclass.as_deref() == Some("SwitchBlock") {
             if SwitchBlock::accessible(block, &context.game.rules) {
@@ -360,6 +406,9 @@ impl BlockConfigFragment {
             return false;
         }
         let panel = match block.subclass.as_deref() {
+            _ if world.logistics.definitions.get(&build.block).and_then(
+                crate::world::blocks::distribution::runtime::LogisticsBlock::power_node,
+            ).is_some() => Panel::PowerNode,
             Some(
                 "Sorter"
                 | "DuctRouter"
@@ -789,6 +838,9 @@ impl BlockConfigFragment {
                 .len()
         });
         let (width, height) = match self.panel.unwrap() {
+            // PowerNode inherits Building.buildConfiguration: an empty table
+            // keeps world selection active without adding a screen-space widget.
+            Panel::PowerNode => (0.0, 0.0),
             Panel::Dummy => (360.0 * scale, 188.0 * scale),
             Panel::Core => (96.0 * scale, 64.0 * scale),
             Panel::Reconstructor => (commands.len().min(5) as f32 * cell * scale, command_height),
@@ -908,6 +960,22 @@ impl BlockConfigFragment {
     fn configure(&mut self, _building: EntityId, value: BuildingConfigValue) {
         self.actions
             .push(BuildingConfigCommand::ConfigureRef { building: self.actor_ref.as_ref().unwrap().clone(), value });
+    }
+    /// Read the actual config actor listeners separately from hasConfigMouse:
+    /// visible padding can block a world listener without consuming its event.
+    pub fn consumes_pointer_down(
+        &self,
+        left_button: bool,
+        point: [f32; 2],
+        world: &World,
+        context: &BuildingConfigContext<'_>,
+    ) -> bool {
+        if self.selected.is_none() || self.scale_x == 0.0 {
+            return false;
+        }
+        let point = self.actor_point(point);
+        self.selector.as_ref().is_some_and(|selector| selector.consumes_pointer_down(point, left_button))
+            || left_button && self.hit(point, world, context).is_some()
     }
     pub fn input(
         &mut self,

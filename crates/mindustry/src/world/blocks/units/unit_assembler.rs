@@ -211,7 +211,7 @@ pub struct UnitAssemblerBuild {
     pub payload: PayloadBlockState,
     pub read_units: Vec<EntityId>,
     pub when_synced_units: Vec<EntityId>,
-    pub command_position: Option<Vec2>,
+    pub command_position: Option<crate::world::command_building::CommandPositionRef>,
     pub units: Vec<crate::entities::unit_ref::UnitRef>,
     pub modules: Vec<crate::world::BuildingRef>,
     pub blocks: PayloadSeq,
@@ -396,7 +396,8 @@ impl UnitAssemblerBuild {
         self.blocks.write(&mut output)?;
         let position = self
             .command_position
-            .unwrap_or(Vec2::new(f32::NAN, f32::NAN));
+            .as_ref()
+            .map_or(Vec2::new(f32::NAN, f32::NAN), |position| *position.borrow());
         output.write_f32(position.x)?;
         output.write_f32(position.y)
     }
@@ -423,7 +424,7 @@ impl UnitAssemblerBuild {
             self.command_position = if x.is_nan() || y.is_nan() {
                 None
             } else {
-                Some(Vec2::new(x, y))
+                Some(std::rc::Rc::new(std::cell::RefCell::new(Vec2::new(x, y))))
             };
         }
         Ok(())

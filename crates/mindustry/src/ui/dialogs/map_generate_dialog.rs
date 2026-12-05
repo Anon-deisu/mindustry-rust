@@ -23,16 +23,23 @@ pub enum GenerateCommand {
     Store,
     Copy,
     Paste,
+    Reset,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EditHit {
+    Back,
+    Copy,
+    Paste,
+    Clear,
+    Reset,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Hit {
     Back,
     Apply,
     Randomize,
+    Edit,
     Add,
-    Clear,
-    Copy,
-    Paste,
     Select(usize),
     Remove(usize),
     Up(usize),
@@ -47,6 +54,10 @@ pub struct MapGenerateDialog {
     pub applied: bool,
     pub filters: Vec<Filter>,
     pub selected: Option<usize>,
+    pub clipboard_available: bool,
+    edit_shown: bool,
+    edit_pressed: Option<EditHit>,
+    edit_scroll: f32,
     preview: Option<Tiles>,
     adding: bool,
     picker: Option<(usize, BlockOption)>,
@@ -71,6 +82,10 @@ impl MapGenerateDialog {
             applied,
             filters: Vec::new(),
             selected: None,
+            clipboard_available: false,
+            edit_shown: false,
+            edit_pressed: None,
+            edit_scroll: 0.0,
             preview: None,
             adding: false,
             picker: None,
@@ -86,6 +101,9 @@ impl MapGenerateDialog {
     }
     pub fn show(&mut self, world: &World) {
         self.shown = true;
+        self.edit_shown = false;
+        self.edit_pressed = None;
+        self.edit_scroll = 0.0;
         self.adding = false;
         self.picker = None;
         self.update_preview(world);
@@ -94,6 +112,10 @@ impl MapGenerateDialog {
         self.width = width;
         self.height = height;
         self.scale = scale;
+        self.edit_scroll = self.edit_scroll.clamp(
+            0.0,
+            (self.edit_panel().height - self.edit_pane().height).max(0.0),
+        );
     }
     pub fn copy_text(&self, registry: &ContentRegistry) -> Result<String, String> {
         let values = self
@@ -252,13 +274,12 @@ impl MapGenerateDialog {
             (Hit::Back, "@back"),
             (Hit::Apply, "@editor.apply"),
             (Hit::Randomize, "@editor.randomize"),
+            (Hit::Edit, "@edit"),
             (Hit::Add, "@add"),
-            (Hit::Clear, "@clear"),
-            (Hit::Copy, "@copy.clipboard"),
-            (Hit::Paste, "@load.clipboard"),
         ];
-        let size = 150.0 * s;
-        let count = if self.applied { 7 } else { 6 };
+        // Original footer cells are 180 x 64 with two pixels of padding.
+        let size = 184.0 * s;
+        let count = if self.applied { 5 } else { 4 };
         let mut index = 0;
         for (hit, text) in labels {
             if hit == Hit::Apply && !self.applied {
@@ -267,10 +288,10 @@ impl MapGenerateDialog {
             out.push((
                 hit,
                 Bounds::new(
-                    self.width / 2.0 - count as f32 * size / 2.0 + index as f32 * size,
+                    self.width / 2.0 - count as f32 * size / 2.0 + index as f32 * size + 2.0 * s,
                     8.0 * s,
-                    size - 4.0 * s,
-                    60.0 * s,
+                    180.0 * s,
+                    64.0 * s,
                 ),
                 text.into(),
             ));
@@ -359,6 +380,123 @@ impl MapGenerateDialog {
             .find(|(_, bounds, _)| bounds.contains(self.pointer[0], self.pointer[1]))
             .map(|(hit, _, _)| hit)
     }
+    fn edit_pane(&self) -> Bounds {
+        Bounds::new(
+            0.0,
+            80.0 * self.scale,
+            self.width,
+            self.height - 144.0 * self.scale,
+        )
+    }
+
+    fn edit_panel(&self) -> Bounds {
+        let height = if self.applied { 180.0 } else { 240.0 } * self.scale;
+        let pane = self.edit_pane();
+        Bounds::new(
+            (self.width - 280.0 * self.scale) / 2.0,
+            pane.y + pane.height - height - (pane.height - height).max(0.0) / 2.0
+                + self.edit_scroll,
+            280.0 * self.scale,
+            height,
+        )
+    }
+
+    fn edit_controls(&self) -> Vec<(EditHit, Bounds, &'static str, &'static str)> {
+        let s = self.scale;
+        let panel = self.edit_panel();
+        let mut out = vec![(
+            EditHit::Back,
+            Bounds::new((self.width - 210.0 * s) / 2.0, 8.0 * s, 210.0 * s, 64.0 * s),
+            "@back",
+            "left",
+        )];
+        for (index, (hit, label, icon)) in [
+            (EditHit::Copy, "@copy.clipboard", "copy"),
+            (EditHit::Paste, "@load.clipboard", "download"),
+            (EditHit::Clear, "@clear", "none"),
+            (EditHit::Reset, "@settings.reset", "refresh"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if hit == EditHit::Reset && self.applied {
+                continue;
+            }
+            out.push((
+                hit,
+                Bounds::new(
+                    panel.x,
+                    panel.y + panel.height - (index + 1) as f32 * 60.0 * s,
+                    280.0 * s,
+                    60.0 * s,
+                ),
+                label,
+                icon,
+            ));
+        }
+        out
+    }
+
+    fn edit_hit(&self) -> Option<EditHit> {
+        self.edit_controls()
+            .into_iter()
+            .find(|(hit, bounds, _, _)| {
+                (*hit != EditHit::Paste || self.clipboard_available)
+                    && (*hit == EditHit::Back
+                        || self.edit_pane().contains(self.pointer[0], self.pointer[1]))
+                    && bounds.contains(self.pointer[0], self.pointer[1])
+            })
+            .map(|(hit, _, _, _)| hit)
+    }
+
+    fn input_edit(&mut self, event: UiInput, world: &World) -> Vec<GenerateCommand> {
+        let mut commands = Vec::new();
+        match event {
+            UiInput::PointerMoved { x, y } => self.pointer = [x, y],
+            UiInput::PointerDown => self.edit_pressed = self.edit_hit(),
+            UiInput::PointerUp => {
+                let pressed = self.edit_pressed.take();
+                if pressed == self.edit_hit() {
+                    match pressed {
+                        Some(EditHit::Back) => self.edit_shown = false,
+                        Some(EditHit::Copy) => {
+                            self.edit_shown = false;
+                            commands.push(GenerateCommand::Copy);
+                        }
+                        Some(EditHit::Paste) => {
+                            self.edit_shown = false;
+                            commands.push(GenerateCommand::Paste);
+                        }
+                        Some(EditHit::Clear) => {
+                            self.edit_shown = false;
+                            self.filters.clear();
+                            self.selected = None;
+                            self.update_preview(world);
+                        }
+                        Some(EditHit::Reset) => {
+                            self.edit_shown = false;
+                            commands.push(GenerateCommand::Reset);
+                        }
+                        None => {}
+                    }
+                }
+            }
+            UiInput::KeyEscape => {
+                self.edit_shown = false;
+                self.edit_pressed = None;
+            }
+            UiInput::Scroll { amount } => {
+                let pane = self.edit_pane();
+                let height = self.edit_panel().height;
+                self.edit_scroll = (self.edit_scroll
+                    + amount * pane.height.min(pane.height * 0.9 / 4.0))
+                .clamp(0.0, (height - pane.height).max(0.0));
+            }
+            _ => {}
+        }
+        commands
+    }
+
     fn drag_slider(&mut self, index: usize, world: &World) {
         let FilterOption::Slider {
             name,
@@ -390,6 +528,9 @@ impl MapGenerateDialog {
         self.update_preview(world);
     }
     pub fn input(&mut self, event: UiInput, world: &mut World) -> Vec<GenerateCommand> {
+        if self.edit_shown {
+            return self.input_edit(event, world);
+        }
         let mut commands = Vec::new();
         match event {
             UiInput::PointerMoved { x, y } => {
@@ -450,8 +591,11 @@ impl MapGenerateDialog {
                         }
                     }
                     Some(Hit::Apply) => commands.push(GenerateCommand::Apply),
-                    Some(Hit::Copy) => commands.push(GenerateCommand::Copy),
-                    Some(Hit::Paste) => commands.push(GenerateCommand::Paste),
+                    Some(Hit::Edit) => {
+                        self.edit_shown = true;
+                        self.edit_pressed = None;
+                        self.edit_scroll = 0.0;
+                    }
                     Some(Hit::Randomize) => {
                         for filter in &mut self.filters {
                             filter.randomize(&mut world.rng);
@@ -461,11 +605,6 @@ impl MapGenerateDialog {
                     Some(Hit::Add) => {
                         self.adding = !self.adding;
                         self.picker = None;
-                    }
-                    Some(Hit::Clear) => {
-                        self.filters.clear();
-                        self.selected = None;
-                        self.update_preview(world);
                     }
                     Some(Hit::Type(index)) => {
                         let mut filter = Filter::default_type(self.types()[index]);
@@ -614,17 +753,62 @@ impl MapGenerateDialog {
         }
         for (hit, bounds, label) in self.controls(world) {
             let selected = matches!(hit, Hit::Select(index) if self.selected == Some(index));
-            button(
-                list,
-                styles,
-                bounds,
-                self.scale,
-                self.pressed == Some(hit),
-                selected,
-                bounds.contains(self.pointer[0], self.pointer[1]),
-            );
+            if matches!(
+                hit,
+                Hit::Back | Hit::Apply | Hit::Randomize | Hit::Edit | Hit::Add
+            ) {
+                let state = if !self.edit_shown && self.pressed == Some(hit) {
+                    "down"
+                } else if !self.edit_shown && bounds.contains(self.pointer[0], self.pointer[1]) {
+                    "over"
+                } else {
+                    "up"
+                };
+                styles
+                    .get("defaultt")
+                    .drawable(state)
+                    .unwrap()
+                    .draw(list, bounds, self.scale, 1.0);
+            } else {
+                button(
+                    list,
+                    styles,
+                    bounds,
+                    self.scale,
+                    !self.edit_shown && self.pressed == Some(hit),
+                    selected,
+                    !self.edit_shown && bounds.contains(self.pointer[0], self.pointer[1]),
+                );
+            }
             list.color = WHITE;
             match hit {
+                Hit::Back | Hit::Apply | Hit::Randomize | Hit::Edit | Hit::Add => {
+                    let icon = match hit {
+                        Hit::Back => "left",
+                        Hit::Apply => "ok",
+                        Hit::Randomize => "refresh",
+                        Hit::Edit => "edit",
+                        Hit::Add => "add",
+                        _ => unreachable!(),
+                    };
+                    crate::ui::icon_draw::centered_font(
+                        list,
+                        icon_code(icon).unwrap(),
+                        crate::ui::fonts::icon_font(icon),
+                        [bounds.x + 24.0 * self.scale, bounds.y + bounds.height / 2.0],
+                    );
+                    list.text(
+                        bundle.resolve(&label),
+                        [
+                            bounds.x + bounds.width / 2.0 + 12.0 * self.scale,
+                            bounds.y + bounds.height / 2.0,
+                        ],
+                        self.scale,
+                        0.0,
+                        align::CENTER,
+                        FontKind::Default,
+                    );
+                }
                 Hit::Remove(_) | Hit::Up(_) | Hit::Down(_) => {
                     let icon = match hit {
                         Hit::Remove(_) => "cancel",
@@ -732,7 +916,83 @@ impl MapGenerateDialog {
                 ),
             }
         }
+        if self.edit_shown {
+            self.draw_edit(list, bundle, styles);
+        }
         list.reset();
+    }
+
+    fn draw_edit(&self, list: &mut DrawList, bundle: &Bundle, styles: &Styles) {
+        let s = self.scale;
+        let bounds = Bounds::new(0.0, 0.0, self.width, self.height);
+        let dialog = styles.get("defaultDialog");
+        dialog
+            .drawable("stageBackground")
+            .unwrap()
+            .draw(list, bounds, s, 1.0);
+        dialog
+            .drawable("background")
+            .unwrap()
+            .draw(list, bounds, s, 1.0);
+        list.color = rgba(0xffd37fff);
+        list.text(
+            bundle.resolve("@editor.export"),
+            [self.width / 2.0, self.height - 30.0 * s],
+            s,
+            0.0,
+            align::CENTER,
+            FontKind::Default,
+        );
+        list.rect(
+            20.0 * s,
+            self.height - 54.0 * s,
+            self.width - 40.0 * s,
+            3.0 * s,
+        );
+        list.push_clip(self.edit_pane().rect());
+        crate::ui::styles::Drawable::Atlas("button").draw(list, self.edit_panel(), s, 1.0);
+        list.pop_clip();
+        for (hit, bounds, label, icon) in self.edit_controls() {
+            let back = hit == EditHit::Back;
+            if !back {
+                list.push_clip(self.edit_pane().rect());
+            }
+            let enabled = hit != EditHit::Paste || self.clipboard_available;
+            let state = if enabled && self.edit_pressed == Some(hit) {
+                "down"
+            } else if enabled && bounds.contains(self.pointer[0], self.pointer[1]) {
+                "over"
+            } else {
+                "up"
+            };
+            styles
+                .get(if back { "defaultt" } else { "flatt" })
+                .drawable(state)
+                .unwrap()
+                .draw(list, bounds, s, 1.0);
+            list.color = if enabled {
+                WHITE
+            } else {
+                crate::arc::graphics::Color::GRAY
+            };
+            crate::ui::icon_draw::centered_font(
+                list,
+                icon_code(icon).unwrap(),
+                crate::ui::fonts::icon_font(icon),
+                [bounds.x + 28.0 * s, bounds.y + bounds.height / 2.0],
+            );
+            list.text(
+                bundle.resolve(label),
+                [bounds.x + 52.0 * s, bounds.y + bounds.height / 2.0],
+                s,
+                0.0,
+                align::LEFT,
+                FontKind::Default,
+            );
+            if !back {
+                list.pop_clip();
+            }
+        }
     }
 }
 

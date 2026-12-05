@@ -124,7 +124,7 @@ impl UnitFactory {
 
 pub struct UnitFactoryBuild {
     pub unit: UnitBuild,
-    pub command_position: Option<Vec2>,
+    pub command_position: Option<crate::world::command_building::CommandPositionRef>,
     pub command: Option<ContentId>,
     pub current_plan: i32,
 }
@@ -231,21 +231,13 @@ impl UnitFactoryBuild {
     pub fn on_command(
         &mut self,
         world: &World,
+        units: &UnitWorld,
         building: &Building,
-        commands: &[UnitCommand],
-        target: Vec2,
+        _commands: &[UnitCommand],
+        target: &crate::world::command_building::CommandPositionRef,
     ) {
-        self.command_position = Some(target);
-        if self
-            .command
-            .is_some_and(|command| commands[command as usize].snap_to_building)
-        {
-            if let Some(other) = world.build_world(target.x, target.y) {
-                if other.team == building.team {
-                    self.command_position = Some(Vec2::new(other.x, other.y));
-                }
-            }
-        }
+        self.command_position = Some(target.clone());
+        crate::world::command_building::snap_to_building(world, units, building.team, self.command, target);
     }
     pub fn should_consume(&self, building: &Building, rules: &Rules, tick: f64) -> bool {
         self.current_plan != -1
@@ -298,7 +290,8 @@ impl UnitFactoryBuild {
         output.write_all(&(self.current_plan as i16).to_be_bytes())?;
         let position = self
             .command_position
-            .unwrap_or(Vec2::new(f32::NAN, f32::NAN));
+            .as_ref()
+            .map_or(Vec2::new(f32::NAN, f32::NAN), |position| *position.borrow());
         output.write_all(&position.x.to_be_bytes())?;
         output.write_all(&position.y.to_be_bytes())?;
         output.write_all(&[self.command.map_or(255, |command| command as u8)])
@@ -323,7 +316,7 @@ impl UnitFactoryBuild {
             self.command_position = if x.is_nan() || y.is_nan() {
                 None
             } else {
-                Some(Vec2::new(x, y))
+                Some(std::rc::Rc::new(std::cell::RefCell::new(Vec2::new(x, y))))
             };
         }
         if revision >= 3 {

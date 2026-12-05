@@ -124,6 +124,22 @@ impl DataManager {
         if new_assets.is_empty() {
             return Ok(PatchReport::default());
         }
+        self.load_resources(new_assets, context.world, context.headless, cache, runtime)?;
+        self.reload_content(context)
+    }
+
+    /// The resource phase of DataManager.load. Callers first unapply content,
+    /// unload resources, then run this phase before applying the new content.
+    /// Keeping the phase explicit lets native editor callbacks borrow the same
+    /// renderer for actual Tile.remove operations and atlas publication in order.
+    pub fn load_resources(
+        &mut self,
+        new_assets: Vec<Asset>,
+        world: &mut World,
+        headless: bool,
+        cache: &DataAssetCache,
+        mut runtime: Option<&mut dyn DataAssetRuntime>,
+    ) -> Result<(), String> {
         self.assets = new_assets;
         let sounds: Vec<_> = self
             .assets
@@ -148,9 +164,9 @@ impl DataManager {
             // The backend owns partial registrations too, so unload remains real
             // if an individual external asset fails to decode.
             self.audio_loaded = true;
-            backend.load_audio(&sounds, &music, cache, context.world, context.headless)?;
+            backend.load_audio(&sounds, &music, cache, world, headless)?;
         }
-        if !context.headless {
+        if !headless {
             let bundles: Vec<_> = self
                 .assets
                 .iter()
@@ -182,7 +198,7 @@ impl DataManager {
                 backend.load_images(&images, cache)?;
             }
         }
-        self.reload_content(context)
+        Ok(())
     }
 
     /// The temporary vectors move assets out of the canonical list while the
@@ -214,9 +230,21 @@ impl DataManager {
     pub fn unload(
         &mut self,
         context: &mut PatchContext<'_>,
-        mut runtime: Option<&mut dyn DataAssetRuntime>,
+        runtime: Option<&mut dyn DataAssetRuntime>,
     ) -> Result<(), String> {
         self.patcher.unapply(context)?;
+        self.unload_resources(context.world, context.headless, runtime)
+    }
+
+    /// Resource phase after DataPatcher.unapply has completed against the live
+    /// world and current definitions. Both normal load/unload and editor routes
+    /// share this same owner/flag cleanup.
+    pub fn unload_resources(
+        &mut self,
+        world: &mut World,
+        headless: bool,
+        mut runtime: Option<&mut dyn DataAssetRuntime>,
+    ) -> Result<(), String> {
         if self.bundles_loaded {
             runtime.as_mut().ok_or("Unloading installed bundle assets requires their native DataAssetRuntime owner")?.unload_bundles()?;
             self.bundles_loaded = false;
@@ -236,7 +264,7 @@ impl DataManager {
                 .ok_or(
                     "Unloading installed audio assets requires their native DataAssetRuntime owner",
                 )?
-                .unload_audio(context.world, context.headless)?;
+                .unload_audio(world, headless)?;
             self.audio_loaded = false;
         }
         self.assets.clear();

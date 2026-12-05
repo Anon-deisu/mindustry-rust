@@ -247,6 +247,9 @@ fn scan_defense(
 ) {
     use crate::world::blocks::defense::runtime::DefenseState;
     match &state.defense {
+        Some(DefenseState::RepairTurret(s)) => {
+            if let Some(target) = &s.target { g.unit(node, target); }
+        }
         Some(DefenseState::RepairTower(s)) => {
             for target in &s.targets { g.unit(node, target); }
         }
@@ -346,12 +349,14 @@ fn scan_logistics(
         | LogisticsState::Storage { linked_core: None }
         | LogisticsState::Core(_)
         | LogisticsState::PowerNode
+        | LogisticsState::LongPowerNode(_)
         | LogisticsState::PowerVoid
         | LogisticsState::PowerDiode
         | LogisticsState::Battery
         | LogisticsState::SolarGenerator(_)
         | LogisticsState::ThermalGenerator(_)
         | LogisticsState::ConsumeGenerator(_)
+        | LogisticsState::HeaterGenerator(_)
         | LogisticsState::NuclearReactor(_)
         | LogisticsState::ImpactReactor(_)
         | LogisticsState::VariableReactor(_)
@@ -363,8 +368,26 @@ fn scan_logistics(
     }
 }
 fn scan_controller(g: &mut Graph, node: Node, controller: &crate::ai::types::ControllerState) {
-    use crate::ai::types::{ControllerState, logic_ai::ExecutionCache};
+    use crate::ai::types::{
+        ControllerState,
+        command_ai::CommandPosition,
+        command_target::CommandTarget,
+        logic_ai::ExecutionCache,
+    };
     match controller {
+        ControllerState::Command(ai) => {
+            for target in ai.attack_target.iter().chain(ai.command_queue.iter().filter_map(|entry| {
+                match entry {
+                    CommandPosition::Target(target) => Some(target),
+                    CommandPosition::Position(_) => None,
+                }
+            })) {
+                match target {
+                    CommandTarget::Unit(unit) => g.unit(node, unit),
+                    CommandTarget::Building(building) => g.building(node, building),
+                }
+            }
+        }
         ControllerState::Cargo(ai) => {
             if let Some(build) = &ai.unload_target {
                 g.building(node, build);
@@ -383,8 +406,8 @@ fn scan_controller(g: &mut Graph, node: Node, controller: &crate::ai::types::Con
         | ControllerState::Missile(_)
         | ControllerState::Hug(_)
         | ControllerState::Suicide(_)
+        | ControllerState::Boost(_)
         | ControllerState::NoAI(_)
-        | ControllerState::Command(_)
         | ControllerState::Repair(_)
         | ControllerState::Defender(_)
         | ControllerState::FlyingFollow(_)
@@ -484,6 +507,11 @@ pub(crate) fn collect(world: &mut World, units: &mut UnitWorld) {
     }
     for (&object, controller) in &units.retired_controllers {
         scan_controller(&mut graph, Node::Unit(object), controller);
+    }
+    for batch in units.ai.queued_commands.values() {
+        for unit in batch.borrow().iter() {
+            graph.root(Node::Unit(unit.object_id()));
+        }
     }
     crate::world::blocks::power::placement_callbacks::visit_retained_graphs(|id| {
         graph.root(Node::PowerGraph(id));

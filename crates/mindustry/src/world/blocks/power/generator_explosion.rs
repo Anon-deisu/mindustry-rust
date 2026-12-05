@@ -108,6 +108,7 @@ pub fn dispatch_on_explosion(
             definition @ (LogisticsBlock::SolarGenerator(_)
             | LogisticsBlock::ThermalGenerator(_)
             | LogisticsBlock::ConsumeGenerator(_)
+            | LogisticsBlock::HeaterGenerator(_)
             | LogisticsBlock::NuclearReactor(_)
             | LogisticsBlock::ImpactReactor(_)
             | LogisticsBlock::VariableReactor(_)),
@@ -135,6 +136,10 @@ pub fn dispatch_on_explosion(
         (LogisticsBlock::ConsumeGenerator(config), LogisticsState::ConsumeGenerator(state)) => (
             &config.generator,
             state.warmup >= config.generator.explosion_min_warmup,
+        ),
+        (LogisticsBlock::HeaterGenerator(config), LogisticsState::HeaterGenerator(state)) => (
+            &config.consumer.generator,
+            state.consumer.warmup >= config.consumer.generator.explosion_min_warmup,
         ),
         (LogisticsBlock::NuclearReactor(config), LogisticsState::NuclearReactor(state)) => {
             (&config.generator, state.should_explode(config, build))

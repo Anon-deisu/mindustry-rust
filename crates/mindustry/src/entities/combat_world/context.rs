@@ -843,11 +843,13 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
     }
 }
 impl BulletContext for CombatContext<'_, '_, '_, '_> {
-    fn add_to_groups(&mut self, id: EntityId) {
-        self.combat.group.add(id);
+    fn add_to_groups(&mut self, reference: &crate::entities::entity_pool::EntityHandle) {
+        self.combat.group.add(super::BulletGroupRef(reference.clone()));
+        self.world.draw_entities.add(crate::entities::draw_group::DrawEntity::Bullet(reference.clone()));
     }
-    fn remove_from_groups(&mut self, id: EntityId) {
-        self.combat.group.remove(id);
+    fn remove_from_groups(&mut self, reference: &crate::entities::entity_pool::EntityHandle) {
+        self.combat.group.remove(&super::BulletGroupRef(reference.clone()));
+        self.world.draw_entities.remove(&crate::entities::draw_group::DrawEntity::Bullet(reference.clone()));
     }
     fn queue_free(&mut self, handle: crate::entities::entity_pool::EntityHandle) {
         self.world
@@ -1940,7 +1942,7 @@ impl crate::entities::bullet::interceptor_bullet_type::InterceptorContext
         if !self.combat.captured_bullet_ref(target).added {
             return Ok(());
         } // Generated remove guard.
-        let mut bullet = self.combat.bullets.remove(&target.id()).unwrap();
+        let mut bullet = self.combat.take_captured_bullet(target);
         let definition = self.combat.bullet_types[bullet.type_id as usize].clone();
         let result = bullet.remove(&definition, self);
         self.combat.store_bullet(bullet);

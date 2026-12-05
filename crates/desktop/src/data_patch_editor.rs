@@ -11,6 +11,7 @@ use mindustry::{
     entities::{CombatWorld, UnitCombatAccess, UnitWorld},
     modding::{
         data::PatchAsset,
+        data_manager::DataManager,
         data_patcher::{PatchContext, PatchReport, PatchWorldLifecycle},
     },
     world::TileRef,
@@ -47,6 +48,24 @@ impl super::Application {
         &mut self,
         patches: Vec<PatchAsset>,
     ) -> io::Result<PatchReport> {
+        let report =
+            self.with_editor_patch_context(|data, context| data.reload_patches(patches, context))?;
+        let added = self
+            .logic
+            .state
+            .data
+            .borrow()
+            .patcher
+            .added_content()
+            .to_vec();
+        self.load_editor_content_regions(&added)?;
+        Ok(report)
+    }
+
+    pub(super) fn with_editor_patch_context<T>(
+        &mut self,
+        action: impl FnOnce(&mut DataManager, &mut PatchContext<'_>) -> Result<T, String>,
+    ) -> io::Result<T> {
         let native = self.native.as_mut().unwrap();
         let size = native.window.inner_size();
         let viewport = self.camera.view(size.width, size.height);
@@ -58,6 +77,7 @@ impl super::Application {
             .map(str::to_owned);
         let editor = self.ui.editor.shown;
         let local_player_id = self.local_player_id;
+        let command_selection = self.desktop_input.handler.command_units.clone();
 
         // The mutable registry is intentionally absent from these captures.
         // DataPatcher supplies its current restored/declared loader at each
@@ -117,6 +137,7 @@ impl super::Application {
                     minimap: Some(&mut *minimap),
                     player_units: &mut *player_units,
                     local_player_id: Some(local_player_id),
+                    command_selection: Some(command_selection.clone()),
                     headless: false,
                     effect_viewport: Some(viewport),
                 };
@@ -153,7 +174,7 @@ impl super::Application {
             planet: planet.as_deref(),
             world_lifecycle: Some(&mut lifecycle),
         };
-        let result = data.borrow_mut().reload_patches(patches, &mut context);
+        let result = action(&mut data.borrow_mut(), &mut context);
         result.map_err(io::Error::other)
     }
 }

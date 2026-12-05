@@ -403,6 +403,7 @@ impl ModsDialog {
     fn close(&mut self) -> Vec<ModsCommand> {
         if self.requires_reload {
             if self.capabilities.reload {
+                self.shown = false;
                 self.busy = true;
                 return vec![ModsCommand::Reload];
             }

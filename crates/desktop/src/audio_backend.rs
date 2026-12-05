@@ -8,12 +8,12 @@
 //! Native CPAL output and Rust Ogg/MP3 decoding for the core audio controllers.
 use mindustry::{
     arc::math::{Mathf, Rand},
-    core::FileTree,
     audio::{
         AmbientEnvironment, AmbientSource, AmbientThread, MusicAssets, MusicBackend, MusicId,
         SoundBackend, SoundControl, SoundData, SoundId,
         sound_priority::{SoundPriority, SoundPriorityBackend},
     },
+    core::FileTree,
 };
 use rodio::cpal::traits::{DeviceTrait, HostTrait};
 use rodio::{
@@ -36,8 +36,34 @@ use std::{
 type AudioResult<T> = Result<T, Box<dyn Error>>;
 type MusicDecoder = Decoder<BufReader<fs::File>>;
 
+/// The editor retains the same source object across list rebuilds and reloads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MapAudioSource {
+    Sound(SoundId),
+    Music(MusicId),
+}
+
+pub(crate) struct MapAudioSourceView {
+    pub valid: bool,
+    pub is_lazy: bool,
+    pub active: bool,
+    pub playing: bool,
+    pub length: f32,
+    pub position: f32,
+}
+
 fn decode_music(path: &Path) -> AudioResult<MusicDecoder> {
     Ok(Decoder::new(BufReader::new(fs::File::open(path)?))?)
+}
+
+fn inspect_audio_duration(path: &Path) -> std::io::Result<f32> {
+    let decoder = Decoder::new(BufReader::new(fs::File::open(path)?))
+        .map_err(|error| std::io::Error::other(error.to_string()))?;
+    // The pinned Vorbis decoder has no duration metadata. Count actual decoded
+    // sample frames once instead of displaying an invented zero-length track.
+    let rate = decoder.sample_rate();
+    let channels = decoder.channels();
+    Ok((decoder.count() as f64 / (rate as f64 * channels as f64)) as f32)
 }
 
 #[derive(Clone)]
@@ -49,6 +75,7 @@ struct Clip {
 
 struct SoundAsset {
     data: SoundAssetData,
+    inspected_duration: Option<f32>,
     ui: bool,
     priority: f32,
     max_concurrent: usize,
@@ -62,6 +89,7 @@ struct SoundAsset {
 
 struct MusicAsset {
     file: Option<PathBuf>,
+    inspected_duration: Option<f32>,
     volume: f32,
     looping: Arc<AtomicBool>,
     sink: Option<Sink>,
@@ -83,6 +111,7 @@ struct PendingPlay {
     pitch: f32,
     pan: f32,
     check_frame: bool,
+    ui_bus: bool,
 }
 
 type StereoFileDecoder =
@@ -468,10 +497,29 @@ impl Source for MusicStream {
             self.decoder.total_duration()
         }
     }
+    fn try_seek(&mut self, position: Duration) -> Result<(), rodio::source::SeekError> {
+        // Rodio's pinned Vorbis decoder does not seek. Reposition the original
+        // stream by decoding from its beginning to the requested sample frame.
+        let file = fs::File::open(&self.file)
+            .map_err(|error| rodio::source::SeekError::Other(Box::new(error)))?;
+        let mut decoder = Decoder::new(BufReader::new(file)).map_err(|error| {
+            rodio::source::SeekError::Other(Box::new(std::io::Error::other(error.to_string())))
+        })?;
+        let frames = (position.as_secs_f64() * decoder.sample_rate() as f64) as u64;
+        let samples = frames * decoder.channels() as u64;
+        for _ in 0..samples {
+            if decoder.next().is_none() {
+                break;
+            }
+        }
+        self.decoder = decoder;
+        Ok(())
+    }
 }
 
 struct Voice {
     sound: SoundId,
+    ui_bus: bool,
     sink: Sink,
     pan: Arc<PanControl>,
     started: Instant,
@@ -605,6 +653,152 @@ pub struct NativeAudio {
 }
 
 impl NativeAudio {
+    pub(crate) fn editor_audio_name_exists(&self, name: &str) -> bool {
+        self.sound_names.contains_key(name) || self.music_names.contains_key(name)
+    }
+
+    pub(crate) fn editor_audio_source(&self, name: &str, music: bool) -> Option<MapAudioSource> {
+        if music {
+            self.music_names
+                .get(name)
+                .copied()
+                .map(MapAudioSource::Music)
+        } else {
+            self.sound_names
+                .get(name)
+                .copied()
+                .map(MapAudioSource::Sound)
+        }
+    }
+
+    /// MapAudioView's checkLazyLoad only resolves the source; it does not play.
+    pub(crate) fn prepare_editor_audio(&mut self, source: MapAudioSource) -> std::io::Result<()> {
+        match source {
+            MapAudioSource::Sound(id) => {
+                let asset = self.sounds.get_mut(&id).unwrap();
+                match &asset.data {
+                    SoundAssetData::Lazy(path) => {
+                        let path = path.clone();
+                        let (sender, result) = std::sync::mpsc::channel();
+                        std::thread::spawn(move || {
+                            sender.send(
+                                decode_clip(&path)
+                                    .map_err(|error| format!("{}: {error}", path.display())),
+                            )
+                        });
+                        asset.data = SoundAssetData::Loading {
+                            result,
+                            first_play: None,
+                        };
+                    }
+                    SoundAssetData::Stream(path) if asset.inspected_duration.is_none() => {
+                        asset.inspected_duration = Some(inspect_audio_duration(path)?);
+                    }
+                    _ => {}
+                }
+            }
+            MapAudioSource::Music(id) => {
+                let asset = self.music.get_mut(&id).unwrap();
+                if let Some(file) = &asset.file {
+                    if asset.inspected_duration.is_none() {
+                        asset.inspected_duration = Some(inspect_audio_duration(file)?);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn editor_audio_active(&self, source: MapAudioSource) -> bool {
+        match source {
+            MapAudioSource::Sound(id) => self
+                .voices
+                .values()
+                .any(|voice| voice.sound == id && !voice.sink.empty()),
+            MapAudioSource::Music(id) => self.music[&id]
+                .sink
+                .as_ref()
+                .is_some_and(|sink| !sink.empty()),
+        }
+    }
+
+    pub(crate) fn editor_audio_playable(&self, source: MapAudioSource) -> bool {
+        match source {
+            MapAudioSource::Sound(id) => !matches!(self.sounds[&id].data, SoundAssetData::Empty),
+            MapAudioSource::Music(id) => self.music[&id].file.is_some(),
+        }
+    }
+
+    /// The caller has prepared a source's real duration before reading this view.
+    pub(crate) fn editor_audio_view(&self, source: MapAudioSource) -> MapAudioSourceView {
+        let active = self.editor_audio_active(source);
+        match source {
+            MapAudioSource::Sound(id) => {
+                let asset = &self.sounds[&id];
+                let (valid, is_lazy, length) = match &asset.data {
+                    SoundAssetData::Empty => (false, false, 0.0),
+                    SoundAssetData::Lazy(_) => (false, true, 0.0),
+                    SoundAssetData::Loading { .. } => (false, true, 0.0),
+                    SoundAssetData::Decoded(clip) => (true, false, clip.duration),
+                    SoundAssetData::Stream(_) => (true, false, asset.inspected_duration.unwrap()),
+                };
+                MapAudioSourceView {
+                    valid,
+                    is_lazy,
+                    active,
+                    playing: active,
+                    length,
+                    position: 0.0,
+                }
+            }
+            MapAudioSource::Music(id) => {
+                let asset = &self.music[&id];
+                MapAudioSourceView {
+                    valid: asset.file.is_some(),
+                    is_lazy: false,
+                    active,
+                    playing: self.music_is_playing(id),
+                    length: if asset.file.is_some() {
+                        asset.inspected_duration.unwrap()
+                    } else {
+                        0.0
+                    },
+                    position: self.music_position(id),
+                }
+            }
+        }
+    }
+
+    pub(crate) fn stop_editor_audio_source(&mut self, source: MapAudioSource) {
+        match source {
+            MapAudioSource::Sound(id) => self.stop_sound(id),
+            MapAudioSource::Music(id) => self.music_stop(id),
+        }
+    }
+
+    pub(crate) fn play_editor_audio_source(&mut self, source: MapAudioSource) {
+        match source {
+            MapAudioSource::Sound(id) => {
+                self.play_sound_on_bus(id, self.sfx_volume, 1.0, 0.0, false, true, true);
+            }
+            MapAudioSource::Music(id) => self.music_play(id),
+        }
+    }
+
+    pub(crate) fn seek_editor_audio_source(
+        &mut self,
+        source: MapAudioSource,
+        seconds: f32,
+    ) -> std::io::Result<()> {
+        if let MapAudioSource::Music(id) = source {
+            if let Some(sink) = &self.music[&id].sink {
+                sink.try_seek(Duration::from_secs_f32(seconds))
+                    .map_err(|error| std::io::Error::other(error.to_string()))?;
+            }
+        }
+        Ok(())
+    }
+
     /// DataAudioLoader: IDs are independent of the loaded vanilla sound count.
     pub fn load_patch_audio(
         &mut self,
@@ -641,6 +835,7 @@ impl NativeAudio {
                 id,
                 SoundAsset {
                     data,
+                    inspected_duration: None,
                     ui: false,
                     priority: 0.0,
                     max_concurrent,
@@ -687,6 +882,7 @@ impl NativeAudio {
                 id,
                 MusicAsset {
                     file: music_file,
+                    inspected_duration: None,
                     volume: 1.0,
                     looping: Arc::new(AtomicBool::new(false)),
                     sink: None,
@@ -773,12 +969,20 @@ impl NativeAudio {
     }
 
     pub fn new(assets: &Path) -> AudioResult<Self> {
-        Self::new_with_tree(assets, Rc::new(FileTree::new(Some(assets.to_path_buf()))), false)
+        Self::new_with_tree(
+            assets,
+            Rc::new(FileTree::new(Some(assets.to_path_buf()))),
+            false,
+        )
     }
 
     /// Generated requests retain their logical path and protocol ID; the same
     /// canonical FileTree resolves enabled mod overrides.
-    pub fn new_with_tree(assets: &Path, file_tree: Rc<FileTree>, has_ordered_mods: bool) -> AudioResult<Self> {
+    pub fn new_with_tree(
+        assets: &Path,
+        file_tree: Rc<FileTree>,
+        has_ordered_mods: bool,
+    ) -> AudioResult<Self> {
         let device = rodio::cpal::default_host()
             .default_output_device()
             .ok_or_else(|| {
@@ -834,14 +1038,24 @@ impl NativeAudio {
         audio.sound_names.insert("none".into(), -1);
         audio.sound_names.insert("unset".into(), -2);
         for path in audio_files(&assets.join("music"))? {
-            let logical = path.strip_prefix(assets)?.to_string_lossy().replace(char::from(92), "/");
+            let logical = path
+                .strip_prefix(assets)?
+                .to_string_lossy()
+                .replace(char::from(92), "/");
             let id = audio.register_music(&audio.file_tree.resolve(&logical), &logical)?;
-            audio.music_names.insert(path.file_stem().unwrap().to_string_lossy().into_owned(), id);
+            audio
+                .music_names
+                .insert(path.file_stem().unwrap().to_string_lossy().into_owned(), id);
         }
         for path in audio_files(&assets.join("sounds"))? {
-            let logical = path.strip_prefix(assets)?.to_string_lossy().replace(char::from(92), "/");
+            let logical = path
+                .strip_prefix(assets)?
+                .to_string_lossy()
+                .replace(char::from(92), "/");
             let id = audio.register_sound(&audio.file_tree.resolve(&logical), &logical)?;
-            audio.sound_names.insert(path.file_stem().unwrap().to_string_lossy().into_owned(), id);
+            audio
+                .sound_names
+                .insert(path.file_stem().unwrap().to_string_lossy().into_owned(), id);
             audio.registered_sound_ids.insert(id, id);
         }
         SoundPriority::default().init(&mut audio);
@@ -864,6 +1078,7 @@ impl NativeAudio {
             id,
             MusicAsset {
                 file: Some(path.to_path_buf()),
+                inspected_duration: None,
                 volume: 1.0,
                 looping: Arc::new(AtomicBool::new(false)),
                 sink: None,
@@ -887,6 +1102,7 @@ impl NativeAudio {
         self.sounds.insert(
             id,
             SoundAsset {
+                inspected_duration: Some(duration),
                 data: SoundAssetData::Decoded(Clip {
                     samples,
                     sample_rate,
@@ -960,6 +1176,7 @@ impl NativeAudio {
     pub fn sync_world_ambient(
         &mut self,
         world: &mindustry::core::World,
+        env_attrs: &mindustry::world::blocks::Attributes,
         is_game: bool,
         is_playing: bool,
         sound: &mut SoundControl,
@@ -1005,7 +1222,8 @@ impl NativeAudio {
             let sound_id = self.sound_id(&block.ambient_sound);
             let volume = world
                 .production
-                .ambient_volume(world, building)
+                .ambient_volume(world, building, env_attrs)
+                .or_else(|| world.defense.repair_turret_ambient_volume(building, block))
                 .or_else(|| mindustry::world::blocks::distribution::runtime::LogisticsRuntime::ambient_volume(world,building))
                 .unwrap_or_else(|| {
                     if building.should_consume() {
@@ -1072,13 +1290,14 @@ impl NativeAudio {
             }
         }
         for (id, first) in completed {
-            self.play_sound(
+            self.play_sound_on_bus(
                 id,
                 first.volume,
                 first.pitch,
                 first.pan,
                 false,
                 first.check_frame,
+                first.ui_bus,
             );
         }
         self.voices.retain(|_, voice| !voice.sink.empty());
@@ -1151,6 +1370,20 @@ impl NativeAudio {
         if sound == -1 || sound == -2 {
             return -1;
         }
+        let ui_bus = self.sounds[&sound].ui;
+        self.play_sound_on_bus(sound, volume, pitch, pan, looping, check_frame, ui_bus)
+    }
+
+    fn play_sound_on_bus(
+        &mut self,
+        sound: SoundId,
+        volume: f32,
+        pitch: f32,
+        pan: f32,
+        looping: bool,
+        check_frame: bool,
+        ui_bus: bool,
+    ) -> i32 {
         let now = Instant::now();
         let asset = self.sounds.get_mut(&sound).unwrap();
         if let SoundAssetData::Lazy(path) = &asset.data {
@@ -1168,6 +1401,7 @@ impl NativeAudio {
                     pitch,
                     pan,
                     check_frame,
+                    ui_bus,
                 }),
             };
             return -1;
@@ -1255,13 +1489,13 @@ impl NativeAudio {
         sink.append(SoundSamples::new(
             samples,
             Arc::clone(&pan_control),
-            if asset.ui {
+            if ui_bus {
                 None
             } else {
                 Some(Arc::clone(&self.filter))
             },
         ));
-        if !asset.ui && (!self.sound_bus_running || self.sound_bus_paused) {
+        if !ui_bus && (!self.sound_bus_running || self.sound_bus_paused) {
             sink.pause();
         }
         let id = self.next_voice;
@@ -1270,6 +1504,7 @@ impl NativeAudio {
             id,
             Voice {
                 sound,
+                ui_bus,
                 sink,
                 pan: pan_control,
                 started: now,
@@ -1401,7 +1636,7 @@ impl MusicBackend for NativeAudio {
         self.sound_bus_running = true;
         if !self.sound_bus_paused {
             for voice in self.voices.values() {
-                if !self.sounds[&voice.sound].ui {
+                if !voice.ui_bus {
                     voice.sink.play();
                 }
             }
@@ -1410,7 +1645,7 @@ impl MusicBackend for NativeAudio {
     fn sound_bus_stop(&mut self) {
         self.sound_bus_running = false;
         self.voices.retain(|_, voice| {
-            if self.sounds[&voice.sound].ui {
+            if voice.ui_bus {
                 true
             } else {
                 voice.sink.stop();
@@ -1429,7 +1664,7 @@ impl MusicBackend for NativeAudio {
     fn sound_bus_set_paused(&mut self, paused: bool) {
         self.sound_bus_paused = paused;
         for voice in self.voices.values() {
-            if !self.sounds[&voice.sound].ui {
+            if !voice.ui_bus {
                 if paused {
                     voice.sink.pause();
                 } else if self.sound_bus_running {
@@ -1481,9 +1716,11 @@ impl MusicAssets for NativeAudio {
         if let Some(&music) = self.tree_music.get(name) {
             return music;
         }
-        let logical = self.audio_path(&format!("music/{name}"))
+        let logical = self
+            .audio_path(&format!("music/{name}"))
             .expect("music path was resolved before loading");
-        let music = self.register_music(&self.file_tree.resolve(&logical), &logical)
+        let music = self
+            .register_music(&self.file_tree.resolve(&logical), &logical)
             .expect("could not decode requested music asset");
         self.tree_music.insert(name.to_owned(), music);
         music

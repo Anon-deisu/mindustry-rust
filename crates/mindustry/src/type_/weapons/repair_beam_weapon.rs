@@ -13,7 +13,7 @@ use crate::{
     },
     graphics::{
         Drawf, Layer, Lod, Pal,
-        draw::{DrawList, Primitive, RegionSource},
+        draw::{DrawList, RegionSource, TextureRegion},
     },
     type_::Weapon,
 };
@@ -279,7 +279,14 @@ impl RepairBeamWeapon {
                         };
                         let reference = build.object_ref();
                         crate::world::blocks::defense::block_unit_world::heal_building_ref(
-                            world, combat, units, frame, &reference, multiplier * amount, None, None,
+                            world,
+                            combat,
+                            units,
+                            frame,
+                            &reference,
+                            multiplier * amount,
+                            None,
+                            None,
                         )
                     } else {
                         Ok(())
@@ -326,82 +333,107 @@ impl RepairBeamWeapon {
         let x = unit.x + Angles::trnsx_xy(rotation, base.x, base.y);
         let y = unit.y + Angles::trnsy_xy(rotation, base.x, base.y);
         let target = if base.controllable { None } else { target };
-        let mut random =
-            Rand::new(unit.id.wrapping_add(target.map_or(0, |target| target.id)) as i64);
-        let beam_rotation = unit.rotation + mount.rotation;
-        let origin = Vec2::new(
-            x + Angles::trnsx(beam_rotation, base.shoot_y),
-            y + Angles::trnsy(beam_rotation, base.shoot_y),
-        );
-        if let Some(target) = target {
-            heal.last_end.set(target.x, target.y).sub(origin);
-            let length = heal.last_end.len().max(2.0);
-            heal.last_end.set_length(length);
-            let angle = random.random(0.0, 360.0) + time / 2.0;
-            let phase = random.random(0.0, 200.0);
-            let magnitude = random.random(target.hit_size * 0.2, target.hit_size * 0.45);
-            heal.offset
-                .trns(angle, Mathf::sin_scaled(time + phase, 55.0, magnitude))
-                .rotate(target.rotation);
-            heal.last_end.add(heal.offset).add(origin);
-        }
-        if heal.strength <= 0.01 {
-            return;
-        }
         let z = draw.z;
+        draw_repair_beam(
+            x,
+            y,
+            unit.rotation + mount.rotation,
+            base.shoot_y,
+            unit.id,
+            target,
+            heal.strength,
+            self.pulse_stroke,
+            self.pulse_radius,
+            self.beam_width + Mathf::absin(time, self.width_sin_scl, self.width_sin_mag),
+            &mut heal.last_end,
+            &mut heal.offset,
+            self.laser_color,
+            self.laser_top_color,
+            &regions.region("laser-white"),
+            &regions.region("laser-white-end"),
+            &regions.region("laser-top"),
+            &regions.region("laser-top-end"),
+            time,
+            draw,
+            lod,
+        );
+        draw.z = z;
+    }
+}
+/// The shared RepairTurret.drawBeam body. Both callers retain their original
+/// lastEnd/offset vectors; drawing changes the same vectors used by targeting.
+pub fn draw_repair_beam(
+    x: f32,
+    y: f32,
+    rotation: f32,
+    length: f32,
+    id: crate::EntityId,
+    target: Option<HealBeamTarget>,
+    strength: f32,
+    pulse_stroke: f32,
+    pulse_radius: f32,
+    beam_width: f32,
+    last_end: &mut Vec2,
+    offset: &mut Vec2,
+    laser_color: Color,
+    laser_top_color: Color,
+    laser: &TextureRegion,
+    laser_end: &TextureRegion,
+    laser_top: &TextureRegion,
+    laser_top_end: &TextureRegion,
+    time: f32,
+    draw: &mut DrawList,
+    lod: &Lod,
+) {
+    let mut random = Rand::new(id.wrapping_add(target.map_or(0, |target| target.id)) as i64);
+    let origin = Vec2::new(
+        x + Angles::trnsx(rotation, length),
+        y + Angles::trnsy(rotation, length),
+    );
+    if let Some(target) = target {
+        last_end.set(target.x, target.y).sub(origin);
+        let length = last_end.len().max(2.0);
+        last_end.set_length(length);
+        let angle = random.random(0.0, 360.0) + time / 2.0;
+        let phase = random.random(0.0, 200.0);
+        let magnitude = random.random(target.hit_size * 0.2, target.hit_size * 0.45);
+        offset
+            .trns(angle, Mathf::sin_scaled(time + phase, 55.0, magnitude))
+            .rotate(target.rotation);
+        last_end.add(*offset).add(origin);
+    }
+    if strength > 0.01 {
         draw.z = Layer::FLYING_UNIT + 1.0;
         let fraction = (time / 85.0 + random.random(0.0, 1.0)) % 1.0;
         draw.color = Color {
             a: 1.0 - fraction * fraction * fraction * fraction * fraction,
-            ..self.laser_color
+            ..laser_color
         };
-        let radius = 1.0 + fraction * self.pulse_radius;
-        let sides = 11 + (radius * 0.4) as usize;
-        let points = (0..sides)
-            .map(|i| {
-                let angle = i as f32 * 360.0 / sides as f32;
-                [
-                    heal.last_end.x + Angles::trnsx(angle, radius),
-                    heal.last_end.y + Angles::trnsy(angle, radius),
-                ]
-            })
-            .collect();
-        draw.push(Primitive::Polyline {
-            points,
-            stroke: heal.strength * self.pulse_stroke,
-            closed: true,
-        });
-        let width = (self.beam_width + Mathf::absin(time, self.width_sin_scl, self.width_sin_mag))
-            * heal.strength;
-        draw.color = self.laser_color;
+        let radius = 1.0 + fraction * pulse_radius;
+        draw.stroke = strength * pulse_stroke;
+        crate::world::draw::line_circle(draw, last_end.x, last_end.y, radius);
+        let width = strength * beam_width;
+        draw.color = laser_color;
         Drawf::laser_edge(
-            draw,
-            &regions.region("laser-white"),
-            &regions.region("laser-white-end"),
-            origin.x,
-            origin.y,
-            heal.last_end.x,
-            heal.last_end.y,
-            width,
-            lod,
+            draw, laser, laser_end, origin.x, origin.y, last_end.x, last_end.y, width, lod,
         );
         draw.z = Layer::FLYING_UNIT + 1.1;
-        draw.color = self.laser_top_color;
+        draw.color = laser_top_color;
         Drawf::laser_edge(
             draw,
-            &regions.region("laser-top"),
-            &regions.region("laser-top-end"),
+            laser_top,
+            laser_top_end,
             origin.x,
             origin.y,
-            heal.last_end.x,
-            heal.last_end.y,
+            last_end.x,
+            last_end.y,
             width,
             lod,
         );
         draw.color = Color::WHITE;
-        draw.z = z;
     }
 }
+
 #[derive(Clone, Copy, Debug)]
 pub struct HealBeamTarget {
     pub id: crate::EntityId,

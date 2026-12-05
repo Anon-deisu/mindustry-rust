@@ -318,6 +318,12 @@ fn known_field(world: &World, id: ContentId, name: &str) -> bool {
     if BASE_FIELDS.contains(&name) {
         return true;
     }
+    if name == "replacement" && matches!(
+        world.blocks[id as usize].legacy,
+        Some(crate::world::blocks::legacy::LegacyDefinition::UnitFactory { .. })
+    ) {
+        return true;
+    }
     match world.logistics.definitions.get(&id) {
         Some(LogisticsBlock::Router(_)) => name == "speed",
         Some(LogisticsBlock::Junction(_)) => {

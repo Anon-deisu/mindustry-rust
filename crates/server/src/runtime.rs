@@ -446,6 +446,50 @@ impl ServerRuntime {
                     packet,
                 )
             }),
+            id if mindustry::net::input_calls::handles(id) => {
+                self.with_runtime_services(|logic, services| {
+                    let weathers = &logic.weather.definitions;
+                    let mut frame = mindustry::core::runtime_context::UnitFrameContext {
+                        state: &mut logic.state,
+                        paths: &mut logic.pathfinder,
+                        fog: &mut logic.fog,
+                        players: &mut logic.players,
+                        effects: &mut logic.effects,
+                        spawner: &mut logic.spawner,
+                        unit_physics: &mut logic.physics,
+                        services,
+                    };
+                    // The generated reader resolves the connection's actual player,
+                    // executes the original body, and performs its one forward.
+                    mindustry::net::input_calls::read_input_call(
+                        &mut frame,
+                        &mut logic.world,
+                        &mut logic.units,
+                        &mut logic.combat,
+                        Some(connection),
+                        packet,
+                        &|key, world, units, frame| {
+                            use mindustry::ctype::ContentType;
+                            let content = match key.content_type {
+                                ContentType::Block => &world.block(key.id).content,
+                                ContentType::Item => &world.items[key.id as usize].unlockable,
+                                ContentType::Liquid => &world.liquids[key.id as usize].unlockable,
+                                ContentType::Unit => &units.unit_type(key.id).unlockable,
+                                ContentType::Status => &units.status_effects[key.id as usize].unlockable,
+                                ContentType::Weather => &weathers[key.id as usize].unlockable,
+                                ContentType::Planet => &frame.services.planets[key.id as usize].unlockable,
+                                ContentType::Sector => &frame.services.presets[key.id as usize].unlockable,
+                                ContentType::Team => return Err(io::Error::new(
+                                    io::ErrorKind::Unsupported,
+                                    "TeamEntry canonical content owner is not implemented",
+                                )),
+                                _ => unreachable!("TypeIO validates UnlockableContent before tech-node lookup"),
+                            };
+                            Ok(content.tech_node.is_some())
+                        },
+                    )
+                })
+            }
             RpcId::AdminRequest => {
                 let (target, action, params) = packet.read(|input| {
                     let target = input.read_i32()?;
@@ -498,6 +542,7 @@ impl ServerRuntime {
                             minimap: None,
                             player_units: &mut self.player_units,
                             local_player_id: None,
+                            command_selection: None,
                             headless: true,
                             effect_viewport: None,
                         };
@@ -616,6 +661,7 @@ impl ServerRuntime {
             minimap: None,
             player_units: &mut self.player_units,
             local_player_id: None,
+            command_selection: None,
             headless: true,
             effect_viewport: None,
         };

@@ -46,6 +46,14 @@ pub(crate) fn field<'a>(
         return floor.field(name);
     }
     let canonical = &mut world.blocks[id as usize];
+    if name == "replacement" && canonical.legacy.is_some() {
+        return match &mut canonical.legacy {
+            Some(crate::world::blocks::legacy::LegacyDefinition::UnitFactory { replacement }) => {
+                Ok(Field::OptionalContent(replacement, crate::ctype::ContentType::Block))
+            }
+            _ => Err(format!("Unknown or not-yet-mapped typed field '{name}'")),
+        };
+    }
     if let Some(definition) = world.production.blocks.get_mut(&id) {
         return definition.block_field(canonical, name);
     }

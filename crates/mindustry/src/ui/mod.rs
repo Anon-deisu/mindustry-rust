@@ -53,6 +53,13 @@ pub enum UiAction {
     RulesPlanet(crate::ContentId),
     ApplyGameRules,
     EditorCommand(dialogs::map_editor_dialog::EditorCommand),
+    EditorMapsCommand(dialogs::editor_maps_dialog::EditorMapsCommand),
+    MapAssetsCommand(crate::editor::map_assets_dialog::MapAssetsCommand),
+    MapObjectivesCommand(crate::editor::map_objectives_dialog::MapObjectivesCommand),
+    MapResizeCommand(crate::editor::map_resize_dialog::MapResizeCommand),
+    MapProcessorsCommand(crate::editor::map_processors_dialog::MapProcessorsCommand),
+    SectorGenerateCommand(crate::editor::sector_generate_dialog::SectorGenerateCommand),
+    MapInfoCommand(crate::editor::map_info_dialog::MapInfoCommand),
     WaveInfo(crate::editor::wave_info_dialog::WaveInfoCommand),
     LogicDialog(dialogs::logic_dialog::LogicDialogAction),
     PlanetCommand(dialogs::planet_dialog::PlanetCommand),
@@ -63,6 +70,7 @@ pub enum UiAction {
     HostCommand(dialogs::host_dialog::HostCommand),
     AdministrationCommand(dialogs::admins_dialog::AdministrationCommand),
     ModsCommand(dialogs::mods_dialog::ModsCommand),
+    ModBrowserCommand(dialogs::mod_browser_dialog::ModBrowserCommand),
     PlayerListCommand(fragments::player_list_fragment::PlayerListCommand),
     ChatCommand(fragments::chat_fragment::ChatCommand),
     CanvasCommand(dialogs::canvas_edit_dialog::CanvasEditAction),
@@ -227,6 +235,7 @@ pub struct Ui {
     pub about: dialogs::about_dialog::AboutDialog,
     pub custom: dialogs::custom_game_dialog::CustomGameDialog,
     pub editor: dialogs::map_editor_dialog::MapEditorDialog,
+    pub editor_maps: dialogs::editor_maps_dialog::EditorMapsDialog,
     pub wave_info: crate::editor::wave_info_dialog::WaveInfoDialog,
     pub logic_dialog: dialogs::logic_dialog::LogicDialog,
     pub effects: dialogs::effects_dialog::EffectsDialog,
@@ -240,6 +249,8 @@ pub struct Ui {
     pub bans: dialogs::bans_dialog::BansDialog,
     pub traces: dialogs::trace_dialog::TraceDialog,
     pub mods: dialogs::mods_dialog::ModsDialog,
+    pub mod_content: dialogs::mod_content_dialog::ModContentDialog,
+    pub mod_browser: dialogs::mod_browser_dialog::ModBrowserDialog,
     pub players: fragments::player_list_fragment::PlayerListFragment,
     pub chat: fragments::chat_fragment::ChatFragment,
     pub canvas: dialogs::canvas_edit_dialog::CanvasEditDialog,
@@ -341,6 +352,47 @@ impl Ui {
     }
     pub fn prepare(&mut self, metrics: &impl element::TextMetrics) {
         self.logic_dialog.prepare(metrics);
+    }
+    pub fn input_editor_maps(
+        &mut self,
+        event: UiInput,
+        metrics: &impl element::TextMetrics,
+        assets: &impl menu_builder::MenuAssetSource,
+    ) -> Result<Vec<UiAction>, Box<dyn std::error::Error>> {
+        use dialogs::editor_maps_dialog::EditorMapsCommand;
+        let style = crate::arc::scene::ui::text_field::TextFieldStyle::from_style(
+            self.styles.get("defaultField"), assets, self.scale,
+        );
+        self.editor_maps.prepare_text_field(style, metrics);
+        let mut actions: Vec<_> = self.editor_maps.input(event, &self.bundle, metrics)?
+            .into_iter().map(|command| match command {
+                EditorMapsCommand::TextField(command) => UiAction::TextFieldCommand(command),
+                command => UiAction::EditorMapsCommand(command),
+            }).collect();
+        if self.editor_maps.list.filters.save_requested {
+            self.editor_maps.list.filters.save_requested = false;
+            self.custom.list.settings = self.editor_maps.list.settings.clone();
+            self.settings.settings.put_json("editormapviewsettings", &self.custom.list.settings)?;
+            actions.push(UiAction::SettingsChanged(dialogs::settings_menu_dialog::SettingsChange {
+                name: "editormapviewsettings".into(),
+                value: self.settings.settings.get("editormapviewsettings").cloned(),
+            }));
+        }
+        Ok(actions)
+    }
+    pub fn draw_editor_maps(
+        &mut self,
+        list: &mut DrawList,
+        metrics: &impl element::TextMetrics,
+        assets: &impl menu_builder::MenuAssetSource,
+    ) {
+        if self.editor_maps.shown() {
+            let style = crate::arc::scene::ui::text_field::TextFieldStyle::from_style(
+                self.styles.get("defaultField"), assets, self.scale,
+            );
+            self.editor_maps.prepare_text_field(style, metrics);
+            self.editor_maps.draw(list, &self.bundle, &self.styles, metrics);
+        }
     }
     pub fn input_logic(
         &mut self,
@@ -814,6 +866,7 @@ impl Ui {
             about,
             custom: dialogs::custom_game_dialog::CustomGameDialog::default(),
             editor: dialogs::map_editor_dialog::MapEditorDialog::default(),
+            editor_maps: dialogs::editor_maps_dialog::EditorMapsDialog::default(),
             wave_info: crate::editor::wave_info_dialog::WaveInfoDialog::default(),
             logic_dialog: dialogs::logic_dialog::LogicDialog::default(),
             effects: dialogs::effects_dialog::EffectsDialog::default(),
@@ -827,6 +880,8 @@ impl Ui {
             bans: dialogs::bans_dialog::BansDialog::default(),
             traces: dialogs::trace_dialog::TraceDialog::default(),
             mods: dialogs::mods_dialog::ModsDialog::default(),
+            mod_content: dialogs::mod_content_dialog::ModContentDialog::default(),
+            mod_browser: dialogs::mod_browser_dialog::ModBrowserDialog::default(),
             players: fragments::player_list_fragment::PlayerListFragment::default(),
             chat: fragments::chat_fragment::ChatFragment::default(),
             canvas: dialogs::canvas_edit_dialog::CanvasEditDialog::default(),
@@ -867,6 +922,7 @@ impl Ui {
         self.about.resize(width, height, scale);
         self.custom.resize(width, height, scale);
         self.editor.resize(width, height, scale);
+        self.editor_maps.resize(width, height, scale);
         self.wave_info.resize(width, height, scale);
         self.logic_dialog.resize(width, height, scale);
         self.effects.resize(width, height, scale);
@@ -879,6 +935,8 @@ impl Ui {
         self.bans.resize(width, height, scale);
         self.traces.resize(width, height, scale);
         self.mods.resize(width, height, scale);
+        self.mod_content.resize(width, height, scale);
+        self.mod_browser.resize(width, height, scale);
         self.players.resize(width, height, scale);
         self.chat.resize(width, height, scale);
         self.restart.resize(width, height, scale);
@@ -999,6 +1057,7 @@ impl Ui {
             "editormapviewsettings",
             dialogs::map_list_dialog::MapViewSettings::default,
         );
+        self.editor_maps.list.settings = self.custom.list.settings.clone();
     }
     pub fn set_game_state(&mut self, menu: bool, paused: bool) {
         self.menu.visible = menu;
@@ -1025,7 +1084,9 @@ impl Ui {
             || self.custom.shown()
             || self.game_rules.shown
             || self.editor.shown
+            || self.editor_maps.shown()
             || self.wave_info.shown
+            || self.editor.processors.shown
             || self.logic_dialog.shown
             || self.effects.shown
             || self.planet_dialog.shown
@@ -1037,6 +1098,8 @@ impl Ui {
             || self.bans.shown
             || self.traces.shown
             || self.mods.shown
+            || self.mod_content.shown
+            || self.mod_browser.shown
             || self.players.shown
             || self.canvas.shown
             || self.restart.shown
@@ -1352,6 +1415,12 @@ impl Ui {
                 .into_iter()
                 .collect();
         }
+        if self.content_info.shown {
+            return self.content_info.input(event);
+        }
+        if self.mod_content.shown {
+            return self.mod_content.input(event);
+        }
         if self.mods.shown {
             return self
                 .mods
@@ -1411,9 +1480,6 @@ impl Ui {
                 .map(UiAction::JoinCommand)
                 .collect();
         }
-        if self.content_info.shown {
-            return self.content_info.input(event);
-        }
         if self.discord.shown {
             return self.discord.input(event);
         }
@@ -1442,6 +1508,7 @@ impl Ui {
             let mut actions = self.custom.input(event, &self.bundle);
             if self.custom.list.filters.save_requested {
                 self.custom.list.filters.save_requested = false;
+                self.editor_maps.list.settings = self.custom.list.settings.clone();
                 match self
                     .settings
                     .settings
@@ -1687,7 +1754,13 @@ impl Ui {
         self.show_block_info(world, id, unlocked, patched);
         world
             .defense
-            .append_stats(&mut self.content_info.stats, id, bullets, &world.liquids);
+            .append_stats(
+                &mut self.content_info.stats,
+                id,
+                bullets,
+                &world.liquids,
+                self.bundle.get("bar.strength").unwrap(),
+            );
     }
     pub fn show_unit_info(
         &mut self,
@@ -1901,6 +1974,9 @@ impl Ui {
         }
         if self.mods.shown {
             self.mods.draw(list, &self.bundle, &self.styles);
+        }
+        if self.mod_browser.shown {
+            self.mod_browser.draw(list, &self.bundle, &self.styles, metrics, assets);
         }
         if self.canvas.shown {
             self.canvas.draw(list, &self.bundle, &self.styles);

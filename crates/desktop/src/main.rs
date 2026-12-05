@@ -6,9 +6,18 @@ mod camera;
 mod campaign_context;
 mod construct_gpu;
 mod data_patch_editor;
+mod map_assets_editor;
+mod map_objectives_editor;
+mod map_resize_editor;
+mod map_processors_editor;
+mod map_info_editor;
+mod map_assets_runtime;
+mod map_assets_icons;
+mod map_asset_audio;
 mod desktop_launcher;
 mod effects;
 mod editor_image_import;
+mod editor_maps;
 mod fog_gpu;
 mod font;
 mod inspection;
@@ -18,9 +27,11 @@ mod launch_render;
 mod native_building_config;
 mod native_building_selection;
 mod native_campaign;
+mod native_command_selection;
 mod native_file_dialog;
 mod native_network;
 mod native_control;
+mod native_draw_group;
 mod native_text;
 mod native_ui_scene;
 mod performance_overlay;
@@ -28,7 +39,9 @@ mod planet_gpu;
 mod process_metrics;
 mod renderer;
 mod save_controller;
+mod sector_generate;
 mod ui_actions;
+mod mod_catalog;
 
 use audio_backend::NativeAudio;
 use camera::Camera;
@@ -118,6 +131,7 @@ struct Application {
     native_files: save_controller::NativeFileQueue,
     save_tasks: Vec<(Instant, save_controller::SaveControlTask)>,
     ui_actions: ui_actions::NativeUiState,
+    mod_catalog: mod_catalog::NativeModCatalog,
     network_state: native_network::NativeNetworkState,
     native_campaign: native_campaign::NativeCampaignState,
     net: mindustry::net::Net,
@@ -139,6 +153,7 @@ struct Application {
     erekir_only_items: Vec<mindustry::ContentId>,
     waves: Waves,
     blocks: BlockRenderer,
+    debug_collision_renderer: mindustry::graphics::debug_collision_renderer::DebugCollisionRenderer,
     camera: Camera,
     map_render_dirty: bool,
     audio: Option<NativeAudio>,
@@ -154,6 +169,7 @@ struct Application {
     local_player_id: mindustry::EntityId,
     bindings: mindustry::input::KeyBindings,
     desktop_input: mindustry::input::DesktopInput,
+    command_gesture: native_command_selection::CommandGesture,
     unlock_events: Vec<mindustry::ctype::ContentKey>,
     inspection: inspection::Inspection,
     visual_effects: effects::VisualEffects,
@@ -439,6 +455,7 @@ impl Application {
             native_files: save_controller::NativeFileQueue::default(),
             save_tasks: Vec::new(),
             ui_actions: ui_actions::NativeUiState::default(),
+            mod_catalog: mod_catalog::NativeModCatalog::default(),
             network_state,
             native_campaign: native_campaign::NativeCampaignState::default(),
             net: mindustry::net::Net::default(),
@@ -460,6 +477,7 @@ impl Application {
             erekir_only_items,
             waves: Waves::default(),
             blocks: BlockRenderer::new(),
+            debug_collision_renderer: mindustry::graphics::debug_collision_renderer::DebugCollisionRenderer::default(),
             camera: Camera::default(),
             map_render_dirty: false,
             audio,
@@ -475,6 +493,7 @@ impl Application {
             local_player_id,
             bindings: mindustry::input::KeyBindings::default(),
             desktop_input: mindustry::input::DesktopInput::default(),
+            command_gesture: native_command_selection::CommandGesture::default(),
             unlock_events: Vec::new(),
             inspection,
             visual_effects,
@@ -540,7 +559,7 @@ impl Application {
                 display.get_proc_address(&CString::new(name).unwrap())
             })
         };
-        let mut renderer = Renderer::new(gl, &self.config.assets)?;
+        let mut renderer = Renderer::new(gl, &self.config.assets, &self.file_tree)?;
         renderer.repack_mod_atlas(
             &self.mods,
             &self.config.assets,
@@ -653,7 +672,7 @@ impl Application {
             }
         }
         renderer.load_content_icons(&self.config.assets)?;
-        renderer.prepare_icons(&["warning", "cancel"])?;
+        renderer.prepare_icons(&["warning", "cancel", "adminSmall", "download", "upload"])?;
         renderer.prepare_effect_regions()?;
         renderer.prepare_large_icons(
             mindustry::ui::dialogs::planet_dialog::PlanetDialog::projection_icon_names(),
@@ -710,6 +729,7 @@ impl Application {
         if self.mods.has_content_errors() {
             self.ui.show_error_message(self.mod_messages.join("\n"));
         }
+        self.show_startup_mod_dependencies();
         self.logic.world.app_tasks.post(mindustry::entities::application_tasks::ApplicationTask::FinishLaunch {
             remaining_posts: 4,
             path: self.launch_id_file.clone(),
@@ -724,12 +744,7 @@ impl Application {
         event_loop: &ActiveEventLoop,
     ) {
         let height = self.native.as_ref().unwrap().window.inner_size().height;
-        let previous = self.input.pointer;
         self.input.pointer = [position.x as f32, height as f32 - position.y as f32];
-        if self.logic.state.is_game() && self.input.pressed(Key::MouseForward) {
-            self.camera.x -= (self.input.pointer[0] - previous[0]) / self.camera.scale;
-            self.camera.y -= (self.input.pointer[1] - previous[1]) / self.camera.scale;
-        }
         self.ui_input(
             UiInput::PointerMoved {
                 x: self.input.pointer[0],
@@ -737,6 +752,7 @@ impl Application {
             },
             event_loop,
         );
+        self.native_command_pointer_motion();
     }
     fn pointer_button(
         &mut self,
@@ -744,6 +760,8 @@ impl Application {
         button: MouseButton,
         event_loop: &ActiveEventLoop,
     ) {
+        let scene_handled = state == ElementState::Pressed
+            && mouse_key(button).is_some_and(|key| self.command_scene_pointer_down_handled(key));
         if let Some(key) = mouse_key(button) {
             if state == ElementState::Pressed {
                 self.input.key_down(key);
@@ -766,6 +784,11 @@ impl Application {
             self.ui_input(UiInput::PointerRightUp, event_loop);
         } else if button == MouseButton::Middle && state == ElementState::Pressed {
             self.ui_input(UiInput::PointerMiddleDown, event_loop);
+        }
+        if let Some(key) = mouse_key(button) {
+            if let Err(error) = self.native_command_pointer_button(state, key, scene_handled) {
+                self.fail(event_loop, error);
+            }
         }
     }
     fn pointer_scroll(&mut self, delta: MouseScrollDelta, event_loop: &ActiveEventLoop) {
@@ -799,6 +822,17 @@ impl Application {
         }
         let field_focus = self.native_text_focus();
         let modifiers = self.text_modifiers();
+        if !field_focus && self.ui.editor.objectives.accepts_shortcuts()
+            && !self.ui.logic_dialog.shown && state == ElementState::Pressed && !repeat
+            && (modifiers.control || modifiers.command) && matches!(code, KeyCode::KeyC | KeyCode::KeyV)
+        {
+            self.ui_input(UiInput::TextField(
+                mindustry::arc::scene::ui::text_field::TextFieldInput::KeyDown {
+                    key: native_text::text_key(code).unwrap(), modifiers,
+                },
+            ), event_loop);
+            return;
+        }
         if field_focus {
             self.ui_input(UiInput::TextField(
                 mindustry::arc::scene::ui::text_field::TextFieldInput::Modifiers(modifiers),
@@ -1286,6 +1320,7 @@ impl Application {
             minimap: Some(minimap),
             player_units: &mut self.player_units,
             local_player_id: Some(self.local_player_id),
+            command_selection: Some(self.desktop_input.handler.command_units.clone()),
             headless: false,
         };
         action(&mut self.ui.editor, &mut self.ui.modal_pause, &self.ui.custom.list.maps, &mut self.logic, &mut services)
@@ -1336,6 +1371,7 @@ impl Application {
             minimap: Some(minimap),
             player_units: &mut self.player_units,
             local_player_id: Some(self.local_player_id),
+            command_selection: Some(self.desktop_input.handler.command_units.clone()),
             headless: false,
         };
         action(
@@ -1569,6 +1605,28 @@ impl Application {
                 || self.ui.config.has_config_mouse(self.input.pointer)
                 || self.ui.inventory.has_mouse(self.input.pointer)
         };
+        let scene_has_field = self.native_text_focus() || self.ui.config.has_keyboard_focus() || self.ui.chat.shown;
+        let scene_has_dialog = self.ui.has_dialog();
+        let mut position = mindustry::arc::math::Vec2::new(self.camera.x, self.camera.y);
+        let locked = self.desktop_input.update_camera(
+            &self.input, &self.bindings, scene_has_field, scene_has_dialog, mouse_captured,
+            self.ui.chat.shown, delta * 60.0, [size.width as f32, size.height as f32],
+            &mut position, mindustry::arc::math::Vec2::new(cursor[0], cursor[1]),
+            self.logic.players.player(self.local_player_id), &mut self.logic.world,
+            &mut self.logic.units, &mut self.logic.state, &mut self.ui.settings.settings,
+            self.native_launch.renderer.is_cutscene(),
+        );
+        self.camera.x = position.x;
+        self.camera.y = position.y;
+        let command_view = self.camera.view(size.width, size.height);
+        self.desktop_input.update_command_selection(
+            &self.input, &self.bindings, scene_has_field, scene_has_dialog,
+            &self.logic.world, &self.logic.units, &self.logic.state, &self.ui.settings.settings,
+            self.logic.players.player(self.local_player_id).team, command_view, &mut position,
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as i64,
+        );
+        self.camera.x = position.x;
+        self.camera.y = position.y;
         let zoom = self.desktop_input.camera_zoom_amount(
             &self.input,
             &self.bindings,
@@ -1599,7 +1657,7 @@ impl Application {
                 };
                 desktop.update(
                     input, bindings, mindustry::arc::math::Vec2::new(cursor[0], cursor[1]),
-                    mouse_captured, keyboard_captured, delta * 60.0, &player,
+                    mouse_captured, scene_has_field, scene_has_dialog, locked, delta * 60.0, &player,
                     &mut logic.world, &mut logic.units, &mut logic.combat, &mut frame,
                     &visibility, advanced, mindustry::content::Planets::SUN, config,
                     |key| unlock_events.push(key),
@@ -1676,6 +1734,7 @@ impl Application {
         Ok(())
     }
     fn update_audio(&mut self, delta: f32) {
+        self.keep_editor_audio_silent();
         let Some(audio) = &mut self.audio else {
             return;
         };
@@ -1741,6 +1800,13 @@ impl Application {
             boss_music: None,
         };
         self.sound.update(audio, &frame);
+        audio.sync_world_ambient(
+            &self.logic.world,
+            &state.env_attrs,
+            state.is_game(),
+            state.is_playing(),
+            &mut self.sound,
+        );
         audio.update(delta);
     }
     fn redraw(&mut self, event_loop: &ActiveEventLoop) -> Result<(), Box<dyn Error>> {
@@ -1883,6 +1949,40 @@ impl Application {
         if size.width == 0 || size.height == 0 {
             return Ok(());
         }
+        let pixelator = if !self.logic.state.is_menu()
+            && self.ui.settings.settings.get_bool("pixelate")
+        {
+            let ui_scale = native.window.scale_factor() as f32 * self.ui_scale;
+            let settings = &self.ui.settings.settings;
+            let bounds = if self.desktop_input.handler.logic_cutscene {
+                [1.5 * ui_scale, (6.0 * ui_scale + 0.5).floor()]
+            } else {
+                [
+                    1.5 / settings.get_float_or("minzoomingamemultiplier", 1.0) * ui_scale,
+                    (6.0 * settings.get_float_or("maxzoomingamemultiplier", 1.0) * ui_scale + 0.5).floor(),
+                ]
+            };
+            let frame = mindustry::graphics::pixelator::Pixelator::draw_pixelate(
+                self.camera.display_view(size.width, size.height),
+                self.camera.target_scale,
+                bounds,
+                [size.width, size.height],
+                self.native_launch.renderer.is_cutscene(),
+                self.native_launch.renderer.land_scale(self.camera.scale),
+            );
+            self.camera.x = frame.view.x;
+            self.camera.y = frame.view.y;
+            self.camera.target_scale = frame.target_scale;
+            self.camera.pixelated_view = Some(frame.view);
+            Some(frame)
+        } else {
+            self.camera.pixelated_view = None;
+            None
+        };
+        let world_view = pixelator.as_ref().map_or_else(
+            || self.camera.view(size.width, size.height),
+            |frame| frame.view,
+        );
         let lighting = mindustry::graphics::light_renderer::Lighting {
             lighting: self.logic.state.is_game() && self.logic.state.rules.lighting,
             ambient_light: self.logic.state.rules.ambient_light,
@@ -1936,6 +2036,7 @@ impl Application {
                 y: view.y,
                 scale,
                 target_scale: scale,
+                pixelated_view: None,
             }
             .project(&mut self.draw_list, size.width, size.height);
             self.menu_renderer.draw_darkness(
@@ -1955,13 +2056,31 @@ impl Application {
                 self.blocks.reload(&self.logic.world, &native.renderer);
                 self.map_render_dirty = false;
             }
-            let view = self.camera.view(size.width, size.height);
+            let view = world_view;
             self.blocks.lod.update(size.width as f32, view.width);
             self.blocks.laser_opacity =
                 self.ui.settings.settings.get_int("lasersopacity") as f32 / 100.0;
             self.blocks.bridge_opacity =
                 self.ui.settings.settings.get_int("bridgeopacity") as f32 / 100.0;
             let effects_enabled = self.ui.settings.settings.get_bool("effects");
+            let environment_min_scale = if self.desktop_input.handler.logic_cutscene {
+                1.5
+            } else {
+                1.5 / self.ui.settings.settings.get_float_or("minzoomingamemultiplier", 1.0)
+            } * native.window.scale_factor() as f32 * self.ui_scale;
+            native.renderer.append_environment(
+                self.logic.state.rules.env,
+                self.logic.state.rules.fog,
+                [self.logic.world.unit_width(), self.logic.world.unit_height()],
+                mindustry::type_::weather::render::WeatherView {
+                    camera: view,
+                    screen_width: size.width as f32,
+                    screen_height: size.height as f32,
+                    min_scale: environment_min_scale,
+                    time: self.logic.world.time,
+                },
+                &mut self.draw_list,
+            );
             self.blocks.draw_world_fog(
                 &mut self.logic.world,
                 &self.logic.units,
@@ -2011,83 +2130,46 @@ impl Application {
                 &mut self.draw_list,
                 !self.ui.settings.settings.get_bool("hidedisplays"),
             );
-            for puddle in self
-                .logic
-                .world
-                .puddles
-                .by_id
-                .values()
-                .filter(|puddle| puddle.added)
-            {
-                puddle.draw(&self.logic.world, &mut self.draw_list);
-            }
-            mindustry::entities::decals::Decals::draw(&self.logic.world, view, &mut self.draw_list);
-            for payload in &self.logic.world.logistics.launch_payloads {
-                self.logic.world.draw_launch_payload(
-                    &payload.identity,
-                    &native.renderer,
-                    &mut self.draw_list,
-                );
-            }
-            for fire in self
-                .logic
-                .world
-                .fires
-                .by_id
-                .values()
-                .filter(|fire| fire.added)
-            {
-                native.renderer.prepare_fire_regions();
-                fire.draw(&mut self.draw_list, self.logic.world.time, |name| {
-                    let region = RegionSource::region(&native.renderer, name);
-                    [region.width, region.height]
-                });
-            }
-            let targets = UnitRenderer::repair_targets(&self.logic.units.units);
-            let unit_context = mindustry::graphics::unit_renderer::UnitDrawContext {
-                world: &self.logic.world,
-                rules: &self.logic.state.rules,
-                targets: &targets,
-                lod: &self.blocks.lod,
-                editor: self.logic.state.is_editor(),
-                time: self.logic.world.time,
-                delta: delta * 60.0,
-                linear: self.ui.settings.settings.get_bool("linear"),
-                unit_laser_opacity: self.ui.settings.settings.get_int("unitlaseropacity") as f32
-                    / 100.0,
-                animate_shields: self.ui.settings.settings.get_bool("animatedwater"),
-                pixelate: self.ui.settings.settings.get_bool("pixelate"),
-                ui_scale: native.window.scale_factor() as f32 * self.ui_scale,
-            };
-            for unit in self.logic.units.units.values_mut() {
-                let def = &self.logic.units.unit_types[&unit.type_id];
-                UnitRenderer::draw(
-                    unit,
-                    def,
-                    &unit_context,
-                    &native.renderer,
-                    &mut self.draw_list,
-                );
-                UnitRenderer::draw_components(unit, def, &unit_context, &mut self.draw_list);
-            }
-            self.logic.combat.draw(
+            let command_white = RegionSource::region(&native.renderer, "white");
+            let command_block_select = RegionSource::region(&native.renderer, "block-select");
+            let command_download = native.renderer.icon_region("download");
+            let command_upload = native.renderer.icon_region("upload");
+            mindustry::input::command_selection_render::draw_commanded(
                 &mut self.draw_list,
-                &native.renderer,
-                &self.blocks.lod,
+                &self.desktop_input.handler,
                 &self.logic.world,
                 &self.logic.units,
+                self.logic.world.time,
+                &mindustry::input::command_selection_render::CommandSelectionRegions {
+                    white: &command_white,
+                    block_select: &command_block_select,
+                    download: &command_download,
+                    upload: &command_upload,
+                },
             );
-            let paused = self.logic.state.is_paused();
-            self.visual_effects.draw(
+            native_draw_group::draw_entities(
                 &mut self.logic,
-                &native.renderer,
+                &mut native.renderer,
+                &self.blocks.lod,
                 &mut self.draw_list,
                 &mut self.lights,
                 &lighting,
-                delta * 60.0,
-                paused,
-                self.ui.settings.settings.get_bool("animatedwater"),
+                view,
+                &self.ui.settings.settings,
+                native.window.scale_factor() as f32 * self.ui_scale,
+                self.camera.scale,
             );
+            if self.ui.settings.settings.get_bool("drawhitboxes") {
+                self.debug_collision_renderer.draw(
+                    &self.logic.world,
+                    &mut self.logic.units,
+                    &self.logic.combat,
+                    &self.logic.state.rules,
+                    self.logic.state.is_editor(),
+                    view,
+                    &mut self.draw_list,
+                );
+            }
             if self.desktop_input.mode != mindustry::input::PlaceMode::Placing
                 && !self.logic.players.player(self.local_player_id).dead(&self.logic.world, &self.logic.units)
                 && self.logic.players.player(self.local_player_id).is_builder(&self.logic.world, &self.logic.units)
@@ -2103,6 +2185,19 @@ impl Application {
                         mindustry::world::blocks::power::beam_placement::draw_place(
                             world, &access, block, config.range, team, x, y, &mut self.draw_list,
                         );
+                    } else if let Some(config) = world.logistics.definitions.get(&id)
+                        .and_then(mindustry::world::blocks::distribution::runtime::LogisticsBlock::power_node)
+                    {
+                        config.draw_place(
+                            world, &access, block, team, x, y, self.blocks.laser_opacity,
+                            &native.renderer, &self.blocks.lod, &mut self.draw_list,
+                        );
+                    } else if let Some(mindustry::world::blocks::defense::runtime::DefenseBlock::RepairTurret(config)) = world.defense.blocks.get(&id) {
+                        mindustry::world::blocks::power::beam_placement::draw_potential_links(
+                            world, &access, block, team, x, y, self.blocks.laser_opacity,
+                            &native.renderer, &self.blocks.lod, &mut self.draw_list,
+                        );
+                        config.draw_place(block, x, y, &mut self.draw_list);
                     } else if block.subclass.is_none() {
                         mindustry::world::blocks::power::beam_placement::draw_potential_links(
                             world, &access, block, team, x, y, self.blocks.laser_opacity,
@@ -2111,10 +2206,26 @@ impl Application {
                     }
                 }
             }
+            self.append_native_power_configuration();
+            let command_cursor = self.camera.world_point(self.input.pointer, size.width, size.height);
+            self.draw_list.z = mindustry::graphics::Layer::OVERLAY_UI;
+            mindustry::input::command_selection_render::draw_unit_selection(
+                &mut self.draw_list,
+                &self.desktop_input.handler,
+                &self.logic.world,
+                &self.logic.units,
+                self.logic.players.player(self.local_player_id).team,
+                &self.logic.state.rules,
+                mindustry::arc::math::Vec2::new(command_cursor[0], command_cursor[1]),
+                self.logic.world.time,
+            );
             self.append_native_item_selection();
             self.append_native_launch();
-            self.camera
-                .project(&mut self.draw_list, size.width, size.height);
+            if pixelator.is_some() {
+                self.camera.project_view(&mut self.draw_list, size.width, size.height, world_view);
+            } else {
+                self.camera.project(&mut self.draw_list, size.width, size.height);
+            }
         }
         let native = self.native.as_mut().unwrap();
         if self.logic.state.is_game() {
@@ -2149,11 +2260,19 @@ impl Application {
         };
         native.renderer.prepare_light(
             light_frame,
-            &self.camera,
+            world_view,
             size.width,
             size.height,
             lighting.ambient_light,
         )?;
+        // World commands now retain the snapped projection. Pixelator's native
+        // blit executes at Layer.end; UI command generation uses the restored
+        // actual camera, as UI.draw follows Renderer.draw in the original loop.
+        if let Some(frame) = &pixelator {
+            self.camera.x = frame.previous_position[0];
+            self.camera.y = frame.previous_position[1];
+            self.camera.target_scale = frame.previous_scale;
+        }
         let planet_presented = self.draw_context_ui(delta * 60.0)?;
         let native = self.native.as_mut().unwrap();
         let fog = if self.logic.state.is_game() && self.logic.state.rules.fog {
@@ -2168,12 +2287,13 @@ impl Application {
             None
         };
         if !planet_presented {
-            native.renderer.draw_with_fog(
+            native.renderer.draw_world(
                 &mut self.draw_list,
                 size.width,
                 size.height,
                 fog.as_ref()
-                    .map(|frame| (frame, self.camera.view(size.width, size.height))),
+                    .map(|frame| (frame, world_view)),
+                pixelator.as_ref().map(|frame| frame.buffer_size),
             )?;
         }
         self.frames += 1;

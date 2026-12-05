@@ -8,6 +8,7 @@ pub mod defense;
 pub mod distribution;
 pub mod environment;
 pub mod heat;
+pub mod legacy;
 pub mod liquid;
 pub mod logic;
 pub mod payloads;

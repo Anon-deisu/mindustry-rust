@@ -91,6 +91,21 @@ impl Payload {
                         Ok(()) => Ok(Self::Build(payload)),
                         Err(error) => Err((super::runtime::PayloadRuntimeError::Event { block: payload.build.block, error: error.to_string() }, Self::Build(payload))),
                     }
+                } else if matches!(world.defense.blocks.get(&payload.build.block), Some(crate::world::blocks::defense::runtime::DefenseBlock::RepairTurret(_))) {
+                    use crate::world::consumers::{ConsumerContext, ConsumptionState};
+                    let crate::world::blocks::defense::runtime::DefenseState::RepairTurret(state) =
+                        payload.defense.as_mut().unwrap().defense.as_mut().unwrap() else { unreachable!() };
+                    payload.build.update_time_scale(delta);
+                    let mut consumption = ConsumptionState::base(&payload.build);
+                    consumption.cheating = rules.teams.get(payload.build.team).cheat;
+                    consumption.should_consume = state.should_consume(&payload.build);
+                    payload.build.update_consumption(world.block(payload.build.block), delta, consumption,
+                        ConsumerContext { items: &world.items, liquids: &world.liquids });
+                    if payload.build.enabled || !world.block(payload.build.block).no_update_disabled {
+                        state.update_tile(&mut payload.build, world,
+                            &mut crate::entities::UnitCombatAccess::new(units), delta, detached_unit);
+                    }
+                    Ok(Self::Build(payload))
                 } else if matches!(world.defense.blocks.get(&payload.build.block), Some(crate::world::blocks::defense::runtime::DefenseBlock::RepairTower(_))) {
                     use crate::world::consumers::{ConsumerContext, ConsumptionState};
                     let crate::world::blocks::defense::runtime::DefenseState::RepairTower(state) =
@@ -187,6 +202,20 @@ impl Payload {
                     } else {
                         Err((super::runtime::PayloadRuntimeError::RuntimeUnavailable(payload.build.block), Self::Build(payload)))
                     }
+                } else if world.block(payload.build.block).legacy.is_some() {
+                    // All four legacy classes inherit Building.updatePayload
+                    // and the empty Building.updateTile without a local state.
+                    use crate::world::consumers::{ConsumerContext, ConsumptionState};
+                    payload.build.update_time_scale(delta);
+                    let mut consumption = ConsumptionState::base(&payload.build);
+                    consumption.cheating = rules.teams.get(payload.build.team).cheat;
+                    payload.build.update_consumption(
+                        world.block(payload.build.block),
+                        delta,
+                        consumption,
+                        ConsumerContext { items: &world.items, liquids: &world.liquids },
+                    );
+                    Ok(Self::Build(payload))
                 } else if matches!(
                     world.processors.definitions.get(&payload.build.block),
                     Some(

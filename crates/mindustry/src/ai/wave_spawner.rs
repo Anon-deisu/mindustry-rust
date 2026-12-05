@@ -6,7 +6,7 @@ use crate::{
     core::World,
     entities::{UnitWorld, simulation_timers::SimulationTask},
     game::GameState,
-    world::{Building, TILE_SIZE, Tile},
+    world::{Building, TILE_SIZE, Tile, command_building::CommandPositionRef},
 };
 
 /// Runtime operations used by the spawner. Implementations create/register
@@ -17,7 +17,7 @@ pub trait WaveSpawnHost {
     fn unit_flying(&self, unit_type: ContentId) -> bool;
     fn campaign_enemy_spawn_multiplier(&self, state: &GameState) -> f32;
     fn boss_status(&self) -> ContentId;
-    fn core_command_position(&self, world: &World, core: &Building) -> Option<Vec2>;
+    fn core_command_position(&self, world: &World, core: &Building) -> Option<CommandPositionRef>;
     fn shockwave(
         &mut self,
         world: &mut World,
@@ -56,26 +56,18 @@ pub struct GroundSpawn {
     pub shockwave: bool,
 }
 
-pub fn core_command_position(world: &World, units: &UnitWorld, core: &Building) -> Option<Vec2> {
-    let state = if world
-        .buildings
-        .get(&core.id)
-        .is_some_and(|current| current.reference == core.reference)
-    {
-        &world.logistics.states[&core.tile]
-    } else {
-        world
-            .building_ref_parts(units)
-            .find_payload(&core.reference)
-            .unwrap()
-            .logistics
-            .as_deref()
-            .unwrap()
-    };
-    let crate::world::blocks::distribution::runtime::LogisticsState::Core(core) = state else {
-        unreachable!()
-    };
-    core.command_position
+pub fn core_command_position(
+    world: &World,
+    units: &UnitWorld,
+    core: &Building,
+) -> Option<CommandPositionRef> {
+    crate::world::blocks::storage::core_lifecycle::core_state_in_world(
+        world,
+        units,
+        &core.reference,
+    )
+    .command_position
+    .clone()
 }
 
 #[derive(Clone, Debug, Default)]
@@ -163,7 +155,7 @@ impl WaveSpawner {
         world: &World,
         state: &GameState,
         filter: TilePosition,
-        core_command: impl Fn(&Building) -> Option<Vec2>,
+        core_command: impl Fn(&Building) -> Option<CommandPositionRef>,
         units: &UnitWorld,
     ) -> Vec<GroundSpawn> {
         let mut result = Vec::new();
@@ -195,6 +187,9 @@ impl WaveSpawner {
                     continue;
                 }
                 if let Some(command) = core_command(core) {
+                    // eachGroundSpawn reads the two scalar arguments at the
+                    // original cons.accept(commandPos.x, commandPos.y) point.
+                    let command = command.borrow();
                     result.push(GroundSpawn {
                         x: command.x,
                         y: command.y,
@@ -295,7 +290,7 @@ impl WaveSpawner {
         &self,
         world: &'a World,
         state: &GameState,
-        core_command: impl Fn(&Building) -> Option<Vec2>,
+        core_command: impl Fn(&Building) -> Option<CommandPositionRef>,
         units: &UnitWorld,
     ) -> Option<&'a Tile> {
         self.ground_spawns(world, state, -1, core_command, units)
@@ -307,7 +302,7 @@ impl WaveSpawner {
         &self,
         world: &World,
         state: &GameState,
-        core_command: impl Fn(&Building) -> Option<Vec2>,
+        core_command: impl Fn(&Building) -> Option<CommandPositionRef>,
         units: &UnitWorld,
     ) -> usize {
         self.ground_spawns(world, state, -1, core_command, units)

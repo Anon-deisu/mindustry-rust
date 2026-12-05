@@ -2,7 +2,7 @@
 use super::{
     ControlPathGrid, WaveSpawnEvent, WorldPathfinder,
     base_builder_ai::{core_unit_type, spawn_core_unit},
-    types::{AiContext, ControllerState},
+    types::{AiContext, ControllerState, command_target::CommandTarget},
 };
 use crate::{
     ContentId, EntityId, TeamId, TilePosition,
@@ -15,7 +15,7 @@ use crate::{
     entities::{
         CombatWorld, UnitWorld,
         unit_ref::UnitRef,
-        units::{UnitControllerKind, WeaponTargetId},
+        units::UnitControllerKind,
     },
     game::{FogControl, GameState},
     type_::UnitEntityKind,
@@ -292,7 +292,7 @@ impl RtsAI {
                 })
             {
                 defend_position = Some(context.target(target).unwrap().position);
-                defend_target = Some(target);
+                defend_target = Some(CommandTarget::from_live_id(target, world, units).unwrap());
             } else {
                 let mut distance = f32::MAX;
                 for id in world
@@ -308,7 +308,7 @@ impl RtsAI {
                     let d = Mathf::dst2(building.x, building.y, position.x, position.y);
                     if d < range * range && d < distance {
                         distance = d;
-                        defend_target = Some(WeaponTargetId::Building(id));
+                        defend_target = Some(CommandTarget::Building(building.reference.clone()));
                     }
                 }
             }
@@ -338,6 +338,7 @@ impl RtsAI {
                 state,
                 combat,
             )?
+            .map(|id| CommandTarget::Building(world.buildings[&id].reference.clone()))
         };
         if target.is_some() || any_defend {
             for reference in squad {
@@ -377,8 +378,10 @@ impl RtsAI {
                 } else {
                     command.command_target(
                         defend_target
-                            .or(target.map(WeaponTargetId::Building))
-                            .unwrap(),
+                            .as_ref()
+                            .or(target.as_ref())
+                            .unwrap()
+                            .clone(),
                         defend_target.is_some(),
                     );
                 }

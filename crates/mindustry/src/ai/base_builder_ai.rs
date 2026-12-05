@@ -162,7 +162,7 @@ impl BaseBuilderAI {
                     PathCost::Ground,
                     now_ms,
                     |building| {
-                        super::types::building_status(world, building, state.tick)
+                        super::types::building_status(world, building, state)
                             == BlockStatus::NoInput
                     },
                 );

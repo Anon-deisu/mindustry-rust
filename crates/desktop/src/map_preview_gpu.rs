@@ -10,15 +10,16 @@ impl super::Application {
         let renderer = &mut self.native.as_mut().unwrap().renderer;
         let list = &mut self.ui.custom.list;
         for map in &mut list.maps {
-            if list.previews.contains_key(&map.file) {
+            let reference = map.reference();
+            if list.previews.contains_key(&reference) {
                 continue;
             }
             let image =
                 mindustry::io::map_io::generate_preview(map, &self.logic.world, &self.content)?;
-            let name = format!("map-preview:{}", map.file.display());
+            let name = format!("map-preview:{}", reference.object_id());
             renderer.register_nearest_rgba(&name, image.width, image.height, &image.pixels)?;
             list.previews
-                .insert(map.file.clone(), RegionSource::region(renderer, &name));
+                .insert(reference, RegionSource::region(renderer, &name));
         }
         Ok(())
     }

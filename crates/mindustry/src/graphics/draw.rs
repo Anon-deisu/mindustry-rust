@@ -32,6 +32,18 @@ pub mod align {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Primitive {
+    /// A standalone Texture drawn by Draw.wrap, including repeating UVs.
+    /// Unlike Sprite, this is not resolved through the sprite atlas.
+    TextureSprite {
+        texture_path: String,
+        center: [f32; 2],
+        size: [f32; 2],
+        uv: [f32; 4],
+        rotation: f32,
+    },
+    /// SurfaceShader's screen-space caustics blit. Camera coordinates remain
+    /// in world units; the active framebuffer/viewport supplies the geometry.
+    Caustics { camera: [f32; 4], time: f32 },
     Quad([[f32; 2]; 4]),
     /// Per-vertex absolute colors, ordered bottom-left, bottom-right,
     /// top-right, top-left. The region supplies its full UV rectangle.

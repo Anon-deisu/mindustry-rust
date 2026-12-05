@@ -9,6 +9,7 @@ use crate::{
     ctype::{ContentKey, ContentType},
     entities::{CombatWorld, UnitWorld},
     io::json_reader::{Jval, parse_hjson_document},
+    world::blocks::distribution::runtime::LogisticsBlock,
 };
 use std::{collections::HashSet, sync::Arc};
 
@@ -138,6 +139,8 @@ impl PatchContext<'_> {
             )
             .after_patch(),
             ContentType::Block => {
+                let item_count = self.registry.count(ContentType::Item);
+                let liquid_count = self.registry.count(ContentType::Liquid);
                 // Floor's inherited Block and the name/ID table represent the same Java object.
                 if let Some(floor) = self.world.floors.get_mut(&key.id) {
                     floor.block.content.after_patch();
@@ -145,8 +148,8 @@ impl PatchContext<'_> {
                     floor.block.size_offset = -((floor.block.size - 1) / 2);
                     after_patch_block_consumers(
                         &mut floor.block,
-                        &self.world.items,
-                        &self.world.liquids,
+                        &self.world.items[..item_count],
+                        &self.world.liquids[..liquid_count],
                     );
                     self.world.blocks[key.id as usize] = floor.block.clone();
                 } else {
@@ -154,7 +157,20 @@ impl PatchContext<'_> {
                     block.content.after_patch();
                     block.offset = ((block.size + 1) % 2) as f32 * 4.0;
                     block.size_offset = -((block.size - 1) / 2);
-                    after_patch_block_consumers(block, &self.world.items, &self.world.liquids);
+                    after_patch_block_consumers(
+                        block,
+                        &self.world.items[..item_count],
+                        &self.world.liquids[..liquid_count],
+                    );
+                }
+                match self.world.logistics.definitions.get(&key.id) {
+                    Some(LogisticsBlock::ConsumeGenerator(generator)) => {
+                        generator.after_patch(&mut self.world.blocks[key.id as usize]);
+                    }
+                    Some(LogisticsBlock::HeaterGenerator(generator)) => {
+                        generator.after_patch(&mut self.world.blocks[key.id as usize]);
+                    }
+                    _ => {}
                 }
                 self.world
                     .production
@@ -701,7 +717,6 @@ impl DataPatcher {
         self.recorded.clear();
         self.used_patches.clear();
         self.after_callbacks.clear();
-        self.applied = false;
         Ok(())
     }
 }
@@ -719,7 +734,7 @@ fn replacement_block(context: &PatchContext<'_>, id: crate::ContentId) -> crate:
     }
 }
 
-fn fix_content_arrays(context: &mut PatchContext<'_>) -> Result<(), String> {
+pub fn fix_content_arrays(context: &mut PatchContext<'_>) -> Result<(), String> {
     let item_count = context.registry.count(ContentType::Item);
     let liquid_count = context.registry.count(ContentType::Liquid);
     context.world.item_count = item_count;
@@ -785,7 +800,8 @@ fn fix_content_arrays(context: &mut PatchContext<'_>) -> Result<(), String> {
             let building = context.world.resolve_building_ref_mut(units, &reference, None);
             if building.tile_ref() != &tile { continue; }
             if let Some(items) = &mut building.items { items.check_array_capacity(item_count); }
-            if let Some(liquids) = &mut building.liquids { liquids.check_array_capacity(liquid_count); }
+            // DataPatcher.java passes items to both original building modules.
+            if let Some(liquids) = &mut building.liquids { liquids.check_array_capacity(item_count); }
         }
     }
     Ok(())
